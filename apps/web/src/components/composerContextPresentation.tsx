@@ -68,6 +68,7 @@ import {
   PullRequestChip,
   UnresolvedChip,
 } from "./contextChipParts";
+import { ComposerAudioChip } from "./chat/ComposerAudioChip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
@@ -287,6 +288,17 @@ function FileContextChip(props: {
   const actions = use(ComposerContextActionsContext);
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
+  const recording = actions.recording;
+  if (props.record.nativeAudio && props.record.file && recording) {
+    return (
+      <ComposerAudioChip
+        file={props.record.file}
+        disabled={recording.disabled}
+        onRemove={() => recording.remove(props.record.id)}
+        onTranscribe={() => recording.transcribe(props.record)}
+      />
+    );
+  }
   const suffix = needsReattach ? gt`attach again` : uploadSuffix;
   const size = formatAttachmentSize(props.record.sizeBytes, messages, locale);
   const isVideo = videoMimeType(props.record) !== null;

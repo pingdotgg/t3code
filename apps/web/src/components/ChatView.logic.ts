@@ -108,6 +108,7 @@ import {
   previewAnnotationContextLabel,
   reviewCommentContextLabel,
   terminalContextReference,
+  prepareRecordingMessage,
 } from "../lib/composerContextRecords";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
@@ -1462,9 +1463,8 @@ export interface ComposerSendContents {
  */
 export function snapshotComposerSend(contents: ComposerSendContents) {
   const images = [...contents.images];
-  const files = [...contents.files];
   const terminalContexts = [...contents.sendableTerminalContexts];
-  const messageText = trimMessageText(
+  const draftPrompt = trimMessageText(
     contents.terminalContexts
       .filter((context) => !terminalContexts.includes(context))
       .reduce(
@@ -1473,6 +1473,9 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
         contents.prompt,
       ),
   );
+  const { text: messageText, attachments: files } = prepareRecordingMessage(draftPrompt, [
+    ...contents.files,
+  ]);
   return {
     images,
     files,
@@ -1486,8 +1489,8 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */
     draftText: contents.replyTo
-      ? removeInlineContextReference(messageText, contents.replyTo.contextId).prompt.trimStart()
-      : messageText,
+      ? removeInlineContextReference(draftPrompt, contents.replyTo.contextId).prompt.trimStart()
+      : draftPrompt,
   };
 }
 

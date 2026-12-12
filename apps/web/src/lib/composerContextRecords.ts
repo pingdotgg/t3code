@@ -4,6 +4,8 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import {
   COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
+  isNativeAudioAttachment,
+  type ChatAttachment,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX,
   COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX,
@@ -38,6 +40,7 @@ import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
+  replaceComposerContextReferences,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -569,6 +572,43 @@ export function fileContextReference(file: ComposerFileAttachment): ComposerCont
     kind: "file",
     contextId: toKindScopedComposerContextId("file", file.id),
     label: file.name,
+  };
+}
+
+// Native audio inputs have no visible reference id. Keep them in first-mention order, even
+// when a later take was inserted earlier in the draft. Other attachments keep their slots.
+export function prepareRecordingMessage<T extends ChatAttachment>(
+  prompt: string,
+  attachments: T[],
+  records?: readonly ComposerContextRecord[],
+) {
+  const clips = attachments.filter(isNativeAudioAttachment);
+  if (clips.length === 0) return { text: prompt, attachments };
+  const byReference = new Map<string, T>();
+  for (const clip of clips) {
+    if (!records) {
+      byReference.set(toKindScopedComposerContextId("file", clip.id), clip);
+      continue;
+    }
+    for (const record of records) {
+      if (record.kind === "file" && "attachmentId" in record && record.attachmentId === clip.id)
+        byReference.set(record.contextId, clip);
+    }
+  }
+  const mentioned = new Set<T>();
+  const rest = replaceComposerContextReferences(prompt, (reference) => {
+    const clip = byReference.get(reference.contextId);
+    if (!clip) return reference.source;
+    mentioned.add(clip);
+    return "";
+  });
+  const ordered = [...mentioned, ...clips.filter((clip) => !mentioned.has(clip))];
+  let index = 0;
+  return {
+    text: rest.trim() === "" ? "" : prompt,
+    attachments: attachments.map((item) =>
+      isNativeAudioAttachment(item) ? ordered[index++]! : item,
+    ),
   };
 }
 

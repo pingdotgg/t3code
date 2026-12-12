@@ -389,6 +389,7 @@ export function useComposerStash(input: {
           sizeBytes: file.sizeBytes,
           file: null,
           ...(file.source ? { source: file.source } : {}),
+          ...(file.nativeAudio ? { nativeAudio: file.nativeAudio } : {}),
           ...(expired
             ? {}
             : { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: environmentId }),
@@ -687,6 +688,13 @@ export function useComposerStash(input: {
     }
     const stashedFiles: PersistedComposerFileAttachment[] = [];
     for (const file of files) {
+      if (file.nativeAudio && file.file) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Transcribe or remove the recording before stashing this prompt.")),
+        });
+        return;
+      }
       if (composerFileNeedsReattach(file)) {
         toastManager.add({
           type: "error",
@@ -710,6 +718,7 @@ export function useComposerStash(input: {
         attachmentId: upload.attachmentId,
         environmentId,
         ...(file.source ? { source: file.source } : {}),
+        ...(file.nativeAudio ? { nativeAudio: file.nativeAudio } : {}),
       });
     }
     // Deduplicate the snapshot while encoding, not all stashes: new drafts or

@@ -26,6 +26,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
+import { createBrowserPcmCapture } from "./browserPcmCapture";
 import {
   createAppleSpeechVoiceInputPlatform,
   createBrowserVoiceInputPlatform,
@@ -43,6 +44,8 @@ type DraftInput = {
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
 };
+
+type RecordingAction = Parameters<VoiceInputController["start"]>[0];
 
 /** What a recording needs from its editor, read once when it starts. */
 export type VoiceRecordingContext = {
@@ -64,12 +67,13 @@ export type VoiceInputTarget = {
   readonly persistent: boolean;
   readonly open: (() => void) | null;
   readonly readDraft: () => DraftInput | null;
-  readonly commitDraft: (text: string, selection: DraftInput["selection"]) => void;
+  readonly commitDraft: (text: string, selection: DraftInput["selection"]) => boolean;
   readonly readContext: () => VoiceRecordingContext;
 };
 
 export type VoiceInputSessionSnapshot = {
   readonly state: VoiceInputState;
+  readonly audioMode?: "record" | "transcribe" | undefined;
   readonly target: VoiceInputTarget | null;
   /** Wall-clock start of the current recording, so every view shows the same elapsed time. */
   readonly recordingStartedAt: number | null;
@@ -85,9 +89,9 @@ export type VoiceInputSessionActivity = {
 };
 
 type SessionKey = {
-  /** Null is Apple Speech, which transcribes on this Mac without an environment. */
+  /** Without a grant only recording is available. A grant without a connection is Apple Speech. */
   readonly prepared: PreparedConnection | null;
-  readonly grantId: string;
+  readonly grantId: string | null;
   readonly cloudProvider: CloudSpeechProvider | undefined;
   readonly cloudModel: CloudSpeechModelId | undefined;
 };
@@ -133,12 +137,13 @@ export class VoiceInputSession {
   private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly listeners = new Set<() => void>();
   private readonly activityListeners = new Set<() => void>();
+  private recordingLimit: number | undefined;
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
   constructor(key: SessionKey) {
     this.key = key;
-    const hasAudioConsent = bindAudioGrant(key.grantId);
+    const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
     let recordingPreferences:
       | {
           readonly cleanup: SpeechPostProcessingOptions | null;
@@ -196,17 +201,19 @@ export class VoiceInputSession {
         if (!this.disposed) void this.controller.interruptRecording(message, null, code);
       },
     };
-    const platform = key.prepared
-      ? createBrowserVoiceInputPlatform({
-          ...platformInput,
-          prepared: key.prepared,
-          cloudProvider: key.cloudProvider,
-          cloudModel: key.cloudModel,
-          onText: (preview) => {
-            if (!this.disposed) this.publishActivity({ ...this.activity, preview });
-          },
-        })
-      : createAppleSpeechVoiceInputPlatform(platformInput);
+    const platform = !key.grantId
+      ? createBrowserPcmCapture(platformInput)
+      : key.prepared
+        ? createBrowserVoiceInputPlatform({
+            ...platformInput,
+            prepared: key.prepared,
+            cloudProvider: key.cloudProvider,
+            cloudModel: key.cloudModel,
+            onText: (preview) => {
+              if (!this.disposed) this.publishActivity({ ...this.activity, preview });
+            },
+          })
+        : createAppleSpeechVoiceInputPlatform(platformInput);
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,
@@ -238,7 +245,7 @@ export class VoiceInputSession {
       resolve: m,
       retryFailedRecording: true,
       recorder: platform.recorder,
-      getTranscriber: () => platform.transcriber,
+      getTranscriber: () => (key.grantId ? platform.transcriber : null),
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
@@ -267,9 +274,25 @@ export class VoiceInputSession {
       },
       onStateChange: (state) => {
         if (this.disposed) return;
+        const audioMode = this.snapshot.audioMode;
+        window.clearTimeout(this.recordingLimit);
+        if (state.phase === "recording" && audioMode === "record")
+          this.recordingLimit = window.setTimeout(() => void this.stop(), 5 * 60_000);
+        if (state.phase === "error" && audioMode) {
+          // A clip stays in the draft. Retrying via the dictation mic would capture new audio.
+          state = {
+            ...state,
+            errorAction: state.errorAction === "settings" ? "settings" : null,
+          };
+        }
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
-        this.publish({ ...this.snapshot, state, recordingStartedAt });
+        this.publish({
+          ...this.snapshot,
+          state,
+          recordingStartedAt,
+          audioMode: voiceInputBlocksSubmission(state) ? audioMode : undefined,
+        });
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
@@ -279,7 +302,8 @@ export class VoiceInputSession {
         if (state.phase === "idle" && this.pendingSubmission !== null) {
           const pending = this.pendingSubmission;
           this.pendingSubmission = null;
-          if (pending.text !== undefined) pending.submit(pending.text);
+          const text = audioMode === "record" ? this.target?.readDraft()?.text : pending.text;
+          if (text !== undefined) pending.submit(text);
         }
       },
     });
@@ -314,25 +338,24 @@ export class VoiceInputSession {
   start(
     target: VoiceInputTarget,
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
+    action?: RecordingAction,
   ): Promise<void> {
-    if (this.disposed) return Promise.resolve();
-    const busyElsewhere =
-      voiceInputBlocksSubmission(this.controller.currentState) &&
-      this.target?.ownerKey !== target.ownerKey;
-    if (busyElsewhere) return Promise.resolve();
+    if (this.disposed || voiceInputBlocksSubmission(this.controller.currentState))
+      return Promise.resolve();
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
     this.publishActivity(SILENT_ACTIVITY);
     const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
-    this.publish({ ...this.snapshot, target, draftHadText });
-    return this.controller.start();
+    this.publish({ ...this.snapshot, target, draftHadText, audioMode: action?.kind });
+    return this.controller.start(action);
   }
 
   /** A newly mounted editor for the recording's draft replaces the target that started it. */
   adopt(target: VoiceInputTarget): void {
-    if (this.disposed || this.target?.ownerKey !== target.ownerKey) return;
+    if (this.disposed || this.snapshot.audioMode || this.target?.ownerKey !== target.ownerKey)
+      return;
     this.target = target;
     this.publish({ ...this.snapshot, target });
   }
@@ -341,6 +364,7 @@ export class VoiceInputSession {
   queueSubmission(ownerKey: string, submit: (text: string) => void): boolean {
     if (
       this.disposed ||
+      this.snapshot.audioMode === "transcribe" ||
       this.target?.ownerKey !== ownerKey ||
       !voiceInputBlocksSubmission(this.controller.currentState)
     ) {
@@ -376,6 +400,7 @@ export class VoiceInputSession {
 
   dispose(): void {
     this.disposed = true;
+    window.clearTimeout(this.recordingLimit);
     this.pendingSubmission = null;
     this.controller.dispose();
     this.listeners.clear();
@@ -469,16 +494,16 @@ export function useRetainedVoiceInputSession(input: {
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   readonly cloudModel?: CloudSpeechModelId | undefined;
 }): VoiceInputSession | null {
-  const { grantId, cloudProvider, cloudModel } = input;
+  const { cloudProvider, cloudModel } = input;
   const prepared = input.onDevice ? null : input.prepared;
-  const ready = (input.onDevice === true || prepared !== null) && grantId !== null;
+  const grantId = input.onDevice || prepared ? input.grantId : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
-    if (!ready || !grantId || typeof navigator === "undefined") return;
+    if (typeof navigator === "undefined") return;
     return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+  }, [prepared, grantId, cloudProvider, cloudModel]);
   return useSyncExternalStore(subscribeRegistry, () =>
-    ready && grantId ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    findSession({ prepared, grantId, cloudProvider, cloudModel }),
   );
 }
 
