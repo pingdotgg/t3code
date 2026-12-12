@@ -26,7 +26,7 @@ import type {
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
-import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
+import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 import {
   buildReviewThreads,
   decodeCommentsJson,
@@ -703,6 +703,8 @@ export const make = Effect.gen(function* () {
     }),
 
     listChecks: Effect.fn("BitbucketPullRequestApi.listChecks")(function (input) {
+      // Reruns reuse keys and can land on a later page than the run they replace, so the dedupe
+      // covers every page; later entries win. Keys distinguish same-named pipelines.
       return withRepository(input.repository, (path) =>
         itemPages({
           operation: "listChecks",
@@ -710,7 +712,7 @@ export const make = Effect.gen(function* () {
           decode: decodeStatusesJson,
           items: [],
           prepend: false,
-        }).pipe(Effect.map(sortChecks)),
+        }).pipe(Effect.map(dedupeChecks)),
       );
     }),
 
