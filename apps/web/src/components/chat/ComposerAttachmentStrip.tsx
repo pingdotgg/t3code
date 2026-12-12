@@ -222,6 +222,7 @@ export function ComposerAttachmentMediaRow({
             source?.kind === "snap-shot" && pendingSnapShotIdSet.has(image.id);
           const snapShotArrival =
             source?.kind === "snap-shot" && shouldAnimateSnapShotArrival(source.capturedAt);
+          const removeLabel = gt`Remove ${{ name: image.name }}`;
           return (
             <SnapShotAttachmentFrame
               key={image.id}
@@ -350,14 +351,19 @@ export function ComposerAttachmentMediaRow({
                     "opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
                 )}
               >
-                <Button
-                  variant="media-close"
-                  size="icon-xs"
-                  onClick={() => onRemoveImage(image.id)}
-                  aria-label={gt`Remove ${{ name: image.name }}`}
+                <SharedTooltipTrigger
+                  label={removeLabel}
+                  render={
+                    <Button
+                      variant="media-close"
+                      size="icon-xs"
+                      onClick={() => onRemoveImage(image.id)}
+                      aria-label={removeLabel}
+                    />
+                  }
                 >
                   <XIcon />
-                </Button>
+                </SharedTooltipTrigger>
               </span>
             </SnapShotAttachmentFrame>
           );
@@ -491,6 +497,7 @@ export function ComposerAttachmentFileList({
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
         const needsReattach = composerFileNeedsReattach(file);
         const canReattachFile = fileStagingLimit !== null && file.sizeBytes <= fileStagingLimit;
+        const removeLabel = gt`Remove ${{ name: file.name }}`;
         return (
           <div
             key={file.id}
@@ -544,14 +551,19 @@ export function ComposerAttachmentFileList({
                 <RefreshIcon />
               </SharedTooltipTrigger>
             ) : null}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              onClick={() => onRemoveFile(file.id)}
-              aria-label={gt`Remove ${{ name: file.name }}`}
+            <SharedTooltipTrigger
+              label={removeLabel}
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => onRemoveFile(file.id)}
+                  aria-label={removeLabel}
+                />
+              }
             >
               <XIcon />
-            </Button>
+            </SharedTooltipTrigger>
           </div>
         );
       })}
