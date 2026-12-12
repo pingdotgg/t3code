@@ -43,6 +43,7 @@ import * as Stream from "effect/Stream";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { IDLE_COMPACTION_MESSAGE_ID_PREFIX } from "../orchestration-v2/IdleCompaction.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -217,6 +218,17 @@ function isRunCompletionSupersededOrHeld(
     thread.blockedOnThreadWait === true ||
     thread.activeRunId !== null ||
     (thread.latestRunId !== null && thread.latestRunId !== runId)
+  );
+}
+
+function runSettledMilestoneDedupeKey(threadId: ThreadId): string {
+  return `${String(threadId)}\0milestone_ready`;
+}
+
+function isSilentIdleCompactionRun(run: Pick<OrchestrationV2Run, "userMessageId">): boolean {
+  return (
+    typeof run.userMessageId === "string" &&
+    run.userMessageId.startsWith(IDLE_COMPACTION_MESSAGE_ID_PREFIX)
   );
 }
 
@@ -399,7 +411,6 @@ const make = Effect.gen(function* () {
 
     const latestShells = new Map<ThreadId, OrchestrationV2ThreadShell | null>();
     const filteredBatch: Array<PendingWakeItem> = [];
-    const resolvedThreads = new Set<ThreadId>();
     for (const item of batch) {
       if (item.event.type === "thread.run_settled" && item.event.outcome === "completed") {
         let latest = latestShells.get(item.thread.id);
@@ -410,12 +421,13 @@ const make = Effect.gen(function* () {
           latestShells.set(item.thread.id, latest);
         }
         if (isCompletedRunWakeStale(latest, settings, item.event.runId)) {
-          if (Option.isSome(laneService) && !resolvedThreads.has(item.thread.id)) {
-            resolvedThreads.add(item.thread.id);
+          if (Option.isSome(laneService)) {
             yield* laneService.value
               .resolveInboxItems({
                 targetThreadId: item.thread.id,
                 kinds: ["milestone_ready"],
+                dedupeKey: runSettledMilestoneDedupeKey(item.thread.id),
+                detail: String(item.event.runId),
               })
               .pipe(Effect.ignore);
           }
@@ -746,7 +758,7 @@ const make = Effect.gen(function* () {
             targetTitle: thread.title,
             summary: `Run completed on "${thread.title}"`,
             detail: String(event.runId),
-            dedupeKey: `${String(thread.id)}\0milestone_ready`,
+            dedupeKey: runSettledMilestoneDedupeKey(thread.id),
           })
           .pipe(Effect.ignore);
         yield* queueRouterWake({ event, thread, escalation: false }, scope);
@@ -839,12 +851,16 @@ const make = Effect.gen(function* () {
       if (
         !isBotLaneThreadId(event.threadId) &&
         ACTIVE_RUN_STATUSES.has(event.payload.status) &&
+        !isSilentIdleCompactionRun(event.payload) &&
         Option.isSome(laneService)
       ) {
+        const runId = typeof event.payload.id === "string" ? event.payload.id : undefined;
         yield* laneService.value
           .resolveInboxItems({
             targetThreadId: event.threadId,
             kinds: ["milestone_ready"],
+            dedupeKey: runSettledMilestoneDedupeKey(event.threadId),
+            ...(runId === undefined ? {} : { excludeDetail: runId }),
           })
           .pipe(Effect.ignore);
       }
@@ -855,12 +871,15 @@ const make = Effect.gen(function* () {
       if (!isBotLaneThreadId(event.threadId)) {
         failureWakeCounts.delete(event.threadId);
         if (Option.isSome(laneService)) {
-          yield* laneService.value
-            .resolveInboxItems({
-              targetThreadId: event.threadId,
-              kinds: SUPERVISION_THREAD_INBOX_KINDS,
-            })
-            .pipe(Effect.ignore);
+          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          if (settings?.botThreadId !== event.threadId) {
+            yield* laneService.value
+              .resolveInboxItems({
+                targetThreadId: event.threadId,
+                kinds: SUPERVISION_THREAD_INBOX_KINDS,
+              })
+              .pipe(Effect.ignore);
+          }
         }
       }
       return;
