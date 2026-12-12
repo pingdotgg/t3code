@@ -90,6 +90,10 @@ describe("parseGrepOutput", () => {
       { fileName: "src/a.ts", line: 12, preview: "const foo = 1;" },
       { fileName: "src/a.ts", line: 13, preview: "foo();" },
     ]);
+    expect(parseGrepOutput("1-before\n2:needle", "src/a.ts", searchedFile)).toBeUndefined();
+    expect(parseGrepOutput("30-notes.md\n2:needle", "30-notes.md", searchedFile)).toEqual([
+      { fileName: "30-notes.md", line: 2, preview: "needle" },
+    ]);
     expect(parseGrepOutput("2026:notes.md\n3:needle", "2026:notes.md", searchedFile)).toEqual([
       { fileName: "2026:notes.md", line: 3, preview: "needle" },
     ]);
