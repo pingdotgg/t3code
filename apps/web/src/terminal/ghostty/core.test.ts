@@ -246,7 +246,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     const core = await createCore();
     const runtime = await loadGhosttyRuntime();
     const grapheme = `e${"\u0301".repeat(64)}`;
-    core.write(`\x1b[1;3;4;8;9;53;38;2;123;45;67;48;2;9;8;7m${grapheme}\x1b[0m界🙂`);
+    core.write(`\x1b[1;3;4;8;9;53;38;2;123;45;67;48;2;9;8;7m${grapheme}\x1b[0m界👍🏽`);
     const cells = core.snapshot().rowData[0]!.cells;
     expect(cells[0]).toEqual({
       text: grapheme,
@@ -264,7 +264,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(cells.slice(1, 5).map(({ text, wide }) => ({ text, wide }))).toEqual([
       { text: "界", wide: 0 },
       { text: "", wide: GHOSTTY_CELL_WIDE.spacerTail },
-      { text: "🙂", wide: 0 },
+      { text: "👍🏽", wide: 0 },
       { text: "", wide: GHOSTTY_CELL_WIDE.spacerTail },
     ]);
 

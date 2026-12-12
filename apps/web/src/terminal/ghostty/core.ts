@@ -20,6 +20,7 @@ const TERMINAL_OPT = {
   selection: 22,
   defaultCursorBlink: 24,
   scrollbackMaxBytes: 28,
+  modeDefault: 34,
   mode: 35,
 } as const;
 
@@ -439,6 +440,18 @@ export class GhosttyTerminalCore {
       queryView.setUint32(this.cellQuery + CELL_QUERY.values + index * 4, pointer, true);
     }
     this.scrollbar = this.runtime.alloc(this.runtime.layout("GhosttyTerminalScrollbar").size);
+    // libghostty-vt starts with mode 2027 off, which splits ZWJ and skin-tone emoji into separate
+    // cells. The Ghostty app defaults it on, and a reset default survives RIS.
+    this.writeModeConfig(2027, true);
+    this.assertSuccess(
+      "ghostty_terminal_set(mode default)",
+      this.runtime.call(
+        "ghostty_terminal_set",
+        this.terminal,
+        TERMINAL_OPT.modeDefault,
+        this.scratch,
+      ),
+    );
     this.setTheme(theme);
     this.resize(cols, rows, cellWidth, cellHeight);
   }
