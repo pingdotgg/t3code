@@ -131,7 +131,13 @@ const makeHarness = (options: HarnessOptions = {}) => {
           : options.dispatchDies
             ? Effect.die(new Error("dispatch defect"))
             : options.dispatchFails
-              ? (Effect.fail("simulated dispatch failure") as never)
+              ? (Effect.fail(
+                  new OrchestratorDispatchError({
+                    commandId: CommandId.make("command:test:dispatch"),
+                    commandType: "thread.metadata.update",
+                    cause: "The current session is still running background agents or commands.",
+                  }),
+                ) as never)
               : Effect.succeed({ sequence: 1, storedEvents: [] }),
       ),
     ),
@@ -464,6 +470,21 @@ describe("t3_worktree_handoff", () => {
       const result = yield* runHandoff(harness, { branch: "feature/project-origin" });
       expect(harness.fetchWorktreeBaseCommit).toHaveBeenCalled();
       expect(result.startedFromOrigin).toBe(true);
+    });
+  });
+
+  it.effect("tells the agent why the orchestrator rejected the thread update", () => {
+    const harness = makeHarness({ dispatchFails: true });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/dispatch-rejected" }));
+      if (!Exit.isFailure(exit)) {
+        return expect.fail("expected a failure exit");
+      }
+      const error = (exit.cause.reasons[0] as { readonly error: { code: string; message: string } })
+        .error;
+      expect(error.code).toBe("operation_failed");
+      expect(error.message).toContain("still running background agents or commands");
+      expect(harness.removeWorktree).toHaveBeenCalled();
     });
   });
 
