@@ -19,13 +19,16 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AGENT_RESTORED_STATUS,
   DEFAULT_TASK_STATUS,
+  evaluateTaskVerification,
   sameTaskStatus,
   TASK_HISTORY_EVENT_KINDS,
+  TASK_VERIFICATION_RECORDED_EVENT,
   taskStatusesFor,
   taskWorkflowVersionOf,
   TaskId,
   type TaskArchiveFilter,
   type TaskEvent,
+  type TaskVerificationSummary,
 } from "@t3tools/tasks-contracts/v1";
 import { taskRunPresentation, groupTaskRunCounts, runSearchStatus } from "./taskRunPresentation.ts";
 import type { ScopedTaskListItem } from "../state/taskPages.ts";
@@ -116,6 +119,13 @@ import { observeResize } from "../../../../apps/web/src/lib/observeResize.ts";
 import { useMediaQuery } from "../../../../apps/web/src/hooks/useMediaQuery.ts";
 import { TableRunCounts } from "./RunCountNumbers.tsx";
 import { TaskHistory, taskHistoryEntries } from "./TaskHistory.tsx";
+import {
+  humanVerificationTarget,
+  showHumanReviewControls,
+  verificationBadgePresentation,
+  verificationEvidenceLine,
+  type VerificationBannerTone,
+} from "./taskVerificationPresentation.ts";
 import { TaskTagChips } from "./TaskTagChips.tsx";
 import { TagChipsField } from "./TagChipsField.tsx";
 import { tagSuggestions } from "./tagSuggestions.ts";
@@ -393,37 +403,129 @@ function DetailSourceThreadRow(props: {
  * A task's description in the table detail, saved when the field loses focus.
  * The edit stays shown until the saved (or an agent's newer) text arrives.
  */
-/** What the task is waiting on, in plain words, and a way into its agent's chat. */
+const VERIFICATION_BANNER_SURFACE: Record<VerificationBannerTone, string> = {
+  verified: "bg-emerald-500/10 text-foreground",
+  attention: "bg-amber-500/12 text-foreground",
+  failed: "bg-red-500/12 text-foreground",
+  neutral: "bg-foreground/6 text-muted-foreground",
+};
+
+const VERIFICATION_BADGE_CLASS: Record<VerificationBannerTone, string> = {
+  verified: "bg-emerald-500/16 text-emerald-700 dark:text-emerald-300",
+  attention: "bg-amber-500/18 text-amber-800 dark:text-amber-200",
+  failed: "bg-red-500/18 text-red-700 dark:text-red-300",
+  neutral: "bg-foreground/10 text-foreground",
+};
+
+/** What the task is waiting on, verifiable review evidence, and concrete next actions. */
 function TaskStatusBanner(props: {
   readonly status: string;
+  readonly archivedAt: string | null;
   readonly running: boolean;
+  readonly canMutate: boolean;
+  readonly busy: boolean;
+  readonly historyReady: boolean;
+  readonly verification: TaskVerificationSummary;
   readonly onOpenChat?: () => void;
+  readonly onApprove?: () => void;
+  readonly onRequestChanges?: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const needsYou = taskNeedsYou(props.status);
-  const text = props.running
+  const badge = props.historyReady ? verificationBadgePresentation(props.verification.state) : null;
+  const showVerification = !props.running && badge !== null;
+  const evidenceLine = showVerification ? verificationEvidenceLine(props.verification) : null;
+  const canReview =
+    props.historyReady &&
+    showHumanReviewControls({
+      status: props.status,
+      archivedAt: props.archivedAt,
+      running: props.running,
+      canMutate: props.canMutate,
+      summary: props.verification,
+    });
+  const tone: VerificationBannerTone = props.running
+    ? "neutral"
+    : showVerification
+      ? badge.tone
+      : needsYou
+        ? "attention"
+        : "neutral";
+  const fallbackText = props.running
     ? gt`An agent is working on this.`
-    : needsYou
-      ? gt`This needs you. Open the chat to see what the agent is asking.`
-      : props.status.trim().toLowerCase() === "done"
-        ? gt`Done.`
-        : gt`Waiting for an agent to pick this up.`;
+    : !props.historyReady && needsYou
+      ? gt`Loading verification details…`
+      : needsYou
+        ? gt`This needs you. Open the chat to see what the agent is asking.`
+        : sameTaskStatus(props.status, "Done")
+          ? gt`Done.`
+          : gt`Waiting for an agent to pick this up.`;
+
   return (
     <div
+      data-task-verification-state={props.historyReady ? props.verification.state : "loading"}
       className={cn(
-        "mx-2 mb-3 flex items-center gap-3 rounded-lg px-3 py-2 text-sm",
-        needsYou && !props.running
-          ? "bg-amber-500/12 text-foreground"
-          : "bg-foreground/6 text-muted-foreground",
+        "mx-2 mb-3 flex flex-col gap-2 rounded-lg px-3 py-2.5 text-sm",
+        VERIFICATION_BANNER_SURFACE[tone],
       )}
     >
-      <span className="min-w-0 flex-1">{text}</span>
-      {props.onOpenChat ? (
-        <Button size="sm" variant={needsYou ? "default" : "outline"} onClick={props.onOpenChat}>
-          <MessageSquareIcon />
-          {gt`Open chat`}
-        </Button>
-      ) : null}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 space-y-1">
+          {showVerification ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded-sm px-1.5 py-0.5 text-xs font-medium",
+                    VERIFICATION_BADGE_CLASS[badge.tone],
+                  )}
+                >
+                  {m(badge.label)}
+                </span>
+                {evidenceLine ? (
+                  <span className="min-w-0 break-all font-mono text-xs text-muted-foreground">
+                    {evidenceLine}
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-sm text-foreground">{props.verification.reason}</p>
+              <p className="text-xs text-muted-foreground">
+                {gt`Next: ${{ action: props.verification.nextAction }}`}
+              </p>
+            </>
+          ) : (
+            <span>{fallbackText}</span>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {canReview && props.onApprove ? (
+            <Button size="sm" variant="default" disabled={props.busy} onClick={props.onApprove}>
+              {gt`Approve & mark Done`}
+            </Button>
+          ) : null}
+          {canReview && props.onRequestChanges ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={props.busy}
+              onClick={props.onRequestChanges}
+            >
+              {gt`Request changes`}
+            </Button>
+          ) : null}
+          {props.onOpenChat ? (
+            <Button
+              size="sm"
+              variant={needsYou && !canReview ? "default" : "outline"}
+              onClick={props.onOpenChat}
+            >
+              <MessageSquareIcon />
+              {gt`Open chat`}
+            </Button>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -597,6 +699,7 @@ export function TasksView(props: TasksViewProps) {
     readonly events: readonly TaskEvent[];
     readonly status: "loading" | "ready" | "error";
   }>({ taskKey: null, events: [], status: "loading" });
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [optimisticTasks, setOptimisticTasks] = useState<readonly ScopedTaskListItem[]>(
     props.tasks,
   );
@@ -866,7 +969,10 @@ export function TasksView(props: TasksViewProps) {
     const unsubscribe = client.tasks.subscribe((event) => {
       if (event.kind !== "sync" && !event.taskIds.includes(TaskId.make(id))) return;
       clearTimeout(timer);
-      timer = setTimeout(refresh, 150);
+      timer = setTimeout(() => {
+        refresh();
+        setHistoryRevision((current) => current + 1);
+      }, 150);
     });
     const foreground = () => {
       if (document.visibilityState === "visible") refresh();
@@ -1029,7 +1135,7 @@ export function TasksView(props: TasksViewProps) {
     [gt, props],
   );
 
-  // Status and archive changes always touch updatedAt, so it keys the reload.
+  // Status, archive, and verification events reload history on updatedAt or task change events.
   useEffect(() => {
     if (!selectedTask) return;
     const client = props.getClient(selectedTask.environmentId);
@@ -1054,7 +1160,71 @@ export function TasksView(props: TasksViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [selectedTask?.id, selectedTask?.environmentId, selectedTask?.updatedAt, props.getClient]);
+  }, [
+    selectedTask?.id,
+    selectedTask?.environmentId,
+    selectedTask?.updatedAt,
+    historyRevision,
+    props.getClient,
+  ]);
+
+  const historyReadyForSelected =
+    selectedTask !== null &&
+    history.taskKey === taskKey(selectedTask) &&
+    history.status === "ready";
+
+  const selectedVerification = useMemo(() => {
+    if (!selectedTask) return null;
+    const scopedAgents = props.agents.filter(
+      (agent) => agent.environmentId === selectedTask.environmentId,
+    );
+    return evaluateTaskVerification({
+      task: selectedTaskText ?? selectedTask,
+      events: history.taskKey === taskKey(selectedTask) ? history.events : [],
+      runs: detailRuns,
+      agents: scopedAgents,
+      workflowVersion,
+    });
+  }, [detailRuns, history, props.agents, selectedTask, selectedTaskText, workflowVersion]);
+
+  const recordHumanDecision = useCallback(
+    async (task: ScopedTaskRow, summary: TaskVerificationSummary, outcome: "passed" | "failed") => {
+      const client = props.getClient(task.environmentId);
+      if (!client) return;
+      setUpdatingField("verification");
+      try {
+        const target = humanVerificationTarget(task, summary);
+        await client.tasks.appendEvent({
+          taskId: task.id,
+          kind: TASK_VERIFICATION_RECORDED_EVENT,
+          payload: {
+            mode: "human-decision",
+            outcome,
+            target,
+            summary:
+              outcome === "passed"
+                ? gt`Approved and marked Done in Tasks.`
+                : gt`Requested changes in Tasks.`,
+          },
+        });
+        const nextStatus = outcome === "passed" ? "Done" : DEFAULT_TASK_STATUS;
+        const updated = await client.tasks.update({ id: task.id, status: nextStatus });
+        setFetchedTask({ ...task, ...updated });
+        setHistoryRevision((current) => current + 1);
+      } catch (error) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Couldn't record review decision`,
+            description: errorDescription(error),
+          }),
+        );
+      } finally {
+        setUpdatingField(null);
+      }
+    },
+    [gt, props],
+  );
 
   const historyEntries = useMemo(() => {
     if (!selectedTask || history.taskKey !== taskKey(selectedTask)) return [];
@@ -1511,16 +1681,29 @@ export function TasksView(props: TasksViewProps) {
                 disabled={updatingField === "title"}
                 onSave={(title) => updateTaskInline(selectedTask, "title", { title })}
               />
-              <TaskStatusBanner
-                status={selectedTask.status}
-                running={latestRun?.status === "running"}
-                {...(latestRun
-                  ? {
-                      onOpenChat: () =>
-                        props.onOpenThread(latestRun.environmentId, latestRun.threadId),
-                    }
-                  : {})}
-              />
+              {selectedVerification ? (
+                <TaskStatusBanner
+                  status={selectedTask.status}
+                  archivedAt={selectedTask.archivedAt}
+                  running={latestRun?.status === "running"}
+                  canMutate={props.canMutateEnvironment(selectedTask.environmentId)}
+                  busy={updatingField === "verification" || updatingField === "status"}
+                  historyReady={historyReadyForSelected}
+                  verification={selectedVerification}
+                  onApprove={() =>
+                    void recordHumanDecision(selectedTask, selectedVerification, "passed")
+                  }
+                  onRequestChanges={() =>
+                    void recordHumanDecision(selectedTask, selectedVerification, "failed")
+                  }
+                  {...(latestRun
+                    ? {
+                        onOpenChat: () =>
+                          props.onOpenThread(latestRun.environmentId, latestRun.threadId),
+                      }
+                    : {})}
+                />
+              ) : null}
               <TaskDescriptionSection
                 key={`${taskKey(selectedTask)}:description:${selectedTaskText === null ? "loading" : "loaded"}`}
                 title={gt`Description`}

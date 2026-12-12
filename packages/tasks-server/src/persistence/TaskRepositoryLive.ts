@@ -18,9 +18,12 @@ import {
   TaskKind,
   TaskKindFilter,
   TaskTag,
+  TASK_AGENT_NOT_STARTED_EVENT,
   TASK_ARCHIVED_EVENT,
+  TASK_NO_MATCHING_AGENT_EVENT,
   TASK_STATUS_CHANGED_EVENT,
   TASK_UNARCHIVED_EVENT,
+  TASK_VERIFICATION_RECORDED_EVENT,
   type TaskActor,
   type TaskSearchInput,
   type TaskPageInput,
@@ -4110,7 +4113,12 @@ const makeTaskRepository = Effect.gen(function* () {
     updateScheduleSettings,
     recomputeReminders,
     claimDueReminders,
-    appendEvent,
+    appendEvent: (input) =>
+      input.kind === TASK_VERIFICATION_RECORDED_EVENT ||
+      input.kind === TASK_AGENT_NOT_STARTED_EVENT ||
+      input.kind === TASK_NO_MATCHING_AGENT_EVENT
+        ? withChanges(appendEvent(input), () => [input.taskId])
+        : appendEvent(input),
     events: listTaskEvents,
     upsertAgent,
     getAgentById,

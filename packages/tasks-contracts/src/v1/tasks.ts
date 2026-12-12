@@ -571,10 +571,16 @@ export type TaskActor = typeof TaskActor.Type;
 export const TASK_STATUS_CHANGED_EVENT = "task.status-changed" as const;
 export const TASK_ARCHIVED_EVENT = "task.archived" as const;
 export const TASK_UNARCHIVED_EVENT = "task.unarchived" as const;
+export const TASK_VERIFICATION_RECORDED_EVENT = "task.verification-recorded" as const;
+export const TASK_AGENT_NOT_STARTED_EVENT = "task.agent-not-started" as const;
+export const TASK_NO_MATCHING_AGENT_EVENT = "task.no-matching-agent" as const;
 export const TASK_HISTORY_EVENT_KINDS = [
   TASK_STATUS_CHANGED_EVENT,
   TASK_ARCHIVED_EVENT,
   TASK_UNARCHIVED_EVENT,
+  TASK_VERIFICATION_RECORDED_EVENT,
+  TASK_AGENT_NOT_STARTED_EVENT,
+  TASK_NO_MATCHING_AGENT_EVENT,
 ] as const;
 
 export const TaskStatusChangedPayload = Schema.Struct({

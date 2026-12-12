@@ -1,4 +1,12 @@
-import type { TaskAgentRun, TaskEvent } from "@t3tools/tasks-contracts/v1";
+import {
+  formatVerificationTarget,
+  TASK_VERIFICATION_RECORDED_EVENT,
+  TaskVerificationPayload,
+  type TaskAgentRun,
+  type TaskEvent,
+} from "@t3tools/tasks-contracts/v1";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 /**
  * How many recent events a run's first message reads. Older or truncated
@@ -55,10 +63,23 @@ function compactJson(value: unknown): string {
   }
 }
 
+const decodeVerification = Schema.decodeUnknownOption(TaskVerificationPayload);
+
 /** The event's main text first (its text or summary field), then its other fields. */
 function eventText(kind: string, payload: unknown): string {
   if (typeof payload === "string") return payload;
   if (!isRecord(payload)) return payload == null ? "" : compactJson(payload);
+  if (kind === TASK_VERIFICATION_RECORDED_EVENT) {
+    const decoded = decodeVerification(payload);
+    if (Option.isSome(decoded)) {
+      const v = decoded.value;
+      const checks = v.checks ?? [];
+      const passed = checks.filter((check) => check.status === "passed").length;
+      const checksNote = checks.length > 0 ? `, ${passed}/${checks.length} checks passed` : "";
+      const riskNote = v.risk === "risky" ? ", risky" : "";
+      return `${v.outcome.toUpperCase()} (${v.mode}${riskNote}${checksNote}) on ${formatVerificationTarget(v.target)}: ${v.summary}`;
+    }
+  }
   const rest = Object.fromEntries(
     Object.entries(payload).filter(([key]) => !AUTHOR_FIELDS.has(key)),
   );

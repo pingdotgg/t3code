@@ -5,6 +5,7 @@ export * from "./prompts.ts";
 export * from "./rpc.ts";
 export * from "./schedule.ts";
 export * from "./tasks.ts";
+export * from "./verification.ts";
 export * from "./instructionFiles.ts";
 export * from "./instructionUpdates.ts";
 export * from "./machineTools.ts";

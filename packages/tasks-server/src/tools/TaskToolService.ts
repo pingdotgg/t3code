@@ -43,11 +43,13 @@ import {
   TaskScheduleUpdateInput,
   TaskSearchInput,
   TASK_CREATE_BATCH_LIMIT,
+  TASK_VERIFICATION_RECORDED_EVENT,
   TaskToolContextInput,
   TaskToolCreateBatchInput,
   TaskToolCreateInput,
   TaskToolCreateItem,
   TaskUpdateInput,
+  TaskVerifyInput,
   type Task,
   type TaskActor,
   type Bot,
@@ -93,6 +95,7 @@ import {
   startsForTask,
   TaskAgentService,
 } from "../agents/TaskAgentService.ts";
+import { recordTaskVerification } from "../agents/TaskVerification.ts";
 import { parseAutomationCron } from "../automations/automationSchedule.ts";
 import { automationToolWriteRefusal } from "../automations/automationToolPolicy.ts";
 import { normalizeAutomationTemplate } from "../automations/automationWrites.ts";
@@ -145,6 +148,7 @@ const decoders = {
   task_delete: Schema.decodeUnknownEffect(TaskDeleteInput),
   task_events: Schema.decodeUnknownEffect(TaskEventsInput),
   task_event_append: Schema.decodeUnknownEffect(TaskAppendEventInput),
+  task_verify: Schema.decodeUnknownEffect(TaskVerifyInput),
   task_archive: Schema.decodeUnknownEffect(TaskArchiveInput),
   task_unarchive: Schema.decodeUnknownEffect(TaskArchiveInput),
   task_schedule_get: Schema.decodeUnknownEffect(TaskScheduleToolGetInput),
@@ -953,6 +957,7 @@ const make = Effect.gen(function* () {
             yield* repository.listAllAgents(),
             saved,
             Date.parse(yield* now),
+            yield* repository.workflowVersion(),
           );
           return {
             isError: false,
@@ -1096,6 +1101,12 @@ const make = Effect.gen(function* () {
         }
         case "task_event_append": {
           const input = yield* decoders.task_event_append(args);
+          if (input.kind === TASK_VERIFICATION_RECORDED_EVENT) {
+            return {
+              isError: true,
+              text: "Use task_verify to record verification evidence so actor identity, checks, and staleness are validated by the server.",
+            };
+          }
           if (Option.isNone(yield* repository.getById({ id: input.taskId })))
             return { isError: true, text: `Task '${input.taskId}' was not found.` };
           const event = {
@@ -1108,6 +1119,34 @@ const make = Effect.gen(function* () {
           return isDryRun
             ? { isError: false, text: json({ dryRun: true, event }) }
             : { isError: false, text: json({ event: yield* repository.appendEvent(event) }) };
+        }
+        case "task_verify": {
+          const input = yield* decoders.task_verify(args);
+          const callerRun = context.threadId
+            ? Option.getOrNull(
+                yield* repository.findActiveAgentRunByThreadId({ threadId: context.threadId }),
+              )
+            : null;
+          const result = yield* recordTaskVerification({
+            repository,
+            eventId: TaskEventId.make(yield* randomId("task-verification")),
+            createdAt: yield* now,
+            input,
+            actor: toolActor(context, callerRun),
+            callerRun,
+            dryRun: isDryRun,
+          });
+          if (!result.ok) {
+            return { isError: true, text: result.error };
+          }
+          return {
+            isError: false,
+            text: json({
+              ...(result.dryRun ? { dryRun: true } : {}),
+              event: result.event,
+              verification: result.verification,
+            }),
+          };
         }
         case "task_archive":
         case "task_unarchive": {

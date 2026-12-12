@@ -1,11 +1,17 @@
 import {
+  formatVerificationTarget,
+  TASK_AGENT_NOT_STARTED_EVENT,
   TASK_ARCHIVED_EVENT,
+  TASK_NO_MATCHING_AGENT_EVENT,
   TASK_STATUS_CHANGED_EVENT,
   TASK_UNARCHIVED_EVENT,
+  TASK_VERIFICATION_RECORDED_EVENT,
   TaskArchiveChangedPayload,
   TaskStatusChangedPayload,
+  TaskVerificationPayload,
   type TaskActor,
   type TaskEvent,
+  type TaskVerificationMode,
 } from "@t3tools/tasks-contracts/v1";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -20,17 +26,58 @@ export interface TaskHistoryEntry {
 }
 
 const decodeStatusChange = Schema.decodeUnknownOption(TaskStatusChangedPayload);
+const decodeVerification = Schema.decodeUnknownOption(TaskVerificationPayload);
 const decodeAgentNotice = Schema.decodeUnknownOption(
   Schema.Struct({ agentName: Schema.optional(Schema.String), reason: Schema.String }),
 );
 
 /** Events that explain why an agent did not act, so a waiting task is not silent. */
 function agentNoticeTitle(kind: string, resolve: M): string | undefined {
-  if (kind === "task.agent-not-started") return resolve(msg("Didn't start"));
-  if (kind === "task.no-matching-agent") return resolve(msg("No worker will pick this up"));
+  if (kind === TASK_AGENT_NOT_STARTED_EVENT) return resolve(msg("Didn't start"));
+  if (kind === TASK_NO_MATCHING_AGENT_EVENT) return resolve(msg("No worker will pick this up"));
   return undefined;
 }
 const decodeArchiveChange = Schema.decodeUnknownOption(TaskArchiveChangedPayload);
+
+function verificationModeLabel(mode: TaskVerificationMode, resolve: M): string {
+  switch (mode) {
+    case "deterministic":
+      return resolve(msg("Deterministic"));
+    case "independent-review":
+      return resolve(msg("Independent review"));
+    case "human-decision":
+      return resolve(msg("Human decision"));
+    case "self-check":
+      return resolve(msg("Self-check"));
+  }
+}
+
+function verificationHistoryTitle(payload: TaskVerificationPayload, resolve: M): string {
+  const mode = verificationModeLabel(payload.mode, resolve);
+  const target = formatVerificationTarget(payload.target);
+  if (payload.outcome === "failed") {
+    return `${resolve(msg("Verification failed"))} · ${mode} (${target})`;
+  }
+  if (payload.outcome === "needs-human") {
+    return `${resolve(msg("Needs human decision"))} · ${mode} (${target})`;
+  }
+  if (payload.mode === "self-check") {
+    return `${resolve(msg("Self-check passed"))} (${target})`;
+  }
+  return `${resolve(msg("Verified"))} · ${mode} (${target})`;
+}
+
+function verificationHistoryReason(payload: TaskVerificationPayload): string {
+  const checks = payload.checks ?? [];
+  if (checks.length === 0) return payload.summary;
+  const passed = checks.filter((check) => check.status === "passed").length;
+  const failed = checks.filter((check) => check.status === "failed");
+  const checkNote =
+    failed.length > 0
+      ? `${passed}/${checks.length} checks passed (failed: ${failed.map((c) => c.name).join(", ")})`
+      : `${passed}/${checks.length} checks passed`;
+  return `${checkNote} · ${payload.summary}`;
+}
 
 function actorLabel(
   actor: TaskActor,
@@ -86,6 +133,20 @@ export function taskHistoryEntries(
                 : resolve(msg({ context: "history entry: the task was unarchived" })`Unarchived`),
             actor: actorLabel(actor, agentNameForRun, resolve),
             reason: reason ?? null,
+            at: event.createdAt,
+          },
+        ],
+      });
+    }
+    if (event.kind === TASK_VERIFICATION_RECORDED_EVENT) {
+      return Option.match(decodeVerification(event.payload), {
+        onNone: () => [],
+        onSome: (payload) => [
+          {
+            id: event.id,
+            title: verificationHistoryTitle(payload, resolve),
+            actor: actorLabel(payload.actor, agentNameForRun, resolve),
+            reason: verificationHistoryReason(payload),
             at: event.createdAt,
           },
         ],

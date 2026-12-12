@@ -1,6 +1,11 @@
 import {
+  CURRENT_TASK_WORKFLOW_VERSION,
+  findLegacyReviewTriggerMismatches,
+  legacyReviewTriggerMismatchMessage,
   sameTaskStatus,
   LEGACY_TASK_WORKFLOW_VERSION,
+  TASK_AGENT_NOT_STARTED_EVENT,
+  TASK_NO_MATCHING_AGENT_EVENT,
   type TaskWorkflowVersion,
   TaskAgentRunId,
   TaskEventId,
@@ -307,6 +312,7 @@ export function noMatchingAgentReason(
   agents: ReadonlyArray<TaskAgent>,
   task: Task,
   nowMs: number,
+  workflowVersion: TaskWorkflowVersion = CURRENT_TASK_WORKFLOW_VERSION,
 ): string | null {
   if (task.audience !== "agent" || task.kind === "routine" || task.archivedAt !== null) {
     return null;
@@ -315,7 +321,14 @@ export function noMatchingAgentReason(
   const onStatus = agents.filter(
     (agent) => agentWorks(agent) && startsOnStatus(agent, task.status),
   );
-  if (onStatus.length === 0) return null;
+  if (onStatus.length === 0) {
+    const legacyMismatches = findLegacyReviewTriggerMismatches({
+      task,
+      agents,
+      workflowVersion,
+    });
+    return legacyReviewTriggerMismatchMessage(legacyMismatches);
+  }
   if (agents.some((agent) => startsForTask(agent, task, nowMs))) return null;
   return `No enabled worker starts on "${task.status}" with these tags, so this task will wait. Pick a worker, or change the status or tags.`;
 }
@@ -480,6 +493,7 @@ Task system protocol:
 - Work only on the assigned task. The task, output, and recent events above are current as of this run's start, so do not call task_get at the start (use task_events if earlier events were omitted; call task_get before writing only if another run may have changed it).
 ${claimLine(task, runId)}
 - Downstream task ancestry is recorded automatically from this thread; when this run completes, the server automatically promotes the next queued task for your queue.
+- Before moving the task to "${verifyStatus}", update output with your summary and call task_verify tied to the exact commit, PR, or artifact you checked (use mode "deterministic" with named checks for routine work, "self-check" if only self-checked, "independent-review" only when reviewing another worker's run, and outcome "needs-human" for human-only decisions).
 ${releaseGuidance}
 ${resultGuidance}
 
@@ -1271,7 +1285,7 @@ const make = Effect.gen(function* () {
     });
     yield* appendEvent(
       task,
-      "task.agent-not-started",
+      TASK_AGENT_NOT_STARTED_EVENT,
       { agentId: agent.id, agentName: agent.name, reason },
       TaskEventId.make(
         `${task.id}:agent-not-started:${agent.id}:${task.triggerChangedAt}:${agent.updatedAt}`,
@@ -1585,11 +1599,16 @@ const make = Effect.gen(function* () {
     const agents = yield* repository.listAllAgents();
     yield* startMatchingAgents(agents, task, startCeiling);
     if (reason === "created" || reason === "updated") {
-      const waiting = noMatchingAgentReason(agents, task, Date.parse(yield* now));
-      if (waiting !== null && active.length === 0) {
+      const remainingActive =
+        active.length === 0
+          ? active
+          : yield* repository.listActiveAgentRunsForTask({ id: task.id });
+      const workflowVersion = yield* repository.workflowVersion();
+      const waiting = noMatchingAgentReason(agents, task, Date.parse(yield* now), workflowVersion);
+      if (waiting !== null && remainingActive.length === 0) {
         yield* appendEvent(
           task,
-          "task.no-matching-agent",
+          TASK_NO_MATCHING_AGENT_EVENT,
           { reason: waiting },
           TaskEventId.make(`${task.id}:no-matching-agent:${task.triggerChangedAt}`),
         );

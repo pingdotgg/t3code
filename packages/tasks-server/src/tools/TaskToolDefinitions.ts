@@ -382,6 +382,62 @@ export const TASK_TOOL_SPECS: ReadonlyArray<TaskToolSpec> = [
   },
   {
     type: "function",
+    mutation: "write",
+    name: "task_verify",
+    description:
+      "Record structured verification evidence on a task tied to the exact revision or artifact checked. Use mode 'deterministic' with named checks for routine work, 'self-check' when self-checked by the producing worker, or 'independent-review' only when reviewing another worker's run (the server refuses self-certified independent reviews and agent-forged human decisions). Use outcome 'needs-human' for human-only decisions. Edits or newer worker runs after verification mark it stale automatically.",
+    inputSchema: object(
+      {
+        taskId: id,
+        mode: {
+          type: "string",
+          enum: ["self-check", "deterministic", "independent-review"],
+          description:
+            "How the target was verified: 'deterministic' (repeatable tests/build/lint in checks), 'self-check' (same worker checked its own output), or 'independent-review' (different reviewer than the worker that produced the work).",
+        },
+        outcome: {
+          type: "string",
+          enum: ["passed", "failed", "needs-human"],
+          description:
+            "Verification outcome: 'passed', 'failed', or 'needs-human' when a person must make a decision.",
+        },
+        risk: {
+          type: "string",
+          enum: ["routine", "risky"],
+          description:
+            "Risk level of the checked work. Routine work can be satisfied by deterministic checks; risky work requires an independent review or human approval. Default routine.",
+        },
+        target: object(
+          {
+            kind: {
+              type: "string",
+              enum: ["git-commit", "pull-request", "artifact", "url", "task-output"],
+            },
+            ref: id,
+            label: id,
+          },
+          ["kind", "ref"],
+        ),
+        summary: id,
+        checks: {
+          type: "array",
+          items: object(
+            {
+              name: id,
+              status: { type: "string", enum: ["passed", "failed", "skipped"] },
+              command: id,
+              detail: id,
+            },
+            ["name", "status"],
+          ),
+        },
+        subjectRunId: id,
+      },
+      ["taskId", "mode", "outcome", "target", "summary"],
+    ),
+  },
+  {
+    type: "function",
     mutation: "read",
     name: "task_schedule_get",
     description:

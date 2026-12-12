@@ -6,6 +6,7 @@ import {
   TASK_AUTOMATIONS_RPC_NAMESPACE,
   TASKS_RPC_METHODS,
   TASKS_RPC_NAMESPACE,
+  TASK_VERIFICATION_RECORDED_EVENT,
   TaskAgentId,
   TaskAgentsRpcGroup,
   TaskAutomationId,
@@ -13,6 +14,7 @@ import {
   TaskError,
   TaskEventId,
   TaskId,
+  TaskVerifyInput,
   TasksRpcGroup,
   personTaskStatusError,
   taskKindAudienceError,
@@ -31,6 +33,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import { defineNamespacedRpcContribution } from "../../../../apps/server/src/extensionApi.ts";
 import {
@@ -38,6 +41,7 @@ import {
   releasedRunId,
   TaskAgentService,
 } from "../agents/TaskAgentService.ts";
+import { recordTaskVerification } from "../agents/TaskVerification.ts";
 import { makeFirstUseRecorder } from "../telemetry/firstUse.ts";
 import {
   armAutomationSchedule,
@@ -55,6 +59,7 @@ import { setTasksArchived } from "../taskArchive.ts";
 
 const OWNER_ID = "cue.tasks" as const;
 const now = Effect.map(DateTime.now, DateTime.formatIso);
+const decodeTaskVerifyInput = Schema.decodeUnknownResult(TaskVerifyInput);
 
 function taskError(message: string, cause?: unknown) {
   return new TaskError({ message, ...(cause === undefined ? {} : { cause }) });
@@ -331,6 +336,31 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
             Effect.gen(function* () {
               const repository = yield* TaskRepository;
               const crypto = yield* SecureRandom.SecureRandom;
+              if (input.kind === TASK_VERIFICATION_RECORDED_EVENT) {
+                const payload =
+                  typeof input.payload === "object" && input.payload !== null
+                    ? (input.payload as Record<string, unknown>)
+                    : {};
+                const parsed = decodeTaskVerifyInput({
+                  ...payload,
+                  taskId: input.taskId,
+                });
+                if (Result.isFailure(parsed)) {
+                  return yield* taskError("Invalid verification evidence payload.");
+                }
+                const recorded = yield* recordTaskVerification({
+                  repository,
+                  eventId:
+                    input.id ?? TaskEventId.make(`task-verification-${yield* crypto.uuidV4()}`),
+                  createdAt: yield* now,
+                  input: parsed.success,
+                  actor: { type: "person" },
+                  callerRun: null,
+                  dryRun: false,
+                });
+                if (!recorded.ok) return yield* taskError(recorded.error);
+                return recorded.event;
+              }
               if (Option.isNone(yield* repository.getById({ id: input.taskId })))
                 return yield* taskError(`Task '${input.taskId}' was not found.`);
               return yield* repository.appendEvent({
