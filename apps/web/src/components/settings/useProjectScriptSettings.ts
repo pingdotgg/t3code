@@ -29,7 +29,7 @@ import {
   buildProjectScript,
   commandForProjectScript,
   nextProjectScriptId,
-  releaseClaimedRoles,
+  releaseSetupRole,
 } from "../../projectScripts";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -236,7 +236,7 @@ export function useProjectScriptSettings(
     return persist(
       (current) => {
         const updated = current.map((script) =>
-          script.id === id ? next : releaseClaimedRoles(script, input),
+          script.id === id ? next : releaseSetupRole(script, input),
         );
         // A retried creation may have reached only some targets before failing.
         return creating && !current.some((script) => script.id === id)

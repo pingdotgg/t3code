@@ -1,11 +1,7 @@
 import { shortcutLabelForCommand } from "./keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  commandForProjectScript,
-  nextProjectScriptId,
-  releaseClaimedRoles,
-} from "./projectScripts";
+import { commandForProjectScript, nextProjectScriptId, releaseSetupRole } from "./projectScripts";
 
 describe("projectScripts helpers", () => {
   it.each(["install-javascript-dependencies"])(
@@ -27,7 +23,7 @@ describe("projectScripts helpers", () => {
     expect(nextProjectScriptId("!!!", [])).toBe("script");
   });
 
-  it("moves the setup and settle roles to the script that claims them", () => {
+  it("moves the setup role to the script that claims it and leaves other settle scripts on", () => {
     const input = {
       name: "Next",
       command: "true",
@@ -46,13 +42,10 @@ describe("projectScripts helpers", () => {
     };
 
     expect(
-      releaseClaimedRoles(holder, { ...input, runOnWorktreeCreate: false, runOnSettle: true }),
-    ).toMatchObject({ runOnWorktreeCreate: true, runOnSettle: false });
-    expect(
-      releaseClaimedRoles(holder, { ...input, runOnWorktreeCreate: true, runOnSettle: false }),
+      releaseSetupRole(holder, { ...input, runOnWorktreeCreate: true, runOnSettle: false }),
     ).toMatchObject({ runOnWorktreeCreate: false, runOnSettle: true });
     expect(
-      releaseClaimedRoles(holder, { ...input, runOnWorktreeCreate: false, runOnSettle: false }),
+      releaseSetupRole(holder, { ...input, runOnWorktreeCreate: false, runOnSettle: true }),
     ).toBe(holder);
   });
 });

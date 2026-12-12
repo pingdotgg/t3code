@@ -41,18 +41,10 @@ export function buildProjectScript(id: string, input: ProjectScriptInput): Proje
   };
 }
 
-export function releaseClaimedRoles(
-  script: ProjectScript,
-  saved: ProjectScriptInput,
-): ProjectScript {
-  const releaseSetup = saved.runOnWorktreeCreate && script.runOnWorktreeCreate;
-  const releaseSettle = saved.runOnSettle && script.runOnSettle === true;
-  if (!releaseSetup && !releaseSettle) return script;
-  return {
-    ...script,
-    ...(releaseSetup ? { runOnWorktreeCreate: false } : {}),
-    ...(releaseSettle ? { runOnSettle: false } : {}),
-  };
+/** Only one script runs on worktree creation; any number may run on settle. */
+export function releaseSetupRole(script: ProjectScript, saved: ProjectScriptInput): ProjectScript {
+  if (!saved.runOnWorktreeCreate || !script.runOnWorktreeCreate) return script;
+  return { ...script, runOnWorktreeCreate: false };
 }
 
 function normalizeScriptId(value: string): string {

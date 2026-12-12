@@ -1779,6 +1779,52 @@ describe("ThreadSettlementServiceV2 terminals", () => {
     }),
   );
 
+  it.effect("runs every settle script of a project in order", () =>
+    Effect.gen(function* () {
+      const thread = appThread("two-script-thread", "settled", "/worktrees/two");
+      const firstFinished = yield* Deferred.make<void>();
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [thread],
+        existingWorktreePaths: ["/worktrees/two"],
+        onScriptRun: (input) =>
+          Effect.succeed({
+            status: "started",
+            scriptId: input.scriptId ?? "stop-emulator",
+            scriptName: "Script",
+            scriptCommand: "script",
+            terminalId: `settle-${input.scriptId ?? "stop-emulator"}`,
+            cwd: input.worktreePath,
+            async: true,
+            commandWritten: Effect.succeed(true),
+            // A failing first script does not stop the one after it.
+            completion: (input.scriptId === undefined
+              ? Deferred.await(firstFinished).pipe(Effect.as(1))
+              : Effect.succeed(0)
+            ).pipe(Effect.map((exitCode) => ({ exitCode, durationMs: 0 }))),
+            ...(input.scriptId === undefined ? { nextScriptId: "clean-worktree" } : {}),
+          } as const),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const pending = yield* PendingSettleScripts.PendingSettleScripts;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(thread));
+        assert.isUndefined((yield* Queue.take(fixture.scriptRuns)).scriptId);
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* Queue.size(fixture.scriptRuns), 0);
+        // Storage cleanup keeps off the worktree until the last script's command is written.
+        assert.isTrue(pending.has(thread.id));
+        yield* Deferred.succeed(firstFinished, undefined);
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).scriptId, "clean-worktree");
+        yield* TestClock.adjust("0 seconds");
+        assert.isFalse(pending.has(thread.id));
+        assert.strictEqual(yield* Queue.size(fixture.scriptRuns), 0);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("runs a queued teardown after the server restarts", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

@@ -32,7 +32,7 @@ import {
   nextProjectScriptId,
   projectScriptIdFromCommand,
   projectScriptIdsInEnvironment,
-  releaseClaimedRoles,
+  releaseSetupRole,
 } from "../../projectScripts";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
@@ -239,10 +239,7 @@ export function useProjectScriptEditing(input: {
       ),
     ]);
     const nextScript = buildProjectScript(nextId, input);
-    const nextScripts = [
-      ...scripts.map((script) => releaseClaimedRoles(script, input)),
-      nextScript,
-    ];
+    const nextScripts = [...scripts.map((script) => releaseSetupRole(script, input)), nextScript];
 
     return persistProjectScripts({
       settings,
@@ -275,7 +272,7 @@ export function useProjectScriptEditing(input: {
     // A retry has a confirmed ID even if the settings subscription is still behind.
     const currentScripts = hasScript ? scripts : [...scripts, updatedScript];
     const nextScripts = currentScripts.map((script) =>
-      script.id === scriptId ? updatedScript : releaseClaimedRoles(script, input),
+      script.id === scriptId ? updatedScript : releaseSetupRole(script, input),
     );
 
     return persistProjectScripts({

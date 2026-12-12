@@ -3,7 +3,7 @@ import {
   isPullRequestWatchTask,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { resolveProjectScripts, settleProjectScript } from "@t3tools/shared/projectScripts";
+import { resolveProjectScripts, settleProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
@@ -787,7 +787,8 @@ export const make = Effect.gen(function* () {
         const project = Option.getOrUndefined(yield* projectStore.getShell(queued.projectId));
         if (
           project !== undefined &&
-          settleProjectScript(resolveProjectScripts(yield* settingsService.getSettings, project))
+          settleProjectScripts(resolveProjectScripts(yield* settingsService.getSettings, project))
+            .length > 0
         ) {
           yield* Effect.logWarning(
             "settle script skipped: the thread's worktree no longer exists",
@@ -815,46 +816,74 @@ export const make = Effect.gen(function* () {
         );
         if (parent?.worktreePath === worktreePath) return yield* dequeue;
       }
-      const run = yield* projectScripts.runForThread({
-        threadId,
-        projectId: thread.projectId,
-        worktreePath,
-        trigger: "settle",
-        observeCompletion: {},
-      });
-      settleActionRunAt.set(threadId, settledAtMs);
-      yield* (
-        run.status === "started"
-          ? (run.commandWritten ?? Effect.succeed(true))
-          : Effect.succeed(true)
-      ).pipe(
-        // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
-        Effect.flatMap((written) =>
-          written
-            ? // The script that ran is for the thread's current settlement, which may be newer.
-              pendingSettleScripts.settle(threadId, settledAt)
-            : Effect.sync(() => {
-                if (settleActionRunAt.get(threadId) === settledAtMs) {
-                  settleActionRunAt.delete(threadId);
-                }
-              }),
-        ),
-        FiberSet.run(settleScriptRuns),
-      );
-      if (run.status === "started" && run.completion) {
-        // Interrupting the completion closes the script's terminal, so only the wait is bounded:
-        // a script that never finishes keeps running but stops holding back later settlements.
-        const completion = yield* run.completion.pipe(Effect.forkDetach);
-        const finished = yield* Fiber.await(completion).pipe(
-          Effect.timeoutOption(SETTLE_SCRIPT_SLOT_TIMEOUT),
-        );
-        if (Option.isNone(finished)) {
-          yield* Effect.logWarning("settle script still running; starting the next one", {
-            threadId,
-            worktreePath,
-            terminalId: run.terminalId,
-          });
+      // A project's settle scripts run in list order, each once the one before it has finished.
+      const commandsWritten: Array<Effect.Effect<boolean>> = [];
+      let scriptId: string | undefined;
+      while (true) {
+        if (scriptId !== undefined) {
+          // An earlier script may have removed the worktree, or the thread re-engaged meanwhile.
+          const current = yield* projections.getThread(threadId);
+          if (
+            current.deletedAt !== null ||
+            current.settledOverride !== "settled" ||
+            current.worktreePath !== worktreePath ||
+            toMillis(current.settledAt) !== settledAtMs
+          ) {
+            return yield* dequeue;
+          }
+          if (!(yield* fileSystem.exists(worktreePath))) {
+            yield* Effect.logWarning(
+              "settle script skipped: the thread's worktree no longer exists",
+              { threadId, worktreePath, scriptId },
+            );
+            return yield* dequeue;
+          }
         }
+        const run = yield* projectScripts.runForThread({
+          threadId,
+          projectId: thread.projectId,
+          worktreePath,
+          trigger: "settle",
+          ...(scriptId === undefined ? {} : { scriptId }),
+          observeCompletion: {},
+        });
+        settleActionRunAt.set(threadId, settledAtMs);
+        if (run.status === "started" && run.commandWritten)
+          commandsWritten.push(run.commandWritten);
+        const nextScriptId = run.status === "started" ? run.nextScriptId : undefined;
+        if (nextScriptId === undefined) {
+          yield* Effect.all(commandsWritten).pipe(
+            // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
+            Effect.flatMap((written) =>
+              written.every(Boolean)
+                ? // The scripts that ran are for the thread's current settlement, which may be newer.
+                  pendingSettleScripts.settle(threadId, settledAt)
+                : Effect.sync(() => {
+                    if (settleActionRunAt.get(threadId) === settledAtMs) {
+                      settleActionRunAt.delete(threadId);
+                    }
+                  }),
+            ),
+            FiberSet.run(settleScriptRuns),
+          );
+        }
+        if (run.status === "started" && run.completion) {
+          // Interrupting the completion closes the script's terminal, so only the wait is bounded:
+          // a script that never finishes keeps running but stops holding back later ones.
+          const completion = yield* run.completion.pipe(Effect.forkDetach);
+          const finished = yield* Fiber.await(completion).pipe(
+            Effect.timeoutOption(SETTLE_SCRIPT_SLOT_TIMEOUT),
+          );
+          if (Option.isNone(finished)) {
+            yield* Effect.logWarning("settle script still running; starting the next one", {
+              threadId,
+              worktreePath,
+              terminalId: run.terminalId,
+            });
+          }
+        }
+        if (nextScriptId === undefined) return;
+        scriptId = nextScriptId;
       }
     },
     (effect, threadId, queuedAt) =>

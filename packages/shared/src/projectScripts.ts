@@ -56,8 +56,8 @@ export function setupProjectScript(scripts: readonly ProjectScript[]): ProjectSc
   return scripts.find((script) => script.runOnWorktreeCreate) ?? null;
 }
 
-export function settleProjectScript(scripts: readonly ProjectScript[]): ProjectScript | null {
-  return scripts.find((script) => script.runOnSettle === true) ?? null;
+export function settleProjectScripts(scripts: readonly ProjectScript[]): readonly ProjectScript[] {
+  return scripts.filter((script) => script.runOnSettle === true);
 }
 
 /**
