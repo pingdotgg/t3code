@@ -50,10 +50,14 @@ export type ReviewDiffPreviewInput = typeof ReviewDiffPreviewInput.Type;
 export const ReviewBranchCommitsInput = Schema.Struct({
   cwd: NonBlankString,
   baseRef: Schema.optional(GitRefName),
+  /** Include ancestors of the comparison base. An explicit baseRef still limits the range. */
+  includeBaseHistory: Schema.optionalKey(Schema.Boolean),
 });
 export type ReviewBranchCommitsInput = typeof ReviewBranchCommitsInput.Type;
 
 export const ReviewBranchCommitsResult = Schema.Struct({
+  // Older hosts silently ignore includeBaseHistory.
+  includesBaseHistory: Schema.optionalKey(Schema.Boolean),
   commits: Schema.Array(
     Schema.Struct({
       sha: Schema.String,

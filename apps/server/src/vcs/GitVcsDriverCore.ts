@@ -7098,8 +7098,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const getReviewBranchCommits = Effect.fn("getReviewBranchCommits")(function* (
     input: ReviewBranchCommitsInput,
   ) {
-    const repository = yield* resolveReviewRepository(input.cwd, true);
-    if (!repository?.worktreeRoot) return { commits: [], truncated: false };
+    const includesBaseHistory = input.includeBaseHistory === true && input.baseRef === undefined;
+    const scope = includesBaseHistory ? { includesBaseHistory } : {};
+    const repository = yield* resolveReviewRepository(input.cwd, !includesBaseHistory);
+    if (!repository?.worktreeRoot) return { ...scope, commits: [], truncated: false };
     const cwd = repository.worktreeRoot;
     const head = yield* executeGit(
       "GitVcsDriver.getReviewBranchCommits.head",
@@ -7109,15 +7111,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if (head.exitCode !== 0) {
       if (head.exitCode === 1 && head.stderr.trim() === "") {
-        return { commits: [], truncated: false };
+        return { ...scope, commits: [], truncated: false };
       }
       return yield* reviewCommitError(cwd, "Could not resolve the current branch commit.");
     }
-    const { mergeBase } = yield* resolveReviewMergeBase(
-      cwd,
-      repository.currentBranch,
-      input.baseRef,
-    );
+    let revision = head.stdout.trim();
+    if (!includesBaseHistory) {
+      const { mergeBase } = yield* resolveReviewMergeBase(
+        cwd,
+        repository.currentBranch,
+        input.baseRef,
+      );
+      revision = `${mergeBase}..HEAD`;
+    }
     const result = yield* executeGit(
       "GitVcsDriver.getReviewBranchCommits",
       cwd,
@@ -7128,7 +7134,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--no-show-signature",
         "--format=%H%x00%s%x00%cI",
         `--max-count=${REVIEW_BRANCH_COMMIT_LIMIT + 1}`,
-        `${mergeBase}..HEAD`,
+        "--end-of-options",
+        revision,
+        "--",
       ],
       {
         maxOutputBytes: REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES,
@@ -7163,6 +7171,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* reviewCommitError(cwd, "Branch commit metadata exceeds the response limit.");
     }
     return {
+      ...scope,
       commits: commits.slice(0, REVIEW_BRANCH_COMMIT_LIMIT),
       truncated: result.stdoutTruncated || commits.length > REVIEW_BRANCH_COMMIT_LIMIT,
     };
