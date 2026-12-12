@@ -176,7 +176,11 @@ export function useProactivePanels(input: {
       ) {
         openedProactive = panels.openProactive(
           threadRef,
-          { id: "pull-requests", kind: "pull-requests" },
+          {
+            id: "pull-requests",
+            kind: "pull-requests",
+            ...(proactivePullRequestsKey === null ? {} : { key: proactivePullRequestsKey }),
+          },
           userActionRevision,
         );
       } else if (
@@ -239,7 +243,7 @@ export function useProactivePanels(input: {
     ) {
       return;
     }
-    useDiffPanelStore.getState().selectGitScope(threadRef, "branch");
+    useDiffPanelStore.getState().selectDefaultScope(threadRef);
     onDiffPanelOpen?.();
   }, [
     activeLatestRun?.runId,

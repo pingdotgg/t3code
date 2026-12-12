@@ -266,17 +266,6 @@ export function CloudVoiceConfiguration({
 
   const keyField = (
     <>
-      {routed && connected && (
-        <OpenRouterSignIn
-          prepared={prepared}
-          disabled={busy}
-          onSignedIn={() => {
-            refresh();
-            if (!active) enable();
-            close();
-          }}
-        />
-      )}
       {/* OpenRouter's sign-in divider names the key field instead. */}
       {!routed && <Label htmlFor="voice-cloud-key">{gt`API key`}</Label>}
       <div className="flex min-w-0 items-start gap-2">
@@ -388,31 +377,45 @@ export function CloudVoiceConfiguration({
                 <T>Checking for an API key…</T>
               </p>
             ) : routed ? (
-              <form
-                id={formId}
-                className="grid gap-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  submit();
-                }}
-              >
-                {editingKey ? (
-                  <div className="grid gap-2">{keyField}</div>
-                ) : !saved ? (
-                  <p>
-                    <T>
-                      Ask an administrator on <Var>{environment.label}</Var> to add an API key.
-                    </T>
-                  </p>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    <T>
-                      Uses the API key saved on <Var>{environment.label}</Var>. This choice applies
-                      only to this device.
-                    </T>
-                  </p>
+              <div className="grid gap-2">
+                {/* Sign-in has its own code form, which must not nest in the key form. */}
+                {editingKey && (
+                  <OpenRouterSignIn
+                    prepared={prepared}
+                    disabled={busy}
+                    onSignedIn={() => {
+                      refresh();
+                      if (!active) enable();
+                      close();
+                    }}
+                  />
                 )}
-              </form>
+                <form
+                  id={formId}
+                  className="grid gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submit();
+                  }}
+                >
+                  {editingKey ? (
+                    keyField
+                  ) : !saved ? (
+                    <p>
+                      <T>
+                        Ask an administrator on <Var>{environment.label}</Var> to add an API key.
+                      </T>
+                    </p>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      <T>
+                        Uses the API key saved on <Var>{environment.label}</Var>. This choice
+                        applies only to this device.
+                      </T>
+                    </p>
+                  )}
+                </form>
+              </div>
             ) : editingKey ? (
               <form
                 id={formId}

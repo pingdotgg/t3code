@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { VcsProcessExitError } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -53,5 +54,5 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
         cause: { _tag: "GitLabCliRateLimitError" },
       },
     });
-  }),
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );

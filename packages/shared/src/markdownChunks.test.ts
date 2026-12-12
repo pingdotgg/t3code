@@ -88,6 +88,20 @@ describe("splitMarkdown", () => {
     ]);
   });
 
+  it("keeps raw HTML after quoted display math in one chunk when math HTML blocks are on", () => {
+    const text = ["Intro", "> $$", "> x", "> $$", "<span>", "# literal", "</span>"].join("\n");
+    const split = (mathHtmlBlocks: boolean) =>
+      splitMarkdown(text, 1, { mathHtmlBlocks }).chunks.map((chunk) => chunk.text);
+    expect(split(true)).toEqual([text]);
+    expect(split(false)).toEqual(["Intro\n> $$\n> x\n> $$\n<span>", "# literal\n</span>"]);
+  });
+
+  it("does not share a bracket math opener as a definition destination when web math is on", () => {
+    const text = "[label]:\n\\[\nx = 1\n\\]\n\n[label] here";
+    expect(splitMarkdown(text, 1, { math: true, mathHtmlBlocks: true }).definitions).toBe("");
+    expect(splitMarkdown(text, 1).definitions).toBe("[label]:\n\\[");
+  });
+
   it("keeps HTML blocks and display math open across blank lines", () => {
     const text = [
       "<!--",
@@ -99,6 +113,13 @@ describe("splitMarkdown", () => {
       "",
       "Inside math",
       "$$",
+      "",
+      "\\[",
+      "",
+      "\\] stays open",
+      "",
+      "Inside bracket math",
+      "y = 2 \\]",
       "",
       "<pre>",
       "",

@@ -55,7 +55,7 @@ function base64ImageFits(base64: string) {
 function htmlImagesFit(html: string) {
   // HTML attribute entities can obscure a data URL until the client parses it.
   for (const match of decodeHTMLAttribute(html).matchAll(
-    /(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image\/(?:png|jpeg|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image\/(?:png|jpeg|gif|webp);base64,([a-z\d+/]*={0,2})/gi,
+    /(?<=[\t\n\f\r "'/])src[\t\n\f\r ]*=[\t\n\f\r ]*(["'])[\t\n\f\r ]*data:image\/(?:png|jpe?g|gif|webp);base64,([a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2})\1|data:image\/(?:png|jpe?g|gif|webp);base64,([a-z\d+/]*={0,2})/gi,
   ))
     if (!base64ImageFits(match[2]?.replaceAll(/[\t\n\f\r ]/g, "") ?? match[3]!)) return false;
   return true;
@@ -92,6 +92,10 @@ function odfListStart(node: XmlNode | undefined): number | undefined {
   const value = Number(start);
   return value >= 0 && value <= 2_147_483_647 ? value : undefined;
 }
+const odfMarkerlessItem = (item: XmlNode) =>
+  item.name === "text:list-item" &&
+  item.children.some((child) => child.name === "text:list") &&
+  !item.children.some((child) => child.name === "text:p" || child.name === "text:h");
 // Writer hides text whose character style sets text:display="none"; a style without it inherits from its
 // parent style, and a span whose styles set nothing inherits from the enclosing span.
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
@@ -206,12 +210,11 @@ async function odfHtml(
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
     );
-  if (node.name === "text:s" || node.name === "text:tab")
-    return boundedMarkup(
-      decorate(
-        `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
-      ),
-    );
+  if (node.name === "text:s" || node.name === "text:tab") {
+    const space =
+      node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100, 0));
+    return space && boundedMarkup(decorate(`<span data-odf-whitespace>${space}</span>`));
+  }
   if (node.name === "text:line-break") return boundedMarkup("<br>");
   if (node.name === "text:hidden-text") {
     const value = node.attrs["text:string-value"];
@@ -307,7 +310,7 @@ async function odfHtml(
       : node.name === "text:list-item" || node.name === "text:list-header"
         ? list
         : ["", 0];
-  const numberingLevel =
+  const numberStyle =
     node.name === "text:list"
       ? listStyles
           .get(nextList[0])
@@ -315,9 +318,10 @@ async function odfHtml(
             (level) =>
               level.name === "text:list-level-style-number" &&
               level.attrs["text:level"] === String(nextList[1]) &&
-              !!level.attrs["style:num-format"],
+              level.attrs["style:num-format"] !== undefined,
           )
       : undefined;
+  const numberingLevel = numberStyle?.attrs["style:num-format"] ? numberStyle : undefined;
   const style =
     node.name === "text:span" || paragraph
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
@@ -369,6 +373,7 @@ async function odfHtml(
     else if (html) runs.push([html, frame]);
   }
   if (paragraph && childHidden && !children) return "";
+  if (odfMarkerlessItem(node)) return children;
   const tags: Record<string, string> = {
     "text:p": "p",
     "text:h": "h2",
@@ -414,20 +419,26 @@ async function odfHtml(
     node.attrs["text:continue-list"] ??
     (node.attrs["text:continue-numbering"] === "true" ? styleKey : undefined);
   const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
-  const start =
+  let start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && inOrderedList ? node : numberingLevel)
       : continuedFrom + 1;
   if (numberingLevel) {
+    let seen = continuedFrom !== undefined;
     let last = (start ?? 1) - 1;
-    for (const item of node.children)
-      if (item.name === "text:list-item") last = odfListStart(item) ?? last + 1;
+    for (const item of node.children) {
+      if (item.name !== "text:list-item") continue;
+      if (!odfMarkerlessItem(item)) last = odfListStart(item) ?? last + 1;
+      else if (!seen) start = ++last + 1;
+      seen = true;
+    }
     listEnds.set(styleKey, last);
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
   if (normalStyle) attributes += " data-odf-normal-style";
+  if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
@@ -1029,7 +1040,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const label = (
           {
             0: "windows-1252",
-            1: state.decoder.encoding,
             77: "macintosh",
             89: RTF_MAC_CYRILLIC,
             128: "shift_jis",
@@ -1049,6 +1059,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           } as Record<number, string>
         )[arg];
         if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
+        else if (arg === 1) fonts.delete(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
