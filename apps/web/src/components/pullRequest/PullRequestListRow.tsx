@@ -69,6 +69,7 @@ export function PullRequestRowLines({
   meta,
   metaClassName,
   updatedAt,
+  layout = "panel",
 }: {
   number: ReactNode;
   title: string;
@@ -77,14 +78,32 @@ export function PullRequestRowLines({
   meta?: ReactNode;
   metaClassName?: string;
   updatedAt?: string | null | undefined;
+  /** Page rows read title first with the number after it; narrow panels lead with the number. */
+  layout?: "panel" | "page";
 }) {
+  const page = layout === "page";
   return (
     <span className="min-w-0 flex-1">
-      <span className="flex min-w-0 items-center gap-1.5">
-        {number}
-        <span className="min-w-0 truncate text-sm" dir={textDirection(title)}>
+      <span
+        className={cn(
+          "flex min-w-0 items-center gap-1.5",
+          // A narrow list gives the title its own line or two; the number and signals follow it.
+          page &&
+            "@max-md/issue-list:flex-wrap @max-md/issue-list:gap-y-1 @max-md/pr-list:flex-wrap @max-md/pr-list:gap-y-1",
+        )}
+      >
+        {page ? null : number}
+        <span
+          className={cn(
+            "min-w-0 truncate text-sm",
+            page &&
+              "@max-md/issue-list:w-full @max-md/issue-list:line-clamp-2 @max-md/issue-list:whitespace-normal @max-md/issue-list:wrap-anywhere @max-md/pr-list:w-full @max-md/pr-list:line-clamp-2 @max-md/pr-list:whitespace-normal @max-md/pr-list:wrap-anywhere",
+          )}
+          dir={textDirection(title)}
+        >
           {title}
         </span>
+        {page ? number : null}
         {signals ? (
           <span className="flex shrink-0 items-center gap-1 text-2xs">{signals}</span>
         ) : null}
