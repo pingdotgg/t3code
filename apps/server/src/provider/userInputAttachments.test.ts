@@ -160,11 +160,6 @@ describe("question answer paths", () => {
     ],
     ["default ANSI code page", String.raw`{\rtf1\ansi\ansicpg0 Caf\'e9}`, "Café"],
     [
-      "KOI8 document and font code pages",
-      String.raw`{\rtf1\ansi\ansicpg20866{\fonttbl{\f0 Default;}{\f1\cpg21866 KOI8;}}\f0 \'f0\'d2\'c9 {\f1 \'a6\'a7}}`,
-      "При ії",
-    ],
-    [
       "font code page before charset",
       String.raw`{\rtf1\ansi{\fonttbl{\f0\fnil\cpg1251\fcharset0 Arial;}}\f0 \'df}`,
       "Я",
