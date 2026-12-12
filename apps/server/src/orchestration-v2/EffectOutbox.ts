@@ -248,6 +248,7 @@ export interface EffectOutboxV2Shape {
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
+    readonly threadIds?: ReadonlyArray<ThreadId>;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
     readonly reason: string;
   }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
@@ -399,12 +400,35 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
               AND active.effect_type = 'checkpoint.capture'
             )
-            -- A provider can hold a steer for minutes (Cursor while subagents run, or ACP while
-            -- waiting for a permission/question answer); Stop and request answers must not wait
-            -- for it. A steer the interrupt overtakes is requeued as unread.
+            -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
+            -- not wait for it. A steer the interrupt overtakes is requeued as unread.
+            AND NOT (
+              candidate.effect_type = 'provider-turn.interrupt'
+              AND active.effect_type = 'provider-turn.steer'
+            )
+            -- A steer can wait for an answer. Let the answer and Stop pass the steer and
+            -- work it blocks, but never a session change or another running operation.
             AND NOT (
               candidate.effect_type IN ('provider-turn.interrupt', 'runtime-request.respond')
-              AND active.effect_type = 'provider-turn.steer'
+              AND (
+                active.effect_type = 'provider-turn.steer'
+                OR (
+                  active.status = 'pending'
+                  AND active.effect_type IN (
+                    'provider-session.apply-thread-title', 'provider-session.apply-model-selection',
+                    'attachment.cleanup'
+                  )
+                )
+              )
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_effect_outbox AS steer
+                WHERE steer.thread_id = candidate.thread_id
+                  AND steer.effect_type = 'provider-turn.steer'
+                  AND steer.status = 'running'
+                  AND steer.rowid <= active.rowid
+                  AND json_extract(steer.payload_json, '$.providerSessionId')
+                    = json_extract(candidate.payload_json, '$.providerSessionId')
+              )
             )
         )
         AND ${
@@ -565,8 +589,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
-        function* ({ threadId, effectTypes, reason }) {
-          if (effectTypes.length === 0) return [];
+        function* ({ threadId, threadIds, effectTypes, reason }) {
+          const targetThreadIds = Array.from(new Set(threadIds ?? [threadId]));
+          if (effectTypes.length === 0 || targetThreadIds.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -576,7 +601,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               completed_at = ${now},
               updated_at = ${now},
               last_error = ${reason}
-            WHERE thread_id = ${threadId}
+            WHERE thread_id IN ${sql.in(targetThreadIds)}
               AND status IN ('pending', 'running')
               AND effect_type IN ${sql.in(effectTypes)}
             RETURNING effect_id

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the tool-call normalizer is synchronous
+// oxlint-disable effecttsgo/node-builtin-import -- the tool-call normalizer is synchronous
 import * as NodeFS from "node:fs";
 
 import { PositiveInt } from "@t3tools/contracts";

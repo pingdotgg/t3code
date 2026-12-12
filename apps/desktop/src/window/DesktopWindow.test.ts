@@ -27,6 +27,7 @@ vi.mock("electron", async (importOriginal) => ({
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
       },
     ]),
+    getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
   },
 }));
 
@@ -114,6 +115,7 @@ function makeFakeBrowserWindow() {
   const window = {
     close: vi.fn(),
     focus: vi.fn(),
+    getBackgroundColor: vi.fn(() => "#000000"),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     isDestroyed: vi.fn(() => false),
@@ -287,6 +289,7 @@ function layerTest(input: {
     setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
     setWslDistro: () => Effect.die("unexpected WSL distro change"),
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
+    setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
@@ -356,6 +359,7 @@ function layerTest(input: {
             }),
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
+          showItemInFolder: () => Effect.void,
         } satisfies ElectronShell.ElectronShell["Service"]),
         layerElectronTheme,
         layerElectronWindow,
@@ -930,6 +934,25 @@ describe("DesktopWindow", () => {
         yield* Effect.promise(() => Promise.resolve());
 
         assert.deepEqual(openedExternalUrls, ["https://example.com/docs"]);
+
+        // A thread pop-out needs a ticket for its exact name, and a ticket buys one window.
+        const popout = {
+          url: "about:blank",
+          frameName: "t3-thread-popout:1",
+        } as Electron.HandlerDetails;
+        assert.deepEqual(openHandler(popout), { action: "deny" });
+        yield* desktopWindow.allowThreadPopout("t3-thread-popout:1");
+        assert.deepEqual(openHandler({ ...popout, frameName: "other" }), { action: "deny" });
+        const admitted = openHandler(popout);
+        assert.strictEqual(admitted.action, "allow");
+        // It has the main window's title bar, and fits a display narrower than its default size.
+        const options =
+          admitted.action === "allow" ? admitted.overrideBrowserWindowOptions : undefined;
+        assert.deepEqual(
+          [options?.width, options?.height, options?.titleBarStyle],
+          [1024, 800, "hiddenInset"],
+        );
+        assert.deepEqual(openHandler(popout), { action: "deny" });
 
         const answerPermission = vi.mocked(
           fakeWindow.window.webContents.session.setPermissionRequestHandler,

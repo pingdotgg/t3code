@@ -110,7 +110,7 @@ export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBa
   }
 }
 
-/** The branch is checked out in another worktree here, at another commit. */
+/** A carried subagent branch is checked out in another worktree here, at another commit. */
 export class HandoffBranchCheckedOutError extends Schema.TaggedError<HandoffBranchCheckedOutError>()(
   "HandoffBranchCheckedOutError",
   { branch: Schema.String },
@@ -163,6 +163,8 @@ export type HandoffGitError =
 export class HandoffGit extends Context.Service<
   HandoffGit,
   {
+    /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
+    readonly canPack: (cwd: string) => Effect.Effect<boolean>;
     /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
@@ -480,6 +482,7 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       const staged = new Map<string, string>();
       const unmerged = new Set<string>();
+      const unmergedFiles = new Set<string>();
       let flagged = false;
       return streamNullRecords(
         repoRoot,
@@ -488,7 +491,6 @@ const make = Effect.gen(function* () {
           // A copied index must not let assume-unchanged or skip-worktree hide edits.
           if (record[0] !== "H") flagged = true;
           const entry = record.slice(2);
-          if (!entry.startsWith("160000 ")) return;
           const tab = entry.indexOf("\t");
           if (tab === -1) return;
           const header = entry.slice(0, tab).split(" ");
@@ -496,11 +498,22 @@ const make = Effect.gen(function* () {
           const stage = header[2];
           const entryPath = entry.slice(tab + 1);
           if (!sha || !entryPath) return;
+          if (header[0] !== "160000") {
+            if (stage !== "0") unmergedFiles.add(entryPath);
+            return;
+          }
           if (stage !== "0") unmerged.add(entryPath);
           else staged.set(entryPath, sha);
         },
         { env },
-      ).pipe(Effect.map(() => ({ staged, unmerged: [...unmerged].sort(), flagged })));
+      ).pipe(
+        Effect.map(() => ({
+          staged,
+          unmerged: [...unmerged].sort(),
+          unmergedFiles: [...unmergedFiles].sort(),
+          flagged,
+        })),
+      );
     });
 
   const readGitmodules = Effect.fn("HandoffGit.readGitmodules")(function* (
@@ -1116,6 +1129,12 @@ const make = Effect.gen(function* () {
           detail: `Submodule ${indexGitlinks.unmerged.join(", ")} has merge conflicts. Resolve them, then move again.`,
         });
       }
+      if (indexGitlinks.unmergedFiles.length > 0) {
+        return yield* new HandoffGitStepError({
+          step: "status",
+          detail: `Resolve the merge conflicts in ${indexGitlinks.unmergedFiles.join(", ")}, then move again.`,
+        });
+      }
       const forceAdded: Array<string> = [];
       yield* streamNullRecords(
         topLevel,
@@ -1317,8 +1336,11 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const canPack: HandoffGit["Service"]["canPack"] = (cwd) =>
+    ok(cwd, ["rev-parse", "--verify", "HEAD"]).pipe(Effect.orElseSucceed(() => false));
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
-    if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
+    if (!(yield* canPack(input.cwd))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
     // Resolve the repository root first so every whole-tree check covers sibling directories too.
@@ -1936,6 +1958,12 @@ const make = Effect.gen(function* () {
             repoRoot,
             [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", name],
             { allowNonZeroExit: true, env: noHooksEnv },
+          ).pipe(
+            // A remote that stops answering should not keep the others from being tried.
+            Effect.catchIf(
+              (error) => isTimeoutError(error.cause),
+              () => Effect.void,
+            ),
           );
           verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
           if (verified) break;
@@ -2124,7 +2152,8 @@ const make = Effect.gen(function* () {
         resolvedCommonDir,
         Effect.gen(function* () {
           // A returning subagent branch follows the same fast-forward and rollback rules
-          // as the thread's own branch. A matching branch already checked out stays there.
+          // as the thread's own branch. The thread's branch stays with a checkout that already
+          // has it, whatever its commit there, and the moved work arrives detached.
           let targetBranch = input.branch;
           const branches = [
             ...extras,
@@ -2148,16 +2177,18 @@ const make = Effect.gen(function* () {
               allowNonZeroExit: true,
             });
             const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
-            if (previous === commit) {
-              if (name === targetBranch && !(yield* branchAvailable)) targetBranch = null;
-              continue;
+            if (!(yield* branchAvailable)) {
+              if (name === targetBranch) {
+                targetBranch = null;
+                continue;
+              }
+              if (previous === commit) continue;
+              return yield* new HandoffBranchCheckedOutError({ branch: name });
             }
+            if (previous === commit) continue;
             const canAdvance =
               previous === null ||
               (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
-            if (!(yield* branchAvailable)) {
-              return yield* new HandoffBranchCheckedOutError({ branch: name });
-            }
             if (!canAdvance) {
               return yield* new HandoffBranchDivergedError({ branch: name });
             }
@@ -2304,7 +2335,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ pack, apply });
+  return HandoffGit.of({ canPack, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

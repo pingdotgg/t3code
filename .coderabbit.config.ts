@@ -135,7 +135,7 @@ export default defineConfig((ctx) => ({
       enabled: true,
     },
     pre_merge_checks: {
-      docstrings: { mode: "off" },
+      docstrings: { mode: "off" as const },
       override_requested_reviewers_only: isGated(ctx),
     },
     path_filters: ["!.repos/**"],

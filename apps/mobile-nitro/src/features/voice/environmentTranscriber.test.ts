@@ -1,18 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { SpeechPcm } from "@t3tools/shared/speech";
 
 import { createEnvironmentTranscriber } from "./environmentTranscriber.ts";
 
 describe("createEnvironmentTranscriber", () => {
-  it("converts 16-bit signed PCM into normalized Float32 PCM and uploads", async () => {
-    const samples = new Int16Array([0, 16384, -32768]);
-    let uploaded: Float32Array | null = null;
+  it("uploads the decoded 16-bit signed PCM as recorded", async () => {
+    const s16le = new Uint8Array(new Int16Array([0, 16384, -32768]).buffer);
+    let uploaded: SpeechPcm | null = null;
 
     const transcriber = createEnvironmentTranscriber({
       canSend: () => true,
       prepare: async () => "en",
-      decode: async () => new Uint8Array(samples.buffer),
+      decode: async () => s16le,
       upload: async (pcm) => {
-        uploaded = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
+        uploaded = pcm;
         return "hello world";
       },
     });
@@ -22,8 +23,7 @@ describe("createEnvironmentTranscriber", () => {
     const text = await prepared.transcribe("/tmp/test.m4a", { signal });
     expect(text).toBe("hello world");
     expect(prepared.locale).toBe("en");
-    expect(uploaded).not.toBeNull();
-    expect(Array.from(uploaded!)).toEqual([0, 0.5, -1]);
+    expect(uploaded).toEqual({ s16le });
   });
 
   it("cancels cleanly if transcription choice changes before upload", async () => {

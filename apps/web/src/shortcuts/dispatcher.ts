@@ -2,6 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { eventDocument } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -14,6 +15,11 @@ export type CommandHandler = (event: KeyboardEvent) => boolean | void;
 export type CommandHandlers = Partial<Record<KeybindingCommand, CommandHandler>>;
 
 export interface CommandScopeOptions {
+  /**
+   * The window whose keys the scope hears, this page's by default. A thread pop-out's chat is
+   * drawn in another window, which gets its own keys.
+   */
+  readonly view?: Window;
   /** Read at event time; a scope whose guard fails is skipped. */
   readonly when?: (event: KeyboardEvent) => boolean;
   /** When-clause context the dispatcher cannot know (terminalOpen, previewOpen), read at event time. */
@@ -45,11 +51,12 @@ const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
+  const doc = eventDocument(event);
   return {
-    terminalFocus: isTerminalFocused(),
-    previewFocus: isPreviewFocused(),
+    terminalFocus: isTerminalFocused(doc),
+    previewFocus: isPreviewFocused(doc),
     editableFocus: isEditableFocused(event.target),
-    modelPickerOpen: isModelPickerOpen(),
+    modelPickerOpen: isModelPickerOpen(doc),
   };
 }
 
@@ -97,42 +104,50 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
 export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
+  const view = event.view ?? window;
   return globalScopes.some(
     (scope) =>
+      (scope.options.view ?? window) === view &&
       (!scope.options.when || scope.options.when(event)) &&
       scopeCommandHandler(scope, event) !== undefined,
   );
 }
 
-function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boolean {
+const hears = (scope: CommandScope, view: Window) => (scope.options.view ?? window) === view;
+
+function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent, view: Window): boolean {
   for (let index = scopes.length - 1; index >= 0; index -= 1) {
     if (event.defaultPrevented) return true;
     const scope = scopes[index];
-    if (scope && runScope(scope, event)) return true;
+    if (scope && hears(scope, view) && runScope(scope, event)) return true;
   }
   return false;
 }
 
-function dispatchCaptureKeyDown(event: KeyboardEvent): void {
+function dispatchCaptureKeyDown(event: KeyboardEvent, view: Window): void {
   if (isInsideKeybindingCapture(event.target)) return;
-  runScopes(captureScopes, event);
+  runScopes(captureScopes, event, view);
 }
 
-function dispatchKeyDown(event: KeyboardEvent): void {
-  const consumed = runScopes(globalScopes, event) || event.defaultPrevented;
-  for (const scope of observerScopes.slice()) scope.options.observe?.(event, consumed);
+function dispatchKeyDown(event: KeyboardEvent, view: Window): void {
+  const consumed = runScopes(globalScopes, event, view) || event.defaultPrevented;
+  for (const scope of observerScopes.slice()) {
+    if (hears(scope, view)) scope.options.observe?.(event, consumed);
+  }
 }
 
-let keydownInstalled = false;
-function ensureKeydownListener() {
-  if (keydownInstalled || typeof window === "undefined") return;
-  keydownInstalled = true;
-  window.addEventListener("keydown", dispatchCaptureKeyDown, true);
-  window.addEventListener("keydown", dispatchKeyDown);
+const keydownWindows = new WeakSet<Window>();
+function ensureKeydownListener(view: Window | undefined) {
+  if (typeof window === "undefined") return;
+  const target = view ?? window;
+  if (keydownWindows.has(target)) return;
+  keydownWindows.add(target);
+  target.addEventListener("keydown", (event) => dispatchCaptureKeyDown(event, target), true);
+  target.addEventListener("keydown", (event) => dispatchKeyDown(event, target));
 }
 
 function pushScope(list: CommandScope[], scope: CommandScope): () => void {
-  ensureKeydownListener();
+  ensureKeydownListener(scope.options.view);
   list.push(scope);
   return () => {
     const index = list.lastIndexOf(scope);
@@ -147,6 +162,20 @@ export function registerCommands(
 ): () => void {
   const scopes = options.observe ? observerScopes : options.capture ? captureScopes : globalScopes;
   return pushScope(scopes, { commands, options });
+}
+
+/**
+ * Runs this page's handler for an app-wide command whose key was pressed in a thread pop-out.
+ * The caller names the command, so a key never reaches a command of the main window's own thread.
+ */
+export function runMainWindowCommand(command: KeybindingCommand, event: KeyboardEvent): boolean {
+  for (let index = globalScopes.length - 1; index >= 0; index -= 1) {
+    const scope = globalScopes[index];
+    const handler = scope?.options.view === undefined ? scope?.commands[command] : undefined;
+    if (!handler || (scope?.options.when && !scope.options.when(event))) continue;
+    if (handler(event) !== false) return true;
+  }
+  return false;
 }
 
 type MenuActionHandler = () => void;

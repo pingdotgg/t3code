@@ -1,5 +1,6 @@
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
+import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 /** The formulas a Markdown parser finds in text, as source offsets. */
@@ -29,54 +30,113 @@ export interface CollectComposerInlineTokensOptions {
   readonly findMath?: FindMathRanges;
 }
 
-const SKILL_MENTION_SOURCE =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)/u
-    .source;
-const SKILL_TOKEN_REGEX = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s)`, "gu");
-export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$)`, "gu");
+export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
+const SKILL_TRAILING_END = String.raw`\s|$|${SCRIPT_PUNCTUATION.source}`;
+export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
+// Amounts and ranges of them (`$20k`, `$40mn`, `$50-100k`) are money, as in composerTrigger.ts.
+const AMOUNT = String.raw`[0-9][0-9_]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
+// Bold, italic and strikethrough markers may wrap a skill (`**$review**`), as they do a file link.
+const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
+// Keep bare `$name` and `$name:` unchipped at end-of-input while typing.
+const SKILL_TOKEN_REGEX = new RegExp(
+  `${SKILL_MENTION_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
+export const SKILL_MENTION_PATTERN = new RegExp(
+  `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
-// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`).
-const FILE_LINK_TRAILING_CHARS = "*~.,!?;:)";
-const FILE_LINK_TOKEN_REGEX = new RegExp(
-  `((?:^|\\s)[*~]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*\\s)`,
-  "g",
+// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`) or guillemets, single guillemets and German or Danish quotes (`«[a.md](a.md)»`, `‹[a.md](a.md)›`, `„[a.md](a.md)“`).
+// Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
+const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
+const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
+const FILE_LINK_OPEN_REGEX = new RegExp(
+  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
+  "gu",
 );
-const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(`^[${FILE_LINK_TRAILING_CHARS}]*$`);
+const FILE_LINK_DESTINATION_REGEX = new RegExp(
+  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  "uy",
+);
+const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
+// One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
+const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
+  `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
+  "u",
+);
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
+const MENTION_TRAILING_PUNCTUATION_REGEX = new RegExp(
+  `[${MENTION_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source}`,
+  "u",
+);
 
 function stripTrailingMentionPunctuation(path: string): string {
   let end = path.length;
-  let extraCloseParens = 0;
+  const extraCloseParens = { ")": 0, "）": 0 };
   for (const char of path) {
-    if (char === ")") extraCloseParens += 1;
-    else if (char === "(") extraCloseParens -= 1;
+    if (char === ")" || char === "）") extraCloseParens[char] += 1;
+    else if (char === "(") extraCloseParens[")"] -= 1;
+    else if (char === "（") extraCloseParens["）"] -= 1;
   }
   while (end > 0) {
     const char = path[end - 1] ?? "";
-    if (char === ")" && extraCloseParens > 0) extraCloseParens -= 1;
-    else if (!/[.,!?;:]/.test(char)) break;
+    if (char === ")" || char === "）") {
+      if (extraCloseParens[char] <= 0) break;
+      extraCloseParens[char] -= 1;
+    } else if (char === "（" || !MENTION_TRAILING_PUNCTUATION_REGEX.test(char)) break;
     end -= 1;
   }
   return path.slice(0, end);
 }
 
+// Full-width punctuation starts a link without a space, so unclosed links in CJK text would rescan
+// to the same `)` or whitespace from every mark. A destination that failed there fails the same
+// way for each later link whose destination starts before it, so those are skipped.
+function* fileLinkMatches(text: string) {
+  const open = new RegExp(FILE_LINK_OPEN_REGEX);
+  let failedThrough = -1;
+  for (let match = open.exec(text); match; match = open.exec(text)) {
+    const destinationStart = match.index + match[0].length;
+    FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
+    const destination =
+      destinationStart > failedThrough ? FILE_LINK_DESTINATION_REGEX.exec(text) : null;
+    if (!destination) {
+      if (destinationStart > failedThrough) {
+        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
+        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
+        failedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
+      }
+      open.lastIndex = match.index + 1;
+      continue;
+    }
+    open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
+    yield {
+      index: match.index,
+      prefix: match[1] ?? "",
+      label: match[2] ?? "",
+      encodedPath: destination[1] ?? "",
+      end: open.lastIndex,
+    };
+  }
+}
+
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
 
-  for (const match of text.matchAll(FILE_LINK_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const label = (match[2] ?? "").replace(
+  for (const match of fileLinkMatches(text)) {
+    const { prefix } = match;
+    const label = match.label.replace(
       /\\(.)|&#9(1|3);/g,
       (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
     );
-    const encodedPath = match[3] ?? "";
+    const { encodedPath } = match;
     if (encodedPath.startsWith("//")) {
       continue;
     }
@@ -91,8 +151,8 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     if (!path || hasExternalScheme || label !== basename) {
       continue;
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
+    const start = match.index + prefix.length;
+    const { end } = match;
     matches.push({
       type: "mention",
       value: path,
@@ -152,7 +212,21 @@ export function composerMathRanges(
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
-  return findMath(masked).map(({ start, end }) => ({
+  // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
+  // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
+  masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
+    if (!/^[^ \r\n]/.test(prefix) || match[prefix.length] !== "$") return match;
+    const opener = masked.lastIndexOf("$", at);
+    return opener >= 0 && !/[\r\n]/.test(masked.slice(opener, at)) ? ` ${match.slice(1)}` : match;
+  });
+  // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
+  const markedSkills = new Set(
+    [...text.matchAll(SKILL_TOKEN_REGEX)]
+      .filter((match) => /[*~]$/.test(match[1] ?? ""))
+      .map((match) => match.index + (match[1] ?? "").length),
+  );
+  const ranges = findMath(masked).filter(({ end }) => !markedSkills.has(end - 1));
+  return ranges.map(({ start, end }) => ({
     start,
     end,
     source: text.slice(start, end),

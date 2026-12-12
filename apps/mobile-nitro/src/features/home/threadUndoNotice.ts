@@ -2,7 +2,7 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
-import { hideToast, showToast } from "../../ui/uikit.ts";
+import { showToast } from "../../ui/uikit.ts";
 
 export interface ThreadUndoClaim {
   readonly isCurrent: () => boolean;
@@ -61,6 +61,7 @@ function noticeMessage(action: UndoNotice["action"], count: number): string {
 let notice: UndoNotice | null = null;
 let latestPublishedSequence = 0;
 let expiry: ReturnType<typeof setTimeout> | undefined;
+let hideNoticeToast = () => {};
 
 function dismiss() {
   const previous = notice;
@@ -72,7 +73,7 @@ function dismiss() {
 ThreadUndo.subscribe(() => {
   if (notice !== null && !notice.claim.isCurrent()) {
     dismiss();
-    hideToast();
+    hideNoticeToast();
   }
 });
 
@@ -86,9 +87,10 @@ export function showThreadUndoNotice(options: UndoNotice) {
   latestPublishedSequence = sequence;
   dismiss();
   notice = options;
-  showToast({
+  hideNoticeToast = showToast({
     message: noticeMessage(options.action, options.count ?? 1),
     actionTitle: m(msg("Undo")),
+    inSidebar: true,
     onAction: () => {
       if (notice !== options || !options.claim.isCurrent()) return;
       dismiss();
@@ -101,6 +103,6 @@ export function showThreadUndoNotice(options: UndoNotice) {
   expiry = setTimeout(() => {
     if (notice !== options) return;
     dismiss();
-    hideToast();
+    hideNoticeToast();
   }, 5_000);
 }
