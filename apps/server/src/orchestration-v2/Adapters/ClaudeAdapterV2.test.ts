@@ -12401,6 +12401,68 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("treats an interrupt rejected by a query that is already closing as stopped", () =>
+    Effect.gen(function* () {
+      let sdkMessages: Queue.Queue<SDKMessage> | undefined;
+      const harness = yield* makeWakeHarnessWithOptions({
+        // An earlier Stop is already tearing the query down: the SDK closes its
+        // transport and rejects the pending interrupt before the stream end is seen.
+        interrupt: Effect.suspend(() =>
+          Effect.sleep("1 millis").pipe(
+            Effect.andThen(Queue.shutdown(sdkMessages!)),
+            Effect.forkDetach,
+            Effect.andThen(
+              Effect.fail(
+                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                  method: "interrupt",
+                  cause: new Error("Query closed before response received"),
+                }),
+              ),
+            ),
+          ),
+        ),
+        close: (messages) => {
+          sdkMessages = messages;
+          return Queue.shutdown(messages);
+        },
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("closing-stop"),
+          text: "/compact",
+          attachments: [],
+        }),
+      );
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        ),
+      );
+      const active = harness.events.find(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+      );
+      if (active?.type !== "provider_turn.updated")
+        return yield* Effect.die("Missing running native turn");
+
+      const stopping = yield* harness.runtime
+        .interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId: active.providerTurn.id,
+          requestRuntimeRestart: true,
+        })
+        .pipe(Effect.exit, Effect.forkChild);
+      yield* TestClock.adjust("1 millis");
+      const exit = yield* Fiber.join(stopping);
+
+      assert.isTrue(Exit.isSuccess(exit), `interrupt failed: ${String(exit)}`);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("lets the native SDK acknowledge Stop before closing its own query", () =>
     Effect.gen(function* () {
       let closes = 0;
