@@ -294,7 +294,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                   className={cn(
                     "relative rounded-row",
                     highlightedEntry?.id === entry.id &&
-                      "surface-selected-soft text-strong-foreground",
+                      "surface-selected-soft forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 text-strong-foreground",
                   )}
                   onMouseMove={() => {
                     if (highlightedId !== entry.id) setHighlightedId(entry.id);

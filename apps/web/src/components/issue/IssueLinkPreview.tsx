@@ -6,6 +6,7 @@ import { useRef, useState, type ComponentPropsWithoutRef, type ReactElement } fr
 import { RelativeTime } from "~/components/RelativeTime";
 import { issueEnvironment } from "~/state/issues";
 import { useEnvironmentQuery } from "~/state/query";
+import { textDirection } from "~/textDirection";
 
 import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
@@ -94,7 +95,12 @@ function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
           {state.label}
         </span>
       </div>
-      <p className="mt-1 text-label leading-snug text-foreground text-pretty">{detail.title}</p>
+      <p
+        dir={textDirection(detail.title)}
+        className="mt-1 text-label leading-snug text-foreground text-pretty"
+      >
+        {detail.title}
+      </p>
       <div className="mt-2 flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
         <PullRequestActorAvatar actor={author} className="size-4" />
         <span className="min-w-0">

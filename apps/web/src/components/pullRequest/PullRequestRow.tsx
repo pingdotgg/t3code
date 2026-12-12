@@ -121,7 +121,9 @@ function PullRequestRowImpl({
       data-pull-request-key={statsKey}
       className={cn(
         "flex items-center [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
-        selected ? "bg-selection-subtle" : PAGE_ROW_HOVER_CLASS,
+        selected
+          ? "bg-selection-subtle forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+          : PAGE_ROW_HOVER_CLASS,
       )}
     >
       <button

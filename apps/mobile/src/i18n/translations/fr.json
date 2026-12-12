@@ -7525,9 +7525,7 @@
   "78ae0b1006dcefe8": "Aucun projet trouvé",
   "f5fc4bc69775b43d": "L’environnement connecté n’a signalé aucun projet.",
   "7c2012f984145017": "Créez une tâche pour démarrer un nouvel environnement de code dans l’un de vos projets connectés.",
-  "c690eb4cecfe1ee0": "Afficher les fils de tous les environnements",
   "e5680bbaf9f83c44": "Projet",
-  "95777969dc4e701b": "Afficher les fils de tous les projets",
   "a71dbfe78544267d": ["Supprimer ", ["title"]],
   "3f60320bf9dc8087": "Supprimer",
   "c9490daa2b447b64": "Supprimer le brouillon ?",
@@ -14214,5 +14212,13 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
-  "a8edc9a3b31cf829": "Retirer de la file d’attente ?"
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
+  "bfe8496c33b2169d": "Compactage en arrière-plan",
+  "7f077a6f7a5a8548": [
+    "Prépare le contexte pendant que l’agent travaille avec ",
+    ["providers"],
+    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+  ],
+  "356b52cd742988fa": "compactage en arrière-plan",
+  "675ace56292fd9f2": "Filtrer par projet"
 }

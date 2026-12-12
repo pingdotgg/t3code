@@ -7326,9 +7326,7 @@
   "78ae0b1006dcefe8": "No projects found",
   "f5fc4bc69775b43d": "The connected environment did not report any projects.",
   "7c2012f984145017": "Create a task to start a new coding runtime in one of your connected projects.",
-  "c690eb4cecfe1ee0": "Show threads from every environment",
   "e5680bbaf9f83c44": "Project",
-  "95777969dc4e701b": "Show threads from every project",
   "a71dbfe78544267d": ["Delete ", ["title"]],
   "3f60320bf9dc8087": "Delete",
   "c9490daa2b447b64": "Discard draft?",
@@ -13942,5 +13940,13 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remove from queue",
-  "a8edc9a3b31cf829": "Remove from queue?"
+  "a8edc9a3b31cf829": "Remove from queue?",
+  "bfe8496c33b2169d": "Background compaction",
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
+  "356b52cd742988fa": "background compaction",
+  "675ace56292fd9f2": "Filter by project"
 }
