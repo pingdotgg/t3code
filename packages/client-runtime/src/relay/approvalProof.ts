@@ -1,6 +1,5 @@
-// Approval proofs: the device's relay DPoP key signs one approval, bound to the exact request it
-// lets through. `@t3tools/shared/approvalProof` verifies them; only types come from it, so clients
-// do not bundle the verifier's curve code.
+// Only types come from `@t3tools/shared/approvalProof`, so clients do not bundle the verifier's
+// curve code.
 import type {
   ApprovalProofClaims,
   ApprovalProofHeader,

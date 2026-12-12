@@ -25,7 +25,6 @@ const runOnePassword = Effect.fn("OnePasswordDriver.runOnePassword")(function* (
   );
 });
 
-// A service account (`OP_SERVICE_ACCOUNT_TOKEN`) or Connect names no account, so none is passed.
 const accountArgs = (account: OnePasswordAccount | undefined) =>
   account === undefined ? [] : [`--account=${account}`];
 

@@ -116,11 +116,6 @@ export const awaitHostReconnect = Effect.gen(function* () {
     yield* Effect.sleep("1 second");
 });
 
-/**
- * Set, the only environment ids (comma-separated) a desktop window may relay Home's calls to, so a
- * window that also reaches another trust domain cannot carry Home into it. Empty relays none. Peer
- * links are configured on this server, inside its own trust domain, and are not filtered.
- */
 const RELAY_ALLOWLIST_ENV = "T3CODE_HOME_RELAY_ALLOWED_ENVIRONMENTS";
 
 const encodeInvoke = Schema.encodeEffect(FleetInvokeInput);
@@ -131,6 +126,8 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const state = yield* SynchronizedRef.make<State>({ host: null, pending: new Map() });
+  // Read raw, not through `Config`: Effect's env provider reads an empty variable as unset, which
+  // would turn "relay none" into "relay all".
   const allowlist = (yield* HostProcess.Environment)[RELAY_ALLOWLIST_ENV]
     ?.split(",")
     .map((entry) => entry.trim());

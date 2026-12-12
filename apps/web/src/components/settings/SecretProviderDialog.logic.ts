@@ -93,7 +93,6 @@ export function secretProviderFromDraft(
   SecretProviderDraftIssues
 > {
   const label = decodeField(SecretProviderLabel, draft.name, resolve(msg("Enter a name.")));
-  // Blank leaves the account to the server's environment: a service account or Connect.
   const accountText = draft.account.trim();
   const account =
     accountText.length === 0

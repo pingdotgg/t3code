@@ -106,7 +106,6 @@ describe("ApprovalProof", () => {
         code: "wrong_type",
       });
 
-      // Approval claims under a `dpop+jwt` header, signed by the same key.
       const approval = yield* createApprovalProof({ request, key });
       const [header, payload] = approval.split(".");
       const relabeled = `${segment({ ...json(header!), typ: "dpop+jwt" })}.${payload}`;

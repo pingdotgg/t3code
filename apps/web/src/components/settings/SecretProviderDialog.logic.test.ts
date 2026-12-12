@@ -20,7 +20,6 @@ describe("secretProviderFromDraft", () => {
       }),
     );
 
-    // A blank account is a service account or Connect: the server's `op` picks it.
     expect(
       secretProviderFromDraft({ name: "Ops", account: "  " }, new Set(), { mode: "add" }),
     ).toEqual(

@@ -259,7 +259,6 @@ const studioAndMini = {
   ],
 };
 
-// The allowlist each case sets, and the environments the window then relays to.
 const allowlistCases: ReadonlyArray<readonly [string | undefined, ReadonlyArray<EnvironmentId>]> = [
   [undefined, [studio, mini]],
   [" studio ,", [studio]],

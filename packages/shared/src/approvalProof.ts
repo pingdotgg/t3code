@@ -19,7 +19,6 @@ import { DpopPublicJwk } from "./dpopCommon.ts";
 
 const APPROVAL_PROOF_TYP = "t3-approval+jwt";
 
-/** What the approver let through. A proof verifies only against this exact request. */
 export const ApprovalProofRequest = Schema.Struct({
   approvalId: Schema.String,
   service: Schema.String,
