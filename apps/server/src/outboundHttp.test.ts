@@ -13,6 +13,7 @@ import {
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
   keepOutboundFetchOnHttp1,
+  makeHttp1Dispatcher,
   shouldUseEnvProxy,
 } from "./outboundHttp.ts";
 
@@ -111,6 +112,20 @@ describe("installHttp1FetchDispatcher", () => {
     vi.stubEnv("no_proxy", undefined);
     keepOutboundFetchOnHttp1({ HTTPS_PROXY: "http://127.0.0.1:9" });
     expect(await versionViaGlobalDispatcher()).toBe("1.1");
+  });
+
+  it("keeps loopback requests off an automatic env proxy in a derived dispatcher", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:9");
+    vi.stubEnv("NO_PROXY", undefined);
+    vi.stubEnv("no_proxy", undefined);
+    keepOutboundFetchOnHttp1({ HTTPS_PROXY: "http://127.0.0.1:9" });
+    const derived = makeHttp1Dispatcher(Undici);
+    try {
+      const response = await Undici.request(origin, { dispatcher: derived });
+      expect(await response.body.text()).toBe("1.1");
+    } finally {
+      await derived.destroy();
+    }
   });
 
   it("shouldUseEnvProxy requires a proxy variable and no explicit NODE_USE_ENV_PROXY", () => {

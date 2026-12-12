@@ -12,6 +12,13 @@ export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) 
   Number.parseInt(bundledUndiciVersion ?? "", 10) >= 8;
 
 /**
+ * The no-proxy list an automatic env proxy was installed with, so dispatchers derived
+ * from the global one keep the same loopback bypass. Undefined when Node itself opted
+ * into the env proxy, where the environment's own NO_PROXY is the user's call.
+ */
+let automaticNoProxy: string | undefined;
+
+/**
  * A dispatcher on HTTP/1.1 that uses the proxy settings of --use-env-proxy / NODE_USE_ENV_PROXY
  * when fetch does. `connect` reaches only connections made from here, never a proxy's side.
  */
@@ -21,7 +28,9 @@ export function makeHttp1Dispatcher(
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
   proxy: Undici.EnvHttpProxyAgent.Options | undefined = undici.getGlobalDispatcher().constructor
     .name === "EnvHttpProxyAgent"
-    ? {}
+    ? automaticNoProxy === undefined
+      ? {}
+      : { noProxy: automaticNoProxy }
     : undefined,
 ): Undici.Dispatcher {
   return proxy === undefined
@@ -55,14 +64,15 @@ export function installHttp1FetchDispatcher(env: NodeJS.ProcessEnv = process.env
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
   const nodeUsesEnvProxy = undici.getGlobalDispatcher().constructor.name === "EnvHttpProxyAgent";
   const autoEnvProxy = !nodeUsesEnvProxy && shouldUseEnvProxy(env);
+  // A proxy the user never opted Node into must not swallow local server and preview probes.
+  automaticNoProxy = autoEnvProxy
+    ? (env.no_proxy ?? env.NO_PROXY ?? "localhost,127.0.0.1,::1")
+    : undefined;
   undici.setGlobalDispatcher(
     makeHttp1Dispatcher(
       undici,
       {},
-      // A proxy the user never opted Node into must not swallow local server and preview probes.
-      autoEnvProxy
-        ? { noProxy: env.no_proxy ?? env.NO_PROXY ?? "localhost,127.0.0.1,::1" }
-        : undefined,
+      automaticNoProxy === undefined ? undefined : { noProxy: automaticNoProxy },
     ),
   );
 }
