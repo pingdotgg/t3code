@@ -282,6 +282,17 @@ export class BrowserSessionCacheClearError extends Schema.TaggedError<BrowserSes
   }
 }
 
+export class BrowserSessionProxyResolveError extends Schema.TaggedError<BrowserSessionProxyResolveError>()(
+  "BrowserSessionProxyResolveError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to resolve the system proxy for a desktop preview request.";
+  }
+}
+
 export const BrowserSessionGetSessionError = Schema.Union([
   BrowserSessionPartitionDerivationError,
   BrowserSessionCreationError,
@@ -293,6 +304,7 @@ export const BrowserSessionError = Schema.Union([
   BrowserSessionCreationError,
   BrowserSessionStorageClearError,
   BrowserSessionCacheClearError,
+  BrowserSessionProxyResolveError,
 ]);
 export type BrowserSessionError = typeof BrowserSessionError.Type;
 
@@ -321,6 +333,9 @@ export class BrowserSession extends Context.Service<
     readonly clearCache: (
       partitions?: ReadonlyArray<string>,
     ) => Effect.Effect<void, BrowserSessionCacheClearError>;
+    readonly resolveSystemProxy: (
+      url: string,
+    ) => Effect.Effect<string, BrowserSessionProxyResolveError>;
   }
 >()("@t3tools/desktop/preview/BrowserSession") {}
 
@@ -1024,6 +1039,12 @@ ${{ url: truncateForPrompt(url) }}`),
           }),
         { concurrency: "unbounded", discard: true },
       );
+    }),
+    resolveSystemProxy: Effect.fn("BrowserSession.resolveSystemProxy")(function* (url) {
+      return yield* Effect.tryPromise({
+        try: () => session.defaultSession.resolveProxy(url),
+        catch: (cause) => new BrowserSessionProxyResolveError({ cause }),
+      });
     }),
   });
 }).pipe(Effect.withSpan("BrowserSession.make"));
