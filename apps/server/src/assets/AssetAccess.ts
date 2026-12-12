@@ -667,8 +667,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
-        // Clients treat a drive path as a host path, so one this host could not map
-        // names a file on another machine, never one under the workspace.
+        // A drive path this host could not map names a file on another machine.
+        // Clients send a workspace entry of that spelling as `./C:/…` or absolute.
         if (isWindowsDrivePath(requestedPath)) {
           return yield* new AssetWorkspaceAssetNotFoundError({
             resource: input.resource,
@@ -745,6 +745,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         imageDimensions = finalized.imageDimensions;
         fileRevision = finalized.fileRevision;
         break;
+      }
+      if (isWindowsDrivePath(hostPath)) {
+        return yield* new AssetWorkspaceAssetNotFoundError({
+          resource: input.resource,
+          checkedPath: input.resource.path,
+        });
       }
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(draftWorkspaceRoot).pipe(
         Effect.mapError(

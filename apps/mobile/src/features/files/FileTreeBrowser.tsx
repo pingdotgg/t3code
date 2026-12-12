@@ -2,6 +2,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import { LegendList } from "@legendapp/list/react-native";
 import type { ProjectEntry } from "@t3tools/contracts";
+import { workspaceEntryPath } from "@t3tools/shared/path";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
@@ -52,7 +53,7 @@ const FileTreeRow = function FileTreeRow(props: {
       accessibilityState={{ selected: props.selected }}
       onPressIn={() => {
         if (node.kind === "file") {
-          props.onPreviewFile?.(node.path);
+          props.onPreviewFile?.(workspaceEntryPath(node.path));
         }
       }}
       onPress={() => {
@@ -60,7 +61,7 @@ const FileTreeRow = function FileTreeRow(props: {
           props.onPressDirectory(node.path, !props.expanded);
           return;
         }
-        props.onPressFile(node.path);
+        props.onPressFile(workspaceEntryPath(node.path));
       }}
       className={cn(
         "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]",
@@ -207,7 +208,7 @@ export function FileTreeBrowser(props: {
   const renderItem = ({ item }: { readonly item: VisibleFileTreeNode }) => (
     <FileTreeRow
       item={item}
-      selected={item.node.kind === "file" && item.node.path === selectedPath}
+      selected={item.node.kind === "file" && workspaceEntryPath(item.node.path) === selectedPath}
       expanded={expandedPaths.has(item.node.path)}
       loading={loadingDirectories.has(item.node.path)}
       onPressDirectory={toggleDirectory}

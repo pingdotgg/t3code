@@ -127,9 +127,9 @@ export function ThreadFileScreen() {
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
   const title = fileBasename(params.path);
-  const parent = params.path.includes("/")
-    ? params.path.slice(0, params.path.lastIndexOf("/"))
-    : "";
+  // A listed entry named like a host path is opened as `./C:/…`; its folder is listed bare.
+  const entryPath = params.path.replace(/^\.\//, "");
+  const parent = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/")) : "";
   const subtitle = isAbsolutePath(params.path)
     ? parent
     : [projectName, parent].filter(Boolean).join(" · ");

@@ -4,6 +4,7 @@ import {
   newProjectFolderName,
   resolvePastedPath,
   resolveWorkspaceFilePath,
+  workspaceEntryPath,
 } from "./path.ts";
 
 describe("path helpers", () => {
@@ -13,6 +14,16 @@ describe("path helpers", () => {
     ["src/file", "C:\\Workspace\\", "C:\\Workspace\\src\\file"],
   ])("resolves literal path %s within %s", (path, root, expected) => {
     expect(resolveWorkspaceFilePath(path, root)).toBe(expected);
+  });
+
+  it("keeps a listed entry named like a host path inside the workspace", () => {
+    expect(workspaceEntryPath("src/file.ts")).toBe("src/file.ts");
+    for (const entry of ["C:/clip.mp4", "C:\\clip.mp4", "~/clip.mp4"]) {
+      expect(resolveWorkspaceFilePath(entry, "/workspace")).toBe(entry);
+      expect(resolveWorkspaceFilePath(workspaceEntryPath(entry), "/workspace")).toBe(
+        `/workspace/./${entry}`,
+      );
+    }
   });
 
   it("names a new project's folder from any typed name", () => {
