@@ -870,6 +870,71 @@ describe("AgentAwarenessRelay", () => {
   );
 
   it.effect(
+    "marks wake and publish proof signing spans routine without marking direct EnvironmentSigningKey.sign calls",
+    () =>
+      Effect.gen(function* () {
+        const spans: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+        const { relay, secrets } = yield* makeTestRelay({
+          relayUrl: "https://relay.t3.codes",
+          respond: (_attempt, url) =>
+            url.endsWith("/wake")
+              ? new Response(null, { status: 404 })
+              : Response.json({ ok: true, deliveries: [] }),
+        }).pipe(Effect.withTracer(tracer));
+
+        spans.length = 0;
+        yield* relay.publishThread(THREAD_ID);
+
+        for (const name of [
+          "AgentAwarenessRelay.makeWakeProof",
+          "AgentAwarenessRelay.makePublishProof",
+          "EnvironmentSigningKey.sign",
+          "relayJwt.sign",
+        ] as const) {
+          const matching = spans.filter((span) => span.name === name);
+          assert.isNotEmpty(matching, `expected ${name} spans`);
+          assert.isTrue(
+            matching.every((span) => span.attributes.get("t3.trace.routine") === true),
+            `expected ${name} spans to have t3.trace.routine === true`,
+          );
+        }
+
+        spans.length = 0;
+        yield* Effect.gen(function* () {
+          const signingKey = yield* EnvironmentKeys.EnvironmentSigningKey;
+          return yield* signingKey.sign({
+            typ: "t3-env-link+jwt",
+            payload: { sub: "direct" },
+          });
+        }).pipe(
+          Effect.provide(EnvironmentKeys.layer),
+          Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+          Effect.provide(NodeCrypto.layer),
+          Effect.withTracer(tracer),
+        );
+
+        const directSignSpans = spans.filter(
+          (span) => span.name === "EnvironmentSigningKey.sign" || span.name === "relayJwt.sign",
+        );
+        assert.sameMembers(
+          directSignSpans.map((span) => span.name),
+          ["EnvironmentSigningKey.sign", "relayJwt.sign"],
+        );
+        assert.isTrue(
+          directSignSpans.every((span) => !span.attributes.has("t3.trace.routine")),
+          "expected direct signing spans to omit t3.trace.routine",
+        );
+      }),
+  );
+
+  it.effect(
     "re-publishes a long running thread every few minutes so its card never goes stale",
     () =>
       Effect.gen(function* () {
