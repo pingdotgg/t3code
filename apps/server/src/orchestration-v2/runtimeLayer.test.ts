@@ -483,7 +483,8 @@ const bootedSimulatorHost = DeviceHost.DeviceHost.of({
 });
 const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
   scratchRoot: Effect.succeedNone,
-  settledScratchRoot: Effect.succeedNone,
+  scratchBlockedByRepository: Effect.succeedNone,
+  settledScratch: Effect.succeed({ root: Option.none(), blockedByRepository: Option.none() }),
   ensureScratchProject: Effect.die("unused ensureScratchProject"),
   isScratchProject: () => Effect.succeed(false),
   folderForThread: () => Effect.succeedNone,
@@ -4580,7 +4581,11 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
     Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
       scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+      scratchBlockedByRepository: Effect.succeedNone,
+      settledScratch: Effect.succeed({
+        root: Option.some(SCRATCH_ROOT),
+        blockedByRepository: Option.none(),
+      }),
       ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
       isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
       folderForThread: () => Effect.succeedNone,

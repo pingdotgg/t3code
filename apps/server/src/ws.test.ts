@@ -49,6 +49,7 @@ import {
   isListedThreadLineage,
   OrchestrationV2ThreadStreamItem,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
+  type ServerConfig as ClientServerConfig,
   ServerConfigStreamEvent,
   ServerSettingsUpdateResult,
   applyServerProviderDeltas,
@@ -1940,6 +1941,7 @@ it.effect.each([
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
+          scratchBlockedByRepository: Effect.succeedNone,
           namedProjectsRoot: process.cwd(),
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -2174,6 +2176,7 @@ it.effect(
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
+          scratchBlockedByRepository: Effect.succeedNone,
           namedProjectsRoot: process.cwd(),
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -2284,7 +2287,11 @@ it.effect(
     ),
 );
 
-it.effect("a scratch folder whose Git check recovers after the snapshot reaches the client", () =>
+// The Git check timed out for the snapshot; the client learns the outcome once Git answers.
+const lateScratchOutcome = (
+  settled: ManagedProjectFolders.SettledScratch,
+  check: (config: ClientServerConfig) => void,
+) =>
   Effect.gen(function* () {
     const gitAnswers = yield* Deferred.make<void>();
     const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
@@ -2311,7 +2318,8 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
       }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
-        settledScratchRoot: Deferred.await(gitAnswers).pipe(Effect.as(Option.some("/t3/scratch"))),
+        scratchBlockedByRepository: Effect.succeedNone,
+        settledScratch: Deferred.await(gitAnswers).pipe(Effect.as(settled)),
         namedProjectsRoot: process.cwd(),
       }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -2370,12 +2378,13 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
     const snapshot = yield* Queue.take(responses);
     if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
     assert.isUndefined(snapshot.config.scratchWorkspaceRoot);
+    assert.isUndefined(snapshot.config.scratchBlockedByRepository);
     yield* server.write(0, { _tag: "Ack", requestId });
 
     yield* Deferred.succeed(gitAnswers, undefined);
     const recovered = yield* Queue.take(responses);
     if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
-    assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+    check(recovered.config);
 
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
   }).pipe(
@@ -2386,8 +2395,28 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
         Layer.mock(ServerBrowser.ServerBrowser)({}),
       ),
     ),
+  );
+
+it.effect("a scratch folder whose Git check recovers after the snapshot reaches the client", () =>
+  lateScratchOutcome(
+    { root: Option.some("/t3/scratch"), blockedByRepository: Option.none() },
+    (config) => {
+      assert.equal(config.scratchWorkspaceRoot, "/t3/scratch");
+      assert.isUndefined(config.scratchBlockedByRepository);
+    },
   ),
 );
+
+it.effect("a repository found by the recovered Git check reaches the client as the reason", () => {
+  const blocked = { baseDir: "/home/user/.t3", repositoryRoot: "/home/user" };
+  return lateScratchOutcome(
+    { root: Option.none(), blockedByRepository: Option.some(blocked) },
+    (config) => {
+      assert.isUndefined(config.scratchWorkspaceRoot);
+      assert.deepEqual(config.scratchBlockedByRepository, blocked);
+    },
+  );
+});
 
 it.effect("access changes made while the snapshot loads reach the client after it", () =>
   Effect.gen(function* () {
@@ -2599,6 +2628,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
+        scratchBlockedByRepository: Effect.succeedNone,
         namedProjectsRoot: process.cwd(),
       }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -3068,6 +3098,7 @@ it.effect(
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
+          scratchBlockedByRepository: Effect.succeedNone,
           namedProjectsRoot: process.cwd(),
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -5637,6 +5668,7 @@ it.effect(
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
+          scratchBlockedByRepository: Effect.succeedNone,
           namedProjectsRoot: process.cwd(),
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -6008,6 +6040,7 @@ it.effect(
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
+          scratchBlockedByRepository: Effect.succeedNone,
           namedProjectsRoot: process.cwd(),
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -6793,6 +6826,7 @@ it.effect(
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
+          scratchBlockedByRepository: Effect.succeedNone,
           namedProjectsRoot: "/unused",
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),

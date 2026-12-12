@@ -23262,5 +23262,15 @@
   "020d18c320e5dd3f": "Flytta ned",
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+  "34f05c7cf31db3b3": [
+    "T3 Code sparar trådar utan projekt i ",
+    ["baseDir"],
+    ", som ligger i Git-repot på ",
+    ["repositoryRoot"],
+    ". För att skydda det repot är de här trådarna inaktiverade på den här datorn."
+  ],
+  "1d72c719e3ff8136": "Det går inte att starta en tråd utan ett projekt",
+  "3413968f32a12a5b": "Så åtgärdar du det",
+  "cdd62cfda13b358c": "Så åtgärdar du det"
 }
