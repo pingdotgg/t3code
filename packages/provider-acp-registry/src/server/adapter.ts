@@ -5,6 +5,7 @@ import {
   extractDevinSubagentUpdate,
   devinAnswerablePermissionOptions,
   rewriteDevinSkillMentions,
+  devinCompactSession,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
@@ -326,6 +327,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             "cognition.ai/subagentSupport": true,
             "cognition.ai/messageGrouping": true,
           },
+          compactSession: devinCompactSession,
           normalizeSessionUpdate: normalizeDevinSessionUpdate,
           normalizeToolCall: normalizeDevinToolCall,
           extractSubagentUpdate: extractDevinSubagentUpdate,
