@@ -71,19 +71,25 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("api.dev.localhost:3000#my section")).toBe(
       "http://api.dev.localhost:3000/#my%20section",
     );
+    expect(resolveAddressBarInput("app.localhost/hello world")).toBe(
+      "http://app.localhost/hello%20world",
+    );
+    expect(resolveAddressBarInput("localhost?q=a b")).toBe("http://localhost/?q=a%20b");
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
   });
 
-  it.each(["localhost:3000 is not responding", "-a.localhost:3000/hello world"])(
-    "searches for text with spaces that only resembles an address: %s",
-    (input) => {
-      expect(resolveAddressBarInput(input)).toBe(
-        `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
-      );
-    },
-  );
+  it.each([
+    "localhost:3000 is not responding",
+    "-a.localhost:3000/hello world",
+    "10.0.0.0/8 vs 172.16.0.0/12",
+    "16:9/4:3 ratio",
+  ])("searches for text with spaces that only resembles an address: %s", (input) => {
+    expect(resolveAddressBarInput(input)).toBe(
+      `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
+    );
+  });
 
   it("searches for text that is not an address", () => {
     expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");

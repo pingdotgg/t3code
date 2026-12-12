@@ -1,6 +1,8 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { CommandId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "./IdAllocator.ts";
@@ -25,5 +27,5 @@ it.effect("allocates compact monotonic UUIDv7 event ids across contexts", () =>
 
     assert.match(first, EVENT_UUID_V7);
     assert.isTrue(first < second && second < third);
-  }).pipe(Effect.provide(IdAllocator.layer)),
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );
