@@ -24952,6 +24952,10 @@
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
   "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
+  "0385e3e3daecde0e": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach. Zapisane na tym urządzeniu.",
+  "1665f300c7036112": "Przywróć domyślne skalowanie załączonych obrazów",
+  "299583213d216715": "skalowanie zmniejszanie 2000px oryginał pełna rozdzielczość zdjęcie zrzut ekranu przesyłanie edytor",
   "ade31d8f3cd4a6ba": [
     "Kopiuj link ",
     [
@@ -25068,6 +25072,7 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "eaf3beb8101eccd9": "Nic nie wybrano",
   "280d8b28ae234677": "Microsoft otrzymuje tekst odczytywany za pośrednictwem tego środowiska. Klucz API nie jest wymagany.",
   "906e30ea45609468": [
     ["provider"],

@@ -23148,6 +23148,10 @@
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
   "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
+  "0385e3e3daecde0e": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar. Sparas på den här enheten.",
+  "1665f300c7036112": "Återställ storleksändring av bifogade bilder till standard",
+  "299583213d216715": "skala förminska 2000px original full upplösning foto skärmdump uppladdning redigerare",
   "ade31d8f3cd4a6ba": [
     "Kopiera ",
     [
@@ -23263,6 +23267,7 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+  "eaf3beb8101eccd9": "Inget valt",
   "280d8b28ae234677": "Microsoft tar emot text som läses upp via den här miljön. Ingen API-nyckel krävs.",
   "906e30ea45609468": [
     ["provider"],

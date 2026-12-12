@@ -3642,7 +3642,7 @@
       }
     ]
   ],
-  "dbee4a379a014b98": "Fill in the pending answers",
+  "65ad422d24f5314e": "Select all that apply",
   "ae12c2b2be63ee1b": "Or type a custom answer",
   "3e6dabf84db3ba18": "Submit answers",
   "fab1b6c87b210073": "Dismiss without answering",
@@ -12442,7 +12442,7 @@
       "t": "p"
     }
   },
-  "a5ab121035166e53": "Fill in the pending answers",
+  "d6b5637818cf8693": "Select all that apply",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
   "24072b0c95f5549b": [
     "Cloning ",
@@ -13873,6 +13873,15 @@
     "% used by now"
   ],
   "675ace56292fd9f2": "Filter by project",
+  "291741e84bb0c0fd": "Resize image attachments",
+  "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
+  "4daec1de835dc173": "attachments",
+  "5af6e43fb2e80520": "resize image attachments",
+  "5875fe560386f2e8": "image resizing",
+  "dc0b6c3b3e9d9c2c": "downscale",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "full resolution",
+  "d54b1c23533a3a4c": "original size",
   "7a101aceb8045610": [
     [
       "count",
@@ -13917,5 +13926,6 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
+  "eaf3beb8101eccd9": "None selected",
   "280d8b28ae234677": "Microsoft receives the text played through this environment. No API key is required."
 }

@@ -23315,6 +23315,10 @@
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "291741e84bb0c0fd": "Redimensionar imagens anexadas",
+  "0385e3e3daecde0e": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas. Salvo neste dispositivo.",
+  "1665f300c7036112": "Redefinir o redimensionamento de imagens anexadas para o padrão",
+  "299583213d216715": "redimensionar reduzir 2000px original resolução total foto captura envio compositor",
   "ade31d8f3cd4a6ba": [
     "Copiar link ",
     [
@@ -23430,6 +23434,7 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
   "280d8b28ae234677": "A Microsoft recebe o texto reproduzido por este ambiente. Não é necessária uma chave de API.",
   "906e30ea45609468": [
     ["provider"],

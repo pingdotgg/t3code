@@ -20,6 +20,8 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Duration from "effect/Duration";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -268,6 +270,88 @@ it.effect("queues commands until startup signals readiness", () =>
     assert.equal(yield* Ref.get(count), 0);
     yield* gate.signalCommandReady;
     assert.equal(yield* Fiber.join(queued), 1);
+  }),
+);
+
+it.effect("automatic pull backs off failing checkouts and paces slow ones", () =>
+  Effect.gen(function* () {
+    const attempts: string[] = [];
+    let slowFails = true;
+    let bigScan = Duration.seconds(20);
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      statusDetailsRemote: (cwd: string) =>
+        Effect.suspend(() => {
+          attempts.push(cwd);
+          if (cwd === "/big") {
+            return TestClock.adjust(bigScan).pipe(
+              Effect.as({ isRepo: true, isDefaultBranch: false, branch: "feature" } as never),
+            );
+          }
+          return cwd === "/slow" && slowFails
+            ? Effect.fail(new Error("Git command timed out.") as never)
+            : Effect.succeed({
+                isRepo: true,
+                branch: "main",
+                isDefaultBranch: true,
+                hasUpstream: true,
+                aheadCount: 0,
+                behindCount: 0,
+              } as never);
+        }),
+    });
+    const workflow = Layer.mock(GitWorkflowService.GitWorkflowService)({});
+    const projects = ["/slow", "/fast"].map(
+      (workspaceRoot) => ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never,
+    );
+    const pacing: ServerRuntimeStartup.AutoPullPacing = {
+      interval: Duration.seconds(30),
+      roots: new Map(),
+    };
+    const pass = ServerRuntimeStartup.autoPullProjects(
+      projects,
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+      pacing,
+    ).pipe(Effect.provide([git, workflow]));
+    const passAfter = (seconds: number) =>
+      Effect.gen(function* () {
+        attempts.length = 0;
+        yield* TestClock.adjust(Duration.seconds(seconds));
+        yield* pass;
+        return [...attempts].sort();
+      });
+
+    yield* pass;
+    // Failures wait 30 s, 60 s, 120 s, ... before the next try; healthy roots keep every pass.
+    assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
+    assert.deepStrictEqual(yield* passAfter(30), ["/fast"]);
+    assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
+    assert.deepStrictEqual(yield* passAfter(60), ["/fast"]);
+    slowFails = false;
+    assert.deepStrictEqual(yield* passAfter(60), ["/fast", "/slow"]);
+    assert.strictEqual(pacing.roots.get("/slow")?.consecutiveFailures, 0);
+    assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
+
+    // A scan that succeeds but takes 20 s waits 4x its duration (80 s) before the next one.
+    const projectsBig = [{ id: ProjectId.make("/big"), workspaceRoot: "/big" }] as never;
+    const bigPass = ServerRuntimeStartup.autoPullProjects(
+      projectsBig,
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+      pacing,
+    ).pipe(Effect.provide([git, workflow]));
+    const bigPassAfter = (seconds: number) =>
+      Effect.gen(function* () {
+        attempts.length = 0;
+        yield* TestClock.adjust(Duration.seconds(seconds));
+        yield* bigPass;
+        return attempts.length;
+      });
+    yield* bigPass;
+    bigScan = Duration.zero;
+    assert.strictEqual(yield* bigPassAfter(30), 0);
+    assert.strictEqual(yield* bigPassAfter(30), 0);
+    assert.strictEqual(yield* bigPassAfter(30), 1);
+    // Once the scan is fast again, it runs on every pass.
+    assert.strictEqual(yield* bigPassAfter(30), 1);
   }),
 );
 
