@@ -6585,9 +6585,19 @@ function claudeCreatedTaskFromText(
 }
 
 const CLAUDE_TASK_TOOL_NAMES = new Set(["TaskCreate", "TaskUpdate", "TaskList"]);
+// A forked skill's or stopped agent's notification summary only repeats its title.
+function claudeNotificationResult(
+  summary: string | undefined,
+  title: string | null | undefined,
+): string | undefined {
+  return summary === title ? undefined : summary;
+}
+
+// A background fork's Skill result only acknowledges the launch; its notification settles it.
 const decodeClaudeForkedSkillResult = Schema.decodeUnknownOption(
   Schema.Struct({
     status: Schema.Literal("forked"),
+    background: Schema.optional(Schema.Literal(false)),
     agentId: Schema.String,
     result: Schema.String,
   }),
@@ -9557,7 +9567,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly workflowFrame?: unknown;
           readonly workflowName?: string;
           readonly workflowRunHandles?: OrchestrationV2WorkflowRunHandles;
-          readonly result?: string;
+          readonly result?: string | undefined;
           readonly status: Extract<
             OrchestrationV2ExecutionNode["status"],
             "running" | "completed" | "failed" | "cancelled"
@@ -9668,12 +9678,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const model = input.model ?? priorTask?.model ?? null;
           const movesToCurrentRun =
             input.reopen === true && input.status === "running" && existingSubagent !== undefined;
-          // A forked skill's or stopped agent's notification summary only repeats its title.
-          const result =
-            (input.nativeOutcome !== undefined || input.processExited === true) &&
-            input.result === (input.title ?? existingSubagent?.task.title)
-              ? undefined
-              : input.result;
           const task = {
             ...(priorTask ?? {
               id: nodeId,
@@ -9714,7 +9718,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : {}),
             ...(input.progress === undefined ? {} : { progress: input.progress }),
             ...(workflowWithThreads === undefined ? {} : { workflow: workflowWithThreads }),
-            ...(result === undefined ? {} : { result }),
+            ...(input.result === undefined ? {} : { result: input.result }),
             ...(isReopen ? { startedAt: now } : {}),
             completedAt: input.status === "running" ? null : (priorTask?.completedAt ?? now),
             updatedAt: now,
@@ -9953,12 +9957,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           const resultAlreadyShown =
             input.status === "completed" &&
-            result !== undefined &&
+            input.result !== undefined &&
             normalizeClaudeResultText(subagent.lastAssistantText ?? "") ===
-              normalizeClaudeResultText(result);
+              normalizeClaudeResultText(input.result);
           if (
-            result !== undefined &&
-            result.trim().length > 0 &&
+            input.result !== undefined &&
+            input.result.trim().length > 0 &&
             input.status !== "running" &&
             !resultAlreadyShown
           ) {
@@ -9969,7 +9973,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               threadId: childThreadId,
               rootNodeId: childRootNodeId,
               role: "assistant",
-              text: result,
+              text: input.result,
               ordinal: resultItemOrdinal,
               now,
             });
@@ -11657,7 +11661,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : "failed",
               ...(completion === undefined
                 ? {}
-                : { workflowFrame: completion, result: completion.summary }),
+                : {
+                    workflowFrame: completion,
+                    result: claudeNotificationResult(completion.summary, subagent.task.title),
+                  }),
               processExited: true,
               onlyIfRunningInRun: subagent.task.runId,
             });
@@ -12662,7 +12669,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...(message.tool_use_id === undefined ? {} : { toolUseId: message.tool_use_id }),
                   workflowFrame: message,
                   nativeOutcome: message,
-                  result: message.summary,
+                  result: claudeNotificationResult(message.summary, registered.task.title),
                   status: claudeTaskOutcome(message.status),
                   onlyIfRunningInRun: registered.task.runId,
                 });
@@ -13651,10 +13658,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !appliedSubagentOutcomes.has(message)
             ) {
               // A forked skill's summary is only its name; its last reply is the report.
+              const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
               const result = forkedSkillToolUseIdsByTaskId.delete(message.task_id)
-                ? ((yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id)
-                    ?.lastAssistantText ?? undefined)
-                : message.summary;
+                ? (registered?.lastAssistantText ?? undefined)
+                : claudeNotificationResult(message.summary, registered?.task.title);
               yield* updateClaudeSubagentNode({
                 context,
                 taskId: message.task_id,
