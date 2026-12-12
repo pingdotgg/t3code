@@ -1301,6 +1301,8 @@ function TranscriptionTest(props: {
                 <Button
                   size="sm"
                   variant="outline"
+                  onPointerEnter={speech.prewarm}
+                  onFocus={speech.prewarm}
                   onClick={() => {
                     setShowTranscript(true);
                     void speech.start();
@@ -1527,6 +1529,7 @@ export function VoiceSettingsPanel() {
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
+          devicePreference
           title={gt`Transcribe with`}
           description={
             destination.environmentId && chosenUnsupported

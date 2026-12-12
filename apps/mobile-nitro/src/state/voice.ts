@@ -7,6 +7,7 @@ import {
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   installEnvironmentSpeechModel,
+  prewarmEnvironmentSpeech,
   requireCloudSpeechKey,
   selectEnvironmentSpeechModel,
   setCloudSpeechKey,
@@ -39,9 +40,11 @@ import {
   writeVoiceGrant,
 } from "../features/voice/voiceGrantStorage.ts";
 import { m } from "../i18n/messages.ts";
+import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentPresentations } from "./environments.ts";
+import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 
@@ -131,6 +134,49 @@ export const voiceConnectionAtom = makeVoiceConnections("voiceTranscription");
 
 /** The environment's prepared connection while it can proxy cloud speech transcription. */
 export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscription");
+
+function refreshOnActive(refresh: () => void) {
+  return onAppStateChange((state) => {
+    if (state === "active") refresh();
+  });
+}
+
+export const dictationEnabledAtom = Atom.make((get) => {
+  if (!get(preferencesAtom).dictationEnabled) return false;
+  const destination = get(voiceGrantAtom)?.destination;
+  if (!destination) return true;
+  if (destination.kind === "cloud") {
+    const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
+    const keys = get(keysAtom);
+    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
+    if (!keys.waiting) get.addFinalizer(refreshOnActive(() => get.refresh(keysAtom)));
+    return false;
+  }
+  const statusAtom = voiceStatusAtom(destination.environmentId);
+  const result = get(statusAtom);
+  const status = AsyncResult.getOrElse(result, () => null);
+  if (!status?.supported || status.state !== "missing-model") return status?.supported ?? true;
+  if (!result.waiting) get.addFinalizer(refreshOnActive(() => get.refresh(statusAtom)));
+  return false;
+});
+
+/** The granted environment's connection while it can load a local speech model. */
+export const voicePrewarmConnectionAtom = Atom.make((get) => {
+  if (!get(dictationEnabledAtom)) return null;
+  const grant = get(voiceGrantAtom);
+  return grant?.destination.kind === "environment"
+    ? get(voiceConnectionAtom(grant.destination.environmentId))
+    : null;
+}).pipe(Atom.withLabel("nitro:voice-prewarm-connection"));
+
+/** Loads the granted environment's model while a composer's mic is on screen. */
+export function prewarmVoiceDestination(prepared: PreparedConnection) {
+  prewarmEnvironmentSpeech(
+    prepared,
+    (effect) => runSpeech(effect),
+    () => appAtomRegistry.get(voicePrewarmConnectionAtom) === prepared,
+  );
+}
 
 export function runSpeech<A, E>(
   effect: Effect.Effect<A, E, HttpClient.HttpClient>,
