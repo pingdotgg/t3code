@@ -20,6 +20,7 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@xmldom/xmldom",
   "commander",
   "wicked-good-xpath",
+  "yaml",
   "@napi-rs/keyring",
   "@clerk/electron-passkeys",
   "node-gyp-build",
