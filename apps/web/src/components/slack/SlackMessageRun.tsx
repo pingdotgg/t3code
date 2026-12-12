@@ -5,7 +5,7 @@ import type {
   SlackMessage,
   SlackReaction,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, part, plural } from "gt-react";
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -70,7 +70,7 @@ function Reactions({ reactions }: { reactions: ReadonlyArray<SlackReaction> }) {
   const shown = reactions.filter((reaction) => reaction.count > 0);
   if (shown.length === 0) return null;
   return (
-    <ul aria-label={gt("Reactions")} className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
+    <ul aria-label={gt`Reactions`} className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
       {shown.map((reaction) => {
         const emoji = slackEmojiText(reaction.name);
         return (
@@ -78,8 +78,8 @@ function Reactions({ reactions }: { reactions: ReadonlyArray<SlackReaction> }) {
             key={reaction.name}
             aria-label={
               reaction.mine
-                ? gt("{emoji} {count}, You reacted", { emoji, count: reaction.count })
-                : gt("{emoji} {count}", { emoji, count: reaction.count })
+                ? gt`${{ emoji }} ${{ count: reaction.count }}, You reacted`
+                : gt`${{ emoji }} ${{ count: reaction.count }}`
             }
             className={cn(
               REACTION_PILL_CLASS,
@@ -110,9 +110,8 @@ function ThreadSummary({ message, onOpen }: { message: SlackMessage; onOpen: () 
     name: person.name,
     imageUrl: person.avatarUrl,
   }));
-  const replies = gt("{count, plural, one {# reply} other {# replies}}", { count });
-  const last =
-    lastReply.status === "relative" ? gt("Last reply {time}", { time: lastReply.label }) : null;
+  const replies = gt`${plural({ count }, { one: part`${{ count }} reply`, other: part`${{ count }} replies` })}`;
+  const last = lastReply.status === "relative" ? gt`Last reply ${{ time: lastReply.label }}` : null;
   return (
     <Button
       variant="ghost"
@@ -181,13 +180,13 @@ function MessageActions({
   return (
     <div className="dropdown-glass absolute -top-1 end-1 flex items-center gap-0.5 rounded-lg p-0.5 opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100">
       {onReplyInThread === undefined ? null : (
-        <ActionButton label={gt("Reply in thread")} onClick={() => onReplyInThread(message)}>
+        <ActionButton label={gt`Reply in thread`} onClick={() => onReplyInThread(message)}>
           <ReplyIcon aria-hidden className="size-3.5" />
         </ActionButton>
       )}
       {link === null ? null : (
         <ActionButton
-          label={isCopied ? gt("Link copied") : gt("Copy link")}
+          label={isCopied ? gt`Link copied` : gt`Copy link`}
           onClick={() => copyToClipboard(link, undefined)}
         >
           {isCopied ? (
@@ -217,7 +216,7 @@ export function SlackDeliveryLine({ state }: { state: SlackOutboxState }) {
     return (
       <Badge variant="error" size="sm" className="mt-1 self-start">
         <CircleAlertIcon aria-hidden />
-        {gt("Not sent")}
+        {gt`Not sent`}
       </Badge>
     );
   }
@@ -225,7 +224,7 @@ export function SlackDeliveryLine({ state }: { state: SlackOutboxState }) {
   return (
     <span role="status" className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
       <Icon aria-hidden className="size-3" />
-      {state === "sending" ? gt("Sending") : gt("Sent")}
+      {state === "sending" ? gt`Sending` : gt`Sent`}
     </span>
   );
 }
@@ -314,7 +313,7 @@ export function SlackMessageRun({
               {first ? (
                 <div className="flex min-w-0 items-baseline gap-2">
                   <span className="truncate text-sm font-medium text-foreground">
-                    {name ?? gt("Unknown person")}
+                    {name ?? gt`Unknown person`}
                   </span>
                   <MessageTime message={message} />
                 </div>

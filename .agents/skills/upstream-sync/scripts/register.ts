@@ -28,7 +28,7 @@ export class GitCommandError extends Error {
 }
 
 const SCRIPT_PATH = ".agents/skills/upstream-sync/scripts/register.ts";
-const DEFAULT_REGISTER = "docs/operations/rucode-features.md";
+export const DEFAULT_REGISTER = "docs/operations/rucode-features.md";
 // A first sync lists thousands of commits with file names; the default 1 MiB would truncate it.
 const MAX_BUFFER = 256 * 1024 * 1024;
 const RECORD_SEPARATOR = "\u001e";
@@ -46,7 +46,11 @@ const BACKTICKED = /`([^`]+)`/g;
 const VENDORED_PREFIX = ".repos/";
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-function git(cwd: string, args: ReadonlyArray<string>, okStatuses: ReadonlyArray<number> = [0]) {
+export function git(
+  cwd: string,
+  args: ReadonlyArray<string>,
+  okStatuses: ReadonlyArray<number> = [0],
+) {
   const result = NodeChildProcess.spawnSync("git", args, {
     cwd,
     encoding: "utf8",
@@ -79,11 +83,11 @@ function lines(text: string): Array<string> {
   return text.split("\n").filter((line) => line.length > 0);
 }
 
-function resolveCommit(cwd: string, ref: string): string {
+export function resolveCommit(cwd: string, ref: string): string {
   return git(cwd, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).stdout.trim();
 }
 
-function splitCells(line: string): Array<string> {
+export function splitCells(line: string): Array<string> {
   const cells: Array<string> = [];
   let current = "";
   for (let index = 0; index < line.length; index += 1) {
@@ -164,12 +168,6 @@ export function parseRegister(text: string): ReadonlyArray<RegisterRow> {
   return rows;
 }
 
-interface ForkDiff {
-  mergeBase: string;
-  changed: ReadonlyArray<string>;
-  renameOnly: ReadonlySet<string>;
-}
-
 function decodeLossless(bytes: Buffer): string | undefined {
   try {
     return utf8.decode(bytes);
@@ -178,11 +176,11 @@ function decodeLossless(bytes: Buffer): string | undefined {
   }
 }
 
-function diffAgainstUpstream(input: { cwd: string; upstream: string }): ForkDiff {
-  const { cwd } = input;
-  const upstreamSha = resolveCommit(cwd, input.upstream);
-  const mergeBase = git(cwd, ["merge-base", "HEAD", upstreamSha]).stdout.trim();
-  const tokens = git(cwd, ["diff", "--no-renames", "--raw", "-z", mergeBase, "HEAD", "--"])
+export function diffPaths({ cwd, from, to }: { cwd: string; from: string; to: string }): {
+  changed: ReadonlyArray<string>;
+  renameOnly: ReadonlySet<string>;
+} {
+  const tokens = git(cwd, ["diff", "--no-renames", "--raw", "-z", from, to, "--"])
     .stdout.split("\0")
     .filter((token) => token.length > 0);
 
@@ -195,8 +193,8 @@ function diffAgainstUpstream(input: { cwd: string; upstream: string }): ForkDiff
       const path = tokens[index + 1]!;
       if (path.startsWith(VENDORED_PREFIX)) continue;
       if (status === "M" && oldMode === newMode) {
-        const theirs = decodeLossless(gitBlob(cwd, `${mergeBase}:${path}`));
-        const ours = decodeLossless(gitBlob(cwd, `HEAD:${path}`));
+        const theirs = decodeLossless(gitBlob(cwd, `${from}:${path}`));
+        const ours = decodeLossless(gitBlob(cwd, `${to}:${path}`));
         if (
           theirs !== undefined &&
           ours !== undefined &&
@@ -212,7 +210,7 @@ function diffAgainstUpstream(input: { cwd: string; upstream: string }): ForkDiff
   } finally {
     NodeFS.rmSync(scratch, { recursive: true, force: true });
   }
-  return { mergeBase, changed, renameOnly };
+  return { changed, renameOnly };
 }
 
 // The rebrand skips excluded paths such as `.github/`, and `runRebrand` is the only place that knows which.
@@ -223,13 +221,20 @@ function rebrandRewrites(scratch: string, path: string, text: string): boolean {
   return runRebrand({ root: scratch, files: [path], mode: "apply" }).changed.includes(path);
 }
 
+function diffAgainstUpstream(input: { cwd: string; upstream: string }) {
+  const { cwd } = input;
+  const upstreamSha = resolveCommit(cwd, input.upstream);
+  const mergeBase = git(cwd, ["merge-base", "HEAD", upstreamSha]).stdout.trim();
+  return { mergeBase, ...diffPaths({ cwd, from: mergeBase, to: "HEAD" }) };
+}
+
 /** Paths the fork changed since it diverged from upstream, minus vendored `.repos/` and files that differ only by the RuCode rename. */
 export function forkChangedPaths(input: { cwd: string; upstream: string }): ReadonlyArray<string> {
   return diffAgainstUpstream(input).changed;
 }
 
 // `*` and `**` skip dotfiles and dot-directories, so a row covering one needs an explicit `.*` or `.dir/**` glob.
-function matchesRow(row: RegisterRow, path: string): boolean {
+export function matchesRow(row: RegisterRow, path: string): boolean {
   return row.paths.some((glob) => NodePath.posix.matchesGlob(path, glob));
 }
 
@@ -238,7 +243,7 @@ function matchingRows(rows: ReadonlyArray<RegisterRow>, path: string): Array<Reg
 }
 
 // A keep ours row wins an overlap: an adopt theirs glob must not delete code another row keeps.
-function owningRow(rows: ReadonlyArray<RegisterRow>, path: string): RegisterRow | undefined {
+export function owningRow(rows: ReadonlyArray<RegisterRow>, path: string): RegisterRow | undefined {
   const matching = matchingRows(rows, path);
   return matching.find((row) => row.decision === "keep ours") ?? matching[0];
 }
@@ -250,7 +255,7 @@ function owners(
   return new Map(paths.map((path) => [path, owningRow(rows, path)]));
 }
 
-function undecidedPaths(
+export function undecidedPaths(
   rows: ReadonlyArray<RegisterRow>,
   paths: ReadonlyArray<string>,
 ): ReadonlyArray<{ path: string; rows: ReadonlyArray<RegisterRow> }> {
@@ -311,7 +316,7 @@ function upstreamCommitsTouching(input: {
   });
 }
 
-function readRegister(registerPath: string): ReadonlyArray<RegisterRow> {
+export function readRegister(registerPath: string): ReadonlyArray<RegisterRow> {
   let text: string;
   try {
     text = NodeFS.readFileSync(registerPath, "utf8");

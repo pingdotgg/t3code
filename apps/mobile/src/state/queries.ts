@@ -7,6 +7,7 @@ import {
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -23,6 +24,7 @@ import type {
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
+  THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
   type SettledThreadSearch,
@@ -48,13 +50,14 @@ import { vcsEnvironment } from "./vcs";
 import { composerPullRequests } from "./pull-requests";
 import {
   buildCheckpointDiffTargets,
-  normalizeComposerPathSearchQuery,
   type CheckpointDiffTarget,
-} from "./queryTargets";
+} from "@t3tools/client-runtime/state/threads";
+import { normalizeComposerPathSearchQuery } from "./queryTargets";
 
 const COMPOSER_PATH_SEARCH_DEBOUNCE_MS = 200;
 const COMPOSER_PATH_SEARCH_LIMIT = 20;
 const THREAD_SEARCH_DEBOUNCE_MS = 120;
+const THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS = 180;
 const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];
 const INITIAL_BRANCH_CURSORS = [undefined] as const;
@@ -181,16 +184,17 @@ export function useComposerPullRequestSearch(input: {
         limit: 20,
       });
     }
-    const words = (query ?? "").normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
+    const words = foldPullRequestCompletionSearch(query ?? "")
+      .split(/\s+/)
+      .filter(Boolean);
     const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
       (entry) =>
         entry.projectId === input.projectId &&
         entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
         words.every((word) =>
-          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`
-            .normalize("NFC")
-            .toLowerCase()
-            .includes(word),
+          foldPullRequestCompletionSearch(
+            `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+          ).includes(word),
         ),
     );
     const unique = new Map<string, (typeof found)[number]>();
@@ -229,16 +233,29 @@ export function useThreadSearch(
   /** The query `matches` are for, which lags the typed one while a search runs. */
   readonly query: string;
   readonly isPending: boolean;
+  /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
+  readonly isSettled: boolean;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
 } {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
-  const debouncedQuery = useDebouncedValue(normalizedQuery, THREAD_SEARCH_DEBOUNCE_MS);
-  const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(environmentIds)));
+  const scopedEnvironmentIds =
+    scope.projectIdsByEnvironment === undefined
+      ? environmentIds
+      : environmentIds.filter(
+          (environmentId) => (scope.projectIdsByEnvironment?.[environmentId]?.length ?? 0) > 0,
+        );
+  const debouncedQuery = useDebouncedValue(
+    normalizedQuery,
+    scopedEnvironmentIds.length > 1
+      ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
+      : THREAD_SEARCH_DEBOUNCE_MS,
+  );
+  const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
   // Messages need a word of three or more letters; older settled titles match from two.
   const canSearch =
-    environmentIds.length > 0 &&
+    scopedEnvironmentIds.length > 0 &&
     ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
       (anyOlderSettled && normalizedQuery.length >= 2));
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
@@ -265,6 +282,10 @@ export function useThreadSearch(
     : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
   // The shown results' rows stay mounted until newer results replace them.
   const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  if (settledKey !== null && settledKey !== shownKey) {
+    setSettledKey(null);
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the shared thread registry until newer results replace them
   useEffect(() => {
     if (shownKey === null) return;
@@ -281,10 +302,31 @@ export function useThreadSearch(
       for (const release of releases) release();
     };
   }, [shownKey]);
+  const isShowingCurrentSearch = shownKey !== null && shownKey === searchKey;
+  // Lock lags by one macrotask after loading ends (so the final environment and
+  // any mounted older-settled rows rank unlocked first) or after the settle window.
+  const settleDelayMs =
+    !isShowingCurrentSearch || settledKey === shownKey
+      ? null
+      : result.isLoading
+        ? THREAD_SEARCH_SETTLE_MS
+        : 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locks multi-environment result order after the final response renders or the settle window expires
+  useEffect(() => {
+    if (settleDelayMs === null || shownKey === null) return;
+    const timer = setTimeout(() => {
+      setSettledKey(shownKey);
+    }, settleDelayMs);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [settleDelayMs, shownKey]);
+  const isSettled = shownKey !== null && settledKey === shownKey;
   return {
     matches: visible.matches,
     query: visible.query,
     isPending,
+    isSettled,
     failed,
   };
 }

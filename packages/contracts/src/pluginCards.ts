@@ -754,6 +754,58 @@ export const PluginDispatchReadiness = Schema.Struct({
 });
 export type PluginDispatchReadiness = typeof PluginDispatchReadiness.Type;
 
+export const PluginSummaryAttention = Schema.Struct({
+  level: Schema.Literals(["urgent", "warn", "info"]),
+  kind: Schema.String,
+  text: Schema.String,
+  machine: Schema.NullOr(Schema.String),
+  account: Schema.NullOr(Schema.String),
+});
+
+export const PluginSummaryAllowance = Schema.Struct({
+  accountUuid: Schema.String,
+  organizationName: Schema.NullOr(Schema.String),
+  usedPercentage: Schema.NullOr(Schema.Number),
+  resetsAt: Schema.NullOr(Schema.String),
+  forecast: Schema.String,
+  runsOutAt: Schema.NullOr(Schema.String),
+  warning: Schema.Literals(["none", "early", "urgent"]),
+  hoursLeft: Schema.NullOr(Schema.Number),
+});
+
+export const PluginSummaryPauseCandidate = Schema.Struct({
+  machine: Schema.String,
+  account: Schema.String,
+  initiative: Schema.String,
+  usdPerHour: Schema.Number,
+  command: Schema.NullOr(Schema.String),
+});
+
+export const PluginSummaryMachine = Schema.Struct({
+  machine: Schema.String,
+  account: Schema.NullOr(Schema.String),
+  reachable: Schema.Boolean,
+  stale: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+
+export const PluginDispatchSummary = Schema.Struct({
+  hub: Schema.Struct({ machine: Schema.String, account: Schema.String }),
+  isHub: Schema.Boolean,
+  generatedAt: IsoDateTime,
+  attention: Schema.Array(PluginSummaryAttention),
+  allowance: Schema.Array(PluginSummaryAllowance),
+  pauseCandidates: Schema.Array(PluginSummaryPauseCandidate),
+  counts: Schema.Struct({
+    needsYou: Schema.Number,
+    openPairs: Schema.Number,
+    running: Schema.Number,
+    queued: Schema.Number,
+  }),
+  machines: Schema.Array(PluginSummaryMachine),
+});
+export type PluginDispatchSummary = typeof PluginDispatchSummary.Type;
+
 export const PluginRunAttentionKind = Schema.Literals(["needs-you", "degraded", "done"]);
 export type PluginRunAttentionKind = typeof PluginRunAttentionKind.Type;
 
@@ -837,6 +889,7 @@ export const PluginLiveState = Schema.Struct({
   cliSessions: Schema.optionalKey(Schema.Array(PluginLiveCliSession)),
   runs: Schema.optionalKey(Schema.Array(PluginRun)),
   dispatch: Schema.optionalKey(PluginDispatchReadiness),
+  summary: Schema.optionalKey(PluginDispatchSummary),
   closedInitiatives: Schema.optionalKey(Schema.Array(PluginClosedInitiative)),
   board: Schema.optionalKey(PluginBoardState),
   readAt: Schema.optionalKey(IsoDateTime),

@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { XIcon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -19,12 +19,12 @@ export function NotesBulkBar({
   readonly onClear: () => void;
 }) {
   const gt = useGT();
-  const clearLabel = gt("Clear selection");
+  const clearLabel = gt`Clear selection`;
 
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-border px-3 py-2">
       <span role="status" className="me-1 text-xs text-muted-foreground">
-        {gt("{count, plural, one {{count} selected} other {{count} selected}}", { count })}
+        {gt`${plural({ count }, { one: part`${{ count }} selected`, other: part`${{ count }} selected` })}`}
       </span>
       <Button size="compact" variant="outline" disabled={busy} onClick={onStartThread}>
         <T>Start a thread</T>

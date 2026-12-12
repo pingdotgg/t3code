@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
+import type * as NodeNet from "node:net";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -10,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { Command } from "effect/cli";
 
-import { keepsRunningServer, sshHelperCommand } from "./sshHelper.ts";
+import { keepsRunningServer, probe, sshHelperCommand } from "./sshHelper.ts";
 
 const runtime = (fields: Record<string, unknown>) =>
   JSON.stringify({ version: 1, pid: 42, port: 3773, ...fields });
@@ -189,4 +190,18 @@ describe("wait-ready", () => {
       assert.equal(yield* waitReady([yield* closedPort, 600, 500]), 2);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+});
+
+it("treats a response cut off mid-body as not ready", async () => {
+  const server = NodeHttp.createServer((_request, response) => {
+    response.writeHead(200);
+    response.write("partial", () => response.socket?.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as NodeNet.AddressInfo;
+    assert.strictEqual((await probe(port, 500, "/")).kind, "not-ready");
+  } finally {
+    server.close();
+  }
 });

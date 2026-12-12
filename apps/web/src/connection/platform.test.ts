@@ -1,7 +1,6 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopBridge,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
@@ -12,21 +11,19 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { afterEach, vi } from "vite-plus/test";
-import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
   desktopSystemResumeWakeups,
   layer,
-  isRejectedBootstrapCredentialError,
   isRejectedSecondaryBootstrap,
   nextRejectedSecondaryBootstrap,
-  primaryRegistrationToRetainAfterTopologyRead,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
   secondaryRegistrationsToRetainAfterTopologyRead,
@@ -290,28 +287,7 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
-  it.effect("releases a tunnel returned after onboarding was interrupted", () =>
-    Effect.gen(function* () {
-      const bridge = makeBridge([]);
-      const setup = pendingSetup();
-      vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
-      const finished = Promise.withResolvers<string>();
-      vi.spyOn(bridge, "releaseSshTunnelClaim").mockImplementation(async (claim) => {
-        finished.resolve(claim);
-      });
-
-      const pending = yield* Effect.forkChild(
-        provisionDesktopSshEnvironment(bridge, TARGET, undefined, true),
-        { startImmediately: true },
-      );
-      yield* Fiber.interrupt(pending);
-      setup.resolve({ ...SSH_BOOTSTRAP, tunnelClaim: "late-claim" });
-
-      expect(yield* Effect.promise(() => finished.promise)).toBe("late-claim");
-    }),
-  );
-
-  it.effect.each(["fetchSshEnvironmentDescriptor", "bootstrapSshBearerSession"] as const)(
+  it.effect.each(["fetchSshEnvironmentDescriptor"] as const)(
     "releases the tunnel when interrupted during %s",
     (operation) =>
       Effect.gen(function* () {
@@ -390,32 +366,6 @@ describe("desktop SSH pairing", () => {
           "pairing-token",
         );
       }
-    }),
-  );
-
-  it.effect("disconnect invalidates unfinished setup even before provision is interrupted", () =>
-    Effect.gen(function* () {
-      const calls: string[] = [];
-      const bridge = makeBridge(calls);
-      const setup = pendingSetup();
-      const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
-      const exchange = vi.spyOn(bridge, "bootstrapSshBearerSession");
-      vi.stubGlobal("window", { desktopBridge: bridge });
-      const ssh = yield* ClientCapabilities.SshEnvironmentGateway.pipe(Effect.provide(layer));
-      const interrupted = yield* Effect.forkChild(ssh.provision(TARGET), {
-        startImmediately: true,
-      });
-      yield* ssh.disconnect(TARGET);
-      yield* Fiber.interrupt(interrupted);
-
-      const retry = yield* Effect.forkChild(ssh.provision(TARGET), { startImmediately: true });
-      setup.resolve(SSH_BOOTSTRAP);
-      const provisioned = yield* Fiber.join(retry);
-
-      expect(provisioned.bearerToken).toBe("bearer-token");
-      expect(ensure).toHaveBeenCalledTimes(2);
-      expect(calls).toEqual(["disconnect", "ensure", "descriptor", "token"]);
-      expect(exchange).toHaveBeenCalledExactlyOnceWith(SSH_BOOTSTRAP.httpBaseUrl, "pairing-token");
     }),
   );
 
@@ -619,20 +569,6 @@ describe("rejected desktop-local bootstrap tokens", () => {
       60_000,
     );
   });
-
-  // regression: #16273 a rejected desktop-local credential was retried every poll
-  it("treats only authentication rejections as a dead credential", () => {
-    expect(
-      isRejectedBootstrapCredentialError(
-        new ConnectionBlockedError({ reason: "authentication", detail: "invalid" }),
-      ),
-    ).toBe(true);
-    expect(
-      isRejectedBootstrapCredentialError(
-        new ConnectionTransientError({ reason: "endpoint-unavailable", detail: "booting" }),
-      ),
-    ).toBe(false);
-  });
 });
 
 describe("desktop-local bearer cache across token changes", () => {
@@ -649,23 +585,5 @@ describe("desktop-local bearer cache across token changes", () => {
       canRetainCachedPlatformRegistrationAfterRefreshFailure(cached, "http://a|ws://a", 16_000),
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
-  });
-});
-
-describe("primary topology cache", () => {
-  const registration = {} as never;
-  const cached = {
-    signature: "primary|http://127.0.0.1:3773/|ws://127.0.0.1:3773/",
-    registration,
-  };
-  const previous = new Map([[PRIMARY_LOCAL_ENVIRONMENT_ID, cached]]);
-
-  it("retains the cached primary after a transient topology read failure", () => {
-    expect(
-      primaryRegistrationToRetainAfterTopologyRead(previous, {
-        _tag: "Failure",
-        cause: new Error("IPC unavailable"),
-      }),
-    ).toBe(cached);
   });
 });

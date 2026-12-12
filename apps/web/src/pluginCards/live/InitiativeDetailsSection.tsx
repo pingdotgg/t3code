@@ -35,19 +35,19 @@ export function InitiativeDetailsSection({
   const partTitles = new Map(initiative.parts.map(({ id, title }) => [id, title]));
   const agentLines = new Map<string, number>();
   const roleLabels = {
-    driver: gt("driver"),
-    supervisor: gt("supervisor"),
-    executor: gt("executor"),
-    reviewer: gt("reviewer"),
-    fixer: gt("fixer"),
-    judge: gt("judge"),
-    other: gt("other"),
+    driver: gt`driver`,
+    supervisor: gt`supervisor`,
+    executor: gt`executor`,
+    reviewer: gt`reviewer`,
+    fixer: gt`fixer`,
+    judge: gt`judge`,
+    other: gt`other`,
   };
 
   return (
     <ThreadDetailsSection
       headingId="thread-details-initiative-heading"
-      title={gt("Initiative", { $context: "a multi-part plan an agent runs" })}
+      title={gt({ context: "a multi-part plan an agent runs" })`Initiative`}
       actions={
         <span className="text-3xs leading-none text-muted-foreground">
           {formatAsOf(initiative.asOf, `${nowMinute}:00Z`, messages)}

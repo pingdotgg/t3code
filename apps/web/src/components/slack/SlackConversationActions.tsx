@@ -53,10 +53,10 @@ function MoreMenu({
 }) {
   const gt = useGT();
   const { copyToClipboard } = useCopyToClipboard({
-    onCopy: () => toastManager.add({ type: "success", title: gt("Link copied") }),
+    onCopy: () => toastManager.add({ type: "success", title: gt`Link copied` }),
   });
   if (href === null && onMarkUnread === undefined) return null;
-  const label = gt("More actions");
+  const label = gt`More actions`;
   return (
     <Menu>
       <Tooltip>
@@ -75,13 +75,13 @@ function MoreMenu({
         {onMarkUnread === undefined ? null : (
           <MenuItem onClick={onMarkUnread}>
             <MailIcon aria-hidden />
-            {gt("Mark as unread")}
+            {gt`Mark as unread`}
           </MenuItem>
         )}
         {href === null ? null : (
           <MenuItem onClick={() => copyToClipboard(href, undefined)}>
             <LinkIcon aria-hidden />
-            {gt("Copy link")}
+            {gt`Copy link`}
           </MenuItem>
         )}
       </MenuPopup>
@@ -116,7 +116,7 @@ export function SlackConversationActions({
     return (
       <>
         {mention}
-        {link === null ? null : <OpenInSlackIcon label={gt("Open in Slack")} link={link} />}
+        {link === null ? null : <OpenInSlackIcon label={gt`Open in Slack`} link={link} />}
       </>
     );
   }
@@ -125,7 +125,7 @@ export function SlackConversationActions({
     return (
       <div className="flex items-center gap-0.5">
         {mention}
-        {link === null ? null : <OpenInSlackIcon label={gt("Open in Slack")} link={link} />}
+        {link === null ? null : <OpenInSlackIcon label={gt`Open in Slack`} link={link} />}
         {readable ? <MoreMenu href={href} onMarkUnread={onMarkUnread} /> : null}
       </div>
     );
@@ -137,7 +137,7 @@ export function SlackConversationActions({
       {link === null ? null : (
         <Button size="sm" variant="outline" render={link}>
           <ExternalLinkIcon aria-hidden />
-          {gt("Open in Slack")}
+          {gt`Open in Slack`}
         </Button>
       )}
     </div>

@@ -15,8 +15,6 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, vi } from "vite-plus/test";
-
-import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
@@ -26,6 +24,8 @@ import {
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
+import packageJson from "../../package.json" with { type: "json" };
+import * as ActivationGuard from "../launchFence/ActivationGuard.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -100,7 +100,6 @@ it.effect(
       assert.equal(previewVersion, "1.2.5-preview.20261112.4603");
       assert.deepStrictEqual(authHeaders, ["Bearer cli-token"]);
 
-      // Stable still ignores draft releases even when authenticated.
       const stableVersion = yield* resolveNewestVersion("stable", "cli-token").pipe(
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -264,6 +263,125 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
 });
 
 it.layer(NodeServices.layer)("t3 update launcher", (it) => {
+  it.effect.each([
+    { reason: "open", fence: null, busy: false },
+    { reason: "stale", fence: "1970-01-01T00:00:00Z", busy: false },
+    { reason: "unreadable", fence: "malformed", busy: false },
+    { reason: "server-not-ready", fence: "2099-01-01T00:00:00Z", busy: true },
+  ])("t3 update refuses $reason before repointing the launcher", ({ reason, fence, busy }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-fence-" });
+      const targetVersion = "999.0.0";
+      const current = pinnedRuntimePaths(path, baseDir, packageJson.version, "linux");
+      const target = pinnedRuntimePaths(path, baseDir, targetVersion, "linux");
+      const launcher = path.join(baseDir, "t3");
+      const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+      yield* fs.makeDirectory(current.versionDir, { recursive: true });
+      yield* fs.makeDirectory(target.versionDir, { recursive: true });
+      yield* fs.makeDirectory(path.dirname(statePath), { recursive: true });
+      yield* fs.writeFileString(current.entryPath, "");
+      yield* fs.writeFileString(target.entryPath, "");
+      yield* fs.writeFileString(target.sentinelPath, `${targetVersion}\n`);
+      yield* fs.symlink(current.entryPath, launcher);
+      if (fence !== null) {
+        yield* fs.writeFileString(
+          path.join(baseDir, "operator.json"),
+          fence === "malformed"
+            ? "{"
+            : JSON.stringify({
+                v: 1,
+                account: "operator",
+                id: "hold",
+                operator: "operator",
+                reason: "update",
+                closed_at: "1970-01-01T00:00:00Z",
+                expires_at: fence,
+                token_sha256: "digest",
+              }),
+        );
+      }
+      let okToUpdate = true;
+      if (busy) {
+        yield* fs.writeFileString(
+          statePath,
+          JSON.stringify({
+            version: 1,
+            pid: process.pid,
+            port: 3748,
+            origin: "http://127.0.0.1:3748",
+            startedAt: "2026-01-01T00:00:00Z",
+            serviceManaged: true,
+          }),
+        );
+      }
+      const runner = ProcessRunner.ProcessRunner.of({
+        run: (input) =>
+          unrelatedLsof.run(input).pipe(
+            Effect.map((result) => {
+              if (!input.args.includes("__service-preflight")) return result;
+              okToUpdate = !busy;
+              return {
+                ...result,
+                stdout: JSON.stringify({
+                  status: "ready",
+                  version: targetVersion,
+                  launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+                }),
+              };
+            }),
+          ),
+      });
+      const run = runUpdate({
+        baseDir,
+        logsDir: baseDir,
+        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+        serverRuntimeStatePath: statePath,
+        channel: undefined,
+        requestedVersion: targetVersion,
+        allowDowngrade: true,
+        assumeYes: true,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(BootService.BootService, {
+              runningInsideService: false,
+              status: Effect.succeed({
+                supported: true,
+                installed: false,
+                current: false,
+                unitPath: path.join(baseDir, "t3code.service"),
+                logPath: path.join(baseDir, "service.log"),
+              }),
+            }),
+            Layer.succeed(ProcessRunner.ProcessRunner, runner),
+            ManagedPolicy.layerTest(),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("unexpected release lookup")),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.InvokedAs, launcher),
+        Effect.provide(ActivationGuard.layerCli(() => Effect.sync(() => ({ okToUpdate })))),
+        Effect.provideService(HostProcess.Environment, {
+          DP_FENCE_DIR: baseDir,
+          DP_FENCE_ACCOUNT: "operator",
+          T3CODE_LAUNCH_FENCE_ENFORCE: "true",
+        }),
+      );
+
+      const error = yield* run.pipe(Effect.flip);
+      assert.propertyVal(error, "_tag", "ActivationRefusedError");
+      assert.propertyVal(error, "reason", reason);
+      assert.equal(yield* fs.readLink(launcher), current.entryPath);
+    }),
+  );
+
   it.effect("replaces a legacy symlink with a script that execs the new version", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -278,6 +396,9 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
+      const script = path.join(root, "bin/t3-script");
+      yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
+      yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${script}\n`);
 
       const repointed = yield* repointLauncher({
         launchedAs: launcher,
@@ -286,13 +407,40 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       });
 
       assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
-      assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(newExe));
+      for (const file of [launcher, script]) {
+        assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
+      }
       // Replaced, not written through.
       assert.equal(yield* fs.readFileString(oldExe), "");
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect("repoints a recorded Windows launcher outside PATH", () =>
+  it.effect.each([
+    {
+      name: "repoints",
+      launchers: "a recorded Windows launcher outside PATH",
+      enforced: false,
+      includePath: false,
+    },
+    {
+      name: "refuses to repoint",
+      launchers: "a recorded Windows launcher outside PATH",
+      enforced: true,
+      includePath: false,
+    },
+    {
+      name: "repoints",
+      launchers: "generated Windows launchers on and off PATH",
+      enforced: false,
+      includePath: true,
+    },
+    {
+      name: "refuses to repoint",
+      launchers: "generated Windows launchers on and off PATH",
+      enforced: true,
+      includePath: true,
+    },
+  ])("$name $launchers with an open fence", ({ enforced, includePath }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -303,19 +451,41 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const launchedAs = path.join(runtimeDir, "versions", "1.0.0", "t3.exe");
       const targetEntryPath = path.join(runtimeDir, "versions", "2.0.0", "t3.exe");
       yield* fs.makeDirectory(runtimeDir, { recursive: true });
-      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
-      yield* fs.writeFileString(launcher, `@echo off\r\n"${launchedAs}" %*`);
       yield* fs.writeFileString(path.join(runtimeDir, "launchers"), `${launcher}\r\n`);
+      const onPath = path.join(root, "path bin", "t3.cmd");
+      const wrapper = path.join(root, "wrapper bin", "t3.cmd");
+      const wrapped = `@echo off\r\nset T3_FLAG=1\r\n"${launchedAs}" %*`;
+      const shims = includePath ? [onPath, launcher] : [launcher];
+      const original = `@echo off\r\n"${launchedAs}" %*`;
+      for (const shim of shims) {
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.writeFileString(shim, original);
+      }
+      if (includePath) {
+        yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
+        yield* fs.writeFileString(wrapper, wrapped);
+      }
 
-      const repointed = yield* repointLauncher({ launchedAs, baseDir, targetEntryPath });
-
-      assert.equal(Option.getOrUndefined(repointed), launcher);
-      assert.equal(yield* fs.readFileString(launcher), `@echo off\r\n"${targetEntryPath}" %*`);
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
+      const repoint = repointLauncher({ launchedAs, baseDir, targetEntryPath }).pipe(
+        Effect.provide(ActivationGuard.layerCli(() => Effect.die("no server status expected"))),
+        Effect.provideService(HostProcess.Environment, {
+          PATH: includePath ? `${path.dirname(wrapper)};${path.dirname(onPath)}` : "",
+          DP_FENCE_DIR: root,
+          DP_FENCE_ACCOUNT: "operator",
+          T3CODE_LAUNCH_FENCE_ENFORCE: String(enforced),
+        }),
+      );
+      if (enforced) {
+        assert.propertyVal(yield* repoint.pipe(Effect.flip), "reason", "open");
+      } else {
+        assert.equal(Option.getOrUndefined(yield* repoint), shims[0]);
+      }
+      const expected = enforced ? original : `@echo off\r\n"${targetEntryPath}" %*`;
+      for (const shim of shims) {
+        assert.equal(yield* fs.readFileString(shim), expected);
+      }
+      if (includePath) assert.equal(yield* fs.readFileString(wrapper), wrapped);
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -386,6 +556,15 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         yield* fs.writeFileString(launcher, edited);
         assert.isTrue(Option.isNone(yield* repoint({ PATH: path.dirname(launcher) })));
         assert.equal(yield* fs.readFileString(launcher), edited);
+
+        const custom = path.join(root, "custom/bin/t3");
+        yield* fs.makeDirectory(path.dirname(custom), { recursive: true });
+        for (const command of [launcher, custom]) {
+          yield* fs.writeFileString(command, posixLauncherScript(entry("1.0.0")), { mode: 0o755 });
+        }
+        yield* fs.writeFileString(path.join(home, "runtime/launchers"), `${launcher}\n${custom}\n`);
+        yield* repoint({ PATH: path.dirname(launcher) });
+        assert.equal(yield* fs.readFileString(custom), posixLauncherScript(entry("2.0.0")));
       }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
@@ -639,7 +818,6 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
       yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
       const unitPath = path.join(baseDir, "t3code.service");
       const logPath = path.join(baseDir, "boot-service.log");
-      // An earlier `t3 update` pointed the service at this version without restarting it.
       const service = Layer.mock(BootService.BootService, {
         runningInsideService: false,
         status: Effect.succeed<BootService.BootServiceStatus>({

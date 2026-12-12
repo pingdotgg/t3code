@@ -4,7 +4,7 @@ import type {
   PluginAgentRunsSoFar,
   PluginInitiativeBoard,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, part as gtPart, plural } from "gt-react";
 import { SignpostIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -94,10 +94,7 @@ export function PartsBar({
     <div className="flex flex-col gap-1.5">
       <div
         role="img"
-        aria-label={gt("{count, plural, one {# part} other {# parts}}: {states}", {
-          count: parts.length,
-          states: buckets.map(({ label }) => label).join(", "),
-        })}
+        aria-label={gt`${plural({ count: parts.length }, { one: gtPart`${{ count: parts.length }} part`, other: gtPart`${{ count: parts.length }} parts` })}: ${{ states: buckets.map(({ label }) => label).join(", ") }}`}
         className="flex gap-0.5"
       >
         {buckets.flatMap(({ parts, segment }) =>
@@ -133,18 +130,18 @@ function ModelCount({
   const name = agentModelName(model, catalog, m);
   const driverKind = engineDriverKind(model.engine);
   const roleLabels = {
-    executor: gt("Executor"),
-    reviewer: gt("Reviewer"),
-    fixer: gt("Fixer"),
-    judge: gt("Judge"),
-    other: gt("Agent"),
+    executor: gt`Executor`,
+    reviewer: gt`Reviewer`,
+    fixer: gt`Fixer`,
+    judge: gt`Judge`,
+    other: gt`Agent`,
   };
   const details = agents.map(({ role, part }) => {
-    if (role === "driver") return gt("Driving the initiative");
-    if (role === "supervisor") return gt("Supervising the initiative");
+    if (role === "driver") return gt`Driving the initiative`;
+    if (role === "supervisor") return gt`Supervising the initiative`;
     return part === null
       ? roleLabels[role]
-      : gt("{role} on {part}", { role: roleLabels[role], part: partTitles.get(part) || part });
+      : gt`${{ role: roleLabels[role] }} on ${{ part: partTitles.get(part) || part }}`;
   });
 
   return (
@@ -168,7 +165,7 @@ function ModelCount({
         )}
         <span className="wrap-anywhere text-foreground/80">{name}</span>
         {agents.length > 1 ? (
-          <span className="tabular-nums">{gt("×{count}", { count: agents.length })}</span>
+          <span className="tabular-nums">{gt`×${{ count: agents.length }}`}</span>
         ) : null}
       </TooltipTrigger>
       <TooltipPopup id={tooltipId} role="tooltip" side="bottom">
@@ -193,14 +190,14 @@ export function RunningNow({
   readonly catalog: AgentModelCatalog;
 }) {
   const gt = useGT();
-  if (running.length === 0) return <span>{gt("Nothing running now")}</span>;
+  if (running.length === 0) return <span>{gt`Nothing running now`}</span>;
 
   const partTitles = new Map(
     waves.flatMap(({ parts }) => parts.map(({ id, title }) => [id, title])),
   );
   return (
     <>
-      <span>{gt("Running now")}</span>
+      <span>{gt`Running now`}</span>
       {groupByModel(running).map(({ ref, items }, index) => (
         <span
           key={JSON.stringify([ref.engine, ref.model])}
@@ -223,27 +220,27 @@ export function RunsSoFar({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const title = gt("Agent runs so far");
+  const title = gt`Agent runs so far`;
   const largest = soFar.byModel.reduce((max, { runs }) => Math.max(max, runs), 0);
   const tallies = soFar.byModel.toSorted(
     (left, right) => Number(left.model === null) - Number(right.model === null),
   );
   const roleLabels = {
-    driver: gt("driver"),
-    supervisor: gt("supervisor"),
-    executor: gt("executor"),
-    reviewer: gt("reviewer"),
-    fixer: gt("fixer"),
-    judge: gt("judge"),
-    other: gt("other"),
+    driver: gt`driver`,
+    supervisor: gt`supervisor`,
+    executor: gt`executor`,
+    reviewer: gt`reviewer`,
+    fixer: gt`fixer`,
+    judge: gt`judge`,
+    other: gt`other`,
   } satisfies Record<PluginAgentRole, string>;
 
   return (
     <Popover>
       <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
         {soFar.complete
-          ? gt("{count, plural, one {# run so far} other {# runs so far}}", { count: soFar.runs })
-          : gt("{count, plural, one {# run seen} other {# runs seen}}", { count: soFar.runs })}
+          ? gt`${plural({ count: soFar.runs }, { one: gtPart`${{ count: soFar.runs }} run so far`, other: gtPart`${{ count: soFar.runs }} runs so far` })}`
+          : gt`${plural({ count: soFar.runs }, { one: gtPart`${{ count: soFar.runs }} run seen`, other: gtPart`${{ count: soFar.runs }} runs seen` })}`}
       </PopoverTrigger>
       <PopoverPopup aria-label={title} align="start" width="sm" padding="compact">
         <div className="flex flex-col gap-2 text-xs">
@@ -256,30 +253,24 @@ export function RunsSoFar({
               <UsageRow
                 key={JSON.stringify([tally.engine, tally.model])}
                 label={
-                  tally.model === null
-                    ? gt("Model not recorded")
-                    : agentModelName(tally, catalog, m)
+                  tally.model === null ? gt`Model not recorded` : agentModelName(tally, catalog, m)
                 }
                 fill={largest === 0 ? 0 : (tally.runs / largest) * 100}
                 tone={null}
                 value={String(tally.runs)}
-                ariaValue={gt("{count, plural, one {# run} other {# runs}}", { count: tally.runs })}
+                ariaValue={gt`${plural({ count: tally.runs }, { one: gtPart`${{ count: tally.runs }} run`, other: gtPart`${{ count: tally.runs }} runs` })}`}
                 tooltip={tally.roles
-                  .map(({ role, runs }) =>
-                    gt("{role} {count}", { role: roleLabels[role], count: runs }),
-                  )
+                  .map(({ role, runs }) => gt`${{ role: roleLabels[role] }} ${{ count: runs }}`)
                   .join(" · ")}
               />
             ))}
           </div>
           <p className="text-muted-foreground">
-            {gt(
-              "Counts every executor, reviewer, fixer and judge run, plus the driver and supervisor.",
-            )}
+            {gt`Counts every executor, reviewer, fixer and judge run, plus the driver and supervisor.`}
           </p>
           {soFar.complete ? null : (
             <p className="text-muted-foreground">
-              {gt("Runs from removed worktrees aren't counted.")}
+              {gt`Runs from removed worktrees aren't counted.`}
             </p>
           )}
         </div>

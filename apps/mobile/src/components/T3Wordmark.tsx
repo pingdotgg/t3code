@@ -13,7 +13,7 @@ export function T3Wordmark(props: {
   const gt = useGT();
   return (
     <Svg
-      accessibilityLabel={gt("Ru")}
+      accessibilityLabel={gt`Ru`}
       height={props.height}
       width={props.height}
       viewBox="-57 3 760 760"

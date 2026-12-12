@@ -130,13 +130,11 @@ export function SlackInbox({
         <EmptyMedia>
           <InboxIcon aria-hidden className="size-6 text-muted-foreground" />
         </EmptyMedia>
-        <EmptyTitle>
-          {filter === "needs-you" ? gt("Nothing needs you") : gt("Nothing here")}
-        </EmptyTitle>
+        <EmptyTitle>{filter === "needs-you" ? gt`Nothing needs you` : gt`Nothing here`}</EmptyTitle>
         <EmptyDescription>
           {filter === "needs-you"
-            ? gt("Mentions and direct messages show up here")
-            : gt("Mentions, direct messages and replies in your threads show up here")}
+            ? gt`Mentions and direct messages show up here`
+            : gt`Mentions, direct messages and replies in your threads show up here`}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -195,11 +193,11 @@ export function SlackInbox({
       ) : null}
       <div hidden={reading} className="flex min-h-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-2 ps-4 pe-2">
-          <h2 className="text-sm font-medium text-foreground">{gt("Slack")}</h2>
+          <h2 className="text-sm font-medium text-foreground">{gt`Slack`}</h2>
           {controls ? (
             <>
               <ToggleGroup
-                aria-label={gt("Filter")}
+                aria-label={gt`Filter`}
                 className="ms-auto"
                 value={[filter]}
                 onValueChange={(value) => {
@@ -209,13 +207,13 @@ export function SlackInbox({
               >
                 <FilterToggle
                   value="needs-you"
-                  label={gt("Needs you")}
-                  tooltip={gt("Mentions and direct messages")}
+                  label={gt`Needs you`}
+                  tooltip={gt`Mentions and direct messages`}
                 />
                 <FilterToggle
                   value="all"
-                  label={gt("All")}
-                  tooltip={gt("Also replies in threads you're in")}
+                  label={gt`All`}
+                  tooltip={gt`Also replies in threads you're in`}
                 />
               </ToggleGroup>
               <Menu>
@@ -227,7 +225,7 @@ export function SlackInbox({
                           <Button
                             size="icon-xs"
                             variant="ghost-muted"
-                            aria-label={gt("Slack options")}
+                            aria-label={gt`Slack options`}
                           />
                         }
                       >
@@ -235,7 +233,7 @@ export function SlackInbox({
                       </MenuTrigger>
                     }
                   />
-                  <TooltipPopup>{gt("Slack options")}</TooltipPopup>
+                  <TooltipPopup>{gt`Slack options`}</TooltipPopup>
                 </Tooltip>
                 <MenuPopup align="end" side="bottom">
                   {teamId === undefined ? null : (
@@ -249,14 +247,14 @@ export function SlackInbox({
                       }
                     >
                       <ExternalLinkIcon aria-hidden />
-                      {gt("Open Slack")}
+                      {gt`Open Slack`}
                     </MenuItem>
                   )}
                   <MenuItem
                     onClick={() => void navigate({ to: "/settings/source-control", hash: "slack" })}
                   >
                     <SettingsIcon aria-hidden />
-                    {gt("Slack settings")}
+                    {gt`Slack settings`}
                   </MenuItem>
                 </MenuPopup>
               </Menu>

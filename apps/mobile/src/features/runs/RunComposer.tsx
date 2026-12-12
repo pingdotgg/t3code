@@ -67,48 +67,48 @@ function useRunComposerHint(hint: RunComposerHint): string {
     case "blocked":
       switch (hint.block) {
         case "offline":
-          return gt("Sending resumes when it reconnects");
+          return gt`Sending resumes when it reconnects`;
         case "steering-unavailable":
-          return gt("Messaging isn't available on this environment");
+          return gt`Messaging isn't available on this environment`;
         case "no-permission":
-          return gt("You can't send messages on this environment");
+          return gt`You can't send messages on this environment`;
         case "run-closed":
-          return gt("This run is closed");
+          return gt`This run is closed`;
       }
     case "refused":
       switch (hint.refusal) {
         case "slash-command":
         case "bang-command":
-          return gt("Commands can't be typed into a running session. Say it in words.");
+          return gt`Commands can't be typed into a running session. Say it in words.`;
         case "too-long":
-          return gt("This message is too long to send");
+          return gt`This message is too long to send`;
         case "too-many-attachments":
-          return gt("There are too many attachments to send");
+          return gt`There are too many attachments to send`;
         case "attachment-too-large":
-          return gt("An attachment is too large to send");
+          return gt`An attachment is too large to send`;
         case "empty":
-          return gt("Write a message to send it");
+          return gt`Write a message to send it`;
       }
     case "flattened":
-      return gt("Sent as one line");
+      return gt`Sent as one line`;
     case "as-file":
-      return gt("Sent as a file the session reads");
+      return gt`Sent as a file the session reads`;
     case "bypasses-supervisor":
-      return gt("Goes around the supervisor");
+      return gt`Goes around the supervisor`;
     case "queues-until": {
       const at = new Date(hint.at);
-      if (!Number.isFinite(at.getTime())) return gt("Waits until the session accepts it");
+      if (!Number.isFinite(at.getTime())) return gt`Waits until the session accepts it`;
       const time = at.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
-      return gt("Queues until {time}", { time });
+      return gt`Queues until ${{ time }}`;
     }
     case "reads-at-check-in":
-      return gt("Reads it at its next check-in");
+      return gt`Reads it at its next check-in`;
   }
 }
 
 function RunRecipientMenu(props: Pick<RunComposerProps, "to" | "onChangeTo">): ReactElement {
   const gt = useGT();
-  const label = props.to === "driver" ? gt("To: Driver") : gt("To: Supervisor");
+  const label = props.to === "driver" ? gt`To: Driver` : gt`To: Supervisor`;
   return (
     <Menu
       accessible
@@ -117,14 +117,14 @@ function RunRecipientMenu(props: Pick<RunComposerProps, "to" | "onChangeTo">): R
       actions={[
         {
           id: "supervisor",
-          title: gt("Supervisor"),
-          subtitle: gt("Reads it at its next check-in"),
+          title: gt`Supervisor`,
+          subtitle: gt`Reads it at its next check-in`,
           state: props.to === "supervisor" ? "on" : "off",
         },
         {
           id: "driver",
-          title: gt("Driver"),
-          subtitle: gt("Goes around the supervisor"),
+          title: gt`Driver`,
+          subtitle: gt`Goes around the supervisor`,
           state: props.to === "driver" ? "on" : "off",
         },
       ]}
@@ -165,7 +165,7 @@ export function RunComposer({
   const [selection, setSelection] = useState<ComposerEditorSelection>({ start: 0, end: 0 });
   const [contentHeight, setContentHeight] = useState(0);
   const ownerKey = useId();
-  const placeholder = to === "driver" ? gt("Message the driver") : gt("Message the supervisor");
+  const placeholder = to === "driver" ? gt`Message the driver` : gt`Message the supervisor`;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asynchronous dictation must see draft replacements made by the parent
   useLayoutEffect(() => {
@@ -219,7 +219,7 @@ export function RunComposer({
   const editorHeight =
     Math.ceil(Math.min(Math.max(contentHeight, bodyText.lineHeight), maxContentHeight)) +
     2 * editorInset;
-  const sendLabel = gt("Send");
+  const sendLabel = gt`Send`;
 
   return (
     <View className="gap-2 bg-screen px-3 pt-2 pb-1.5">
@@ -321,7 +321,7 @@ export function RunComposer({
                 />
                 <ComposerActionButton
                   size={chrome.controlSize}
-                  accessibilityLabel={props.sending ? gt("Sending") : sendLabel}
+                  accessibilityLabel={props.sending ? gt`Sending` : sendLabel}
                   icon="arrow.up"
                   variant="primary"
                   disabled={sendDisabled}

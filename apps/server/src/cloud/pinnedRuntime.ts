@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -25,10 +26,18 @@ import {
 } from "@t3tools/shared/cliRelease";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HttpObservability from "@t3tools/shared/httpObservability";
 
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { readServiceEnvironment } from "../serviceLauncher.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
-import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
+import {
+  isExactServiceVersion,
+  parseServiceState,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_STATE_FILE,
+} from "./serviceProtocol.ts";
 
 const PINNED_RUNTIME_DIR = "runtime";
 const PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10);
@@ -336,6 +345,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
           cause,
         }),
     ),
+    // A mirror's query can sign the download under any name, such as a token or signature.
+    HttpObservability.redactingEveryUrlParam,
   );
 });
 
@@ -666,6 +677,32 @@ export function launcherOwnsVersionsDir(
   return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
+/**
+ * A launch agent's PATH names the runtime it was installed with, and a launcher started before an
+ * update keeps passing that on. Point it at this runtime so agent shells run this `t3`.
+ */
+export const pointServicePathAtRuntime = Effect.fn("pinnedRuntime.pointServicePathAtRuntime")(
+  function* (baseDir: string, version: string) {
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const environment = yield* HostProcess.Environment;
+    const servicePath = environment.PATH;
+    if (environment[SERVICE_LAUNCHER_CONTEXT_ENV] === undefined || servicePath === undefined)
+      return;
+    const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
+    const { versionDir } = pinnedRuntimePaths(path, baseDir, version, platform);
+    const delimiter = platform === "win32" ? ";" : ":";
+    environment.PATH = servicePath
+      .split(delimiter)
+      .map((directory) =>
+        directory !== "" && launcherOwnsVersionsDir(path, versionsDir, directory)
+          ? versionDir
+          : directory,
+      )
+      .join(delimiter);
+  },
+);
+
 /** Node preserves argv0's spelling; resolve bare names on PATH to find the launcher symlink. */
 export const resolveLauncherPath = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -759,19 +796,21 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
 );
 
 /**
- * The `t3` this executable was started through on macOS or Linux: a legacy symlink into this
- * home's runtime/versions, or, since a script execs the executable and argv0 names it, an unedited
- * {@link posixLauncherScript} that runs it.
+ * The `t3` launchers that may have started this executable on macOS or Linux: the legacy symlink
+ * into this home's runtime/versions it was run through, if any, then, since a script execs the
+ * executable and argv0 names it, every unedited {@link posixLauncherScript} that runs it, PATH first.
  */
-export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_launcher")(
+export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_launchers")(
   function* (input: { readonly launchedAs: string; readonly versionsDir: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
+    const launchers: Array<string> = [];
     const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
     if (Option.isSome(linkTarget)) {
       const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
-      return isVersionExecutable(path, input.versionsDir, resolved) ? input.launchedAs : undefined;
+      if (!isVersionExecutable(path, input.versionsDir, resolved)) return launchers;
+      launchers.push(input.launchedAs);
     }
     const realPath = (file: string) =>
       fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
@@ -782,7 +821,7 @@ export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_laun
       realVersionsDir === undefined ||
       !isVersionExecutable(path, realVersionsDir, executable)
     ) {
-      return undefined;
+      return launchers;
     }
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(input.versionsDir), "launchers"))
@@ -805,16 +844,22 @@ export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_laun
     for (const candidate of candidates) {
       // The script itself, so an alias that links to it keeps working.
       const script = yield* realPath(candidate);
-      if (script === undefined) continue;
+      if (script === undefined || launchers.includes(script)) continue;
       // Like the shell, pass over a script nobody can execute.
       const info = yield* fs.stat(script).pipe(Effect.option);
       if (Option.isNone(info) || (info.value.mode & 0o111) === 0) continue;
       const target = yield* readPosixLauncherTarget(script);
-      if (target !== undefined && (yield* realPath(target)) === executable) return script;
+      if (target !== undefined && (yield* realPath(target)) === executable) launchers.push(script);
     }
-    return undefined;
+    return launchers;
   },
 );
+
+/** The first of {@link findPosixLaunchers}: the launcher a user most likely ran. */
+export const findPosixLauncher = (input: {
+  readonly launchedAs: string;
+  readonly versionsDir: string;
+}) => findPosixLaunchers(input).pipe(Effect.map((launchers) => launchers[0]));
 
 /** Writes {@link posixLauncherScript} at `launcher` in one rename, replacing a legacy symlink rather than writing through it. */
 export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_launcher")(
@@ -955,7 +1000,9 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
   readonly baseDir: string;
   readonly keep: ReadonlyArray<string>;
   readonly references: ReadonlyArray<string>;
+  readonly pruningAllowed: Effect.Effect<boolean>;
 }) {
+  if (!(yield* input.pruningAllowed)) return new Set<string>();
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
@@ -1053,9 +1100,15 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
     const target = path.join(versionsDir, `${PINNED_RUNTIME_PRUNED_PREFIX}${version}`);
     // Renaming first means an interrupted removal never leaves a partial tree that still carries
     // its sentinel and would pass for a complete install.
+    if (!(yield* input.pruningAllowed)) break;
     yield* fs.remove(target, { recursive: true, force: true }).pipe(
-      Effect.andThen(fs.rename(versionDir, target)),
-      Effect.andThen(Effect.sync(() => pruned.add(target))),
+      Effect.andThen(
+        Effect.gen(function* () {
+          if (!(yield* input.pruningAllowed)) return;
+          yield* fs.rename(versionDir, target);
+          pruned.add(target);
+        }),
+      ),
       Effect.catch((cause) =>
         Effect.logWarning("Could not remove an unused t3 runtime.", { version, cause }),
       ),
@@ -1076,12 +1129,34 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Standalone CLI calls can prune before constructing server layers.
+  let fence = Context.getOrUndefined(yield* Effect.context(), LaunchFence.LaunchFence);
+  if (fence === undefined) {
+    const inherited = yield* HostProcess.Environment;
+    const environment = yield* Effect.promise(() =>
+      readServiceEnvironment(input.baseDir, inherited).catch(() => undefined),
+    );
+    if (environment === undefined) {
+      yield* Effect.logWarning("Could not read the service environment for runtime pruning.", {
+        baseDir: input.baseDir,
+      });
+      return [];
+    }
+    fence = yield* LaunchFence.resolveLocation.pipe(
+      Effect.provideService(HostProcess.Environment, environment),
+      Effect.flatMap(LaunchFence.make),
+    );
+  }
+  const pruningAllowed = fence.enforced
+    ? Effect.map(fence.read, (hold) => hold === null)
+    : Effect.succeed(true);
   // Only selection and the renames race an install; deleting renamed trees can take a while.
   const pruned = yield* pinnedRuntimeInstallLock.withPermit(
-    selectUnusedRuntimes({ ...input, references: input.references ?? [] }),
+    selectUnusedRuntimes({ ...input, references: input.references ?? [], pruningAllowed }),
   );
   const removed: Array<string> = [];
   for (const target of pruned) {
+    if (!(yield* pruningAllowed)) break;
     const name = path.basename(target);
     yield* fs.remove(target, { recursive: true, force: true }).pipe(
       Effect.andThen(

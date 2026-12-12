@@ -4,7 +4,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { formatWorkingDurationLabel } from "@t3tools/client-runtime/state/models";
 import type { DispatchPair, DispatchPairRole, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -112,15 +112,13 @@ export function usePairNowItem(
         icon: <CirclePauseIcon className="text-warning-foreground" />,
         title: warning(
           since === null
-            ? gt("Paused at the {ceiling} ceiling", { ceiling })
-            : gt("Paused at the {ceiling} ceiling since {time}", { ceiling, time: since }),
+            ? gt`Paused at the ${{ ceiling }} ceiling`
+            : gt`Paused at the ${{ ceiling }} ceiling since ${{ time: since }}`,
         ),
         description:
           partsLeft === 0
             ? undefined
-            : gt("{count, plural, one {{count} part left.} other {{count} parts left.}}", {
-                count: partsLeft,
-              }),
+            : gt`${plural({ count: partsLeft }, { one: part`${{ count: partsLeft }} part left.`, other: part`${{ count: partsLeft }} parts left.` })}`,
         actions: raiseCeiling,
         needsPerson: true,
       };
@@ -130,28 +128,25 @@ export function usePairNowItem(
         id,
         icon: <TriangleAlertIcon className="text-warning-foreground" />,
         title: warning(
-          gt("{percent}% of the {ceiling} ceiling spent", {
-            percent: now.fractionPercent,
-            ceiling,
-          }),
+          gt`${{ percent: now.fractionPercent }}% of the ${{ ceiling }} ceiling spent`,
         ),
-        description: gt("Dispatch pauses the pair at {ceiling}.", { ceiling }),
+        description: gt`Dispatch pauses the pair at ${{ ceiling }}.`,
         actions: raiseCeiling,
       };
     case "driver-failed":
       return {
         id,
         icon: <CircleAlertIcon className="text-error-foreground" />,
-        title: <span className="text-error-foreground">{gt("Driver stopped with an error")}</span>,
+        title: <span className="text-error-foreground">{gt`Driver stopped with an error`}</span>,
         description: now.errorMessage ?? undefined,
-        actions: openSeat("driver", gt("Message driver")),
+        actions: openSeat("driver", gt`Message driver`),
         needsPerson: true,
       };
     case "gate-failing":
       return {
         id,
         icon: <TriangleAlertIcon className="text-warning-foreground" />,
-        title: warning(gt("Driver stuck on {part}", { part: now.part })),
+        title: warning(gt`Driver stuck on ${{ part: now.part }}`),
         description: now.detail === "" ? undefined : now.detail,
         actions: action("check-in"),
       };
@@ -162,12 +157,10 @@ export function usePairNowItem(
         icon: <ClockAlertIcon className="text-warning-foreground" />,
         title: warning(
           Number.isNaN(lastMs)
-            ? gt("Supervisor hasn't checked in")
-            : gt("Supervisor hasn't checked in for {duration}", {
-                duration: formatWorkingDurationLabel(nowMs - lastMs, messages),
-              }),
+            ? gt`Supervisor hasn't checked in`
+            : gt`Supervisor hasn't checked in for ${{ duration: formatWorkingDurationLabel(nowMs - lastMs, messages) }}`,
         ),
-        description: gt("The driver is still working unsupervised."),
+        description: gt`The driver is still working unsupervised.`,
         actions: action("check-in"),
       };
     }
@@ -178,10 +171,10 @@ export function usePairNowItem(
         icon: <RotateCwIcon className="text-info-foreground" />,
         title: (
           <span className="text-info-foreground">
-            {at === null ? gt("RuCode restarted") : gt("RuCode restarted at {time}", { time: at })}
+            {at === null ? gt`RuCode restarted` : gt`RuCode restarted at ${{ time: at }}`}
           </span>
         ),
-        description: gt("Dispatch is checking which parts finished before the driver continues."),
+        description: gt`Dispatch is checking which parts finished before the driver continues.`,
       };
     }
     case "continued": {
@@ -191,8 +184,8 @@ export function usePairNowItem(
         icon: <CircleCheckIcon />,
         title:
           at === null
-            ? gt("Continued after the restart")
-            : gt("Continued at {time} after the restart", { time: at }),
+            ? gt`Continued after the restart`
+            : gt`Continued at ${{ time: at }} after the restart`,
       };
     }
     case "degraded":
@@ -202,11 +195,11 @@ export function usePairNowItem(
         icon: <TriangleAlertIcon className="text-warning-foreground" />,
         title: warning(
           now.kind === "degraded"
-            ? gt("Dispatch reports a problem with this pair")
-            : gt("The supervisor needs you"),
+            ? gt`Dispatch reports a problem with this pair`
+            : gt`The supervisor needs you`,
         ),
         description: now.detail === "" ? undefined : now.detail,
-        actions: openSeat("supervisor", gt("Open supervisor")),
+        actions: openSeat("supervisor", gt`Open supervisor`),
         needsPerson: true,
       };
     case "decision": {
@@ -244,8 +237,8 @@ export function usePairNowItem(
       return {
         id,
         icon: <CirclePauseIcon />,
-        title: gt("Supervision paused"),
-        description: gt("The driver keeps working; no check-ins until you resume."),
+        title: gt`Supervision paused`,
+        description: gt`The driver keeps working; no check-ins until you resume.`,
         actions: action("resume-supervision"),
       };
     case "stopped": {
@@ -253,7 +246,7 @@ export function usePairNowItem(
       return {
         id,
         icon: <CircleStopIcon />,
-        title: at === null ? gt("Pair stopped") : gt("Pair stopped at {time}", { time: at }),
+        title: at === null ? gt`Pair stopped` : gt`Pair stopped at ${{ time: at }}`,
         actions: action("settle"),
       };
     }

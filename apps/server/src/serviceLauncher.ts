@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 // @effect-diagnostics globalTimers:off
-// The launcher must survive unloadable server versions; use Node built-ins without Effect.
+// The launcher must survive unloadable server versions; keep recovery independent of server layers.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -10,7 +10,7 @@ import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
-import { isNoCopyOnWrite, markNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import { isNoCopyOnWrite, markNoCopyOnWrite, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
 import type {
   PendingServiceUpdate,
@@ -49,6 +49,7 @@ import {
 } from "./legacyServerOwner.ts";
 
 const HANDOFF_DELAY_MS = 2_000;
+const QUIET_CHECK_TIMEOUT_MS = 5_000;
 /**
  * Migrations count toward it and can scale with the database: tens of GB on a cold page cache
  * take minutes. A missed window rolls back the database, so the next attempt pays the same cost.
@@ -422,8 +423,10 @@ const ONLINE_BACKUP_WAL_HEADROOM_BYTES = 2 * 128 * 1024 ** 2;
 
 async function statDatabaseFiles(dbPath: string): Promise<ReadonlyArray<NodeFS.Stats>> {
   const stats: Array<NodeFS.Stats> = [];
+  // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
+  const resolved = await NodeFSP.realpath(dbPath);
   for (const suffix of DB_FILE_SUFFIXES) {
-    const stat = await NodeFSP.stat(`${dbPath}${suffix}`).catch((cause: unknown) => {
+    const stat = await NodeFSP.stat(`${resolved}${suffix}`).catch((cause: unknown) => {
       if (suffix !== "" && (cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw cause;
     });
@@ -448,18 +451,31 @@ async function backupCanClone(dbPath: string, backupRoot: string): Promise<boole
     );
   }
   if (platform !== "linux") return false;
-  const probe = NodePath.join(backupRoot, `.clone-probe-${NodeCrypto.randomUUID()}`);
+  // Reflinking the database itself takes as long as the backup on fragmented files, so reflink
+  // small files from its directory instead; btrfs refuses reflinks across differing No_COW flags.
+  const resolved = await NodeFSP.realpath(dbPath);
+  const noCopyOnWrite = new Set<boolean>();
+  for (const suffix of DB_FILE_SUFFIXES) {
+    const source = `${resolved}${suffix}`;
+    if (suffix !== "" && !(await pathExists(source))) continue;
+    noCopyOnWrite.add(await isNoCopyOnWrite(source));
+  }
+  const probeName = `.clone-probe-${NodeCrypto.randomUUID()}`;
+  const probes: Array<string> = [];
   try {
-    for (const suffix of DB_FILE_SUFFIXES) {
-      const source = `${dbPath}${suffix}`;
-      if (suffix !== "" && !(await pathExists(source))) continue;
-      if (!(await runCp(["--reflink=always", source, `${probe}${suffix}`]))) return false;
+    for (const enabled of noCopyOnWrite) {
+      const source = NodePath.join(NodePath.dirname(resolved), `${probeName}-${enabled}`);
+      const destination = NodePath.join(backupRoot, `${probeName}-${enabled}`);
+      probes.push(source, destination);
+      await NodeFSP.writeFile(source, "", { flag: "wx", mode: 0o600 });
+      await setNoCopyOnWrite(source, enabled);
+      // Larger than a block, so btrfs cannot store it inline.
+      await NodeFSP.writeFile(source, NodeCrypto.randomBytes(64 * 1024));
+      if (!(await runCp(["--reflink=always", source, destination]))) return false;
     }
     return true;
   } finally {
-    for (const suffix of DB_FILE_SUFFIXES) {
-      await NodeFSP.rm(`${probe}${suffix}`, { force: true }).catch(() => undefined);
-    }
+    for (const probe of probes) await NodeFSP.rm(probe, { force: true }).catch(() => undefined);
   }
 }
 
@@ -527,7 +543,7 @@ async function startOnlineDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
   probe: Partial<BackupSpaceProbe> = {},
-): Promise<(() => Promise<void>) | undefined> {
+): Promise<{ finish: () => Promise<void>; discard: () => Promise<void> } | undefined> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return undefined;
   const { canClone } = { ...filesystemBackupSpaceProbe, ...probe };
@@ -571,7 +587,7 @@ async function startOnlineDatabaseBackup(
     release();
     return fallBack(cause);
   }
-  return async () => {
+  const finish = async () => {
     try {
       const wal = `${dbPath}-wal`;
       if (!(await pathExists(wal)))
@@ -586,6 +602,13 @@ async function startOnlineDatabaseBackup(
       release();
       await fallBack(cause);
     }
+  };
+  return {
+    finish,
+    discard: () => {
+      release();
+      return discardStaging();
+    },
   };
 }
 
@@ -602,9 +625,11 @@ async function backupDatabaseOnce(
   await NodeFSP.rm(stagingDir, { recursive: true, force: true });
   await NodeFSP.mkdir(stagingDir, { recursive: true, mode: 0o700 });
   try {
+    // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
+    const dbPath = await NodeFSP.realpath(pending.dbPath);
     for (const suffix of DB_FILE_SUFFIXES) {
       signal.throwIfAborted();
-      const source = `${pending.dbPath}${suffix}`;
+      const source = `${dbPath}${suffix}`;
       if (suffix !== "" && !(await pathExists(source))) continue;
       const destination = databaseBackupFile(stagingDir, suffix);
       await copyDatabaseFile(source, destination, signal);
@@ -846,6 +871,63 @@ function sendMessage(
   });
 }
 
+async function makeUpdateFenceReader(environment: NodeJS.ProcessEnv) {
+  const [Effect, NodeFileSystem, HostProcess, LaunchFence] = await Promise.all([
+    import("effect/Effect"),
+    import("@effect/platform-node/NodeFileSystem"),
+    import("@t3tools/shared/HostProcess"),
+    import("./launchFence/LaunchFence.ts"),
+  ]);
+  const location = await Effect.runPromise(
+    LaunchFence.resolveLocation.pipe(Effect.provideService(HostProcess.Environment, environment)),
+  );
+  if (!location.enforced) return undefined;
+  const reader = await Effect.runPromise(
+    LaunchFence.make(location).pipe(Effect.provide(NodeFileSystem.layer)),
+  );
+  return () =>
+    Effect.runPromise(
+      Effect.map(reader.read, (hold) => LaunchFence.updateAuthorization(hold)?.message),
+    );
+}
+
+async function checkChildQuiet(
+  child: NodeChildProcess.ChildProcess,
+  stopSignal: AbortSignal,
+): Promise<string | undefined> {
+  const stopped = "The service launcher is stopping.";
+  if (stopSignal.aborted) return stopped;
+  const checkId = NodeCrypto.randomUUID();
+  const result = Promise.withResolvers<string | undefined>();
+  const timeoutReason = "The server did not report quiet within five seconds.";
+  const disconnected = () => result.resolve("The server disconnected during the quiet check.");
+  const onStop = () => result.resolve(stopped);
+  const deadline = performance.now() + QUIET_CHECK_TIMEOUT_MS;
+  // The handoff owns the transition queue while it waits for this reply.
+  const onMessage = (value: unknown) => {
+    const message = decodeServiceLauncherChildMessage(value);
+    if (message?.type !== "quiet-report" || message.checkId !== checkId) return;
+    if (performance.now() >= deadline) {
+      result.resolve(timeoutReason);
+      return;
+    }
+    result.resolve(message.quiet ? undefined : "The server is not quiet.");
+  };
+  child.on("message", onMessage);
+  child.once("disconnect", disconnected);
+  stopSignal.addEventListener("abort", onStop, { once: true });
+  const timer = setTimeout(() => result.resolve(timeoutReason), QUIET_CHECK_TIMEOUT_MS);
+  try {
+    void sendMessage(child, { type: "quiet-check", checkId }).catch(disconnected);
+    return await result.promise;
+  } finally {
+    clearTimeout(timer);
+    child.off("message", onMessage);
+    child.off("disconnect", disconnected);
+    stopSignal.removeEventListener("abort", onStop);
+  }
+}
+
 function waitForExit(child: NodeChildProcess.ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => child.once("exit", () => resolve()));
@@ -982,6 +1064,7 @@ export class Launcher {
   readonly #backupSpaceProbe: Partial<BackupSpaceProbe> | undefined;
   readonly #serviceUnit: ServiceUnit | undefined;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
+  #updateFenceReader: ReturnType<typeof makeUpdateFenceReader> | undefined;
   readonly #stateDirOwnerPollMs: number;
   #stateDirFreeProbes = 0;
   readonly #output: number | undefined;
@@ -1202,6 +1285,16 @@ export class Launcher {
     }
   }
 
+  async #clearUnverifiedUpdate(pending: PendingServiceUpdate): Promise<void> {
+    const backupDir = databaseBackupDir(this.#baseDir, pending.id);
+    await NodeFSP.rm(`${backupDir}.staging`, { recursive: true, force: true }).catch(
+      () => undefined,
+    );
+    await discardDatabaseBackup(this.#baseDir, pending.id).catch(() => undefined);
+    const { update: _update, ...next } = this.#state;
+    await this.#selectState(next);
+  }
+
   async #recover(): Promise<void> {
     await this.#claimServing();
     // Clear old stop markers to preserve future tunnels; clear restart-pending only for the awaited version to avoid CLI races.
@@ -1232,6 +1325,10 @@ export class Launcher {
       process.stderr.write(
         `[service-launcher] Could not clear ${restartPending}: ${error instanceof Error ? error.message : String(error)}\n`,
       );
+    }
+    const unverified = this.#state.update;
+    if (unverified?.status === "pending" && unverified.awaitingQuietCheck) {
+      await this.#clearUnverifiedUpdate(unverified);
     }
     const update = this.#state.update;
     if (update?.status !== "pending") {
@@ -1292,6 +1389,7 @@ export class Launcher {
     const context: ServiceLauncherContext = {
       protocol: SERVICE_LAUNCHER_PROTOCOL,
       childVersion: version,
+      supportsQuietCheck: true,
       ...(update === undefined ? {} : { update }),
     };
     const spawnArguments = runtimeSpawnArguments(paths);
@@ -1328,7 +1426,9 @@ export class Launcher {
     this.#child = managed;
     child.on("message", (value) => {
       const message = decodeServiceLauncherChildMessage(value);
-      if (message !== undefined) this.#enqueue(() => this.#handleMessage(managed, message));
+      if (message !== undefined && message.type !== "quiet-report") {
+        this.#enqueue(() => this.#handleMessage(managed, message));
+      }
     });
     child.once("exit", (code, signal) =>
       this.#enqueue(() => this.#handleExit(managed, code, signal)),
@@ -1342,7 +1442,10 @@ export class Launcher {
     }
   }
 
-  async #handleMessage(child: ManagedChild, message: ServiceLauncherChildMessage): Promise<void> {
+  async #handleMessage(
+    child: ManagedChild,
+    message: Exclude<ServiceLauncherChildMessage, { readonly type: "quiet-report" }>,
+  ): Promise<void> {
     if (this.#child !== child || this.#stopping) return;
     if (message.type === "request-update") {
       await this.#handleUpdateRequest(child, message);
@@ -1385,6 +1488,14 @@ export class Launcher {
       await reject("The requested target runtime is missing or incomplete.");
       return;
     }
+    const fenceReader = await (this.#updateFenceReader ??= makeUpdateFenceReader(
+      this.#environment,
+    ));
+    const fenceBlocker = await fenceReader?.();
+    if (fenceBlocker !== undefined) {
+      await reject(fenceBlocker);
+      return;
+    }
     // Failed checks must refuse updates rather than stop the server with unknown backup capacity.
     const backupBlocker = await databaseBackupBlocker(
       this.#baseDir,
@@ -1406,6 +1517,7 @@ export class Launcher {
       targetVersion: message.targetVersion,
       dbPath: message.dbPath,
       status: "pending",
+      ...(fenceReader === undefined ? {} : { awaitingQuietCheck: true }),
     };
     const next: ServiceState = { ...this.#state, update: pending };
     try {
@@ -1425,15 +1537,39 @@ export class Launcher {
     }
     this.#timer = undefined;
     // Anything thrown outside its own fallback still leaves the offline backup to run.
-    const finishOnlineBackup = await startOnlineDatabaseBackup(
+    const onlineBackup = await startOnlineDatabaseBackup(
       this.#baseDir,
       pending,
       this.#backupSpaceProbe,
     ).catch(() => undefined);
+    const { awaitingQuietCheck, ...trial } = pending;
+    if (awaitingQuietCheck) {
+      const readFence = await this.#updateFenceReader;
+      const reason =
+        readFence === undefined
+          ? "The launcher could not read the launch fence."
+          : ((await readFence()) ??
+            (await checkChildQuiet(child.process, this.#stopSignal.signal)) ??
+            (await readFence()) ??
+            (this.#stopRequested ? "The service launcher is stopping." : undefined));
+      if (reason !== undefined) {
+        await onlineBackup?.discard();
+        await this.#clearUnverifiedUpdate(pending).catch((cause: unknown) => {
+          this.#log(`[service-launcher] Could not clear the aborted update: ${String(cause)}\n`);
+        });
+        await sendMessage(child.process, {
+          type: "update-aborted",
+          updateId: pending.id,
+          reason,
+        }).catch(() => undefined);
+        return;
+      }
+    }
     this.#child = null;
     await this.#terminate(child.process);
-    await finishOnlineBackup?.();
-    await this.#startTrial(pending);
+    await onlineBackup?.finish();
+    if (awaitingQuietCheck) await this.#selectState({ ...this.#state, update: trial });
+    await this.#startTrial(trial);
   }
 
   async #handlePrepared(child: ManagedChild, updateId: string): Promise<void> {
@@ -1530,6 +1666,10 @@ export class Launcher {
   ): Promise<void> {
     if (this.#child !== child || this.#stopping) return;
     this.#child = null;
+    const unverified = this.#state.update;
+    if (unverified?.status === "pending" && unverified.awaitingQuietCheck) {
+      await this.#clearUnverifiedUpdate(unverified);
+    }
     if (code === STATE_DIR_OWNED_EXIT_CODE) {
       await this.#idleWhileStateDirOwned();
       return;

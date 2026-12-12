@@ -5,8 +5,9 @@ export const en = {
     defaultTitle: "RuCode",
     defaultDescription: "RuCode. The open-source control plane for coding agents.",
     socialImageAlt:
-      "RuCode: the open-source control plane for coding agents, with Claude Code, Codex, Cursor, OpenCode, Grok and Antigravity.",
+      "RuCode: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build, Muse Code and Antigravity.",
     homeLabel: "RuCode home",
+    docs: "Docs",
     download: "Download",
     starsLabel: "Star RuCode on GitHub, {stars} stars",
     githubStars: "{stars} GitHub stars",
@@ -23,7 +24,7 @@ export const en = {
     description: "RuCode. The open-source control plane for coding agents.",
     heroTitle: ["The open-source", "control plane", "for coding agents."],
     heroSub:
-      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Cursor, and Grok from one surface. Bring your own subscription. Fork the whole thing.",
+      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Grok Build, and Muse Code from one surface. Bring your own subscription. Fork the whole thing.",
     downloadForMac: "Download for macOS",
     downloadForWindows: "Download for Windows",
     downloadForLinux: "Download for Linux",
@@ -38,7 +39,7 @@ export const en = {
     readPost: "Read {handle}'s post on X",
     harnessTitle: "Bring your own sub",
     harnessBody:
-      "RuCode doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Cursor, or Grok with the credentials you already have. We orchestrate them, you keep your plan.",
+      "RuCode doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. We orchestrate them, you keep your plan.",
     googleSignIn: "Google sign-in",
     harnessPoints: [
       "No keys resold. No quota caps.",

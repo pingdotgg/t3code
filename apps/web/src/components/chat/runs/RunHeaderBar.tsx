@@ -145,7 +145,7 @@ export function RunHeaderBar(props: {
         {currentThread !== null ? (
           <>
             <Badge variant="outline" size="sm">
-              {gt("Earlier session")}
+              {gt`Earlier session`}
             </Badge>
             <Button
               size="xs"
@@ -157,9 +157,7 @@ export function RunHeaderBar(props: {
                 />
               }
             >
-              {role === "driver"
-                ? gt("Open the current driver")
-                : gt("Open the current supervisor")}
+              {role === "driver" ? gt`Open the current driver` : gt`Open the current supervisor`}
             </Button>
           </>
         ) : null}
@@ -173,7 +171,7 @@ export function RunHeaderBar(props: {
           render={
             <button
               type="button"
-              aria-label={gt("Show pair status: {status}", { status: statusLabel })}
+              aria-label={gt`Show pair status: ${{ status: statusLabel }}`}
               onClick={onOpenStatus}
             />
           }
@@ -199,11 +197,11 @@ export function RunHeaderBar(props: {
       </Tooltip>
       <Button size="sm" variant="ghost" disabled={closed} onClick={onMessageSupervisor}>
         <MessagesSquareIcon aria-hidden />
-        <span className="max-sm:sr-only">{gt("Message supervisor")}</span>
+        <span className="max-sm:sr-only">{gt`Message supervisor`}</span>
       </Button>
       <Menu>
         <MenuTrigger
-          render={<Button size="icon-sm" variant="ghost" aria-label={gt("More pair actions")} />}
+          render={<Button size="icon-sm" variant="ghost" aria-label={gt`More pair actions`} />}
         >
           <EllipsisIcon aria-hidden />
         </MenuTrigger>

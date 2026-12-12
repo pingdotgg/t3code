@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { cancelledBeforeStart } from "../orchestration-v2/RestartBackgroundNote.ts";
@@ -175,6 +176,11 @@ const make = Effect.gen(function* () {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
+  const fence = yield* LaunchFence.LaunchFence;
+  const checkLaunchFence = LaunchFence.refuseLaunch.pipe(
+    Effect.provideService(LaunchFence.LaunchFence, fence),
+  );
+  const warnedLaunchIntents = new Set<string>();
 
   const retryLater = (operation: string, intent: DpPairIntent) => (cause: unknown) =>
     Effect.as(
@@ -212,6 +218,7 @@ const make = Effect.gen(function* () {
         });
       }
     }
+    yield* checkLaunchFence;
     if (payload.parent_thread_id.trim() === "") return failed("parent_missing");
     const parentThreadId = ThreadId.make(payload.parent_thread_id);
     const parent = yield* liveShell(parentThreadId);
@@ -230,6 +237,7 @@ const make = Effect.gen(function* () {
     const model = resolveSelectableModel(CLAUDE_DRIVER, payload.model, provider.models);
     if (model === null) return failed("model_unknown");
 
+    yield* checkLaunchFence;
     const launched = yield* launches.launch({
       commandId: ids.commandId,
       threadId: ids.threadId,
@@ -436,6 +444,16 @@ const make = Effect.gen(function* () {
       switch (intent.kind) {
         case "launch":
           return yield* launch(environmentId, intent).pipe(
+            Effect.catchTags({
+              LaunchFenceHeldError: () => {
+                if (warnedLaunchIntents.has(intent.id)) return Effect.succeed(nothingYet);
+                warnedLaunchIntents.add(intent.id);
+                return Effect.logWarning(
+                  "Dispatch pair launch deferred while the launch fence is held",
+                  { intent: intent.id },
+                ).pipe(Effect.as(nothingYet));
+              },
+            }),
             Effect.catch(retryLater("launch", intent)),
           );
         case "deliver":

@@ -1,5 +1,5 @@
 import type { EnvironmentId, SlackRow } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, part, plural } from "gt-react";
 import { HashIcon, XIcon } from "lucide-react";
 import { memo } from "react";
 
@@ -67,7 +67,7 @@ function RowFaces({ faces }: { readonly faces: ReadonlyArray<SlackRowFace> | nul
 }
 
 function titleFallback(gt: Gt, kind: SlackRow["conversation"]["kind"]): string {
-  return kind === "group-dm" ? gt("Group message") : gt("Unknown person");
+  return kind === "group-dm" ? gt`Group message` : gt`Unknown person`;
 }
 
 function SlackConversationRowImpl({
@@ -84,14 +84,14 @@ function SlackConversationRowImpl({
   const preview =
     sender === null
       ? row.preview
-      : `${sender.kind === "you" ? gt("You") : sender.name}: ${row.preview}`;
+      : `${sender.kind === "you" ? gt`You` : sender.name}: ${row.preview}`;
   const showCount = row.unread && row.unreadCount !== null && row.unreadCount > 1;
   const body = (
     <>
       <RowFaces faces={slackRowFaces(row, viewerId)} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-2">
-          {row.unread ? <span className="sr-only">{`${gt("Unread")}, `}</span> : null}
+          {row.unread ? <span className="sr-only">{`${gt`Unread`}, `}</span> : null}
           <span
             className={cn(
               "min-w-0 flex-1 truncate text-sm",
@@ -116,7 +116,7 @@ function SlackConversationRowImpl({
                 : "text-muted-foreground",
             )}
           >
-            {row.readable ? preview : gt("Can't show this here")}
+            {row.readable ? preview : gt`Can't show this here`}
           </span>
           {row.unread ? (
             <span className="flex shrink-0 items-center gap-1 text-xs font-medium tabular-nums text-foreground">
@@ -124,9 +124,7 @@ function SlackConversationRowImpl({
                 <>
                   <span aria-hidden>{row.unreadCount}</span>
                   <span className="sr-only">
-                    {gt("{count, plural, one {# new message} other {# new messages}}", {
-                      count: row.unreadCount,
-                    })}
+                    {gt`${plural({ count: row.unreadCount }, { one: part`${{ count: row.unreadCount }} new message`, other: part`${{ count: row.unreadCount }} new messages` })}`}
                   </span>
                 </>
               ) : null}
@@ -183,14 +181,14 @@ function SlackConversationRowImpl({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Dismiss")}
+                  aria-label={gt`Dismiss`}
                   onClick={() => onDismiss(row)}
                 />
               }
             >
               <XIcon aria-hidden className="size-3.5" />
             </TooltipTrigger>
-            <TooltipPopup>{gt("Dismiss")}</TooltipPopup>
+            <TooltipPopup>{gt`Dismiss`}</TooltipPopup>
           </Tooltip>
         ) : null}
       </span>

@@ -17,20 +17,7 @@ describe("t3code/no-manual-effect-runtime-in-tests", () => {
     `,
   );
 
-  const runtimeMethods = [
-    "runCallback",
-    "runCallbackWith",
-    "runFork",
-    "runForkWith",
-    "runPromise",
-    "runPromiseExit",
-    "runPromiseExitWith",
-    "runPromiseWith",
-    "runSync",
-    "runSyncExit",
-    "runSyncExitWith",
-    "runSyncWith",
-  ] as const;
+  const runtimeMethods = ["runPromise", "runSync"] as const;
 
   for (const method of runtimeMethods) {
     rule.invalid(

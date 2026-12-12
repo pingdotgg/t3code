@@ -1,5 +1,5 @@
 import type { PluginInitiativeWave } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
@@ -25,19 +25,16 @@ export function WaveGroup({
   const open = userOpen ?? wave.state === "active";
   const title =
     wave.moreParts > 0
-      ? gt("{name} and {count, plural, one {# more part} other {# more parts}}", {
-          name: wave.name,
-          count: wave.moreParts,
-        })
+      ? gt`${{ name: wave.name }} and ${plural({ count: wave.moreParts }, { one: part`${{ count: wave.moreParts }} more part`, other: part`${{ count: wave.moreParts }} more parts` })}`
       : wave.name;
   const state =
     wave.state === "done"
-      ? gt("done")
+      ? gt`done`
       : wave.state === "active"
-        ? gt("in progress")
+        ? gt`in progress`
         : previousName === null
-          ? gt("waiting")
-          : gt("waits on {name}", { name: previousName });
+          ? gt`waiting`
+          : gt`waits on ${{ name: previousName }}`;
 
   return (
     <Collapsible open={open} onOpenChange={setUserOpen}>
@@ -49,10 +46,7 @@ export function WaveGroup({
             variant="panel"
             accessory={
               <span className="shrink-0 font-normal text-muted-foreground tabular-nums">
-                {gt("{settled} of {total} settled", {
-                  settled: wave.partsSettled,
-                  total: wave.partsTotal,
-                })}
+                {gt`${{ settled: wave.partsSettled }} of ${{ total: wave.partsTotal }} settled`}
               </span>
             }
           />
@@ -60,7 +54,7 @@ export function WaveGroup({
       >
         {title}{" "}
         <span className="ms-1 font-normal text-muted-foreground">
-          {gt("Wave {number} of {total} · {state}", { number: wave.number, total, state })}
+          {gt`Wave ${{ number: wave.number }} of ${{ total }} · ${{ state }}`}
         </span>
       </CollapsibleTrigger>
       <CollapsiblePanel>

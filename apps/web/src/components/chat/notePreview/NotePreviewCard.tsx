@@ -105,9 +105,7 @@ export function NotePreviewCard({
         <>
           <Separator />
           <footer className="flex items-center gap-2 text-xs text-muted-foreground">
-            {time && (
-              <time dateTime={note.sentAt ?? undefined}>{gt("As sent at {time}", { time })}</time>
-            )}
+            {time && <time dateTime={note.sentAt ?? undefined}>{gt`As sent at ${{ time }}`}</time>}
             {hasAction ? <div className="ms-auto shrink-0">{action}</div> : null}
           </footer>
         </>

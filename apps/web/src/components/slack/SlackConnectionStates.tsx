@@ -46,7 +46,7 @@ export function SlackNotConnectedState({
       <EmptyContent>
         {status.reason === "unavailable" ? (
           <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void retry()}>
-            {gt("Try again")}
+            {gt`Try again`}
           </Button>
         ) : (
           <Button
@@ -54,7 +54,7 @@ export function SlackNotConnectedState({
             variant="outline"
             onClick={() => void navigate(slackSettingsLink(environmentId))}
           >
-            {gt("Connect Slack")}
+            {gt`Connect Slack`}
           </Button>
         )}
       </EmptyContent>
@@ -72,7 +72,7 @@ export function SlackReconnectingBanner() {
         </ComposerBanner.Icon>
         <ComposerBanner.Content>
           <span className="truncate text-muted-foreground">
-            {gt("Live updates paused. Reconnecting…")}
+            {gt`Live updates paused. Reconnecting…`}
           </span>
         </ComposerBanner.Content>
       </ComposerBanner.Row>
@@ -88,11 +88,11 @@ export function SlackUnavailableState({ onRetry }: { readonly onRetry: () => voi
         <EmptyMedia>
           <SlackIcon aria-hidden className="size-6 text-muted-foreground" />
         </EmptyMedia>
-        <EmptyDescription>{gt("Slack isn't available here right now.")}</EmptyDescription>
+        <EmptyDescription>{gt`Slack isn't available here right now.`}</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <Button size="sm" variant="outline" onClick={onRetry}>
-          {gt("Try again")}
+          {gt`Try again`}
         </Button>
       </EmptyContent>
     </Empty>

@@ -1,6 +1,6 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import type { PairAction, PairActionItem } from "./chat/pair/pairView.logic";
@@ -9,6 +9,7 @@ export type PairMenuId = `pair-${PairAction}`;
 
 export type ThreadActionMenuId =
   | "find"
+  | "popout"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
@@ -23,11 +24,13 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | GroupMenuId
   | "rename"
   | "regenerate-title"
   | "mark-unread"
   | "share-guest"
   | "continue-in-terminal"
+  | "move-workspace"
   | "continue-elsewhere"
   | "copy"
   | "copy-path"
@@ -37,6 +40,9 @@ export type ThreadActionMenuId =
   | "archive"
   | "delete"
   | PairMenuId;
+
+/** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
+export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
 
 export type DraftActionMenuId =
   | "copy"
@@ -56,7 +62,7 @@ export function buildDraftActionMenuItems(
   return [
     {
       id: "copy",
-      label: resolve(msg("Copy", { $context: "submenu of things to copy" })),
+      label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
       icon: "copy",
       disabled: !options.hasPath && !options.hasBranch,
       children: [
@@ -64,7 +70,7 @@ export function buildDraftActionMenuItems(
           ? [
               {
                 id: "copy-path" as const,
-                label: resolve(msg("Path", { $context: "copy the file path" })),
+                label: resolve(msg({ context: "copy the file path" })`Path`),
                 icon: "folder",
               },
             ]
@@ -73,7 +79,7 @@ export function buildDraftActionMenuItems(
           ? [
               {
                 id: "copy-branch" as const,
-                label: resolve(msg("Branch", { $context: "copy the git branch name" })),
+                label: resolve(msg({ context: "copy the git branch name" })`Branch`),
                 icon: "git-branch",
               },
             ]
@@ -109,8 +115,14 @@ export interface ThreadActionMenuState {
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
+  /** Labs pop-out windows are on and this surface can open one. */
+  readonly canPopout?: boolean;
+  readonly isPoppedOut?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  readonly grouped?: boolean;
+  /** The groups this thread can join. */
+  readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
   readonly projectFilter: {
     readonly label: string;
@@ -138,6 +150,7 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
+  readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
   /** Set for Claude threads only. Translated here because native menus show labels as given. */
@@ -148,6 +161,7 @@ export interface ThreadActionMenuState {
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
+    "popout",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -181,12 +195,12 @@ export function isThreadTriageAction(action: string): boolean {
 }
 
 // Same source strings as the pair card's menu, so both share one translation.
-const PAIR_ACTION_LABELS: Record<PairAction, string> = {
-  "pause-supervision": msg("Pause supervision", { $context: "dispatch pair action" }),
-  "resume-supervision": msg("Resume supervision", { $context: "dispatch pair action" }),
-  "check-in": msg("Check in now", { $context: "dispatch pair action" }),
-  stop: msg("Stop pair", { $context: "dispatch pair action" }),
-  settle: msg("Settle pair", { $context: "dispatch pair action" }),
+const PAIR_ACTION_LABELS: Record<PairAction, string | Msg> = {
+  "pause-supervision": msg({ context: "dispatch pair action" })`Pause supervision`,
+  "resume-supervision": msg({ context: "dispatch pair action" })`Resume supervision`,
+  "check-in": msg({ context: "dispatch pair action" })`Check in now`,
+  stop: msg({ context: "dispatch pair action" })`Stop pair`,
+  settle: msg({ context: "dispatch pair action" })`Settle pair`,
 };
 
 /** The pair action a menu id stands for, or null for any other id. */
@@ -217,13 +231,59 @@ function buildPairMenuItems(
     ...(action.disabledReason === "after-it-stops"
       ? {
           detail: resolve(
-            msg("After it stops", {
-              $context: "dispatch pair, why Settle pair is unavailable while the pair still runs",
-            }),
+            msg({
+              context: "dispatch pair, why Settle pair is unavailable while the pair still runs",
+            })`After it stops`,
           ),
         }
       : {}),
   }));
+}
+
+/** Lists the groups to join. With none to join, the entry opens the dialog for a new group. */
+export function buildGroupMenuItems(
+  state: {
+    readonly grouped: boolean;
+    readonly groups: ReadonlyArray<ThreadGroup>;
+    readonly disabled?: boolean;
+  },
+  resolve: MessageResolver = m,
+): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
+  const { grouped, groups } = state;
+  const lock = state.disabled ? { disabled: true } : {};
+  return [
+    groups.length === 0
+      ? {
+          id: "group",
+          label: grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
+          icon: "list-tree",
+          ...lock,
+        }
+      : {
+          id: "groups",
+          label: grouped ? resolve(msg("Move to group")) : resolve(msg("Add to group")),
+          icon: "list-tree",
+          ...lock,
+          children: [
+            ...groups.map((group) => ({
+              id: `group:${group.id}` as const,
+              label: group.name,
+              ...lock,
+            })),
+            { id: "group", label: resolve(msg("New group…")), separatorBefore: true, ...lock },
+          ],
+        },
+    ...(grouped
+      ? [
+          {
+            id: "ungroup" as const,
+            label: resolve(msg("Remove from group")),
+            icon: "ungroup",
+            ...lock,
+          },
+        ]
+      : []),
+  ];
 }
 
 export function buildThreadActionMenuItems(
@@ -236,11 +296,26 @@ export function buildThreadActionMenuItems(
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
       : []),
+    ...(state.canPopout
+      ? [
+          state.isPoppedOut
+            ? {
+                id: "popout" as const,
+                label: resolve(msg("Return to main window")),
+                icon: "square-arrow-down-left",
+              }
+            : {
+                id: "popout" as const,
+                label: resolve(msg("Pop out into window")),
+                icon: "square-arrow-out-up-right",
+              },
+        ]
+      : []),
     ...(state.branch
       ? [
           {
             id: "new-thread-on-branch" as const,
-            label: resolve(msg("New thread on {branch}", { branch: state.branch })),
+            label: resolve(msg`New thread on ${{ branch: state.branch }}`),
             icon: "message-square-plus",
           },
         ]
@@ -269,7 +344,7 @@ export function buildThreadActionMenuItems(
             ? { id: "unsnooze" as const, label: resolve(msg("Wake thread")), icon: "clock" }
             : {
                 id: "snooze" as const,
-                label: resolve(msg("Snooze", { $context: "verb, snooze the thread" })),
+                label: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
                 icon: "clock",
                 disabled: !state.canSnoozeNow,
                 children: [
@@ -286,6 +361,9 @@ export function buildThreadActionMenuItems(
                 ],
               },
         ]
+      : []),
+    ...(state.grouped !== undefined
+      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
       : []),
     {
       id: "rename",
@@ -311,6 +389,16 @@ export function buildThreadActionMenuItems(
       : []),
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
+      : []),
+    ...(state.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace" as const,
+            label: resolve(msg("Move to project…")),
+            icon: "folder",
+            disabled: state.isRunning,
+          },
+        ]
       : []),
     ...(state.canContinueElsewhere
       ? [
@@ -339,7 +427,7 @@ export function buildThreadActionMenuItems(
             id: "filter-by-project" as const,
             label: state.projectFilter.isActive
               ? resolve(msg("Show all projects"))
-              : resolve(msg("Filter by {project}", { project: state.projectFilter.label })),
+              : resolve(msg`Filter by ${{ project: state.projectFilter.label }}`),
             icon: "folder-tree",
           },
         ]
@@ -368,7 +456,7 @@ export function buildThreadActionMenuItems(
               },
               {
                 id: "auto-settle:disabled" as const,
-                label: resolve(msg("Never", { $context: "auto-settle never" })),
+                label: resolve(msg({ context: "auto-settle never" })`Never`),
                 checked: !state.autoSettleEnabled,
               },
             ],
@@ -377,27 +465,27 @@ export function buildThreadActionMenuItems(
       : []),
     {
       id: "copy",
-      label: resolve(msg("Copy", { $context: "submenu of things to copy" })),
+      label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
       icon: "copy",
       separatorBefore: true,
       children: [
         {
           id: "copy-path",
-          label: resolve(msg("Path", { $context: "copy the file path" })),
+          label: resolve(msg({ context: "copy the file path" })`Path`),
           icon: "folder",
         },
         ...(state.branch
           ? [
               {
                 id: "copy-branch" as const,
-                label: resolve(msg("Branch", { $context: "copy the git branch name" })),
+                label: resolve(msg({ context: "copy the git branch name" })`Branch`),
                 icon: "git-branch",
               },
             ]
           : []),
         {
           id: "copy-thread",
-          label: resolve(msg("Thread", { $context: "copy the thread contents" })),
+          label: resolve(msg({ context: "copy the thread contents" })`Thread`),
           icon: "message-square",
         },
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
@@ -413,7 +501,7 @@ export function buildThreadActionMenuItems(
     },
     {
       id: "delete",
-      label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
+      label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
       destructive: true,
       icon: "trash",
     },

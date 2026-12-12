@@ -11,6 +11,7 @@ import {
   type CommandHandlers,
   type CommandScopeOptions,
   dispatchMenuAction,
+  hasCommandForKeyDown,
   registerCommands,
   registerMenuAction,
 } from "./dispatcher";
@@ -93,6 +94,47 @@ function prefixSurface(
 }
 
 describe("prefix dispatcher", () => {
+  it("routes a prefix sequence to its own window and leaves other windows unarmed", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    const main = vi.fn();
+    const other = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(() => frame.remove());
+    stack.use(vi.spyOn(appAtomRegistry, "get").mockReturnValue(DEFAULT_RESOLVED_KEYBINDINGS));
+    stack.defer(registerCommands({ "thread.nextWaiting": main }));
+    stack.defer(registerCommands({ "thread.nextWaiting": other }, { view: popout }));
+
+    const prefix = new popout.KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      ctrlKey: true,
+      cancelable: true,
+    });
+    popout.dispatchEvent(prefix);
+    expect(prefix.defaultPrevented).toBe(true);
+    expect(press("a").defaultPrevented).toBe(false);
+    const suffix = new popout.KeyboardEvent("keydown", { key: "a", cancelable: true });
+    popout.dispatchEvent(suffix);
+    expect(suffix.defaultPrevented).toBe(true);
+    expect(other).toHaveBeenCalledExactlyOnceWith(suffix);
+    expect(main).not.toHaveBeenCalled();
+
+    const mainPrefix = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      ctrlKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(mainPrefix);
+    expect(mainPrefix.defaultPrevented).toBe(true);
+    const mainSuffix = press("a");
+    expect(mainSuffix.defaultPrevented).toBe(true);
+    expect(main).toHaveBeenCalledExactlyOnceWith(mainSuffix);
+    expect(other).toHaveBeenCalledOnce();
+  });
+
   it.each(["terminal", "composer"])("captures the prefix and action ahead of the %s", (surface) => {
     using fixture = prefixSurface({ terminal: surface === "terminal" });
     const nextWaiting = vi.fn();
@@ -412,34 +454,25 @@ describe("command dispatcher", () => {
     expect(lower).toHaveBeenCalledOnce();
   });
 
-  it("lets a scope claim raw keys before command lookup", () => {
-    const onEscape = vi.fn((event: KeyboardEvent) => (event.key === "Escape" ? undefined : false));
-    const command = vi.fn();
-    using stack = new DisposableStack();
-    stack.defer(registerCommands({ "chat.new": command }, { keybindings, onKeyDown: onEscape }));
+  it.each([{ key: "k", isComposing: true, keyCode: 75 }])(
+    "leaves a composing keydown to the IME: %o",
+    (composition) => {
+      const command = vi.fn();
+      using stack = new DisposableStack();
+      stack.defer(registerCommands({ "chat.new": command }, { keybindings }));
 
-    press("Escape");
-    press("k");
+      const event = new KeyboardEvent("keydown", {
+        ...composition,
+        cancelable: true,
+        bubbles: true,
+      });
+      window.dispatchEvent(event);
 
-    expect(onEscape).toHaveBeenCalledTimes(2);
-    expect(command).toHaveBeenCalledOnce();
-  });
-
-  it("tells observers whether a scope consumed the key, after the scopes ran", () => {
-    const calls: Array<string> = [];
-    using stack = new DisposableStack();
-    stack.defer(
-      registerCommands({}, { observe: (_event, consumed) => calls.push(`observe:${consumed}`) }),
-    );
-    stack.defer(
-      registerCommands({ "chat.new": () => void calls.push("command") }, { keybindings }),
-    );
-
-    press("k");
-    press("x");
-
-    expect(calls).toEqual(["command", "observe:true", "observe:false"]);
-  });
+      expect(command).not.toHaveBeenCalled();
+      expect(event.defaultPrevented).toBe(false);
+      expect(hasCommandForKeyDown(event)).toBe(false);
+    },
+  );
 
   it("consumes a command chord pressed inside a confirmation without running its handler", () => {
     const command = vi.fn();
@@ -460,27 +493,27 @@ describe("command dispatcher", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it("skips capture scopes for keydowns inside a keybinding recorder", () => {
-    const command = vi.fn((event: KeyboardEvent) => {
-      event.preventDefault();
-    });
-    const recorder = document.createElement("div");
-    recorder.setAttribute("data-keybinding-capture", "");
-    const target = document.createElement("button");
-    recorder.append(target);
-    document.body.append(recorder);
+  it("gives a scope only the keys of its own window", () => {
+    // A thread pop-out's composer registers after the main window's; it must not take their keys.
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    const main = vi.fn();
+    const other = vi.fn();
     using stack = new DisposableStack();
-    stack.defer(() => recorder.remove());
-    stack.defer(registerCommands({ "chat.new": command }, { keybindings, capture: true }));
-
-    const event = new KeyboardEvent("keydown", { key: "k", cancelable: true, bubbles: true });
-    target.dispatchEvent(event);
-
-    expect(command).not.toHaveBeenCalled();
-    expect(event.defaultPrevented).toBe(false);
+    stack.defer(() => frame.remove());
+    stack.defer(registerCommands({ "chat.new": main }, { keybindings }));
+    stack.defer(registerCommands({ "chat.new": other }, { keybindings, view: popout }));
 
     press("k");
-    expect(command).toHaveBeenCalledOnce();
+    expect(main).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
+
+    popout.dispatchEvent(
+      new popout.KeyboardEvent("keydown", { key: "k", cancelable: true, bubbles: true }),
+    );
+    expect(other).toHaveBeenCalledOnce();
+    expect(main).toHaveBeenCalledOnce();
   });
 
   it("routes a menu action to its newest handler", () => {

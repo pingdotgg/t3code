@@ -2,11 +2,13 @@ import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -15,6 +17,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import {
   generatedWindowsShimTarget,
   isVersionExecutable,
+  launcherOwnsVersionsDir,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
@@ -94,7 +97,9 @@ export const ServiceLauncherHostProcess = Context.Reference<ServiceLauncherProce
   "t3/cloud/serviceLauncherHostProcess",
   {
     defaultValue: () => ({
-      connected: process.connected && process.send !== undefined,
+      get connected() {
+        return process.connected && process.send !== undefined;
+      },
       send: (message, callback) => {
         if (process.send === undefined) return false;
         return callback === undefined ? process.send(message) : process.send(message, callback);
@@ -248,6 +253,18 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
       }
     }
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+    const realVersionsDir = yield* fs
+      .realPath(versionsDir)
+      .pipe(Effect.orElseSucceed(() => versionsDir));
+    // The service does not see the installer's bin dir or PATH; the installer records its launcher.
+    const recorded = yield* fs
+      .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    for (const launcher of recorded.split(/\r?\n/)) {
+      if (path.isAbsolute(launcher) && path.basename(launcher) === "t3") {
+        candidates.add(path.resolve(launcher));
+      }
+    }
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform);
     for (const launchedAs of candidates) {
       yield* Effect.scoped(
@@ -266,12 +283,14 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
             ? path.resolve(path.dirname(launchedAs), linkTarget.value)
             : yield* readPosixLauncherTarget(launchedAs);
           if (current === undefined) return;
-          const relative = path.relative(versionsDir, current);
+          // The installer may have reached the same RuCode home through a symlink.
           if (
-            relative.length === 0 ||
-            relative === ".." ||
-            relative.startsWith(`..${path.sep}`) ||
-            path.isAbsolute(relative)
+            !launcherOwnsVersionsDir(path, versionsDir, current) &&
+            !launcherOwnsVersionsDir(
+              path,
+              realVersionsDir,
+              yield* fs.realPath(current).pipe(Effect.orElseSucceed(() => current)),
+            )
           )
             return;
           yield* writePosixLauncher({
@@ -309,6 +328,66 @@ export const awaitServiceLauncherStop = Effect.fn("cloud.service_launcher_client
     });
   },
 );
+
+export const respondToServiceLauncherUpdates = Effect.fn(
+  "cloud.service_launcher_client.respond_to_updates",
+)(function* <CheckError>(input: {
+  readonly currentVersion?: string;
+  readonly checkQuiet: () => Effect.Effect<boolean, CheckError>;
+}) {
+  const startup = yield* resolveStartup(input).pipe(Effect.option);
+  if (Option.isNone(startup) || !startup.value.managed) return;
+  const { host } = startup.value;
+
+  const messages =
+    yield* Queue.unbounded<
+      Extract<ServiceLauncherParentMessage, { type: "quiet-check" | "update-aborted" }>
+    >();
+  const disconnected = yield* Deferred.make<void>();
+  const onDisconnect = () => {
+    Deferred.doneUnsafe(disconnected, Effect.void);
+  };
+  const onMessage = (value: unknown) => {
+    const message = decodeServiceLauncherParentMessage(value);
+    if (message?.type === "quiet-check" || message?.type === "update-aborted") {
+      Queue.offerUnsafe(messages, message);
+    }
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      host.on("disconnect", onDisconnect);
+      host.on("message", onMessage);
+    }),
+    () =>
+      Effect.sync(() => {
+        host.off("message", onMessage);
+        host.off("disconnect", onDisconnect);
+      }),
+  );
+  if (!host.connected) return;
+
+  return yield* Effect.forever(
+    Effect.gen(function* () {
+      const message = yield* Queue.take(messages);
+      if (message.type === "update-aborted") {
+        yield* Effect.logWarning("The service launcher aborted the update", {
+          reason: message.reason,
+        });
+        return;
+      }
+      // The launcher can abort a check while the database read is still in flight.
+      yield* Effect.suspend(input.checkQuiet).pipe(
+        Effect.catchCause(() => Effect.succeed(false)),
+        Effect.flatMap((quiet) =>
+          Effect.sync(() => {
+            host.send({ type: "quiet-report", checkId: message.checkId, quiet }, () => {});
+          }).pipe(Effect.ignoreCause),
+        ),
+        Effect.forkScoped,
+      );
+    }),
+  ).pipe(Effect.raceFirst(Deferred.await(disconnected)));
+}, Effect.scoped);
 
 export const make = Effect.fn("cloud.service_launcher_client.make")(function* (options?: {
   readonly currentVersion?: string;

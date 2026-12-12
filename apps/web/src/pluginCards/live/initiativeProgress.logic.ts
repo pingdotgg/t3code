@@ -36,14 +36,14 @@ export function partBucketLabel(
 ): string {
   switch (bucket) {
     case "merged":
-      return resolve(msg("{count} merged", { count }));
+      return resolve(msg`${{ count }} merged`);
     case "review":
-      return resolve(msg("{count} in review", { count }));
+      return resolve(msg`${{ count }} in review`);
     case "progress":
-      return resolve(msg("{count} in progress", { count }));
+      return resolve(msg`${{ count }} in progress`);
     case "waiting":
-      return resolve(msg("{count} waiting on you", { count }));
+      return resolve(msg`${{ count }} waiting on you`);
     case "notStarted":
-      return resolve(msg("{count} not started", { count }));
+      return resolve(msg`${{ count }} not started`);
   }
 }

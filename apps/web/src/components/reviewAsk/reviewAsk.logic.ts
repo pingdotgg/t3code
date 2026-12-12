@@ -82,11 +82,7 @@ export function defaultReviewAskMessage(input: {
 }): string {
   const { prRef, title, prUrl, reviewerSlackId } = input;
   const request = m(
-    msg("{reviewer} could you review {prRef} when you have a moment? {title}", {
-      reviewer: `<@${reviewerSlackId}>`,
-      prRef,
-      title,
-    }),
+    msg`${{ reviewer: `<@${reviewerSlackId}>` }} could you review ${{ prRef }} when you have a moment? ${{ title }}`,
   );
   return `${request}\n${prUrl}`;
 }

@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
@@ -29,10 +31,12 @@ const state = vi.hoisted(() => ({
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
-  search: null as Record<string, unknown> | null,
+  detailReads: [] as Array<string>,
+  issuesSupported: true,
   listPending: false,
   listError: null as string | null,
   retry: vi.fn(),
+  search: null as Record<string, string> | null,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -60,24 +64,48 @@ vi.mock(import("~/state/environments"), async (original) => ({
       },
     ],
   })) as never,
-  useIssuesSupported: () => true,
+  useIssuesSupported: () => state.issuesSupported,
 }));
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
 }));
-vi.mock(import("~/state/issues"), async (original) => ({
-  ...(await original()),
-  useIssueList: () => ({
-    answers: useAtomValue(answers),
-    readAnswers: () => state.registry.get(answers),
-    isPending: state.listPending,
-    error: state.listError,
-    refresh: () => {},
-    reload: () => {},
-    retry: state.retry,
-  }),
-}));
+vi.mock(import("~/state/issues"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    issueEnvironment: {
+      ...actual.issueEnvironment,
+      detail: ((target: Parameters<typeof actual.issueEnvironment.detail>[0]) => {
+        state.detailReads.push(JSON.stringify(target));
+        return actual.issueEnvironment.detail(target);
+      }) as never,
+    },
+    useIssueList: () => ({
+      answers: useAtomValue(answers),
+      readAnswers: () => state.registry.get(answers),
+      isPending: state.listPending,
+      error: state.listError,
+      refresh: () => {},
+      reload: () => {},
+      retry: state.retry,
+    }),
+    useIssueFilterCandidates: () => ({
+      labels: [
+        { name: "bug", color: "d73a4a", description: null },
+        { name: "docs", color: "0075ca", description: null },
+      ],
+      assignees: [
+        { id: "1", login: "alice", name: null, avatarUrl: null },
+        { id: "2", login: "julius", name: null, avatarUrl: null },
+      ],
+      error: null,
+      isPending: false,
+      truncated: false,
+      assigneeSearch: [],
+    }),
+  };
+});
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const { useAtomCommand } = await original();
   const { issueEnvironment } = await import("~/state/issues");
@@ -99,7 +127,9 @@ import { IssuesPage } from "./IssuesPage";
 function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
+  state.detailReads = [];
   state.search = null;
+  state.issuesSupported = true;
   state.listPending = false;
   state.listError = null;
   state.retry.mockReset();
@@ -111,25 +141,6 @@ function setup() {
 
 const panelSurfaces = () =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF).surfaces;
-
-describe("IssuesPage shortcuts", () => {
-  it("closes the active issue tab on the right panel close shortcut", async () => {
-    using _setup = setup();
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    await using _screen = await render(<IssuesPage />);
-    expect(panelSurfaces()).toHaveLength(1);
-
-    await act(() => {
-      document.body.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "w", ctrlKey: true, bubbles: true, cancelable: true }),
-      );
-    });
-
-    expect(panelSurfaces()).toEqual([]);
-    expect(state.navigate).toHaveBeenCalledOnce();
-    expect(state.navigate).toHaveBeenCalledWith({ search: { who: "all", status: "open" } });
-  });
-});
 
 const cursorKey = "github.com owner/repo";
 
@@ -173,61 +184,40 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
   };
 }
 
-it("ignores a continuation that settles before React renders the published refresh", async () => {
-  using setupState = setup();
-  const { registry } = setupState;
-  registry.set(answers, [[environmentId, issuePage("1", "Old first page", "old-2")]]);
-  const late = Promise.withResolvers<AsyncResult.AsyncResult<IssueListResult>>();
-  state.loadPage
-    .mockResolvedValueOnce(AsyncResult.success(issuePage("2", "Old second page", "old-3")))
-    .mockReturnValueOnce(late.promise)
-    .mockResolvedValueOnce(AsyncResult.success(issuePage("5", "Refreshed second page", "new-3")))
-    .mockResolvedValue(AsyncResult.success(issuePage("6", "Unexpected third page", "new-4")));
-  // Hold the first-page notification until the pending command has completed. The
-  // registry value is still available synchronously to code applying the response.
-  const subscribe = registry.subscribe.bind(registry);
-  let deliverRefresh: (() => void) | undefined;
-  using _subscription = vi
-    .spyOn(registry, "subscribe")
-    .mockImplementation((atom, notify, options) =>
-      subscribe(
-        atom,
-        (value) => {
-          if (atom === answers) deliverRefresh = () => notify(value);
-          else notify(value);
-        },
-        options,
-      ),
+describe("IssuesPage selection", () => {
+  it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {
+    using setupState = setup();
+    setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
+    const listOnly = { who: "all", status: "open" };
+    state.search = listOnly;
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
     );
-  await using screen = await render(
-    <RegistryContext value={registry}>
-      <IssuesPage />
-    </RegistryContext>,
-  );
-  const loadMore = screen.getByRole("button", { name: "Load more", exact: true });
-  await act(() => (loadMore.element() as HTMLButtonElement).click());
-  await expect.element(screen.getByText("Old second page")).toBeVisible();
-  await act(() => (loadMore.element() as HTMLButtonElement).click());
-  await expect.element(screen.getByRole("button", { name: "Loading…" })).toBeVisible();
-  await act(() => {
-    registry.set(answers, [[environmentId, issuePage("4", "Refreshed first page", "new-2")]]);
-    late.resolve(AsyncResult.success(issuePage("3", "Delayed third page", "old-4")));
-  });
-  await expect
-    .element(screen.getByRole("button", { name: "Loading…", exact: true }))
-    .not.toBeInTheDocument();
-  expect(deliverRefresh).toBeTypeOf("function");
-  await act(() => deliverRefresh?.());
+    await using screen = await render(ui());
+    const row = screen.getByRole("button", { name: /Selected issue/ });
+    const panelOpen = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF)
+        .isOpen;
 
-  await expect.element(screen.getByText("Refreshed first page")).toBeVisible();
-  expect(screen.getByText("Refreshed second page").element()).toBeVisible();
-  expect(screen.getByText("Old first page").query()).toBeNull();
-  expect(screen.getByText("Delayed third page").query()).toBeNull();
-  expect(state.loadPage.mock.calls.map(([request]) => request.input.cursors?.[cursorKey])).toEqual([
-    "old-2",
-    "old-3",
-    "new-2",
-  ]);
+    await act(() => (row.element() as HTMLButtonElement).click());
+    state.search = selectedIssue;
+    await screen.rerender(ui());
+    await expect.element(row).toHaveAttribute("aria-current", "true");
+    const tabs = panelSurfaces();
+
+    state.search = listOnly;
+    await screen.rerender(ui());
+    await expect.element(row).not.toHaveAttribute("aria-current");
+    expect(panelOpen()).toBe(false);
+    expect(panelSurfaces()).toEqual(tabs);
+
+    state.search = selectedIssue;
+    await screen.rerender(ui());
+    await expect.element(row).toHaveAttribute("aria-current", "true");
+    expect(panelOpen()).toBe(true);
+  });
 });
 
 function noteEntry(title: string): IssueListResult["entries"][number] {
@@ -292,4 +282,66 @@ it("lists no note when the answers include the notes tracker", async () => {
   );
   await expect.element(page.getByRole("menuitemradio", { name: /github\.com/ })).toBeVisible();
   expect(page.getByRole("menuitemradio", { name: /Notes/ }).query()).toBeNull();
+});
+
+describe("IssuesPage list availability", () => {
+  it.each([
+    {
+      supported: false,
+      pending: true,
+      error: null,
+      content: "Update this environment's RuCode server to browse issues.",
+    },
+    { supported: true, pending: false, error: null, content: "No trackers to read" },
+  ])(
+    "shows $content when no list can be displayed",
+    async ({ supported, pending, error, content }) => {
+      using setupState = setup();
+      state.search = { who: "all", status: "open" };
+      state.issuesSupported = supported;
+      state.listPending = pending;
+      state.listError = error;
+      await using screen = await render(
+        <RegistryContext value={setupState.registry}>
+          <IssuesPage />
+        </RegistryContext>,
+      );
+      await expect.element(screen.getByText(content, { exact: true })).toBeVisible();
+    },
+  );
+
+  it("shows loading until the first issue list arrives", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    state.listPending = true;
+    const view = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(view());
+    const loading = screen.getByRole("status", { name: "Loading pull requests" });
+    await expect.element(loading).toBeVisible();
+    state.listPending = false;
+    setupState.registry.set(answers, [
+      [environmentId, issuePage("9", "Checkout button misaligned", "next")],
+    ]);
+    await screen.rerender(view());
+    await expect.element(screen.getByText("Checkout button misaligned")).toBeVisible();
+    await expect.element(loading).not.toBeInTheDocument();
+  });
+
+  it("shows a failed first read and lets the user retry", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    state.listError = "Could not read GitHub issues";
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await expect.element(screen.getByText("Could not read GitHub issues")).toBeVisible();
+    await screen.getByRole("button", { name: "Retry" }).click();
+    expect(state.retry).toHaveBeenCalledTimes(1);
+  });
 });

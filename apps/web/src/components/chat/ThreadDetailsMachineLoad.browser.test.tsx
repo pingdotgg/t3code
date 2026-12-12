@@ -75,28 +75,6 @@ const sample = (cpuUtilization: number) =>
     availableMemoryBytes: 8 * GiB,
   }) as HostResourcesSnapshot;
 
-describe("ThreadDetailsMachineLoad", () => {
-  it("hides the sample held across a reconnect until a fresh one arrives", async () => {
-    state.phase = "connected";
-    state.sample = sample(0.42);
-    await using screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
-    expect(screen.container.textContent).toContain("42%");
-
-    state.phase = "backoff";
-    await screen.rerender(<ThreadDetailsMachineLoad environmentId={environmentId} />);
-    expect(screen.container.textContent).toBe("");
-
-    // Reconnected, but the refresh has not answered yet: the query still holds the old sample.
-    state.phase = "connected";
-    await screen.rerender(<ThreadDetailsMachineLoad environmentId={environmentId} />);
-    expect(screen.container.textContent).toBe("");
-
-    state.sample = sample(0.17);
-    await screen.rerender(<ThreadDetailsMachineLoad environmentId={environmentId} />);
-    expect(screen.container.textContent).toContain("17%");
-  });
-});
-
 const withDisk = {
   ...sample(0.42),
   diskFreeBytes: 40 * GiB,

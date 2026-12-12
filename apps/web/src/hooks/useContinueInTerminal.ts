@@ -31,13 +31,13 @@ export function useContinueInTerminal() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Couldn't continue in a terminal"),
+          title: gt`Couldn't continue in a terminal`,
           description:
             refusal !== null
               ? m(refusal)
               : error instanceof Error
                 ? error.message
-                : gt("An error occurred."),
+                : gt`An error occurred.`,
         }),
       );
       return;
@@ -53,7 +53,7 @@ export function useContinueInTerminal() {
     );
     toastManager.add({
       type: copied ? "success" : "info",
-      title: copied ? gt("Copied. Run it in a terminal") : gt("Run this in a terminal"),
+      title: copied ? gt`Copied. Run it in a terminal` : gt`Run this in a terminal`,
       description: command,
     });
   };

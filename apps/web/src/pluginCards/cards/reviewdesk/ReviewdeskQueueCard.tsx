@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { InlineButton } from "~/components/ui/button";
@@ -23,7 +23,7 @@ export function ReviewdeskQueueCard({
   const hidden = hiddenRowCount(data);
   const actions = card.actions.map((action) =>
     action.id === "refresh"
-      ? { ...action, label: gt("Refresh", { $context: "verb, reload the reviewdesk queue" }) }
+      ? { ...action, label: gt({ context: "verb, reload the reviewdesk queue" })`Refresh` }
       : action,
   );
 
@@ -31,7 +31,7 @@ export function ReviewdeskQueueCard({
     openLink(url).catch((error: unknown) => {
       toastManager.add({
         type: "error",
-        title: gt("Could not open the merge request"),
+        title: gt`Could not open the merge request`,
         description: error instanceof Error ? error.message : undefined,
       });
     });
@@ -40,7 +40,7 @@ export function ReviewdeskQueueCard({
   return (
     <div className="@container/reviewdesk-queue">
       <PluginCardShell
-        label={gt("Whose turn")}
+        label={gt`Whose turn`}
         title={
           <>
             <span>{queueTitle(data, messages)}</span>
@@ -61,7 +61,7 @@ export function ReviewdeskQueueCard({
       >
         {data.status === "failed" ? (
           <p className="px-3 pb-2 text-xs text-muted-foreground">
-            {gt("reviewdesk did not answer. Refresh to try again.")}
+            {gt`reviewdesk did not answer. Refresh to try again.`}
           </p>
         ) : (
           <>
@@ -90,9 +90,7 @@ export function ReviewdeskQueueCard({
             )}
             {hidden > 0 ? (
               <p className="px-3 pb-2 text-xs text-muted-foreground">
-                {gt("{count, plural, one {# more in reviewdesk} other {# more in reviewdesk}}", {
-                  count: hidden,
-                })}
+                {gt`${plural({ count: hidden }, { one: part`${{ count: hidden }} more in reviewdesk`, other: part`${{ count: hidden }} more in reviewdesk` })}`}
               </p>
             ) : null}
           </>

@@ -25,6 +25,7 @@ import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
+import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -203,6 +204,7 @@ const withServer = Effect.fn("McpToolAccessJarvisTest.withServer")(function* <A,
       getSettings: record("settings read").pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
       updateSettings: () => unexpected("settings write"),
     }),
+    Layer.mock(McpSignIn.McpSignIn)({ saveServer: () => unexpected("MCP server save") }),
     Layer.mock(ServerEnvironment.ServerEnvironment)({
       getDescriptor: Effect.succeed({
         environmentId: scope.environmentId,

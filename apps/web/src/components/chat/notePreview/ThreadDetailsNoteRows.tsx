@@ -90,7 +90,7 @@ export function ThreadDetailsNoteRows({
       <CollapsibleTrigger render={<ThreadDetailsControl className="group" />}>
         <NotebookPenIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <span className="truncate">{gt("Notes")}</span>
+          <span className="truncate">{gt`Notes`}</span>
           <span className="shrink-0 text-muted-foreground tabular-nums">{notes.length}</span>
         </span>
         <ChevronDownIcon

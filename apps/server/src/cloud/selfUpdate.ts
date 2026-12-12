@@ -44,7 +44,12 @@ import {
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
-import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
+import {
+  decodeServiceLauncherContext,
+  decodeServiceUnit,
+  isExactServiceVersion,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+} from "./serviceProtocol.ts";
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -149,6 +154,14 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     yield* Effect.serviceOption(RestartGuard.RestartGuard),
     () => RestartGuard.idle,
   );
+  const checkEnforcedUpdate = yield* DesktopAppUpdate.makeEnforcedUpdateCheck;
+  const launcherContext =
+    checkEnforcedUpdate !== undefined && launcher.managed
+      ? (yield* HostProcess.Environment)[SERVICE_LAUNCHER_CONTEXT_ENV]
+      : undefined;
+  const supportsQuietCheck =
+    launcherContext !== undefined &&
+    decodeServiceLauncherContext(launcherContext)?.supportsQuietCheck === true;
   const mirror = managedUpdateMirror(policy.document);
   const releaseBaseUrl =
     mirror?.feedUrl ??
@@ -174,8 +187,10 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       databaseMigration: () => databaseMigrationHead(serverConfig.dbPath),
     });
 
-  const refuseWhileWorking = Effect.fnUntraced(function* (input: ServerSelfUpdateInput) {
-    if (input.force === true || input.stageOnly === true) return;
+  const refuseUnenforcedUpdateWhileWorking = Effect.fnUntraced(function* (
+    input: ServerSelfUpdateInput,
+  ) {
+    if (checkEnforcedUpdate !== undefined || input.force === true) return;
     const workInProgress = yield* restartGuard.workInProgress;
     if (workInProgress.workingThreads + workInProgress.runningParts > 0) {
       return yield* new ServerSelfUpdateError({
@@ -188,6 +203,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
+    const checkActivation = input.stageOnly === true ? undefined : checkEnforcedUpdate;
+    if (checkActivation !== undefined) yield* checkActivation;
     const policyRefusal = managedUpdateRefusal(
       policy.document,
       capability === "boot-service" ? cliReleaseChannelOf(input.targetVersion.trim()) : undefined,
@@ -199,12 +216,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
       if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
       if (desktopAppUpdate.available) {
-        yield* refuseWhileWorking(input);
+        yield* refuseUnenforcedUpdateWhileWorking(input);
         return yield* desktopAppUpdate.run(
           reportProgress,
           input.channel === undefined
             ? undefined
             : { channel: input.channel, targetVersion: input.targetVersion },
+          input.stageOnly === true ? { stageOnly: true } : undefined,
         );
       }
       return yield* failWith(
@@ -218,6 +236,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         "Remote updates require the RuCode background service. Run `t3 service install` on the server machine.",
       );
     }
+    if (checkActivation !== undefined && !supportsQuietCheck) {
+      return yield* failWith(
+        "The service launcher needs the final quiet check. Run `t3 service install` on the server machine to replace it.",
+      );
+    }
 
     const unsafeCrossing = crossesTrackUnsafely(input);
     if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
@@ -225,7 +248,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (!isExactServiceVersion(targetVersion)) {
       return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
     }
-    yield* refuseWhileWorking(input);
+    if (input.stageOnly !== true) yield* refuseUnenforcedUpdateWhileWorking(input);
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
     }
@@ -280,6 +303,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         return { targetVersion, method: "boot-service" as const };
       }
       yield* reportProgress("installing");
+      if (checkActivation !== undefined) yield* checkActivation;
       const updateId = yield* Effect.uninterruptible(
         launcher.requestUpdate({ targetVersion, dbPath: serverConfig.dbPath }).pipe(
           Effect.mapError((error) =>

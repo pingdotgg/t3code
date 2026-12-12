@@ -11,12 +11,13 @@ import {
   SlackIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -91,11 +92,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       )}
     >
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-      <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
+      <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
         <SidebarTrigger
           variant={backdropVariant ? "media-navigation" : "ghost"}
           className="relative top-auto translate-y-0"
-          aria-label={gt("Toggle main sidebar")}
+          aria-label={gt`Toggle main sidebar`}
         />
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
@@ -157,7 +158,7 @@ function HistoryNavigationButton({
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const enabled = useCanNavigateHistory(direction);
   const gt = useGT();
-  const label = direction === "back" ? gt("Go back") : gt("Go forward");
+  const label = direction === "back" ? gt`Go back` : gt`Go forward`;
   const shortcutLabel = shortcutLabelForCommand(
     keybindings,
     direction === "back" ? "navigation.back" : "navigation.forward",
@@ -195,7 +196,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("RuCode home")}
+      aria-label={gt`RuCode home`}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -293,7 +294,7 @@ const SidebarSlackItem = memo(function SidebarSlackItem({
         count > 0
           ? {
               text: count > 99 ? "99+" : String(count),
-              accessibleLabel: gt("Slack, {count, plural, one {# new} other {# new}}", { count }),
+              accessibleLabel: gt`Slack, ${plural({ count }, { one: part`${{ count }} new`, other: part`${{ count }} new` })}`,
             }
           : undefined
       }
@@ -325,14 +326,11 @@ const SidebarBoardItem = memo(function SidebarBoardItem({
   return (
     <SidebarUtilityItem
       icon={<LayoutDashboardIcon />}
-      label={gt("Board")}
+      label={gt`Board`}
       indicator={
         count > 0
           ? {
-              accessibleLabel: gt(
-                "Board, {count, plural, one {# decision waiting} other {# decisions waiting}}",
-                { count },
-              ),
+              accessibleLabel: gt`Board, ${plural({ count }, { one: part`${{ count }} decision waiting`, other: part`${{ count }} decisions waiting` })}`,
             }
           : undefined
       }
@@ -367,22 +365,25 @@ const SidebarJarvisItem = memo(function SidebarJarvisItem({
 });
 
 const SidebarMoreMenu = memo(function SidebarMoreMenu({
-  pullRequestsSupported,
-  issuesSupported,
+  pullRequestsVisible,
+  issuesVisible,
+  usageVisible,
   onPullRequests,
   onIssues,
   onUsage,
 }: {
-  pullRequestsSupported: boolean;
-  issuesSupported: boolean;
+  pullRequestsVisible: boolean;
+  issuesVisible: boolean;
+  usageVisible: boolean;
   onPullRequests: () => void;
   onIssues: () => void;
   onUsage: () => void;
 }) {
   const gt = useGT();
-  const moreLabel = gt("More", {
-    $context: "sidebar footer button that opens a menu of more pages",
-  });
+  if (!pullRequestsVisible && !issuesVisible && !usageVisible) return null;
+  const moreLabel = gt({
+    context: "sidebar footer button that opens a menu of more pages",
+  })`More`;
   return (
     <SidebarMenuItem className="-me-0.5 shrink-0">
       <Menu>
@@ -393,22 +394,24 @@ const SidebarMoreMenu = memo(function SidebarMoreMenu({
           <EllipsisIcon />
         </SharedTooltipTrigger>
         <MenuPopup side="top" align="end">
-          {pullRequestsSupported ? (
+          {pullRequestsVisible ? (
             <MenuItem onClick={onPullRequests}>
               <PullRequestGlyph.pullRequest />
-              {gt("Pull requests")}
+              {gt`Pull requests`}
             </MenuItem>
           ) : null}
-          {issuesSupported ? (
+          {issuesVisible ? (
             <MenuItem onClick={onIssues}>
               <IssueGlyph.issue />
-              {gt("Issues", { $context: "sidebar link to the list of issues" })}
+              {gt({ context: "sidebar link to the list of issues" })`Issues`}
             </MenuItem>
           ) : null}
-          <MenuItem onClick={onUsage}>
-            <ChartNoAxesColumnIcon />
-            {gt("Usage")}
-          </MenuItem>
+          {usageVisible ? (
+            <MenuItem onClick={onUsage}>
+              <ChartNoAxesColumnIcon />
+              {gt`Usage`}
+            </MenuItem>
+          ) : null}
         </MenuPopup>
       </Menu>
     </SidebarMenuItem>
@@ -429,6 +432,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -479,13 +483,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         <>
           <SidebarUtilityItem
             icon={<SettingsIcon />}
-            label={gt("Settings")}
+            label={gt`Settings`}
             onClick={handleSettingsClick}
           />
           {issuesSupported ? (
             <SidebarUtilityItem
               icon={<NotebookTextIcon />}
-              label={gt("Notes", { $context: "sidebar link to the notes page" })}
+              label={gt({ context: "sidebar link to the notes page" })`Notes`}
               onClick={handleNotesClick}
             />
           ) : null}
@@ -496,8 +500,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             hiddenDecisionCount={hiddenDecisionCount}
           />
           <SidebarMoreMenu
-            pullRequestsSupported={pullRequestsSupported}
-            issuesSupported={issuesSupported}
+            pullRequestsVisible={pullRequestsSupported && !hiddenEntries.includes("pullRequests")}
+            issuesVisible={issuesSupported && !hiddenEntries.includes("issues")}
+            usageVisible={!hiddenEntries.includes("usage")}
             onPullRequests={handlePullRequestsClick}
             onIssues={handleIssuesClick}
             onUsage={handleUsageClick}
@@ -518,9 +523,12 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 }) {
   return (
     <SidebarFooter>
-      <SidebarHostPressureWarning />
-      <SidebarProviderUpdatePill />
-      <SidebarUpdateArchitectureWarning />
+      {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
+      <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+        <SidebarHostPressureWarning />
+        <SidebarProviderUpdatePill />
+        <SidebarUpdateArchitectureWarning />
+      </div>
       <SidebarUtilityMenu hiddenDecisionCount={hiddenDecisionCount} />
     </SidebarFooter>
   );

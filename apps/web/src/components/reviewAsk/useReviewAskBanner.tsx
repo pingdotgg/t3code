@@ -233,7 +233,7 @@ export function useReviewAskBanner(
         size="xs"
         render={<a href={href} target="_blank" rel="noopener noreferrer" />}
       >
-        {gt("Open in Slack")}
+        {gt`Open in Slack`}
         <ArrowUpRightIcon aria-hidden className="size-3.5" />
       </Button>
     );
@@ -242,7 +242,7 @@ export function useReviewAskBanner(
     <>
       {openInSlack(ask)}
       <Button variant="ghost" size="xs" onClick={() => stopWatching(ask)}>
-        {gt("Stop watching")}
+        {gt`Stop watching`}
       </Button>
     </>
   );
@@ -250,20 +250,20 @@ export function useReviewAskBanner(
   switch (view.kind) {
     case "offered": {
       const reviewerName = view.prefill?.reviewer.name ?? suggestedName;
-      const dismissLabel = gt("Not now. Ask for review stays on the MR chip.");
+      const dismissLabel = gt`Not now. Ask for review stays on the MR chip.`;
       return {
         id: "review-ask",
         variant: "default",
         group: "attention",
         icon: link.snapshot.isDraft ? <PullRequestGlyph.draft /> : <PullRequestGlyph.pullRequest />,
-        title: gt("{ref} passed its pipeline", { ref }),
+        title: gt`${{ ref }} passed its pipeline`,
         ...(reviewerName === null
           ? {}
-          : { description: gt("Suggested reviewer: {name}", { name: reviewerName }) }),
+          : { description: gt`Suggested reviewer: ${{ name: reviewerName }}` }),
         actions: (
           <>
             <Button size="xs" data-review-ask-open="" onClick={state.openEditor}>
-              {gt("Ask for review…")}
+              {gt`Ask for review…`}
             </Button>
             <ComposerBanner.Dismiss
               aria-label={dismissLabel}
@@ -281,7 +281,7 @@ export function useReviewAskBanner(
         group: "attention",
         icon: <EyeIcon />,
         title: <WaitingTitle ask={view.ask} />,
-        description: gt("Watching {ref} for approval", { ref }),
+        description: gt`Watching ${{ ref }} for approval`,
         actions: watchingActions(view.ask),
       };
     case "draft-saved":
@@ -292,25 +292,23 @@ export function useReviewAskBanner(
         icon: <MessageSquareIcon />,
         title:
           view.ask.where.kind === "dm"
-            ? gt("Draft saved in Slack for {name}, not sent yet", {
-                name: firstName(view.ask.reviewer.name),
-              })
-            : gt("Draft saved in the Slack thread, not sent yet"),
-        description: gt("Watching {ref} for approval", { ref }),
+            ? gt`Draft saved in Slack for ${{ name: firstName(view.ask.reviewer.name) }}, not sent yet`
+            : gt`Draft saved in the Slack thread, not sent yet`,
+        description: gt`Watching ${{ ref }} for approval`,
         actions: watchingActions(view.ask),
       };
     case "approved": {
-      const dismissLabel = gt("Dismiss", { $context: "hides the approved review ask" });
+      const dismissLabel = gt({ context: "hides the approved review ask" })`Dismiss`;
       return {
         id: "review-ask",
         variant: "default",
         group: "attention",
         icon: <CircleCheckIcon className="text-success" />,
-        title: gt("{ref} approved", { ref }),
+        title: gt`${{ ref }} approved`,
         actions: (
           <>
             <Button variant="ghost" size="xs" onClick={(event) => openPrLink(event, link.url)}>
-              {gt("Open MR", { $context: "opens the merge request" })}
+              {gt({ context: "opens the merge request" })`Open MR`}
               <ArrowUpRightIcon aria-hidden className="size-3.5" />
             </Button>
             <ComposerBanner.Dismiss
@@ -339,10 +337,7 @@ function WaitingTitle({ ask }: { ask: ReviewAskAsk }) {
   const messages = useMessages();
   // The minute tick is UTC without a zone suffix, which Date.parse would read as local time.
   const nowMs = Date.parse(`${useNowMinute()}Z`);
-  return gt("Waiting on {name}, asked {time}", {
-    name: ask.reviewer.name,
-    time: formatRelativeTimeLabel(ask.sentAt ?? ask.askedAt, nowMs, messages),
-  });
+  return gt`Waiting on ${{ name: ask.reviewer.name }}, asked ${{ time: formatRelativeTimeLabel(ask.sentAt ?? ask.askedAt, nowMs, messages) }}`;
 }
 
 export function firstName(name: string): string {

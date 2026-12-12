@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { msg, useMessages } from "gt-react";
+import { msg, useMessages, plural, part } from "gt-react";
 import { Undo2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -14,16 +14,53 @@ import { InlineButton } from "../ui/button";
 import { SidebarMenuItem } from "../ui/sidebar";
 
 const SHORT_SUMMARY = {
-  Settled: msg("{count, plural, =1 {Settled,} other {Settled {count},}}"),
-  Snoozed: msg("{count, plural, =1 {Snoozed,} other {Snoozed {count},}}"),
-  Unpinned: msg("{count, plural, =1 {Unpinned,} other {Unpinned {count},}}"),
-  Archived: msg("{count, plural, =1 {Archived,} other {Archived {count},}}"),
-  Discarded: msg("{count, plural, =1 {Discarded,} other {Discarded {count},}}"),
+  Settled: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Settled,",
+        other: part`Settled ${{ count }},`,
+      },
+    )}`,
+  Snoozed: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Snoozed,",
+        other: part`Snoozed ${{ count }},`,
+      },
+    )}`,
+  Unpinned: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Unpinned,",
+        other: part`Unpinned ${{ count }},`,
+      },
+    )}`,
+  Archived: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Archived,",
+        other: part`Archived ${{ count }},`,
+      },
+    )}`,
+  Discarded: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Discarded,",
+        other: part`Discarded ${{ count }},`,
+      },
+    )}`,
 };
 
-const SHORT_SETTLED_WITH_NOTES = msg(
-  "{count, plural, =1 {Settled} other {Settled {count}}} · {notes, plural, one {{notes} note marked done} other {{notes} notes marked done}},",
-);
+const settledWithNotes = (count: number, notes: number) =>
+  msg`${plural({ count }, { "=1": "Settled", other: part`Settled ${{ count }}` })} · ${plural(
+    { notes },
+    { one: part`${{ notes }} note marked done`, other: part`${{ notes }} notes marked done` },
+  )},`;
 
 /**
  * Takes its own row under the sidebar footer's utility icons for about 5 seconds, so it never
@@ -38,13 +75,10 @@ export function SidebarThreadUndoNotice() {
     notice &&
     (notice.action === "Settled" && notice.notesMarkedDone > 0
       ? {
-          text: m(SHORT_SETTLED_WITH_NOTES, {
-            count: notice.count,
-            notes: notice.notesMarkedDone,
-          }),
+          text: m(settledWithNotes(notice.count, notice.notesMarkedDone)),
           withNotes: true,
         }
-      : { text: m(SHORT_SUMMARY[notice.action], { count: notice.count }), withNotes: false });
+      : { text: m(SHORT_SUMMARY[notice.action]({ count: notice.count })), withNotes: false });
 
   // Keeps the last text on screen while it fades out, then unmounts on transitionend.
   const [shownSummary, setShownSummary] = useState(summary);

@@ -403,12 +403,20 @@ const catalogs = import.meta.glob<Record<string, unknown>>("../../../i18n/transl
   import: "default",
 });
 
+const sendTimeSource = ["As sent at ", ["time"]];
+
+const labelsTheTime = (value: unknown) =>
+  Array.isArray(value) &&
+  value.some((part) => Array.isArray(part) && part[0] === "time") &&
+  value.some((part) => typeof part === "string" && /\S/.test(part));
+
 it.each(SUPPORTED_LOCALES)("carries the send time label in the %s catalog", async (locale) => {
-  const source = "As sent at {time}";
   const english = await catalogs["../../../i18n/translations/en.json"]!();
-  const key = Object.keys(english).find((id) => english[id] === source);
+  const key = Object.keys(english).find(
+    (id) => JSON.stringify(english[id]) === JSON.stringify(sendTimeSource),
+  );
   expect(key).toBeDefined();
   const catalog = await catalogs[`../../../i18n/translations/${locale}.json`]!();
-  expect(catalog[key!]).toEqual(expect.stringMatching(/\S.*\{time\}|\{time\}.*\S/));
-  if (locale !== "en") expect(catalog[key!]).not.toBe(source);
+  expect(labelsTheTime(catalog[key!])).toBe(true);
+  if (locale !== "en") expect(catalog[key!]).not.toEqual(sendTimeSource);
 });

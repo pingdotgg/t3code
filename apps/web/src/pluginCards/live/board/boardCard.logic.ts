@@ -1,5 +1,5 @@
 import type { PluginInitiativeOutcome, PluginRun } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, part, plural } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -122,7 +122,7 @@ export function boardCardAgentsLine(
   const { agentsRunning } = card;
   if (agentsRunning.length === 0) return null;
   const count = resolve(
-    msg("{count, plural, one {# agent} other {# agents}}", { count: agentsRunning.length }),
+    msg`${plural({ count: agentsRunning.length }, { one: part`${{ count: agentsRunning.length }} agent`, other: part`${{ count: agentsRunning.length }} agents` })}`,
   );
   const families = groupByModel(agentsRunning)
     .map(({ ref, items }) => {

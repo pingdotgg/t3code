@@ -76,10 +76,10 @@ export function PairCard(props: {
   const elapsedMs = pairElapsedMs(pair, toServerClock(environmentId, nowMs));
   const { wave, wavesTotal, partsMerged, partsTotal } = pair.progress;
   const progress: Array<LinePart> = [
-    { key: "wave", node: gt("Wave {wave} of {total}", { wave, total: wavesTotal }) },
+    { key: "wave", node: gt`Wave ${{ wave }} of ${{ total: wavesTotal }}` },
     {
       key: "parts",
-      node: gt("{merged} of {total} parts merged", { merged: partsMerged, total: partsTotal }),
+      node: gt`${{ merged: partsMerged }} of ${{ total: partsTotal }} parts merged`,
     },
   ];
   if (elapsedMs !== null) {
@@ -87,9 +87,9 @@ export function PairCard(props: {
   }
   const spendNote =
     tone === "reached"
-      ? gt("Ceiling reached")
+      ? gt`Ceiling reached`
       : tone === "near"
-        ? gt("{percent}% of ceiling", { percent: Math.floor(pair.spend.fraction * 100) })
+        ? gt`${{ percent: Math.floor(pair.spend.fraction * 100) }}% of ceiling`
         : null;
   const avatars = views.flatMap((view) => {
     const instanceId = shells[view.role]?.modelSelection.instanceId;
@@ -130,10 +130,7 @@ export function PairCard(props: {
                   className="flex flex-wrap items-center gap-x-1.5 text-xs font-medium tabular-nums"
                 >
                   <span className="whitespace-nowrap text-foreground">
-                    {gt("{total} of {ceiling}", {
-                      total: formatUsd(pair.spend.totalUsd),
-                      ceiling: formatUsd(pair.spend.ceilingUsd),
-                    })}
+                    {gt`${{ total: formatUsd(pair.spend.totalUsd) }} of ${{ ceiling: formatUsd(pair.spend.ceilingUsd) }}`}
                   </span>
                   {spendNote === null ? null : (
                     <span

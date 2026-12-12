@@ -21,7 +21,7 @@ export function NoteImageStrip(props: {
   const gt = useGT();
   if (props.items.length === 0) return <></>;
   return (
-    <ul className="flex flex-wrap gap-2" aria-label={gt("Images")}>
+    <ul className="flex flex-wrap gap-2" aria-label={gt`Images`}>
       {props.items.map((item) => (
         <li
           key={item.id}
@@ -41,7 +41,7 @@ export function NoteImageStrip(props: {
           {item.status === "uploading" ? (
             <span
               role="status"
-              aria-label={gt("Uploading {name}", { name: item.name })}
+              aria-label={gt`Uploading ${{ name: item.name }}`}
               className="absolute inset-x-0 bottom-0 flex justify-center bg-background/85 py-0.5"
             >
               <Spinner size="xs" aria-hidden />
@@ -52,7 +52,7 @@ export function NoteImageStrip(props: {
               <Button
                 variant="overlay"
                 size="icon-xs"
-                aria-label={gt("Retry upload for {name}", { name: item.name })}
+                aria-label={gt`Retry upload for ${{ name: item.name }}`}
                 onClick={() => props.onRetry?.(item.id)}
               >
                 <RefreshIcon />
@@ -63,7 +63,7 @@ export function NoteImageStrip(props: {
             <Button
               variant="media-close"
               size="icon-xs"
-              aria-label={gt("Remove {name}", { name: item.name })}
+              aria-label={gt`Remove ${{ name: item.name }}`}
               onClick={() => props.onRemove(item.id)}
             >
               <XIcon />

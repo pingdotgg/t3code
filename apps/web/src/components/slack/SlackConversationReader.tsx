@@ -10,7 +10,7 @@ import {
   type SlackRow,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, part, plural } from "gt-react";
 import {
   ArrowLeftIcon,
   ExternalLinkIcon,
@@ -61,18 +61,18 @@ function conversationTitle(
     case "private-channel":
       return `#${summary.name ?? summary.id}`;
     case "dm":
-      return summary.name ?? row?.author?.name ?? gt("Direct message");
+      return summary.name ?? row?.author?.name ?? gt`Direct message`;
     case "group-dm":
-      return summary.name ?? gt("Group message");
+      return summary.name ?? gt`Group message`;
   }
 }
 
 function conversationKindLabel(gt: Gt, summary: SlackConversationSummary | undefined): string {
   switch (summary?.kind) {
     case "dm":
-      return gt("Direct message");
+      return gt`Direct message`;
     case "group-dm":
-      return gt("Group message");
+      return gt`Group message`;
     default:
       return "";
   }
@@ -181,9 +181,9 @@ function DayDivider({ dayStartMs, timeZone }: { dayStartMs: number; timeZone: st
     new Intl.DateTimeFormat(locale, { timeZone, year: "numeric" }).format(ms);
   const label =
     dayStartMs === today
-      ? gt("Today")
+      ? gt`Today`
       : dayStartMs === slackDayStartMs(today - 1, timeZone)
-        ? gt("Yesterday")
+        ? gt`Yesterday`
         : new Intl.DateTimeFormat(locale, {
             timeZone,
             weekday: "long",
@@ -205,10 +205,10 @@ function DayDivider({ dayStartMs, timeZone }: { dayStartMs: number; timeZone: st
 function NewDivider() {
   const gt = useGT();
   return (
-    <div role="separator" aria-label={gt("New messages")} className="flex items-center gap-3 pt-3">
+    <div role="separator" aria-label={gt`New messages`} className="flex items-center gap-3 pt-3">
       <span aria-hidden className="h-px flex-1 bg-info/45" />
       <span aria-hidden className="text-xs font-medium text-info-foreground">
-        {gt("New")}
+        {gt`New`}
       </span>
     </div>
   );
@@ -228,7 +228,7 @@ function PageRetry({
     <div className="flex flex-wrap items-center justify-center gap-2 py-2 text-xs text-muted-foreground">
       <span>{text}</span>
       <Button size="xs" variant="outline" disabled={disabled} onClick={onRetry}>
-        {gt("Try again")}
+        {gt`Try again`}
       </Button>
     </div>
   );
@@ -324,14 +324,14 @@ function SlackConversationReaderBody({
   const permalink = reportedPermalink === null ? null : safeLinkUrl(reportedPermalink);
   const readable = failure?.reason !== "not-found" && (row?.readable ?? true);
   const title = conversationTitle(gt, summary, row);
-  const kind = isThread ? gt("Thread") : conversationKindLabel(gt, summary);
+  const kind = isThread ? gt`Thread` : conversationKindLabel(gt, summary);
   const reconnecting =
     placement === "panel" && status?._tag === "reconnecting" && status.userId !== undefined;
   const viewerId =
     status !== undefined && status._tag !== "not-connected" ? status.userId : undefined;
   const mentionNames = slackMentionNames(
     messages,
-    viewerId === undefined ? undefined : { id: viewerId, label: gt("you") },
+    viewerId === undefined ? undefined : { id: viewerId, label: gt`you` },
   );
   const people = otherPeople([row?.author, ...messages.map((message) => message.author)], viewerId);
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -345,7 +345,7 @@ function SlackConversationReaderBody({
     (message) => viewerId !== undefined && message.author?.id === viewerId,
   )?.author ?? {
     ...(viewerId === undefined ? {} : { id: viewerId }),
-    name: gt("You"),
+    name: gt`You`,
     isBot: false,
   };
   const shown = slackOutboxView(outbox.items, messages, viewer);
@@ -394,7 +394,7 @@ function SlackConversationReaderBody({
       disabled={reader.isPending && !reader.slow}
       onClick={reader.retry}
     >
-      {gt("Try again")}
+      {gt`Try again`}
     </Button>
   );
 
@@ -412,17 +412,14 @@ function SlackConversationReaderBody({
   const failureBody = (current: SlackConversationFailure): ReactNode => {
     switch (current.reason) {
       case "not-found":
-        return <ReaderMessage title={gt("Can't show this here")} />;
+        return <ReaderMessage title={gt`Can't show this here`} />;
       case "rate-limited":
         return (
           <ReaderMessage
             title={
               current.retryAfterSeconds === undefined
-                ? gt("Slack is busy. Try again in a moment.")
-                : gt(
-                    "Slack is busy. Try again in {count, plural, one {# second} other {# seconds}}.",
-                    { count: current.retryAfterSeconds },
-                  )
+                ? gt`Slack is busy. Try again in a moment.`
+                : gt`Slack is busy. Try again in ${plural({ count: current.retryAfterSeconds }, { one: part`${{ count: current.retryAfterSeconds }} second`, other: part`${{ count: current.retryAfterSeconds }} seconds` })}.`
             }
             action={retryButton}
           />
@@ -442,38 +439,38 @@ function SlackConversationReaderBody({
       case "unavailable":
         return (
           <ReaderMessage
-            title={gt("Couldn't load this conversation")}
-            description={gt("Slack can't be reached right now.")}
+            title={gt`Couldn't load this conversation`}
+            description={gt`Slack can't be reached right now.`}
             action={retryButton}
           />
         );
       case "missing-scope":
         return (
           <ReaderMessage
-            title={gt("Couldn't load this conversation")}
-            description={gt("Slack hasn't given RuCode access to read this conversation.")}
+            title={gt`Couldn't load this conversation`}
+            description={gt`Slack hasn't given RuCode access to read this conversation.`}
             action={retryButton}
           />
         );
       case "failed":
-        return <ReaderMessage title={gt("Couldn't load this conversation")} action={retryButton} />;
+        return <ReaderMessage title={gt`Couldn't load this conversation`} action={retryButton} />;
     }
   };
 
   const messageBody = (): ReactNode => {
     if (conversation === null) {
       return reader.slow ? (
-        <ReaderMessage title={gt("Slack is busy. Try again in a moment.")} action={retryButton} />
+        <ReaderMessage title={gt`Slack is busy. Try again in a moment.`} action={retryButton} />
       ) : (
         <MessageSkeleton />
       );
     }
     if (shown.messages.length === 0) {
-      return <ReaderMessage title={gt("No messages yet")} />;
+      return <ReaderMessage title={gt`No messages yet`} />;
     }
     const more = reader.earlierFailed ? (
       <PageRetry
-        text={isThread ? gt("Couldn't load more replies") : gt("Couldn't load earlier messages")}
+        text={isThread ? gt`Couldn't load more replies` : gt`Couldn't load earlier messages`}
         disabled={reader.loadingMore}
         onRetry={() => void reader.loadMore()}
       />
@@ -485,7 +482,7 @@ function SlackConversationReaderBody({
         disabled={reader.loadingMore}
         onClick={() => void reader.loadMore()}
       >
-        {isThread ? gt("Show more replies") : gt("Show earlier messages")}
+        {isThread ? gt`Show more replies` : gt`Show earlier messages`}
       </Button>
     );
     const items = slackReaderItems({
@@ -528,7 +525,7 @@ function SlackConversationReaderBody({
           )}
           {isThread ? more : null}
           {reader.newerFailed ? (
-            <PageRetry text={gt("Couldn't load newer messages")} onRetry={reader.retryNewer} />
+            <PageRetry text={gt`Couldn't load newer messages`} onRetry={reader.retryNewer} />
           ) : null}
         </div>
       </SlackMessageRunScopeContext>
@@ -551,7 +548,7 @@ function SlackConversationReaderBody({
         )}
       >
         {placement === "panel" && onBack !== undefined ? (
-          <IconAction label={gt("Back")} onClick={onBack}>
+          <IconAction label={gt`Back`} onClick={onBack}>
             <ArrowLeftIcon aria-hidden className="size-3.5" />
           </IconAction>
         ) : null}
@@ -578,12 +575,12 @@ function SlackConversationReaderBody({
           {placement === "panel" ? (
             <>
               {reader.canMarkUnseen ? (
-                <IconAction label={gt("Mark as unread")} onClick={markUnseen}>
+                <IconAction label={gt`Mark as unread`} onClick={markUnseen}>
                   <MailIcon aria-hidden className="size-3.5" />
                 </IconAction>
               ) : null}
               {permalink === null ? null : (
-                <IconAction label={gt("Open in Slack")} href={permalink}>
+                <IconAction label={gt`Open in Slack`} href={permalink}>
                   <ExternalLinkIcon aria-hidden className="size-3.5" />
                 </IconAction>
               )}

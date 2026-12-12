@@ -13,7 +13,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import { authCommand } from "./cli/auth.ts";
 import { environmentCommand } from "./cli/environment.ts";
-import { appCommand } from "./cli/app.ts";
+import { appCommand, fenceCommand, readActivationStatus } from "./cli/app.ts";
 import { browserCommand } from "./cli/browser.ts";
 import { pairCommand } from "./cli/pair.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
@@ -42,6 +42,7 @@ import { themeCommand } from "./cli/theme.ts";
 import { traceCommand } from "./cli/trace.ts";
 import { triageCommand } from "./cli/triage.ts";
 import { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
+import * as ActivationGuard from "./launchFence/ActivationGuard.ts";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
@@ -87,6 +88,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       startCommand,
       serveCommand,
       appCommand,
+      fenceCommand,
       pairCommand,
       authCommand,
       environmentCommand,
@@ -119,6 +121,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       triageCommand,
       cloudEnabled ? connectCommand : connectUnavailableCommand,
     ]),
+    Command.provide(ActivationGuard.layerCli(readActivationStatus)),
   );
 
 export const cli = makeCli();
@@ -126,10 +129,17 @@ export const cli = makeCli();
 export function runCli() {
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
+  const args = process.argv.slice(2);
+  const command = args.find(
+    (arg, index) => !arg.startsWith("-") && args[index - 1] !== "--log-level",
+  );
   offerCliInstall({
-    args: process.argv.slice(2),
-    // A child started over IPC (a service launcher) has no one to answer.
-    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) && process.send === undefined,
+    args,
+    // A fence check must leave installation state alone, and a launcher child has no one to answer.
+    interactive:
+      command !== "fence" &&
+      Boolean(process.stdin.isTTY && process.stdout.isTTY) &&
+      process.send === undefined,
     foreground: inTerminalForeground,
     confirm: confirmCliInstall,
   }).pipe(

@@ -79,8 +79,8 @@ function EnvironmentBootServiceOffer({
         type: "info",
         title:
           startsAt === "login"
-            ? m(msg("{machine} doesn't start {product} when you log in", { machine, product }))
-            : m(msg("{machine} doesn't start {product} at boot", { machine, product })),
+            ? m(msg`${{ machine }} doesn't start ${{ product }} when you log in`)
+            : m(msg`${{ machine }} doesn't start ${{ product }} at boot`),
         description: m(msg("Agents there stop if it restarts.")),
         timeout: 0,
         actionProps: { children: m(msg("Turn on…")), onClick: () => void enable() },

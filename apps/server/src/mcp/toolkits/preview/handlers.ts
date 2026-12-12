@@ -234,10 +234,21 @@ const handlers = {
     );
   }),
   preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
-    decodeActInput[action](input).pipe(
-      Effect.mapError(
-        (cause) => new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
-      ),
+    // The flat schema offers modifiers to every action; decoding would silently drop them.
+    (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
+      ? Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `${action} does not take modifiers; only press does.`,
+          }),
+        )
+      : decodeActInput[action](input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
+          ),
+        )
+    ).pipe(
       Effect.flatMap((decoded) =>
         invokeTargeted<object>(
           action,

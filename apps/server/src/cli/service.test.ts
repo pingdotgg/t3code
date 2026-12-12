@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -6,12 +7,21 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import { FetchHttpClient, HttpClient } from "effect/http";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { cli } from "../binCli.ts";
 import * as BootService from "../cloud/bootService.ts";
+import { pinnedRuntimePaths } from "../cloud/pinnedRuntime.ts";
+import { parseServiceState } from "../cloud/serviceProtocol.ts";
+import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { serviceCommand } from "./service.ts";
 
@@ -26,6 +36,8 @@ const status = {
 } as const;
 
 const newerServiceStatus = { ...status, current: false, installedVersion: "999.0.0" };
+const refuseStatusConnection = () =>
+  Promise.reject(new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }));
 
 function makeTestService(
   serviceStatus: BootService.BootServiceStatus,
@@ -64,6 +76,181 @@ function makeTestService(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands", (it) => {
+  it.effect.each([
+    ...(["install", "update"] as const).flatMap((command) => [
+      { command, reason: "open", fence: null },
+      { command, reason: "stale", fence: "1970-01-01T00:00:00Z" },
+      { command, reason: "unreadable", fence: "malformed" },
+      { command, reason: "server-not-ready", fence: "2099-01-01T00:00:00Z", status: "busy" },
+      { command, reason: "status-unavailable", fence: "2099-01-01T00:00:00Z", status: "malformed" },
+      {
+        command,
+        reason: "status-unavailable",
+        fence: "2099-01-01T00:00:00Z",
+        status: "unreachable",
+      },
+      { command, reason: null, fence: "2099-01-01T00:00:00Z", status: "quiet" },
+    ]),
+    { command: "restart", reason: "open", fence: null, status: undefined },
+    { command: "up", reason: "open", fence: null, status: undefined },
+  ])(
+    "$command on an installed service with refusal $reason and server status $status",
+    ({ command, reason, fence, status }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-fence-" });
+        const useHome = Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: home } })),
+        );
+        const baseDir = path.join(home, "profile");
+        const logsDir = path.join(baseDir, "userdata", "logs");
+        const oldVersion = "0.0.1";
+        const commands: string[] = [];
+        const runner = ProcessRunner.ProcessRunner.of({
+          run: ({ command, args }) =>
+            Effect.sync(() => {
+              commands.push([command, ...args].join(" "));
+              return {
+                stdout: args.includes("--version")
+                  ? `t3 v${path.basename(path.dirname(command))}`
+                  : "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        });
+        for (const version of [oldVersion, packageJson.version]) {
+          const runtime = pinnedRuntimePaths(path, baseDir, version, "darwin");
+          yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+          yield* fs.writeFileString(runtime.entryPath, "");
+          yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
+        }
+        const makeLayer = BootService.layer;
+        vi.spyOn(BootService, "layer").mockImplementation((input) =>
+          makeLayer(input).pipe(Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, runner))),
+        );
+        const { unitPath } = yield* BootService.BootService.pipe(
+          Effect.flatMap((service) => service.install()),
+          Effect.provide(BootService.layer({ baseDir, logsDir, cliVersion: oldVersion })),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected release lookup")),
+          ),
+          Effect.provideService(ProcessRunner.ProcessRunner, runner),
+          useHome,
+        );
+        const statePath = path.join(baseDir, "runtime", "service-state.json");
+        const previousUnit = yield* fs.readFileString(unitPath);
+        const previousState = yield* fs.readFileString(statePath);
+        yield* fs.writeFileString(
+          path.join(baseDir, "service.env"),
+          `T3CODE_LAUNCH_FENCE_ENFORCE=true\nDP_FENCE_DIR=${home}\nDP_FENCE_ACCOUNT=operator\n`,
+        );
+        if (fence !== null) {
+          yield* fs.writeFileString(
+            path.join(home, "operator.json"),
+            fence === "malformed"
+              ? "{"
+              : JSON.stringify({
+                  v: 1,
+                  account: "operator",
+                  id: "hold",
+                  operator: "operator",
+                  reason: "update",
+                  closed_at: "1970-01-01T00:00:00Z",
+                  expires_at: fence,
+                  token_sha256: "digest",
+                }),
+          );
+        }
+        commands.length = 0;
+        const origin = "http://127.0.0.1:3748";
+        if (status !== undefined) {
+          yield* Effect.void.pipe(
+            Effect.provide(
+              EnvironmentAuth.layerRuntime.pipe(
+                Layer.provide(ServerConfig.layerTest(home, baseDir)),
+              ),
+            ),
+          );
+          yield* fs.writeFileString(
+            path.join(baseDir, "userdata", "server-runtime.json"),
+            JSON.stringify({
+              version: 1,
+              pid: process.pid,
+              port: 3748,
+              origin,
+              startedAt: "2026-01-01T00:00:00Z",
+            }),
+          );
+        }
+        const requests: string[] = [];
+        const args = command === "up" ? ["up", "--lan", "--yes"] : ["service", command];
+        const invoke = Command.runWith(cli, { version: packageJson.version })([
+          ...args,
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+            requests.push(String(input));
+            expect(new Headers(init?.headers).get("authorization")).toMatch(/^Bearer /);
+            if (status === "unreachable") return refuseStatusConnection();
+            if (status === "malformed") return Response.json({ okToUpdate: true });
+            const quiet = status === "quiet";
+            return Response.json({
+              okToUpdate: quiet,
+              readAt: "2026-01-01T00:00:00Z",
+              enforced: true,
+              location: { dir: home, account: "operator" },
+              hold: { state: "closed" },
+              protectedWork: {
+                workingThreads: 0,
+                runningParts: 0,
+                queuedRuns: quiet ? 0 : 1,
+                owedWakes: 0,
+                scheduledTasksDue: 0,
+                pullRequestWatches: 0,
+                heldRuns: 0,
+                unreadable: false,
+                quiet,
+              },
+            });
+          }),
+        );
+
+        if (reason === null) {
+          yield* invoke.pipe(useHome);
+          expect(requests).toEqual([`${origin}/api/launch-fence`, `${origin}/api/launch-fence`]);
+          expect(commands).toContain(`launchctl bootstrap gui/501 ${unitPath}`);
+          expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe(
+            packageJson.version,
+          );
+          return;
+        }
+        expect(yield* invoke.pipe(useHome, Effect.flip)).toMatchObject({
+          _tag: "ActivationRefusedError",
+          reason,
+        });
+        expect(requests).toEqual(status === undefined ? [] : [`${origin}/api/launch-fence`]);
+        expect(
+          commands.filter((value) => /bootout|bootstrap|launchctl enable/.test(value)),
+        ).toEqual([]);
+        expect(yield* fs.readFileString(unitPath)).toBe(previousUnit);
+        expect(yield* fs.readFileString(statePath)).toBe(previousState);
+      }).pipe(
+        Effect.provide(NodeCrypto.layer),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.UserId, 501),
+        Effect.provideService(HostProcess.Environment, {}),
+      ),
+  );
+
   it.effect.each(
     (["install", "update"] as const).flatMap((command) => [
       {
@@ -225,7 +412,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
     }),
   );
 
-  // regression: #13239 a stale nvm-installed CLI reported "already using" its own version
   it.effect.each(["install", "update"] as const)(
     "%s names the CLI that found nothing to change",
     (command) =>

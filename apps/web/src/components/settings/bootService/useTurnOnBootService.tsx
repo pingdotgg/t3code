@@ -79,12 +79,12 @@ export function useTurnOnBootService(environmentId: EnvironmentId): {
       stackedThreadToast({
         type: "error",
         title: enabled
-          ? gt("Couldn't turn on the service on {machine}", { machine })
-          : gt("Couldn't turn off the service on {machine}", { machine }),
+          ? gt`Couldn't turn on the service on ${{ machine }}`
+          : gt`Couldn't turn off the service on ${{ machine }}`,
         description:
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt("An error occurred."),
+            : gt`An error occurred.`,
       }),
     );
     return null;

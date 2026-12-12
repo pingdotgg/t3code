@@ -4,6 +4,7 @@ import {
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
+  type IssueCommentAudience,
   type IssueCommentsPage,
   type IssueDetail,
   type IssueLabelCandidate,
@@ -11,7 +12,7 @@ import {
   type IssueListInput,
   type IssueListResult,
   type IssueRef,
-  type IssueScopeRef,
+  type IssueCandidatesInput,
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -24,12 +25,88 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
+import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
+
+type IssueCommentDraft = {
+  readonly body: string;
+  readonly audience: IssueCommentAudience;
+  readonly posting: boolean;
+};
+
+const emptyCommentDraft: IssueCommentDraft = { body: "", audience: "internal", posting: false };
+const commentDrafts = Atom.make(new Map<string, IssueCommentDraft>()).pipe(Atom.keepAlive);
+const commentDraftFamily = Atom.family((key: string) =>
+  Atom.writable(
+    (get) => get(commentDrafts).get(key) ?? emptyCommentDraft,
+    (context, draft: IssueCommentDraft) => {
+      const drafts = new Map(context.get(commentDrafts));
+      if (draft.body === "" && draft.audience === "internal" && !draft.posting) {
+        drafts.delete(key);
+      } else {
+        drafts.set(key, draft);
+      }
+      context.set(commentDrafts, drafts);
+    },
+  ),
+);
+
+function commentDraftEnvironmentPrefix(environmentId: EnvironmentId) {
+  return `${JSON.stringify(environmentId)}:`;
+}
+
+export function issueCommentDraftAtom(environmentId: EnvironmentId, issueUrl: string) {
+  return commentDraftFamily(commentDraftEnvironmentPrefix(environmentId) + issueUrl);
+}
+
+export function clearIssueCommentDraftsEnvironment(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+) {
+  const prefix = commentDraftEnvironmentPrefix(environmentId);
+  const drafts = registry.get(commentDrafts);
+  const remaining = new Map([...drafts].filter(([key]) => !key.startsWith(prefix)));
+  if (remaining.size !== drafts.size) registry.set(commentDrafts, remaining);
+}
+
+type IssueCommentDraftAtom = ReturnType<typeof issueCommentDraftAtom>;
+
+export function editIssueCommentDraft(
+  registry: AtomRegistry.AtomRegistry,
+  atom: IssueCommentDraftAtom,
+  changes: Partial<Pick<IssueCommentDraft, "body" | "audience">>,
+) {
+  const draft = registry.get(atom);
+  if (!draft.posting) registry.set(atom, { ...draft, ...changes });
+}
+
+export function beginIssueCommentPost(
+  registry: AtomRegistry.AtomRegistry,
+  atom: IssueCommentDraftAtom,
+  dictatedBody?: string,
+) {
+  const draft = registry.get(atom);
+  const body = dictatedBody ?? draft.body;
+  if (draft.posting || body.trim().length === 0) return null;
+  const pending = { ...draft, body, posting: true };
+  registry.set(atom, pending);
+  return pending;
+}
+
+export function finishIssueCommentPost(
+  registry: AtomRegistry.AtomRegistry,
+  atom: IssueCommentDraftAtom,
+  pending: IssueCommentDraft,
+  sent: boolean,
+) {
+  if (registry.get(atom) === pending) {
+    registry.set(atom, sent ? emptyCommentDraft : { ...pending, posting: false });
+  }
+}
 
 /** One row's identity across list pages and detail reads; hosts compare case-insensitively. */
 export function issueEntryKey(
@@ -229,10 +306,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     { environmentId, input }: { readonly environmentId: EnvironmentId; readonly input: IssueRef },
     registry: AtomRegistry.AtomRegistry,
   ) => Effect.sync(() => registry.refresh(detail({ environmentId, input: detailRef(input) })));
-  const linkedThreadSignals = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-    label: "environment-data:issues:linked-thread-refreshes",
-    tag: WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
-  });
+  const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
@@ -264,7 +338,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       label: "environment-data:issues:linked-threads",
       tag: WS_METHODS.issuesLinkedThreads,
       staleTimeMs: 0,
-      refreshTrigger: ({ environmentId }) => linkedThreadSignals({ environmentId, input: {} }),
+      refreshTrigger: ({ environmentId }) => linkedThreadSignals(environmentId),
     }),
     list,
     refreshList(
@@ -454,7 +528,7 @@ export function createMergedIssueListAtoms<E>(
 
 export interface IssueCandidatesTarget {
   readonly environmentId: EnvironmentId;
-  readonly input: IssueScopeRef;
+  readonly input: IssueCandidatesInput;
 }
 
 /** What a list filter can offer: the labels and people of every scope asked, each named once. */
@@ -464,6 +538,8 @@ export interface MergedIssueCandidates {
   readonly error: string | null;
   readonly isPending: boolean;
   readonly truncated: boolean;
+  /** The scopes whose tracker can search people past the listed ones, such as by email. */
+  readonly assigneeSearch: ReadonlyArray<IssueCandidatesTarget>;
 }
 
 const NO_ISSUE_CANDIDATES: MergedIssueCandidates = {
@@ -472,6 +548,7 @@ const NO_ISSUE_CANDIDATES: MergedIssueCandidates = {
   error: null,
   isPending: false,
   truncated: false,
+  assigneeSearch: [],
 };
 
 /**
@@ -492,6 +569,7 @@ export function createMergedIssueCandidatesAtoms<E>(
       let error: string | null = null;
       let isPending = false;
       let truncated = false;
+      const assigneeSearch: Array<IssueCandidatesTarget> = [];
       for (const target of JSON.parse(key) as ReadonlyArray<IssueCandidatesTarget>) {
         const result = get(candidates(target));
         isPending ||= result.waiting;
@@ -499,6 +577,7 @@ export function createMergedIssueCandidatesAtoms<E>(
         const value = Option.getOrNull(AsyncResult.value(result));
         if (value === null) continue;
         truncated ||= value.truncated;
+        if (value.assigneeSearch === true) assigneeSearch.push(target);
         for (const label of value.labels)
           if (!labels.has(label.name)) labels.set(label.name, label);
         for (const actor of value.assignees)
@@ -510,6 +589,7 @@ export function createMergedIssueCandidatesAtoms<E>(
         error,
         isPending,
         truncated,
+        assigneeSearch,
       };
     }).pipe(Atom.withLabel(`issues:candidates:${key}`)),
   );

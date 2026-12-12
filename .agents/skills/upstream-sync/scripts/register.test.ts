@@ -6,7 +6,10 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  diffPaths,
   forkChangedPaths,
+  GitCommandError,
+  owningRow,
   parseRegister,
   RegisterInputError,
   type RegisterRow,
@@ -164,6 +167,101 @@ function parseError(text: string): Error {
   }
   throw new Error("expected a throw");
 }
+
+describe("diffPaths", () => {
+  it("lists added, deleted and modified paths between the supplied commits", () => {
+    using repo = createRepo();
+    repo.commit("initial import", { "modified.md": "initial\n" });
+    const from = repo.commit("start of range", {
+      "deleted.txt": "delete me\n",
+      "before.txt": "keep this content under a new path\n",
+    });
+    repo.git("rm", "deleted.txt");
+    repo.git("mv", "before.txt", "after.txt");
+    const to = repo.commit("end of range", {
+      "added.txt": "new content\n",
+      "modified.md": "edited\n",
+    });
+    repo.commit("after the range", { "later.txt": "later\n" });
+
+    const result = diffPaths({ cwd: repo.dir, from, to });
+    expect(result.changed.toSorted()).toEqual([
+      "added.txt",
+      "after.txt",
+      "before.txt",
+      "deleted.txt",
+      "modified.md",
+    ]);
+    expect(result.renameOnly).toEqual(new Set());
+  });
+
+  it("excludes vendored paths while keeping paths with a similar prefix", () => {
+    using repo = createRepo();
+    const from = repo.commit("start of range", {
+      ".repos/removed.txt": "removed later\n",
+      ".repos/updated.md": "Welcome to T3 Code\n",
+    });
+    repo.git("rm", ".repos/removed.txt");
+    const to = repo.commit("end of range", {
+      ".repos/added.txt": "new vendored content\n",
+      ".repos/updated.md": "Welcome to RuCode\n",
+      ".repos-notes.md": "new fork content\n",
+    });
+
+    const result = diffPaths({ cwd: repo.dir, from, to });
+    expect(result.changed).toEqual([".repos-notes.md"]);
+    expect(result.renameOnly).toEqual(new Set());
+  });
+
+  it("classifies only the forward identity rewrite as rename-only using the supplied blobs", () => {
+    using repo = createRepo();
+    repo.commit("initial import", { "welcome.md": "Earlier wording\n" });
+    const from = repo.commit("start of range", { "welcome.md": "Welcome to T3 Code\n" });
+    const to = repo.commit("end of range", { "welcome.md": "Welcome to RuCode\n" });
+    repo.commit("after the range", { "welcome.md": "Welcome to RuCode\nExtra text\n" });
+
+    expect(diffPaths({ cwd: repo.dir, from, to })).toEqual({
+      changed: [],
+      renameOnly: new Set(["welcome.md"]),
+    });
+    expect(diffPaths({ cwd: repo.dir, from: to, to: from })).toEqual({
+      changed: ["welcome.md"],
+      renameOnly: new Set(),
+    });
+  });
+
+  it("returns empty collections for identical commits", () => {
+    using repo = createRepo();
+    const commit = repo.commit("initial import", { "welcome.md": "Welcome to T3 Code\n" });
+    expect(diffPaths({ cwd: repo.dir, from: commit, to: commit })).toEqual({
+      changed: [],
+      renameOnly: new Set(),
+    });
+  });
+
+  it.each([
+    ["missing-commit", "HEAD"],
+    ["HEAD", "missing-commit"],
+    ["", "HEAD"],
+    ["HEAD", ""],
+  ])("reports a git failure for the invalid range %j to %j", (from, to) => {
+    using repo = createRepo();
+    repo.commit("initial import", { "tracked.txt": "tracked content\n" });
+    expect(() => diffPaths({ cwd: repo.dir, from, to })).toThrow(GitCommandError);
+  });
+});
+
+describe("owningRow", () => {
+  it("prefers a matching keep ours row to an earlier adopt theirs row", () => {
+    const rows = parseRegister(
+      registerText(
+        row("Adopt web", ["web/**"], "adopt theirs"),
+        row("Keep toolbar", ["web/*.txt"]),
+      ),
+    );
+    expect(owningRow(rows, "web/toolbar.txt")).toBe(rows[1]);
+  });
+});
 
 describe("forkChangedPaths", () => {
   it("lists added, deleted and really-modified paths, and leaves out rename-only and vendored ones", () => {

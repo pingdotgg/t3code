@@ -10,13 +10,13 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
 import { type NoteChipRef, noteContextId, noteSnapshotRecords } from "../../lib/noteContext";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 
-/** Compare immutable user content without copying image bytes or upload metadata. */
+/** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
 export function composerDraftContentChanged(
   before: ComposerThreadDraftState | null,
   after: ComposerThreadDraftState | null,
@@ -28,6 +28,7 @@ export function composerDraftContentChanged(
   return (
     before.prompt !== after.prompt ||
     !sameIds(before.images, after.images) ||
+    before.images.some((image, index) => image.file !== after.images[index]?.file) ||
     !sameIds(before.files, after.files) ||
     before.terminalContexts !== after.terminalContexts ||
     before.previewAnnotations !== after.previewAnnotations ||
@@ -160,15 +161,10 @@ export function skippedNoteFilesCopy(
   };
   return {
     title: resolve(
-      msg(
-        "{count, plural, one {A note's file wasn't attached} other {# note files weren't attached}}",
-        { count: skippedFiles.length },
-      ),
+      msg`${plural({ count: skippedFiles.length }, { one: "A note's file wasn't attached", other: part`${{ count: skippedFiles.length }} note files weren't attached` })}`,
     ),
     description: skippedFiles
-      .map(({ file }) =>
-        resolve(msg("{name}: {reason}", { name: file.name, reason: reasonOf(file) })),
-      )
+      .map(({ file }) => resolve(msg`${{ name: file.name }}: ${{ reason: reasonOf(file) }}`))
       .join("; "),
   };
 }
@@ -182,22 +178,19 @@ export function noteSendFailureCopy(
       return {
         title: resolve(msg("Message not sent")),
         description: resolve(
-          msg(
-            'The note "{title}" is on another machine. Remove it, or switch back to its machine to send.',
-            { title: preparation.note.title },
-          ),
+          msg`The note "${{ title: preparation.note.title }}" is on another machine. Remove it, or switch back to its machine to send.`,
         ),
       };
     case "failed":
       return {
-        title: resolve(msg('Couldn\'t read the note "{title}"', { title: preparation.note.title })),
+        title: resolve(msg`Couldn't read the note "${{ title: preparation.note.title }}"`),
         description:
           thrownErrorMessage(preparation.error, resolve) ??
           resolve(msg("It may have been deleted. Retry, or remove it and send again.")),
       };
     case "timed-out":
       return {
-        title: resolve(msg('Couldn\'t read the note "{title}"', { title: preparation.note.title })),
+        title: resolve(msg`Couldn't read the note "${{ title: preparation.note.title }}"`),
         description: resolve(
           msg("The machine didn't answer in time. Retry, or remove it and send again."),
         ),
@@ -206,10 +199,7 @@ export function noteSendFailureCopy(
       return {
         title: resolve(msg("Message not sent")),
         description: resolve(
-          msg(
-            "With its notes' files this message carries {count} files, over the limit of {max}. Remove some files or notes, then send again.",
-            { count: preparation.count, max: preparation.max },
-          ),
+          msg`With its notes' files this message carries ${{ count: preparation.count }} files, over the limit of ${{ max: preparation.max }}. Remove some files or notes, then send again.`,
         ),
       };
   }

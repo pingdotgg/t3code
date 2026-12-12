@@ -44,40 +44,40 @@ export function RunStatusLine(props: {
   const label = (() => {
     switch (status.kind) {
       case "running":
-        return gt("Running");
+        return gt`Running`;
       case "needs-you":
-        return gt("Waiting on you");
+        return gt`Waiting on you`;
       case "degraded":
-        return gt("Degraded");
+        return gt`Degraded`;
       case "maintenance":
-        return gt("Maintenance");
+        return gt`Maintenance`;
       case "rate-limited":
-        return gt("Rate-limited");
+        return gt`Rate-limited`;
       case "reconnecting":
-        return gt("Reconnecting to {env}…", { env });
+        return gt`Reconnecting to ${{ env }}…`;
       case "offline":
-        return gt("{env} offline", { env });
+        return gt`${{ env }} offline`;
       case "done":
-        return gt("Done");
+        return gt`Done`;
       case "closed":
-        return gt("Closed");
+        return gt`Closed`;
     }
   })();
 
   const details: string[] = [];
   if (status.kind === "offline") {
     if (status.lastSeenAt !== null) {
-      details.push(gt("last seen {time}", { time: relativeTime(status.lastSeenAt, props.now) }));
+      details.push(gt`last seen ${{ time: relativeTime(status.lastSeenAt, props.now) }}`);
     }
   } else if (status.kind !== "reconnecting") {
-    if (status.flagCount === 1) details.push(gt("1 flag"));
-    else if (status.flagCount > 1) details.push(gt("{count} flags", { count: status.flagCount }));
+    if (status.flagCount === 1) details.push(gt`1 flag`);
+    else if (status.flagCount > 1) details.push(gt`${{ count: status.flagCount }} flags`);
     const resumesAt = status.resumesAt === null ? null : formatClockTime(locale, status.resumesAt);
     if (status.kind === "rate-limited" && resumesAt !== null) {
-      details.push(gt("resumes {time}", { time: resumesAt }));
+      details.push(gt`resumes ${{ time: resumesAt }}`);
     }
     if (wave !== null && wave.total > 0) {
-      details.push(gt("wave {current} of {total}", { current: wave.current, total: wave.total }));
+      details.push(gt`wave ${{ current: wave.current }} of ${{ total: wave.total }}`);
     }
     if (spend !== null && spend.usd !== null) {
       const usd = `${spend.approximate ? "~" : ""}${formatUsd(locale, spend.usd)}`;
@@ -85,7 +85,7 @@ export function RunStatusLine(props: {
       details.push(
         spend.ceilingUsd === null
           ? usd
-          : gt("{usd} of ~{ceiling}", { usd, ceiling: formatUsd(locale, spend.ceilingUsd) }),
+          : gt`${{ usd }} of ~${{ ceiling: formatUsd(locale, spend.ceilingUsd) }}`,
       );
     }
   }

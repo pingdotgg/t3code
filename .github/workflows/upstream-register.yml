@@ -1,0 +1,52 @@
+name: Upstream register
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-register-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  register:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          # The vendored gitlinks in .repos break checkout cleanup.
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: package.json
+
+      - name: Fetch upstream
+        run: GIT_TERMINAL_PROMPT=0 git fetch --no-tags https://github.com/pingdotgg/t3code.git main:refs/remotes/upstream/main
+
+      - name: Check register coverage
+        id: coverage
+        run: node .agents/skills/upstream-sync/scripts/register.ts check --upstream refs/remotes/upstream/main
+
+      - name: Check adoption rows
+        if: ${{ !cancelled() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          report="$RUNNER_TEMP/register-gate.json"
+          status=0
+          node .agents/skills/upstream-sync/scripts/adoptionGate.ts --upstream refs/remotes/upstream/main --base "$BASE_SHA" --json > "$report" || status=$?
+          {
+            printf '%s\n' '```json'
+            cat "$report"
+            printf '%s\n' '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

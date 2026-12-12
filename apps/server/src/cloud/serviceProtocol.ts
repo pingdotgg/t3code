@@ -116,6 +116,7 @@ export interface PendingServiceUpdate {
   readonly targetVersion: string;
   readonly dbPath: string;
   readonly status: "pending";
+  readonly awaitingQuietCheck?: true;
 }
 
 export type ServiceUpdateRecord = PendingServiceUpdate | ServerSelfUpdateOutcome;
@@ -129,6 +130,7 @@ export interface ServiceState {
 export interface ServiceLauncherContext {
   readonly protocol: SupportedLauncherProtocol;
   readonly childVersion: string;
+  readonly supportsQuietCheck?: true;
   readonly update?: ServiceUpdateRecord;
 }
 
@@ -141,6 +143,11 @@ export type ServiceLauncherChildMessage =
   | {
       readonly type: "prepared";
       readonly updateId: string;
+    }
+  | {
+      readonly type: "quiet-report";
+      readonly checkId: string;
+      readonly quiet: boolean;
     };
 
 export type ServiceLauncherParentMessage =
@@ -150,6 +157,15 @@ export type ServiceLauncherParentMessage =
     }
   | {
       readonly type: "update-rejected";
+      readonly reason: string;
+    }
+  | {
+      readonly type: "quiet-check";
+      readonly checkId: string;
+    }
+  | {
+      readonly type: "update-aborted";
+      readonly updateId: string;
       readonly reason: string;
     }
   | {
@@ -187,9 +203,21 @@ function decodeServiceUpdate(value: unknown): ServiceUpdateRecord | undefined {
     return undefined;
   }
   if (status === "pending") {
-    return typeof value.dbPath === "string" && value.dbPath.trim() !== ""
-      ? { id, fromVersion, targetVersion, dbPath: value.dbPath, status }
-      : undefined;
+    if (
+      typeof value.dbPath !== "string" ||
+      value.dbPath.trim() === "" ||
+      (value.awaitingQuietCheck !== undefined && value.awaitingQuietCheck !== true)
+    ) {
+      return undefined;
+    }
+    return {
+      id,
+      fromVersion,
+      targetVersion,
+      dbPath: value.dbPath,
+      status,
+      ...(value.awaitingQuietCheck === true ? { awaitingQuietCheck: true } : {}),
+    };
   }
   if (
     (status === "committed" || status === "rolled-back" || status === "failed") &&
@@ -243,7 +271,7 @@ export function compareExactServiceVersions(left: string, right: string): number
   return 0;
 }
 
-export function decodeServiceState(value: unknown): ServiceState | undefined {
+function decodeServiceState(value: unknown): ServiceState | undefined {
   if (!isRecord(value)) return undefined;
   const update = value.update === undefined ? undefined : decodeServiceUpdate(value.update);
   if (
@@ -345,6 +373,7 @@ export function decodeServiceLauncherContext(value: string): ServiceLauncherCont
   return {
     protocol: parsed.protocol,
     childVersion: parsed.childVersion,
+    ...(parsed.supportsQuietCheck === true ? { supportsQuietCheck: true } : {}),
     ...(update === undefined ? {} : { update }),
   };
 }
@@ -360,6 +389,14 @@ export function decodeServiceLauncherChildMessage(
   ) {
     return { type: value.type, targetVersion: value.targetVersion, dbPath: value.dbPath };
   }
+  if (
+    value.type === "quiet-report" &&
+    typeof value.checkId === "string" &&
+    value.checkId.trim() !== "" &&
+    typeof value.quiet === "boolean"
+  ) {
+    return { type: value.type, checkId: value.checkId, quiet: value.quiet };
+  }
   return value.type === "prepared" && typeof value.updateId === "string"
     ? { type: value.type, updateId: value.updateId }
     : undefined;
@@ -371,6 +408,20 @@ export function decodeServiceLauncherParentMessage(
   if (!isRecord(value)) return undefined;
   if (value.type === "update-rejected" && typeof value.reason === "string") {
     return { type: value.type, reason: value.reason };
+  }
+  if (
+    value.type === "quiet-check" &&
+    typeof value.checkId === "string" &&
+    value.checkId.trim() !== ""
+  ) {
+    return { type: value.type, checkId: value.checkId };
+  }
+  if (
+    value.type === "update-aborted" &&
+    typeof value.updateId === "string" &&
+    typeof value.reason === "string"
+  ) {
+    return { type: value.type, updateId: value.updateId, reason: value.reason };
   }
   if (value.type === "update-accepted" && typeof value.updateId === "string") {
     return { type: value.type, updateId: value.updateId };

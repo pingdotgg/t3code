@@ -752,8 +752,39 @@ describe("live run state", () => {
     messaging: { usable: false, reason: null },
     steering: { available: false, reason: "dp-missing" },
   };
+  const summary = {
+    hub: { machine: "devbox", account: "biruk" },
+    isHub: false,
+    generatedAt: "2026-12-09T12:00:00Z",
+    attention: [
+      {
+        level: "urgent",
+        kind: "needs-you",
+        text: "Pick a rollout window",
+        machine: null,
+        account: null,
+      },
+    ],
+    allowance: [
+      {
+        accountUuid: "team",
+        organizationName: null,
+        usedPercentage: 0,
+        resetsAt: null,
+        forecast: "no-reading",
+        runsOutAt: null,
+        warning: "none",
+        hoursLeft: null,
+      },
+    ],
+    pauseCandidates: [
+      { machine: "devbox", account: "biruk", initiative: "rollout", usdPerHour: 0, command: null },
+    ],
+    counts: { needsYou: 1, openPairs: 0, running: 0, queued: 0 },
+    machines: [{ machine: "worker", account: null, reachable: false, stale: true, error: null }],
+  };
 
-  it("keeps both fields absent on a legacy snapshot", () => {
+  it("keeps runs, readiness and summary absent on a legacy snapshot", () => {
     expect(decodeLiveState(live)).toStrictEqual(live);
   });
 
@@ -761,6 +792,14 @@ describe("live run state", () => {
     ["runs alone", { runs: [] }],
     ["readiness alone", { dispatch: readiness }],
     ["both fields", { runs: [], dispatch: readiness }],
+    ["summary alone", { summary }],
+    ["summary alongside runs and readiness", { runs: [], dispatch: readiness, summary }],
+    [
+      "a summary with empty lists",
+      {
+        summary: { ...summary, attention: [], allowance: [], pauseCandidates: [], machines: [] },
+      },
+    ],
   ])("preserves %s when present", (_name, fields) => {
     const input = { ...live, ...fields };
     expect(decodeLiveState(input)).toStrictEqual(input);
@@ -771,6 +810,21 @@ describe("live run state", () => {
     ["an incomplete run", { runs: [{ slug: "feature" }] }],
     ["null readiness", { dispatch: null }],
     ["incomplete readiness", { dispatch: { checkedAt: "2026-11-21T10:00:00Z" } }],
+    ["null summary", { summary: null }],
+    ["a summary without counts", { summary: { ...summary, counts: undefined } }],
+    ["a summary with a null list", { summary: { ...summary, pauseCandidates: null } }],
+    [
+      "an unknown attention level",
+      {
+        summary: { ...summary, attention: [{ ...summary.attention[0], level: "critical" }] },
+      },
+    ],
+    [
+      "an unknown allowance warning",
+      {
+        summary: { ...summary, allowance: [{ ...summary.allowance[0], warning: "late" }] },
+      },
+    ],
   ])("rejects %s", (_name, fields) => {
     expect(Exit.isFailure(decodeLiveStateExit({ ...live, ...fields }))).toBe(true);
   });

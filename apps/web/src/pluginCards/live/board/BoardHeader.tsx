@@ -3,7 +3,7 @@ import type {
   PluginInitiativeBoard,
   PluginInitiativeHeadline,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, part as gtPart, plural } from "gt-react";
 import { CloudOffIcon } from "lucide-react";
 
 import { formatElapsedDurationLabel } from "~/timestampFormat";
@@ -25,54 +25,38 @@ function headlineText(
 ): string {
   switch (headline.kind) {
     case "closed":
-      return gt("This initiative is closed.");
+      return gt`This initiative is closed.`;
     case "needs-you":
       if (decisions.count === 0) {
         return headlineText(board, headlineWithoutDecisions(board), decisions, gt);
       }
       return decisions.oldestPart === null
-        ? gt(
-            "{count, plural, =1 {A decision needs your answer.} other {# decisions need your answer.}}",
-            { count: decisions.count },
-          )
-        : gt(
-            "{count, plural, =1 {A decision from {part} needs your answer.} other {# decisions need your answer, the oldest from {part}.}}",
-            { count: decisions.count, part: decisions.oldestPart },
-          );
+        ? gt`${plural({ count: decisions.count }, { "=1": "A decision needs your answer.", other: gtPart`${{ count: decisions.count }} decisions need your answer.` })}`
+        : gt`${plural({ count: decisions.count }, { "=1": gtPart`A decision from ${{ part: decisions.oldestPart }} needs your answer.`, other: gtPart`${{ count: decisions.count }} decisions need your answer, the oldest from ${{ part: decisions.oldestPart }}.` })}`;
     case "failing": {
       const part = partTitle(board, headline.part);
       return headline.failedChecks === 0
-        ? gt("{part} failed its gate.", { part })
-        : gt(
-            "{part} failed its gate with {count, plural, =1 {one failing check} other {# failing checks}}.",
-            {
-              part,
-              count: headline.failedChecks,
-            },
-          );
+        ? gt`${{ part }} failed its gate.`
+        : gt`${{ part }} failed its gate with ${plural({ count: headline.failedChecks }, { "=1": "one failing check", other: gtPart`${{ count: headline.failedChecks }} failing checks` })}.`;
     }
     case "gating":
-      return gt("{part} is running its gate.", { part: partTitle(board, headline.part) });
+      return gt`${{ part: partTitle(board, headline.part) }} is running its gate.`;
     case "running": {
       const part = partTitle(board, headline.part);
       const running =
         headline.phase === null
-          ? gt("{part} is running.", { part })
-          : gt("{part} is on phase {index} of {total}.", {
-              part,
-              index: headline.phase.index,
-              total: headline.phase.total,
-            });
+          ? gt`${{ part }} is running.`
+          : gt`${{ part }} is on phase ${{ index: headline.phase.index }} of ${{ total: headline.phase.total }}.`;
       return headline.nextPart === null
         ? running
-        : gt("{running} {next} is next.", { running, next: partTitle(board, headline.nextPart) });
+        : gt`${{ running }} ${{ next: partTitle(board, headline.nextPart) }} is next.`;
     }
     case "waiting":
       return headline.nextPart === null
-        ? gt("Waiting for the next wave to open.")
-        : gt("Waiting to start {part}.", { part: partTitle(board, headline.nextPart) });
+        ? gt`Waiting for the next wave to open.`
+        : gt`Waiting to start ${{ part: partTitle(board, headline.nextPart) }}.`;
     case "done":
-      return gt("Every part is settled.");
+      return gt`Every part is settled.`;
   }
 }
 
@@ -98,7 +82,7 @@ export function BoardHeader({
   const started =
     board.startedAt === null ? "" : formatElapsedDurationLabel(board.startedAt, nowMs, m);
   const updated = formatElapsedDurationLabel(board.asOf, nowMs, m);
-  const justNow = gt("just now");
+  const justNow = gt`just now`;
   const waveCount = board.waves.length;
   const merged = board.waves.reduce(
     (count, { parts }) => count + parts.filter(({ status }) => status === "merged").length,
@@ -107,15 +91,13 @@ export function BoardHeader({
   const spend = spendView(board.spend);
   const spendValue =
     spend.value === null
-      ? gt("Spend unknown")
+      ? gt`Spend unknown`
       : spend.ceiling === null
         ? spend.value
-        : gt("{value} of {ceiling}", { value: spend.value, ceiling: spend.ceiling });
+        : gt`${{ value: spend.value }} of ${{ ceiling: spend.ceiling }}`;
   const beforeSpend = [
-    waveCount > 0
-      ? gt("Wave {current} of {total}", { current: board.currentWave, total: waveCount })
-      : null,
-    gt("{merged} of {total} merged", { merged, total: board.parts.total }),
+    waveCount > 0 ? gt`Wave ${{ current: board.currentWave }} of ${{ total: waveCount }}` : null,
+    gt`${{ merged }} of ${{ total: board.parts.total }} merged`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -123,13 +105,13 @@ export function BoardHeader({
     started === ""
       ? null
       : started === justNow
-        ? gt("started just now")
-        : gt("started {age} ago", { age: started }),
+        ? gt`started just now`
+        : gt`started ${{ age: started }} ago`,
     updated === ""
       ? null
       : updated === justNow
-        ? gt("updated just now")
-        : gt("updated {age} ago", { age: updated }),
+        ? gt`updated just now`
+        : gt`updated ${{ age: updated }} ago`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -160,10 +142,10 @@ export function BoardHeader({
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <CloudOffIcon aria-hidden className="size-3.5 shrink-0" />
             {updated === justNow
-              ? gt("Updates paused: showing the board as of just now")
+              ? gt`Updates paused: showing the board as of just now`
               : updated === ""
-                ? gt("Updates paused: showing the last board")
-                : gt("Updates paused: showing the board as of {age} ago", { age: updated })}
+                ? gt`Updates paused: showing the last board`
+                : gt`Updates paused: showing the board as of ${{ age: updated }} ago`}
           </p>
         ) : null}
       </div>

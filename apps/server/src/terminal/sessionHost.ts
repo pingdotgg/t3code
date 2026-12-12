@@ -14,6 +14,7 @@ export interface TerminalLaunchRecord {
   readonly worktreePath: string | null;
   readonly shell: string;
   readonly runtimeEnv: Record<string, string> | null;
+  readonly runtimeUnsetEnv?: ReadonlyArray<string>;
   readonly stopOnSettle: boolean;
   readonly cols: number;
   readonly rows: number;
@@ -59,6 +60,9 @@ export interface TerminalSessionHostShape {
 const inProcessHostedPty = (process: PtyAdapter.PtyProcess): HostedPtyProcess => ({
   get pid() {
     return process.pid;
+  },
+  get device() {
+    return process.device;
   },
   write: (data) => process.write(data),
   resize: (cols, rows) => process.resize(cols, rows),

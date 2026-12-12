@@ -15,6 +15,7 @@ import {
   type Project,
   ProjectId,
   ProviderInstanceId,
+  type TaskFolder,
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -71,6 +72,8 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as SourceControlRepositoryService from "../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
+import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
 import * as PeerHttp from "../http.ts";
 import * as PeerClientPairing from "../PeerClientPairing.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
@@ -139,7 +142,7 @@ export const makeRepos = Effect.gen(function* () {
     yield* git(repo, ["remote", "set-url", "origin", forgeUrl]);
     yield* git(repo, ["config", `url.${origin}.insteadOf`, forgeUrl]);
   }
-  return { root, laptopRepo, boxRepo };
+  return { root, laptopRepo, boxRepo, origin, forgeUrl };
 });
 
 export const projectAt = (id: string, workspaceRoot: string): Project => ({
@@ -404,6 +407,8 @@ export interface EnvironmentOptions {
    */
   readonly durable?: boolean;
   readonly port?: number;
+  readonly taskFolder?: TaskFolder;
+  readonly afterSettleReadsTurns?: Effect.Effect<void>;
 }
 
 /**
@@ -472,6 +477,7 @@ export const makeEnvironment = (
       Layer.provide(unusedServices),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
+      Layer.provide(PendingUploadOwners.layer),
       Layer.provide(NodeCrypto.layer),
     );
     const served = yield* serve({
@@ -493,6 +499,31 @@ export const makeEnvironment = (
       layerSecrets,
       linksFile === undefined ? SqlitePersistence.layerMemory : layerDatabase(linksFile),
     ).pipe(Layer.build);
+    const afterSettleReadsTurns = options.afterSettleReadsTurns;
+    const threadsHere =
+      afterSettleReadsTurns === undefined
+        ? Layer.empty
+        : Layer.effect(
+            ThreadManagement.ThreadManagementService,
+            Effect.gen(function* () {
+              const threads = yield* ThreadManagement.ThreadManagementService;
+              return ThreadManagement.ThreadManagementService.of({
+                ...threads,
+                getThreadRecords: (id, kinds, query) => {
+                  const read: ReadonlyArray<string> = kinds;
+                  return threads
+                    .getThreadRecords(id, kinds, query)
+                    .pipe(
+                      Effect.tap(() =>
+                        read.includes("runs") && read.includes("messages")
+                          ? afterSettleReadsTurns
+                          : Effect.void,
+                      ),
+                    );
+                },
+              });
+            }),
+          ).pipe(Layer.provide(layerCore));
     const here = yield* ThreadHandoff.layer.pipe(
       Layer.provideMerge(
         options.lostImportReplies === undefined
@@ -514,7 +545,18 @@ export const makeEnvironment = (
         }),
       ),
       Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(threadsHere),
       Layer.provide(layerCore),
+      Layer.provide(
+        Layer.mock(TaskFolders.TaskFolders)({
+          find: (target) =>
+            Effect.succeed(
+              options.taskFolder !== undefined && target.startsWith(options.taskFolder.root)
+                ? options.taskFolder
+                : null,
+            ),
+        }),
+      ),
       Layer.provide(
         Layer.succeed(HostProcess.Environment, {
           ...process.env,
@@ -531,6 +573,7 @@ export const makeEnvironment = (
     return {
       ...served,
       initiativesDir,
+      sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       settings: Context.get(core, ServerSettings.ServerSettingsService),
@@ -583,13 +626,14 @@ export const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: T
 export const createThread = (
   laptopEnv: { readonly orchestrator: Orchestrator.OrchestratorV2["Service"] },
   laptopRepo: string,
+  id = threadId,
 ) =>
   laptopEnv.orchestrator.dispatch({
     type: "thread.create",
     createdBy: "user",
     creationSource: "web",
-    commandId: CommandId.make("command:create:laptop-login"),
-    threadId,
+    commandId: CommandId.make(`command:create:${id}`),
+    threadId: id,
     projectId: ProjectId.make("project:laptop"),
     title: "Flaky login test",
     modelSelection,

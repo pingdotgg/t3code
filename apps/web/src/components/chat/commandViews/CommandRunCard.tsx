@@ -1,4 +1,4 @@
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, plural, part } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
@@ -50,21 +50,20 @@ function runTitle(
 ): string {
   switch (program) {
     case "mcp-gateway": {
-      if (services.length === 0)
-        return running ? gt("Calling the gateway…") : gt("Called the gateway");
+      if (services.length === 0) return running ? gt`Calling the gateway…` : gt`Called the gateway`;
       const names = new Intl.ListFormat(locale, { type: "conjunction" }).format(services);
       return running
-        ? gt("Consulting {services}…", { services: names })
-        : gt("Consulted {services}", { services: names });
+        ? gt`Consulting ${{ services: names }}…`
+        : gt`Consulted ${{ services: names }}`;
     }
     case "recall":
-      return running ? gt("Searching past sessions…") : gt("Searched past sessions");
+      return running ? gt`Searching past sessions…` : gt`Searched past sessions`;
     case "glab":
-      return running ? gt("Checking GitLab…") : gt("Checked GitLab");
+      return running ? gt`Checking GitLab…` : gt`Checked GitLab`;
     case "dp":
-      return running ? gt("Checking dispatch…") : gt("Checked dispatch");
+      return running ? gt`Checking dispatch…` : gt`Checked dispatch`;
     default:
-      return running ? gt("Running {program}…", { program }) : gt("Ran {program}", { program });
+      return running ? gt`Running ${{ program }}…` : gt`Ran ${{ program }}`;
   }
 }
 
@@ -105,9 +104,7 @@ export function CommandRunTimelineRow({ row }: { row: CommandRunRow }) {
   const [openAtMount] = useState(open);
   const services = header.marks.filter((mark) => mark !== "mcp-gateway");
   const title = runTitle(gt, row.program, row.live, services, locale);
-  const countText = gt("{count, plural, one {# call} other {# calls}}", {
-    count: header.callCount,
-  });
+  const countText = gt`${plural({ count: header.callCount }, { one: part`${{ count: header.callCount }} call`, other: part`${{ count: header.callCount }} calls` })}`;
   const multiMark = header.marks.length > 1;
 
   const stack = (
@@ -139,7 +136,7 @@ export function CommandRunTimelineRow({ row }: { row: CommandRunRow }) {
   const trailing = (
     <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
       {header.failedCount > 0 ? (
-        <Badge variant="error">{gt("{count} failed", { count: header.failedCount })}</Badge>
+        <Badge variant="error">{gt`${{ count: header.failedCount }} failed`}</Badge>
       ) : null}
       <span key={header.callCount} className={cn(row.live && "animate-command-run-text-in")}>
         {countText}

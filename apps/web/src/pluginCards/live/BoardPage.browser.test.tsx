@@ -11,6 +11,7 @@ import {
   type PluginBoardLane,
   type PluginBoardMoveInput,
   type PluginBoardState,
+  type PluginDispatchSummary,
   type PluginInitiativeBoard,
   type PluginInitiativeCloseInput,
   type PluginInitiativePart,
@@ -30,7 +31,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { createContext, use } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
@@ -262,6 +263,192 @@ function boardRouter(initialPath: string, withToasts = false) {
     disableGlobalCatchBoundary: true,
   });
 }
+
+const dispatchSummary = {
+  generatedAt: "2026-11-21T09:02:00Z",
+  hub: { machine: "devbox", account: "operator" },
+  isHub: true,
+  attention: [
+    {
+      level: "urgent",
+      kind: "needs-you",
+      text: "Approve rollout",
+      machine: "devbox",
+      account: null,
+    },
+  ],
+  allowance: [],
+  pauseCandidates: [],
+  counts: { needsYou: 1, openPairs: 2, running: 3, queued: 4 },
+  machines: [],
+} satisfies PluginDispatchSummary;
+
+it("adds the summary above the lanes when the first connected live-state snapshot arrives", async () => {
+  const devbox = EnvironmentId.make("summary-stream");
+  using _connected = connectOnly(devbox);
+  using _registry = freshRegistry();
+  const source = Atom.make<AsyncResult.AsyncResult<PluginLiveState, never>>(AsyncResult.initial());
+  using _liveState = vi.spyOn(pluginCardsRpc, "pluginLiveStateAtomFamily").mockReturnValue(source);
+  const router = boardRouter("/board");
+  await using screen = await render(
+    <RegistryContext value={_registry.registry}>
+      <RouterProvider router={router} />
+    </RegistryContext>,
+    { router: false },
+  );
+  const section = screen.getByRole("region", { name: "Dispatch summary" });
+  await vi.waitFor(() => {
+    expect(screen.container.querySelector('[aria-busy="true"]')).toBeVisible();
+  });
+  expect(section.elements()).toHaveLength(0);
+
+  const live = readyEnvironment(devbox, [liveInitiative("rollout", "Rollout")], {
+    summary: {
+      ...dispatchSummary,
+      counts: { ...dispatchSummary.counts, openPairs: 1 },
+      allowance: [
+        {
+          accountUuid: "team",
+          organizationName: "Team",
+          usedPercentage: 76,
+          resetsAt: null,
+          forecast: "runs-out",
+          runsOutAt: "2026-11-21T16:00:00Z",
+          warning: "early",
+          hoursLeft: 4,
+        },
+      ],
+      pauseCandidates: [
+        {
+          machine: "devbox",
+          account: "operator",
+          initiative: "rollout",
+          usdPerHour: 12.5,
+          command: "dp pair pause rollout",
+        },
+      ],
+    },
+  }).state;
+  if (live === null) throw new Error("The ready fixture must publish live state");
+  await act(() => _registry.registry.set(source, AsyncResult.success(live)));
+  await expect.element(section.getByText("Approve rollout", { exact: true })).toBeVisible();
+  expect(section.getByText("Team · 76% used", { exact: true }).element()).toBeVisible();
+  expect(section.getByText("dp pair pause rollout", { exact: true }).element()).toBeVisible();
+  expect(
+    section
+      .getByText("1 waiting on you · 1 open pair · 3 running · 4 queued", { exact: true })
+      .element(),
+  ).toBeVisible();
+  const lane = screen.getByRole("region", { name: "Now" }).element();
+  expect(section.element().compareDocumentPosition(lane) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+});
+
+it("uses the hub over a newer cache and skips the cache label", async () => {
+  using _connected = connectOnly(environmentId, secondEnvironmentId);
+  using _labels = labelEnvironments();
+  const cachedSummary = {
+    ...dispatchSummary,
+    isHub: false,
+    generatedAt: asOf,
+    attention: [{ ...dispatchSummary.attention[0]!, text: "Newer cached question" }],
+  };
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(secondEnvironmentId, [], { summary: cachedSummary }),
+      readyEnvironment(environmentId, [], { summary: dispatchSummary }),
+    ]);
+  const router = boardRouter("/board");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const section = screen.getByRole("region", { name: "Dispatch summary" });
+  await expect.element(section.getByText("Approve rollout", { exact: true })).toBeVisible();
+  expect(section.getByText("Newer cached question").elements()).toHaveLength(0);
+  expect(section.getByText(/^Cached copy from/).elements()).toHaveLength(0);
+});
+
+it("labels the newest connected cache with its Board environment name", async () => {
+  const disconnected = EnvironmentId.make("offline-hub");
+  using _connected = connectOnly(environmentId, secondEnvironmentId);
+  using _labels = labelEnvironments();
+  using _list = vi.spyOn(liveAtoms, "useBoardEnvironments").mockReturnValue([
+    readyEnvironment(secondEnvironmentId, [], {
+      summary: {
+        ...dispatchSummary,
+        isHub: false,
+        generatedAt: asOf,
+        attention: [{ ...dispatchSummary.attention[0]!, text: "Latest cached question" }],
+      },
+    }),
+    readyEnvironment(environmentId, [], { summary: { ...dispatchSummary, isHub: false } }),
+    readyEnvironment(disconnected, [], { summary: dispatchSummary }),
+  ]);
+  const router = boardRouter("/board");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const section = screen.getByRole("region", { name: "Dispatch summary" });
+  await expect.element(section.getByText("Latest cached question", { exact: true })).toBeVisible();
+  expect(
+    section.getByText("Cached copy from MacBook Pro", { exact: true }).element(),
+  ).toBeVisible();
+  expect(section.getByText("Approve rollout").elements()).toHaveLength(0);
+});
+
+it.each(["missing", "incompatible"] as const)(
+  "omits the summary and preserves the existing notice with Dispatch %s",
+  async (status) => {
+    using _connected = connectOnly(environmentId);
+    using _labels = labelEnvironments();
+    using _list = vi.spyOn(liveAtoms, "useBoardEnvironments").mockReturnValue([
+      readyEnvironment(environmentId, [], {
+        dispatch: {
+          checkedAt: asOf,
+          dp: { status, path: null, version: null, minimumVersion: "1.0.0", detail: null },
+          tmux: { available: false, version: null, reason: null },
+          claude: { found: false, version: null },
+          messaging: { usable: false, reason: null },
+          steering: { available: false, reason: null },
+        },
+      }),
+    ]);
+    const router = boardRouter("/board");
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    await expect.element(screen.getByText("Nothing on the board yet")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Dispatch summary" }).elements()).toHaveLength(0);
+    expect(
+      screen
+        .getByText("Dispatch isn't installed on devbox, so nothing from it shows here.", {
+          exact: true,
+        })
+        .elements(),
+    ).toHaveLength(status === "missing" ? 1 : 0);
+  },
+);
+
+it("keeps the last summary's age through a failed read and removes it when the server drops it", async () => {
+  using _clock = pinClock();
+  using _connected = connectOnly(environmentId);
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockImplementation(() => use(BoardEnvironments));
+  const router = boardRouter("/board");
+  const live = (state: Partial<PluginLiveState>) => (
+    <BoardEnvironments value={[readyEnvironment(environmentId, [], state)]}>
+      <RouterProvider router={router} />
+    </BoardEnvironments>
+  );
+  await using screen = await render(live({ summary: dispatchSummary }), { router: false });
+  const section = screen.getByRole("region", { name: "Dispatch summary" });
+  const updated = section.getByText("Updated 3m ago", { exact: true });
+  await expect.element(updated).toBeVisible();
+
+  await screen.rerender(live({ asOf: now, summary: dispatchSummary }));
+  await expect.element(updated).toBeVisible();
+  expect(section.getByText("Approve rollout", { exact: true }).element()).toBeVisible();
+
+  await screen.rerender(live({ asOf: now }));
+  await expect.element(section).not.toBeInTheDocument();
+});
 
 it("opens the initiative named by the details link, even when another initiative is open", async () => {
   const beta = liveInitiative("beta", "Beta");

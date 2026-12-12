@@ -4,7 +4,7 @@ import {
   type Iter8RoundCardData,
   type PluginCard,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -17,7 +17,7 @@ export function noteMeta(
   resolve: MessageResolver = m,
 ): ReadonlyArray<string> {
   return [
-    resolve(msg("Note {id}", { id: note.id })),
+    resolve(msg`Note ${{ id: note.id }}`),
     ...(note.author ? [note.author] : []),
     ...(note.anchor ? [note.anchor] : []),
   ];
@@ -95,18 +95,15 @@ export function pushSummary(
     total,
     verb:
       total === 0
-        ? resolve(msg("Push", { $context: "title of a branch push that has not started" }))
+        ? resolve(msg({ context: "title of a branch push that has not started" })`Push`)
         : pushing
-          ? resolve(msg("Pushing", { $context: "title of a branch push under way" }))
-          : resolve(msg("Pushed", { $context: "title of a finished branch push" })),
+          ? resolve(msg({ context: "title of a branch push under way" })`Pushing`)
+          : resolve(msg({ context: "title of a finished branch push" })`Pushed`),
     label:
       total === 0
         ? resolve(msg("Nothing to push yet"))
         : resolve(
-            msg("{done} of {total, plural, one {{total} batch} other {{total} batches}}", {
-              done,
-              total,
-            }),
+            msg`${{ done }} of ${plural({ total }, { one: part`${{ total }} batch`, other: part`${{ total }} batches` })}`,
           ),
   };
 }

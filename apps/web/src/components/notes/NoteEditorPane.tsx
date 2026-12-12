@@ -154,7 +154,7 @@ export function NoteEditorPane(props: {
     if (detailQuery.error !== null && !detailQuery.isPending) {
       return (
         <PullRequestsUnavailableState
-          title={gt("Could not load this note")}
+          title={gt`Could not load this note`}
           error={detailQuery.error}
           onRetry={detailQuery.refresh}
         />
@@ -201,7 +201,7 @@ function NoteEditorSkeleton() {
   return (
     <div
       role="status"
-      aria-label={gt("Loading note")}
+      aria-label={gt`Loading note`}
       className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-4 px-6 py-6"
     >
       <Skeleton className="h-6 w-2/3" />
@@ -425,13 +425,13 @@ function NoteEditor({
     let error: string | null = null;
     for (const file of incoming) {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-        error = gt("This connection cannot upload attachments.");
+        error = gt`This connection cannot upload attachments.`;
       } else if (fileLimit === null) {
-        error = gt("This server does not support file attachments.");
+        error = gt`This server does not support file attachments.`;
       } else if (held + accepted.length >= NOTE_MAX_FILES) {
-        error = gt("A note can have up to {max} files.", { max: NOTE_MAX_FILES });
+        error = gt`A note can have up to ${{ max: NOTE_MAX_FILES }} files.`;
       } else if (file.size <= 0) {
-        error = gt("''{name}'' is empty or could not be read.", { name: file.name });
+        error = gt`'${{ name: file.name }}' is empty or could not be read.`;
       } else if (file.size > fileLimit) {
         error = fileAttachmentTooLargeMessage(file.name, fileLimit, m);
       } else {
@@ -547,7 +547,7 @@ function NoteEditor({
     if (thread === null) {
       toastManager.add({
         type: "warning",
-        title: gt("No thread to attach to in this environment"),
+        title: gt`No thread to attach to in this environment`,
       });
       return;
     }
@@ -556,10 +556,10 @@ function NoteEditor({
     const toastId = toastManager.add({
       id: `note-attach:${target.environmentId}:${target.threadId}`,
       type: "success",
-      title: gt("Added to composer in {thread}", { thread: thread.title }),
+      title: gt`Added to composer in ${{ thread: thread.title }}`,
       data: { actionVariant: "outline" },
       actionProps: {
-        children: gt("Open thread"),
+        children: gt`Open thread`,
         onClick: () => {
           toastManager.close(toastId);
           void navigate({
@@ -606,10 +606,10 @@ function NoteEditor({
   const editedLabel = formatRelativeTimeLabel(detail.updatedAt, now.getTime(), messages);
   const statusLabel =
     snapshot.status === "saving"
-      ? gt("Saving…")
+      ? gt`Saving…`
       : snapshot.status === "failed"
-        ? gt("Not saved")
-        : gt("Saved");
+        ? gt`Not saved`
+        : gt`Saved`;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -643,7 +643,7 @@ function NoteEditor({
                 <SelectTrigger
                   size="xs"
                   variant="ghost"
-                  aria-label={gt("State: {state}", { state: shownState })}
+                  aria-label={gt`State: ${{ state: shownState }}`}
                 >
                   <SelectValue>
                     {(value: string) => {
@@ -670,7 +670,7 @@ function NoteEditor({
                             aria-hidden
                             className={cn("size-3.5", presentation.toneClassName)}
                           />
-                          {state.name === reopenName ? gt("Reopen") : state.name}
+                          {state.name === reopenName ? gt`Reopen` : state.name}
                         </span>
                       </SelectItem>
                     );
@@ -692,7 +692,7 @@ function NoteEditor({
               <span className="ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                 {editedLabel === "" ? null : (
                   <>
-                    <span>{gt("Edited {time}", { time: editedLabel })}</span>
+                    <span>{gt`Edited ${{ time: editedLabel }}`}</span>
                     <span aria-hidden>·</span>
                   </>
                 )}
@@ -713,10 +713,8 @@ function NoteEditor({
                     </TooltipTrigger>
                     <TooltipPopup side="bottom">
                       {snapshot.failure === "timed-out"
-                        ? gt("The server did not answer.")
-                        : gt(
-                            "The last change was not saved. Check that the notes folder can be written, then try again.",
-                          )}
+                        ? gt`The server did not answer.`
+                        : gt`The last change was not saved. Check that the notes folder can be written, then try again.`}
                     </TooltipPopup>
                   </Tooltip>
                 )}

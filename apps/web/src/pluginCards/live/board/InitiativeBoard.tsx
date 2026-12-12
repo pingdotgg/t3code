@@ -42,20 +42,20 @@ export function InitiativeBoardUnavailable({
       <EmptyHeader>
         <EmptyTitle>
           {reason === "not-found"
-            ? gt("Initiative not found")
-            : gt("Can't read this initiative right now")}
+            ? gt`Initiative not found`
+            : gt`Can't read this initiative right now`}
         </EmptyTitle>
         <EmptyDescription>
           {reason === "not-found"
-            ? gt("No open initiative with this name was found on a connected environment.")
+            ? gt`No open initiative with this name was found on a connected environment.`
             : reason === "disconnected"
-              ? gt("The board refreshes when the server reconnects.")
-              : gt("The server didn't return this initiative's board.")}
+              ? gt`The board refreshes when the server reconnects.`
+              : gt`The server didn't return this initiative's board.`}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <Button variant="link" render={<Link to="/board" search={{}} />}>
-          {gt("All initiatives")}
+          {gt`All initiatives`}
         </Button>
       </EmptyContent>
     </Empty>
@@ -111,7 +111,7 @@ export function InitiativeBoard({
         now={now}
       />
       {board.waves.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{gt("No parts yet")}</p>
+        <p className="text-xs text-muted-foreground">{gt`No parts yet`}</p>
       ) : (
         <div className="flex flex-col gap-4">
           {board.waves.map((wave) => (

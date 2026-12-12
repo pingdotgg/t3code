@@ -232,6 +232,12 @@ export interface EffectOutboxV2Shape {
   readonly get: (
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly listUnsettledSteerEffectIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -272,6 +278,10 @@ export interface EffectOutboxV2Shape {
     readonly error: string;
     readonly delayMs: number;
   }) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly defer: (
+    row: OrchestrationEffectV2,
+    delayMs: number,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly fail: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -386,6 +396,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND active.effect_type != 'thread-title.generate'
               )
             )
+            -- A conversation-only rewind touches no files, and a capture that commits after it
+            -- finds its run rolled back and discards itself.
+            AND NOT (
+              candidate.effect_type = 'provider-thread.rollback'
+              AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
+              AND active.effect_type = 'checkpoint.capture'
+            )
+            -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
+            -- not wait for it. A steer the interrupt overtakes is requeued as unread.
+            AND NOT (
+              candidate.effect_type = 'provider-turn.interrupt'
+              AND active.effect_type = 'provider-turn.steer'
+            )
         )
         AND ${
           maxRunningTitleGenerations === undefined
@@ -414,6 +437,46 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       Effect.forEach(rows, rowToEffect).pipe(
         Effect.mapError((cause) => new EffectOutboxError({ operation, cause })),
       );
+
+    const reschedule = Effect.fnUntraced(
+      function* (input: {
+        readonly effectId: string;
+        readonly workerId: string | null;
+        readonly error: string | null;
+        readonly delayMs: number;
+        readonly operation: "retry" | "defer";
+      }) {
+        const { effectId, workerId, error, delayMs, operation } = input;
+        const now = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(now);
+        const availableAt = DateTime.formatIso(
+          DateTime.add(now, { milliseconds: Math.max(0, delayMs) }),
+        );
+        const rows = yield* sql<{ readonly effect_id: string }>`
+          UPDATE orchestration_v2_effect_outbox
+          SET
+            status = 'pending',
+            attempt_count = attempt_count - ${operation === "defer" ? 1 : 0},
+            available_at = ${availableAt},
+            lease_owner = NULL,
+            updated_at = ${nowIso},
+            last_error = ${error}
+          WHERE effect_id = ${effectId}
+            AND status = 'running'
+            AND lease_owner = ${workerId}
+          RETURNING effect_id
+        `;
+        if (rows.length === 1) {
+          cancellationSignals.delete(effectId);
+          yield* notifyAvailable();
+        }
+        return rows.length === 1;
+      },
+      (effect, { effectId, operation }) =>
+        effect.pipe(
+          Effect.mapError((cause) => new EffectOutboxError({ operation, effectId, cause })),
+        ),
+    );
 
     const service: EffectOutboxV2Shape = {
       enqueue: Effect.fn("EffectOutbox.enqueue")(
@@ -469,6 +532,45 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           }),
           Effect.mapError((cause) => new EffectOutboxError({ operation: "get", effectId, cause })),
         ),
+      hasUnsettledCheckpointCapture: Effect.fn("EffectOutbox.hasUnsettledCheckpointCapture")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'checkpoint.capture'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      listUnsettledSteerEffectIds: Effect.fn("EffectOutbox.listUnsettledSteerEffectIds")(
+        (threadId) =>
+          sql<{ readonly effect_id: string }>`
+            SELECT effect_id
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-turn.steer'
+            ORDER BY created_at ASC, effect_id ASC
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
+            ),
+          ),
+      ),
       awaitAvailable: Queue.take(available),
       notifyAvailable,
       listByCommandId: (commandId) =>
@@ -696,38 +798,17 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
-      retry: Effect.fn("EffectOutbox.retry")(
-        function* ({ effectId, workerId, error, delayMs }) {
-          const now = yield* DateTime.now;
-          const nowIso = DateTime.formatIso(now);
-          const availableAt = DateTime.formatIso(
-            DateTime.add(now, { milliseconds: Math.max(0, delayMs) }),
-          );
-          const rows = yield* sql<{ readonly effect_id: string }>`
-            UPDATE orchestration_v2_effect_outbox
-            SET
-              status = 'pending',
-              available_at = ${availableAt},
-              lease_owner = NULL,
-              updated_at = ${nowIso},
-              last_error = ${error}
-            WHERE effect_id = ${effectId}
-              AND status = 'running'
-              AND lease_owner = ${workerId}
-            RETURNING effect_id
-          `;
-          if (rows.length === 1) {
-            cancellationSignals.delete(effectId);
-            yield* notifyAvailable();
-          }
-          return rows.length === 1;
-        },
-        (effect, { effectId }) =>
-          effect.pipe(
-            Effect.mapError(
-              (cause) => new EffectOutboxError({ operation: "retry", effectId, cause }),
-            ),
-          ),
+      retry: Effect.fn("EffectOutbox.retry")((input) =>
+        reschedule({ ...input, operation: "retry" }),
+      ),
+      defer: Effect.fn("EffectOutbox.defer")((row, delayMs) =>
+        reschedule({
+          effectId: row.id,
+          workerId: row.leaseOwner,
+          error: null,
+          delayMs,
+          operation: "defer",
+        }),
       ),
       fail: Effect.fn("EffectOutbox.fail")(
         function* ({ effectId, workerId, error }) {

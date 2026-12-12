@@ -1,5 +1,5 @@
 import type { ComposerContextId, EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -92,7 +92,7 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
     else if (highlighted !== undefined) close([highlighted]);
   };
 
-  const placeholder = gt("Search notes");
+  const placeholder = gt`Search notes`;
   return (
     <Command
       mode="none"
@@ -129,7 +129,7 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
           }}
         />
         <CommandList
-          aria-label={gt("Notes")}
+          aria-label={gt`Notes`}
           aria-busy={list.isPending}
           aria-multiselectable
           scrollAreaClassName="min-h-0 max-h-96"
@@ -138,10 +138,10 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
             <CommandGroup key={repository ?? kind}>
               <CommandGroupLabel>
                 {kind === "earlier"
-                  ? gt("Earlier", { $context: "day header in the note picker" })
+                  ? gt({ context: "day header in the note picker" })`Earlier`
                   : repository === null
-                    ? gt("Today", { $context: "day header in the notes list" })
-                    : gt("Today · {repository}", { repository })}
+                    ? gt({ context: "day header in the notes list" })`Today`
+                    : gt`Today · ${{ repository }}`}
               </CommandGroupLabel>
               {rows.map((row) => {
                 const checked = selection.has(row.id);
@@ -165,9 +165,7 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
                       <span className="truncate text-secondary-label text-xs in-data-active:text-accent-foreground">
                         {imageCount > 0 ? (
                           <>
-                            {gt("{count, plural, one {{count} image} other {{count} images}}", {
-                              count: imageCount,
-                            })}
+                            {gt`${plural({ count: imageCount }, { one: part`${{ count: imageCount }} image`, other: part`${{ count: imageCount }} images` })}`}
                             {" · "}
                           </>
                         ) : null}
@@ -183,7 +181,7 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
         {sections.length === 0 && (
           <div className="flex items-center justify-between gap-2 px-5 py-3 text-secondary-label text-xs">
             {list.isPending ? (
-              <p role="status">{gt("Loading notes")}</p>
+              <p role="status">{gt`Loading notes`}</p>
             ) : error !== null ? (
               <>
                 <p role="alert" className="min-w-0 wrap-anywhere">
@@ -197,12 +195,12 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
                     else list.retry();
                   }}
                 >
-                  {gt("Retry")}
+                  {gt`Retry`}
                 </CommandFooterAction>
               </>
             ) : rows.length === 0 ? (
               <>
-                <p role="status">{gt("No open notes")}</p>
+                <p role="status">{gt`No open notes`}</p>
                 <CommandFooterAction
                   type="button"
                   onClick={() => {
@@ -210,11 +208,11 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
                     openNoteCapture();
                   }}
                 >
-                  {gt("New note")}
+                  {gt`New note`}
                 </CommandFooterAction>
               </>
             ) : (
-              <p role="status">{gt("No notes match")}</p>
+              <p role="status">{gt`No notes match`}</p>
             )}
           </div>
         )}
@@ -222,15 +220,15 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
           <span className="flex items-center gap-3 text-secondary-label text-xs">
             <span className="inline-flex items-center gap-1.5">
               <Kbd aria-hidden>Tab</Kbd>
-              {gt("Select")}
+              {gt`Select`}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Kbd aria-hidden>↑↓</Kbd>
-              {gt("Move")}
+              {gt`Move`}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Kbd aria-hidden>Esc</Kbd>
-              {gt("Close")}
+              {gt`Close`}
             </span>
           </span>
           <CommandFooterAction
@@ -241,8 +239,8 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
             onClick={attach}
           >
             {count === 0
-              ? gt("Attach")
-              : gt("Attach {count, plural, one {# note} other {# notes}}", { count })}
+              ? gt`Attach`
+              : gt`Attach ${plural({ count }, { one: part`${{ count }} note`, other: part`${{ count }} notes` })}`}
             <Kbd aria-hidden>↵</Kbd>
           </CommandFooterAction>
         </CommandFooter>

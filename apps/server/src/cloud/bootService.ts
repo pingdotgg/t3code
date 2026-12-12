@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
+import * as ActivationGuard from "../launchFence/ActivationGuard.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -139,8 +140,6 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     // A user manager's own score, the lowest it may set: below its other services (200) and agents (300).
     // `t3 service protect` lowers it further through a drop-in.
     "OOMScoreAdjust=100",
-    // systemd-oomd ignores this preference when the watched cgroup is root-owned, as user-1000.slice usually is.
-    "ManagedOOMPreference=avoid",
     `StandardOutput=append:${escapeSystemdSpecifiers(plan.logPath)}`,
     `StandardError=append:${escapeSystemdSpecifiers(plan.logPath)}`,
     "",
@@ -766,6 +765,7 @@ export class BootServiceBaseDirUnsupportedError extends Schema.TaggedError<BootS
 }
 
 export type BootServiceError =
+  | ActivationGuard.ActivationRefusedError
   | BootServiceUnsupportedError
   | BootServiceBaseDirUnsupportedError
   | BootServiceOtherBaseDirError
@@ -831,6 +831,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   readonly cliVersion: string;
   readonly host?: BootServiceHost;
 }) {
+  const activationGuard = yield* ActivationGuard.ActivationGuard;
+  const checkActivation = ActivationGuard.checkForHome(input.baseDir).pipe(
+    Effect.provideService(ActivationGuard.ActivationGuard, activationGuard),
+  );
   const hostExecPath = yield* HostProcess.ExecutablePath;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
@@ -873,32 +877,68 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+  const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const isInside = (parent: string, child: string) => {
+    const relative = path.relative(parent, child);
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    );
+  };
+  const canonicalPath = (dir: string) =>
+    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+  const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
+  // The nearest enclosing repository below home, else the directory itself.
+  const projectRoot = Effect.fn("cloud.boot_service.projectRoot")(function* (directory: string) {
+    if (!path.isAbsolute(directory) || isHomeOrAbove(directory)) return undefined;
+    for (let candidate = directory; ; candidate = path.dirname(candidate)) {
+      if (yield* fs.exists(path.join(candidate, ".git")).pipe(Effect.orElseSucceed(() => false)))
+        return candidate;
+      const parent = path.dirname(candidate);
+      if (parent === candidate || isHomeOrAbove(parent)) return directory;
+    }
+  });
+  // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
+  // executables on PATH; the always-on service must not keep resolving names there. The shell's
+  // PWD keeps the project's path as reached through a symlink.
+  const projectDirectories = [
+    yield* projectRoot(workingDirectory),
+    yield* projectRoot(yield* Config.String("PWD").pipe(Config.withDefault(""))),
+  ].filter((directory) => directory !== undefined);
   const xmlSafeInstallerDirectories = installerPath.split(":").filter(
     (directory) =>
-      directory.length > 0 &&
+      path.isAbsolute(directory) &&
+      !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
+      !projectDirectories.some((project) => isInside(project, directory)) &&
       Array.from(directory).every((character) => {
         const code = character.charCodeAt(0);
         return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
       }),
   );
   // During an update, the running CLI and a PATH inherited from the service name the runtime
-  // being replaced. The service and its agent shells should find the runtime it starts.
-  const environmentPath = Array.from(
-    new Set(
-      [
-        ...xmlSafeInstallerDirectories,
-        path.dirname(host.execPath),
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-        "/usr/sbin",
-        "/sbin",
-      ].map((directory) =>
-        launcherOwnsVersionsDir(path, versionsDir, directory) ? runtimePaths.versionDir : directory,
+  // being replaced, possibly through another spelling of a symlinked RuCode home. The service and
+  // its agent shells should find the runtime it starts.
+  const realVersionsDir = yield* canonicalPath(versionsDir);
+  const pathDirectories = yield* Effect.forEach(
+    [
+      ...xmlSafeInstallerDirectories,
+      path.dirname(host.execPath),
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ],
+    (directory) =>
+      Effect.map(canonicalPath(directory), (realDirectory) =>
+        launcherOwnsVersionsDir(path, versionsDir, directory) ||
+        launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
+          ? runtimePaths.versionDir
+          : directory,
       ),
-    ),
-  ).join(":");
+  );
+  const environmentPath = Array.from(new Set(pathDirectories)).join(":");
 
   const windowsVariable = (name: string) =>
     platform === "win32" ? Config.String(name).pipe(Config.withDefault("")) : Config.succeed("");
@@ -1047,8 +1087,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   let { manager: detectedManager, unitPath, plan } = resolveTarget(systemdUnitDir);
   const statePath = path.join(input.baseDir, "runtime", SERVICE_STATE_FILE);
   const restartPendingPath = path.join(input.baseDir, "runtime", SERVICE_RESTART_PENDING_FILE);
-  const canonicalPath = (dir: string) =>
-    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
   const isThisHome = (dir: string) =>
     Effect.zipWith(canonicalPath(dir), canonicalPath(input.baseDir), (a, b) => a === b);
   const otherBaseDirOf = (unit: string) => {
@@ -1344,6 +1382,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     });
     yield* refuseOtherBaseDir;
+    if (
+      start ||
+      (yield* fs
+        .exists(unitPath)
+        .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause }))))
+    ) {
+      yield* checkActivation;
+    }
     yield* fs
       .makeDirectory(input.logsDir, { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
@@ -1422,6 +1468,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       // Stopping the unit from inside it kills this process before the start.
       // A transient unit runs the same install from outside, stop first, so it
       // still serialises with a remote update the launcher may be starting.
+      yield* checkActivation;
       yield* runStep("handing the install to a transient unit", "systemd-run", [
         "--user",
         "--collect",
@@ -1447,7 +1494,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       installed && start && runningInsideService && manager.kind === "schtasks"
         ? manager.handoff
         : undefined;
-    if (installed && start && handoff === undefined) {
+    const stopsInstalledService = installed && start && handoff === undefined;
+    if (stopsInstalledService) {
+      yield* checkActivation;
       yield* stopForRestart(manager.stop);
     }
 
@@ -1483,7 +1532,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               );
             }
             // Read the final version after stopping the launcher; a remote update may finish after the status check.
+            // Uninstall keeps the state file, so without a unit there is no service to downgrade.
             if (
+              currentlyInstalled &&
               installedVersion !== undefined &&
               options?.allowDowngrade !== true &&
               compareExactServiceVersions(input.cliVersion, installedVersion) < 0
@@ -1494,6 +1545,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               });
             }
           }
+          if (!stopsInstalledService && (currentlyInstalled || start)) yield* checkActivation;
           yield* fs
             .makeDirectory(path.dirname(unitPath), { recursive: true })
             .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
@@ -1556,9 +1608,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         cause._tag === "PlatformError" ? new BootServiceInstallError({ cause }) : cause,
       ),
       Effect.tapError(() =>
-        installed && start && handoff === undefined
-          ? runSteps(manager.restart).pipe(Effect.ignore)
-          : Effect.void,
+        stopsInstalledService ? runSteps(manager.restart).pipe(Effect.ignore) : Effect.void,
       ),
     );
     return handoff !== undefined ? { ...installedPlan, handedOff: true } : installedPlan;
@@ -1566,6 +1616,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
 
   const startAfterExit = Effect.fn("cloud.boot_service.start_after_exit")(function* (pid: number) {
     const manager = yield* requireManager;
+    if (manager.kind === "schtasks") return yield* new BootServiceUnsupportedError({ platform });
+    yield* checkActivation;
     const wait = `while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done;`;
     if (manager.kind === "systemd") {
       yield* runStep("scheduling the service start", "systemd-run", [
@@ -1577,15 +1629,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         "-c",
         `${wait} exec systemctl --user restart ${BOOT_SERVICE_UNIT_FILE}`,
       ]);
-    } else if (manager.kind === "launchd") {
+    } else {
       // `set -m` gives the waiter its own process group; ProcessRunner kills the shell's group when it closes.
       // The log opens before the fork: a background job that cannot open it exits while the shell reports success.
       yield* runStep("scheduling the launch agent start", "/bin/sh", [
         "-c",
         `set -m; exec </dev/null >>${quoteShellWord(logPath)} 2>&1 || exit 1; ( trap "" HUP; ${wait} launchctl bootstrap gui/${uid} ${quoteShellWord(unitPath)} ) &`,
       ]);
-    } else {
-      return yield* new BootServiceUnsupportedError({ platform });
     }
   });
 
@@ -1618,6 +1668,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     if (installedBaseDir === undefined || !(yield* isThisHome(installedBaseDir))) {
       return "skipped" as const;
     }
+    yield* checkActivation;
     // Writes no state, and the launcher lets an update transition in flight
     // finish before the queued stop tears it down.
     if (runningInsideService && manager.handoff !== undefined) {
@@ -1671,6 +1722,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 !problems.includes("service-disabled") || !problems.includes("service-stopped"),
             )
           : yield* launchdJobLoaded;
+    yield* checkActivation;
     return yield* Effect.acquireUseRelease(
       // Require every stop before repair when restoring, so the server releases the database.
       // Otherwise stops are best-effort; launchd rejects bootout of an unloaded job.

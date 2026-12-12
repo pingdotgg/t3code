@@ -98,10 +98,10 @@ export function initiativeForThread(
 }
 
 const SPEND_TOOLTIPS = {
-  exact: msg("Exact", { $context: "how precise a spend total is" }),
-  estimated: msg("Estimated", { $context: "how precise a spend total is" }),
+  exact: msg({ context: "how precise a spend total is" })`Exact`,
+  estimated: msg({ context: "how precise a spend total is" })`Estimated`,
   incomplete: msg("Incomplete: some runs have no cost yet"),
-  unknown: msg("Unknown", { $context: "how precise a spend total is" }),
+  unknown: msg({ context: "how precise a spend total is" })`Unknown`,
 } as const;
 
 function spendMetric(
@@ -113,14 +113,14 @@ function spendMetric(
   const amount = usd === null ? null : `${approximate ? "~" : ""}$${usd.toFixed(2)}`;
   const value =
     amount === null
-      ? resolve(msg("Unknown", { $context: "a spend total with no value" }))
+      ? resolve(msg({ context: "a spend total with no value" })`Unknown`)
       : ceilingUsd === null
         ? amount
         : resolve(
-            msg("{spent} of {ceiling}", { spent: amount, ceiling: `$${ceilingUsd.toFixed(2)}` }),
+            msg`${{ spent: amount }} of ${{ ceiling: `$${ceilingUsd.toFixed(2)}` }}`,
           );
   return {
-    label: resolve(msg("Spend", { $context: "noun, money spent on runs" })),
+    label: resolve(msg({ context: "noun, money spent on runs" })`Spend`),
     value,
     fill: usd !== null && ceilingUsd !== null ? share(usd, ceilingUsd) : null,
     tone: usd !== null && ceilingUsd !== null ? spendTone(usd, ceilingUsd) : null,
@@ -129,10 +129,10 @@ function spendMetric(
 }
 
 const waveLabel = (wave: PluginLiveInitiative["wave"], resolve: MessageResolver) =>
-  resolve(msg("Wave {current} of {total}", { current: wave.current, total: wave.total }));
+  resolve(msg`Wave ${{ current: wave.current }} of ${{ total: wave.total }}`);
 
 const noneValue = (resolve: MessageResolver) =>
-  resolve(msg("None", { $context: "a metric with nothing to count" }));
+  resolve(msg({ context: "a metric with nothing to count" })`None`);
 
 function waveMetric(
   { wave, parts }: PluginLiveInitiative,
@@ -149,7 +149,7 @@ function waveMetric(
       label: waveLabel(wave, resolve),
       value:
         parts.length > 0
-          ? resolve(msg("{merged} of {total} merged", { merged, total: parts.length }))
+          ? resolve(msg`${{ merged }} of ${{ total: parts.length }} merged`)
           : noneValue(resolve),
       fill: share(merged, parts.length),
       tone: null,
@@ -166,18 +166,18 @@ export function initiativeMetrics(
   return [
     ...waveMetric(initiative, resolve),
     {
-      label: resolve(msg("Agents", { $context: "noun, the models working on an initiative" })),
-      value: resolve(msg("{count} running", { count: agents?.running.length ?? running })),
+      label: resolve(msg({ context: "noun, the models working on an initiative" })`Agents`),
+      value: resolve(msg`${{ count: agents?.running.length ?? running }} running`),
       fill: null,
       tone: null,
       tooltip: resolve(msg("Agents working right now")),
       ...(agents === undefined ? {} : { agents: agents.running }),
     },
     {
-      label: resolve(msg("Decisions", { $context: "noun, choices agents ask for" })),
+      label: resolve(msg({ context: "noun, choices agents ask for" })`Decisions`),
       value:
         openDecisions > 0
-          ? resolve(msg("{count} open", { count: openDecisions }))
+          ? resolve(msg`${{ count: openDecisions }} open`)
           : noneValue(resolve),
       fill: null,
       tone: openDecisions > 0 ? "warning" : null,
@@ -191,12 +191,12 @@ export function formatAsOf(asOf: string, now: string, resolve: MessageResolver =
   const elapsed = Date.parse(now) - Date.parse(asOf);
   if (!(elapsed >= MINUTE_MS)) return resolve(msg("updated just now"));
   if (elapsed < HOUR_MS) {
-    return resolve(msg("updated {count}m ago", { count: Math.floor(elapsed / MINUTE_MS) }));
+    return resolve(msg`updated ${{ count: Math.floor(elapsed / MINUTE_MS) }}m ago`);
   }
   if (elapsed < DAY_MS) {
-    return resolve(msg("updated {count}h ago", { count: Math.floor(elapsed / HOUR_MS) }));
+    return resolve(msg`updated ${{ count: Math.floor(elapsed / HOUR_MS) }}h ago`);
   }
-  return resolve(msg("updated {count}d ago", { count: Math.floor(elapsed / DAY_MS) }));
+  return resolve(msg`updated ${{ count: Math.floor(elapsed / DAY_MS) }}d ago`);
 }
 
 type MemberShell = Pick<

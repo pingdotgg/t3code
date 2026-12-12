@@ -37,7 +37,6 @@ const EXPORT_WORKSPACES = [
   "packages/provider-opencode",
   "packages/provider-cursor",
   "packages/provider-fx",
-  "packages/provider-grok",
   "packages/provider-kiro",
   "packages/secret-provider-core",
   "packages/secret-provider-definitions",
@@ -61,9 +60,8 @@ const RESOLUTION_FILE =
   /(^|\/)(package\.json|tsconfig[^/]*\.json|knip\.jsonc?|\.gitignore|pnpm-lock\.yaml|pnpm-workspace\.yaml)$|^patches\//;
 
 // Knip's cache and the schema verdicts each trust the contents of the files
-// they read, so neither notices an unchanged import resolving elsewhere. Both
-// are kept only while this is unchanged: the file list, manifests, tsconfigs,
-// installed packages and these scripts. None (git failed) runs uncached.
+// they read, so neither notices an unchanged import resolving elsewhere.
+// A symlinked install can change resolution even with identical lockfiles.
 const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
   cwd: string,
   scripts: ReadonlyArray<string>,
@@ -93,12 +91,10 @@ const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
   ).pipe(Effect.orElseSucceed(() => ["", 1] as const));
   if (exitCode !== 0) return Option.none<string>();
 
+  const fileList = files.split("\0");
   const contents = yield* Effect.forEach(
     [
-      ...files
-        .split("\0")
-        .filter((file) => RESOLUTION_FILE.test(file))
-        .map((file) => path.join(cwd, file)),
+      ...fileList.filter((file) => RESOLUTION_FILE.test(file)).map((file) => path.join(cwd, file)),
       path.join(cwd, "node_modules/.pnpm/lock.yaml"),
       ...scripts,
     ],
@@ -110,10 +106,26 @@ const fingerprint = Effect.fn("knipCheck.fingerprint")(function* (
       ),
     { concurrency: 32 },
   );
+  const installPaths = new Set([
+    "node_modules",
+    ...fileList
+      .filter((file) => file.endsWith("/package.json"))
+      .map((file) => path.join(path.dirname(file), "node_modules")),
+  ]);
+  const installLayouts = yield* Effect.forEach(
+    [...installPaths].sort(),
+    (install) =>
+      fs.lstat(path.join(cwd, install)).pipe(
+        Effect.map((stat) => (stat.type === "SymbolicLink" ? "symlink" : "real")),
+        Effect.orElseSucceed(() => "missing"),
+        Effect.map((layout) => `${install}\0${layout}`),
+      ),
+    { concurrency: 32 },
+  );
   return Option.some(
     yield* digest.digestHex(
       Digest.sha256,
-      new TextEncoder().encode(`${files}\n${contents.join("\n")}`),
+      new TextEncoder().encode(`${files}\n${contents.join("\n")}\n${installLayouts.join("\n")}`),
     ),
   );
 });

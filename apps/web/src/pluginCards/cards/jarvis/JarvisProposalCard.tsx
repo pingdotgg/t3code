@@ -161,7 +161,7 @@ export function JarvisProposalCard({
         message:
           error instanceof Error && error.message.trim().length > 0
             ? error.message
-            : gt("The action couldn't be run."),
+            : gt`The action couldn't be run.`,
         outcomeUnknown: isPluginCardError(error) && error.reason === "jarvis-outcome-unknown",
         effectHash: jarvis.effectHash,
         updatedAt: card.updatedAt,
@@ -299,7 +299,7 @@ export function JarvisProposalCard({
               {jarvis.options.length === 0 || needsFollowUp ? null : (
                 <div
                   role="group"
-                  aria-label={gt("Answers")}
+                  aria-label={gt`Answers`}
                   className="mt-2.5 flex flex-wrap items-center gap-1.5"
                   onKeyDown={pickFromKey}
                 >
@@ -335,15 +335,13 @@ export function JarvisProposalCard({
                     },
                   )}
                   <Button type="button" variant="ghost-muted" size="sm" onClick={() => tell()}>
-                    {gt("Something else…")}
+                    {gt`Something else…`}
                   </Button>
                 </div>
               )}
               <div className="mt-2.5 border-t border-border/60 pt-2.5">
                 <p className="text-xs text-muted-foreground">
-                  {jarvisEffectKey(jarvis.kind) === "your-reply"
-                    ? gt("Your reply")
-                    : gt("What runs")}
+                  {jarvisEffectKey(jarvis.kind) === "your-reply" ? gt`Your reply` : gt`What runs`}
                 </p>
                 <p
                   data-jarvis-effect
@@ -382,7 +380,7 @@ export function JarvisProposalCard({
                           tell(`Answer "${jarvis.options[selected]?.label ?? ""}" instead.`)
                         }
                       >
-                        {gt("Ask Jarvis for this answer")}
+                        {gt`Ask Jarvis for this answer`}
                       </Button>
                     ) : null}
                     <Button
@@ -392,12 +390,12 @@ export function JarvisProposalCard({
                       disabled={busy || cancelId === null}
                       onClick={cancel}
                     >
-                      {gt("Cancel")}
+                      {gt`Cancel`}
                     </Button>
                     {view === "queued" ? (
-                      <DeliveryLine icon={ClockIcon} label={gt("Queued")} />
+                      <DeliveryLine icon={ClockIcon} label={gt`Queued`} />
                     ) : view === "sending" ? (
-                      <DeliveryLine icon={SendIcon} label={gt("Sending…")} />
+                      <DeliveryLine icon={SendIcon} label={gt`Sending…`} />
                     ) : null}
                   </>
                 )}
@@ -409,7 +407,7 @@ export function JarvisProposalCard({
                   onClick={() => tell()}
                 >
                   <MessageSquareTextIcon aria-hidden />
-                  {gt("Tell Jarvis…")}
+                  {gt`Tell Jarvis…`}
                 </Button>
               </div>
               {activeFailure === null ? null : (
@@ -447,12 +445,12 @@ export function JarvisProposalCard({
                       touchTarget="padded"
                       render={<a href={receipt.url} target="_blank" rel="noreferrer" />}
                     >
-                      {receipt.linkLabelKey === "view-thread" ? gt("View thread") : gt("View")}
+                      {receipt.linkLabelKey === "view-thread" ? gt`View thread` : gt`View`}
                     </InlineButton>
                   )}
                   {hold === null ? null : (
                     <InlineButton touchTarget="padded" onClick={undo}>
-                      {gt("Undo")}
+                      {gt`Undo`}
                     </InlineButton>
                   )}
                   <time
@@ -532,50 +530,50 @@ function receiptStatusLabel(receipt: JarvisReceipt, gt: Translate): string {
   const { title, source } = receipt;
   switch (receipt.statusLabelKey) {
     case "posted":
-      return gt("Posted to {source}", { source });
+      return gt`Posted to ${{ source }}`;
     case "delivered":
-      return gt("Delivered · {title}", { title });
+      return gt`Delivered · ${{ title }}`;
     case "failed":
-      return gt("Failed · {title}", { title });
+      return gt`Failed · ${{ title }}`;
     case "unknown":
-      return gt("Outcome unknown · {title}", { title });
+      return gt`Outcome unknown · ${{ title }}`;
     case "refused":
-      return gt("Jarvis refused · {title}", { title });
+      return gt`Jarvis refused · ${{ title }}`;
     case "let-go":
-      return gt("Let go · {title}", { title });
+      return gt`Let go · ${{ title }}`;
     case "expired":
-      return gt("Expired · {title}", { title });
+      return gt`Expired · ${{ title }}`;
   }
 }
 
 function kindTypeLabel(kind: JarvisKindKey, gt: Translate): string {
   switch (kind) {
     case "review-reply":
-      return gt("Review reply");
+      return gt`Review reply`;
     case "reply":
-      return gt("Session waiting");
+      return gt`Session waiting`;
     case "continue":
-      return gt("Continue session");
+      return gt`Continue session`;
     case "stop":
-      return gt("Stop session");
+      return gt`Stop session`;
     case "jump":
-      return gt("Jump to session");
+      return gt`Jump to session`;
     case "retry-pipeline":
-      return gt("Retry pipeline");
+      return gt`Retry pipeline`;
     case "fallback":
-      return gt("Proposal", { $context: "a change Jarvis proposes and waits for you to confirm" });
+      return gt({ context: "a change Jarvis proposes and waits for you to confirm" })`Proposal`;
   }
 }
 
 function primaryLabel(kind: string, gt: Translate): string {
   switch (jarvisPrimaryKey(kind)) {
     case "post-reply":
-      return gt("Post reply");
+      return gt`Post reply`;
     case "send-answer":
-      return gt("Send answer");
+      return gt`Send answer`;
     case "retry":
-      return gt("Retry");
+      return gt`Retry`;
     case "confirm":
-      return gt("Confirm");
+      return gt`Confirm`;
   }
 }

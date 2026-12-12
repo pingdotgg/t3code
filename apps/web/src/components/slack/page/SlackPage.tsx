@@ -137,7 +137,7 @@ export function SlackPage() {
         centred === null && "wco:@max-3xl/slack-page:pr-(--workspace-native-controls-inset)",
       )}
     >
-      <WorkspaceBreadcrumb ariaLabel={gt("Slack breadcrumb")}>
+      <WorkspaceBreadcrumb ariaLabel={gt`Slack breadcrumb`}>
         <WorkspaceBreadcrumbItem current>
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
           <h1 className="truncate">Slack</h1>
@@ -158,14 +158,14 @@ export function SlackPage() {
               render={
                 <MenuTrigger
                   render={
-                    <Button size="icon-sm" variant="ghost-muted" aria-label={gt("Slack options")} />
+                    <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Slack options`} />
                   }
                 >
                   <MoreHorizontalIcon aria-hidden />
                 </MenuTrigger>
               }
             />
-            <TooltipPopup>{gt("Slack options")}</TooltipPopup>
+            <TooltipPopup>{gt`Slack options`}</TooltipPopup>
           </Tooltip>
           <MenuPopup align="end" side="bottom">
             {teamId === undefined ? null : (
@@ -179,12 +179,12 @@ export function SlackPage() {
                 }
               >
                 <ExternalLinkIcon aria-hidden />
-                {gt("Open Slack")}
+                {gt`Open Slack`}
               </MenuItem>
             )}
             <MenuItem onClick={() => void navigate(slackSettingsLink(environmentId))}>
               <SettingsIcon aria-hidden />
-              {gt("Slack settings")}
+              {gt`Slack settings`}
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -218,7 +218,7 @@ export function SlackPage() {
           <EmptyMedia>
             <MessagesSquareIcon aria-hidden className="size-6 text-muted-foreground" />
           </EmptyMedia>
-          <EmptyTitle>{gt("Pick a conversation to read it here")}</EmptyTitle>
+          <EmptyTitle>{gt`Pick a conversation to read it here`}</EmptyTitle>
         </EmptyHeader>
       </Empty>
     ) : null;
@@ -244,7 +244,7 @@ export function SlackPage() {
         >
           <RightPanelResizeHandle
             handlers={listHandleHandlers}
-            label={gt("Resize list")}
+            label={gt`Resize list`}
             className="left-auto -right-1 hidden @3xl/slack-page:block"
             tabIndex={0}
             aria-valuenow={listWidth}
@@ -319,7 +319,7 @@ export function SlackPage() {
             <WorkspacePageHeader electron={isElectron} className="@3xl/slack-page:hidden">
               <Button ref={backRef} size="sm" variant="ghost" onClick={closeConversation}>
                 <ArrowLeftIcon aria-hidden />
-                {gt("Back")}
+                {gt`Back`}
               </Button>
             </WorkspacePageHeader>
           )}

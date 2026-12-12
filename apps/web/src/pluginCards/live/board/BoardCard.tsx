@@ -70,14 +70,14 @@ function StatusSlot({
       return (
         <span className="text-xs tabular-nums text-secondary-label">
           {status.outcome === "dropped"
-            ? gt("Dropped {age}", { age: age(status.atMs) })
-            : gt("Closed {age}", { age: age(status.atMs) })}
+            ? gt`Dropped ${{ age: age(status.atMs) }}`
+            : gt`Closed ${{ age: age(status.atMs) }}`}
         </span>
       );
     case "idle":
       return (
         <span className="text-xs font-medium tabular-nums text-muted-foreground">
-          {gt("Idle {age}", { age: age(status.sinceMs) })}
+          {gt`Idle ${{ age: age(status.sinceMs) }}`}
         </span>
       );
     case "age":
@@ -89,18 +89,15 @@ function StatusSlot({
       const label =
         status.kind === "working"
           ? status.sinceMs === null
-            ? gt("Working", { $context: "initiative status" })
-            : gt("Working {duration}", {
-                duration: age(status.sinceMs),
-                $context: "initiative status",
-              })
+            ? gt({ context: "initiative status" })`Working`
+            : gt({ context: "initiative status" })`Working ${{ duration: age(status.sinceMs) }}`
           : {
-              input: gt("Input", { $context: "initiative status: needs user input" }),
-              decision: gt("Decision", { $context: "initiative status: decision waiting" }),
-              ceiling: gt("Paused", { $context: "initiative status: spend ceiling reached" }),
-              failed: gt("Failed", { $context: "initiative status" }),
-              stuck: gt("Stuck", { $context: "initiative status" }),
-              offline: gt("Offline", { $context: "initiative status: machine offline" }),
+              input: gt({ context: "initiative status: needs user input" })`Input`,
+              decision: gt({ context: "initiative status: decision waiting" })`Decision`,
+              ceiling: gt({ context: "initiative status: spend ceiling reached" })`Paused`,
+              failed: gt({ context: "initiative status" })`Failed`,
+              stuck: gt({ context: "initiative status" })`Stuck`,
+              offline: gt({ context: "initiative status: machine offline" })`Offline`,
             }[status.kind];
       return (
         <span
@@ -133,17 +130,14 @@ function SpendItem({ card }: { readonly card: BoardLaneCard }) {
           className={cn("inline-flex items-center gap-1", spend.near && "text-warning-foreground")}
         >
           {spend.near ? <TriangleAlertIcon aria-hidden className="size-3" /> : null}
-          {gt("{spent} of {ceiling}", {
-            spent: amount(spend.usd, spend.estimated),
-            ceiling: formatWholeUsd(spend.ceilingUsd),
-          })}
+          {gt`${{ spent: amount(spend.usd, spend.estimated) }} of ${{ ceiling: formatWholeUsd(spend.ceilingUsd) }}`}
         </span>
       );
     case "ceiling-reached":
       return (
         <span className="inline-flex items-center gap-1 text-warning-foreground">
           <TriangleAlertIcon aria-hidden className="size-3" />
-          {gt("{ceiling} ceiling reached", { ceiling: formatWholeUsd(spend.ceilingUsd) })}
+          {gt`${{ ceiling: formatWholeUsd(spend.ceilingUsd) }} ceiling reached`}
         </span>
       );
   }
@@ -184,7 +178,7 @@ function ReopenMenuItem({ card }: { readonly card: BoardLaneCard }) {
       disabled={!online || !allowed || requestReopen === null}
       onClick={() => requestReopen?.({ environmentId, slug, title })}
     >
-      {gt("Reopen…")}
+      {gt`Reopen…`}
     </MenuItem>
   );
 }
@@ -240,9 +234,7 @@ export function BoardCard({
 
   const status = boardCardStatus(card, nowMs, idleAfterDays);
   const waitsOnYou = boardCardWaitsOnYou(status);
-  const offlineTooltip = gt("{machine} is offline. Moving and closing return when it reconnects.", {
-    machine: card.environmentLabel,
-  });
+  const offlineTooltip = gt`${{ machine: card.environmentLabel }} is offline. Moving and closing return when it reconnects.`;
 
   const body = (
     <>
@@ -268,8 +260,8 @@ export function BoardCard({
       <span className="mt-1 block text-xs text-secondary-label tabular-nums">
         <span className="whitespace-nowrap">
           {card.total === 0
-            ? gt("No parts yet")
-            : gt("{merged} of {total} merged", { merged: card.merged, total: card.total })}
+            ? gt`No parts yet`
+            : gt`${{ merged: card.merged }} of ${{ total: card.total }} merged`}
         </span>
         {boardCardSpend(card).kind === "none" ? null : (
           <>
@@ -293,7 +285,7 @@ export function BoardCard({
       )}
       {card.movedItselfFrom === null ? null : (
         <span className="mt-1.5 flex items-start gap-1 text-2xs text-muted-foreground">
-          {gt("→ Moved itself from {lane}", { lane: laneLabels[card.movedItselfFrom] })}
+          {gt`→ Moved itself from ${{ lane: laneLabels[card.movedItselfFrom] }}`}
         </span>
       )}
     </>
@@ -345,7 +337,7 @@ export function BoardCard({
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Actions for {title}", { title: card.title })}
+                aria-label={gt`Actions for ${{ title: card.title }}`}
               />
             }
           >
@@ -359,13 +351,13 @@ export function BoardCard({
               }}
             >
               {card.orchestratorThreadId === null && card.lane !== "done"
-                ? gt("Open")
-                : gt("Open chat")}
+                ? gt`Open`
+                : gt`Open chat`}
             </MenuItem>
             {card.lane === "done" ? null : (
               <MenuSub>
                 <MenuSubTrigger disabled={!actions.move && !actions.close}>
-                  {gt("Move to")}
+                  {gt`Move to`}
                 </MenuSubTrigger>
                 <MenuSubPopup>
                   {PLUGIN_BOARD_LANES.map((lane) => (
@@ -383,7 +375,7 @@ export function BoardCard({
               </MenuSub>
             )}
             <MenuItem disabled={!actions.remove} onClick={() => onRemove(card)}>
-              {gt("Remove from board")}
+              {gt`Remove from board`}
             </MenuItem>
             {card.lane === "done" ? (
               <ReopenMenuItem card={card} />
@@ -391,14 +383,14 @@ export function BoardCard({
               <>
                 <MenuSeparator />
                 <MenuItem disabled={!actions.close} onClick={() => onClose(card, "done")}>
-                  {gt("Close…")}
+                  {gt`Close…`}
                 </MenuItem>
                 <MenuItem
                   variant="destructive"
                   disabled={!actions.close}
                   onClick={() => onClose(card, "dropped")}
                 >
-                  {gt("Drop…")}
+                  {gt`Drop…`}
                 </MenuItem>
               </>
             )}

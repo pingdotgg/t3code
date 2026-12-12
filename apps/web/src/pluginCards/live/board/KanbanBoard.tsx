@@ -160,7 +160,7 @@ function Lane({
       </SortableContext>
       {lane === "done" ? (
         <p className="px-1 pt-2 text-2xs text-muted-foreground">
-          {gt("Cards leave Done after {count} days.", { count: PLUGIN_BOARD_DONE_DAYS })}
+          {gt`Cards leave Done after ${{ count: PLUGIN_BOARD_DONE_DAYS }} days.`}
         </p>
       ) : null}
     </section>
@@ -323,23 +323,20 @@ export function KanbanBoard({
 
   const titleOf = (active: Active) => dragData(active)?.card.title ?? "";
   const announcements: Announcements = {
-    onDragStart: ({ active }) => gt("Picked up {title}.", { title: titleOf(active) }),
+    onDragStart: ({ active }) => gt`Picked up ${{ title: titleOf(active) }}.`,
     onDragOver: ({ active, over }) => {
       const lane = overLaneOf(over);
       return lane === null
-        ? gt("{title} is not over a column.", { title: titleOf(active) })
-        : gt("{title} is over {section}.", { title: titleOf(active), section: labels[lane] });
+        ? gt`${{ title: titleOf(active) }} is not over a column.`
+        : gt`${{ title: titleOf(active) }} is over ${{ section: labels[lane] }}.`;
     },
     onDragEnd: ({ active, over }) => {
       const lane = overLaneOf(over);
       return lane === null
-        ? gt("{title} was put back.", { title: titleOf(active) })
-        : gt("{title} was dropped on {section}.", {
-            title: titleOf(active),
-            section: labels[lane],
-          });
+        ? gt`${{ title: titleOf(active) }} was put back.`
+        : gt`${{ title: titleOf(active) }} was dropped on ${{ section: labels[lane] }}.`;
     },
-    onDragCancel: ({ active }) => gt("{title} was put back.", { title: titleOf(active) }),
+    onDragCancel: ({ active }) => gt`${{ title: titleOf(active) }} was put back.`,
   };
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
@@ -362,7 +359,7 @@ export function KanbanBoard({
       accessibility={{
         announcements,
         screenReaderInstructions: {
-          draggable: gt("To move an initiative with the keyboard, use its actions menu."),
+          draggable: gt`To move an initiative with the keyboard, use its actions menu.`,
         },
       }}
       onDragStart={blockLinkAfterDrag}

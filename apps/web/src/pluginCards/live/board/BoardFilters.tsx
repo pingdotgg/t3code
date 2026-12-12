@@ -32,8 +32,8 @@ export function BoardFilters({
   readonly onProjectChange: (root: string | null) => void;
 }) {
   const gt = useGT();
-  const allEnvironments = gt("All environments");
-  const allProjects = gt("All projects");
+  const allEnvironments = gt`All environments`;
+  const allProjects = gt`All projects`;
   const environmentItems: Record<string, string> = { [ALL]: allEnvironments };
   for (const { environmentId: id, label } of environments) environmentItems[id] = label;
   const projectItems: Record<string, string> = { [ALL]: allProjects };
@@ -50,7 +50,7 @@ export function BoardFilters({
             onEnvironmentChange(next?.environmentId ?? null);
           }}
         >
-          <SelectTrigger variant="ghost" size="sm" aria-label={gt("Environment")}>
+          <SelectTrigger variant="ghost" size="sm" aria-label={gt`Environment`}>
             <SelectValue />
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
@@ -71,7 +71,7 @@ export function BoardFilters({
             onProjectChange(value === null || value === ALL ? null : value);
           }}
         >
-          <SelectTrigger variant="ghost" size="sm" aria-label={gt("Project")}>
+          <SelectTrigger variant="ghost" size="sm" aria-label={gt`Project`}>
             <SelectValue />
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>

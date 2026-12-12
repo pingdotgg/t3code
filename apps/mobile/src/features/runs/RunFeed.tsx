@@ -15,7 +15,7 @@ import {
   buildThreadFeed,
   createThreadFeedCache,
   type ThreadFeedActivity,
-} from "../../lib/threadActivity";
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { environmentThreads, useEnvironmentThread } from "../../state/threads";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
@@ -68,7 +68,7 @@ function RunFeedRowView({ row }: { readonly row: RunFeedRow }) {
               size={13}
               tintColorClassName="accent-foreground-muted"
             />
-            <Text className="text-2xs text-foreground-muted">{gt("From supervisor")}</Text>
+            <Text className="text-2xs text-foreground-muted">{gt`From supervisor`}</Text>
           </View>
           <Text selectable className="text-sm text-user-bubble-foreground">
             {row.text}
@@ -127,22 +127,22 @@ function RunFeedBody(props: {
       return (
         <RunFeedState>
           {props.role === "driver"
-            ? gt("Driver has no session yet")
-            : gt("Supervisor has no session yet")}
+            ? gt`Driver has no session yet`
+            : gt`Supervisor has no session yet`}
         </RunFeedState>
       );
     case "loading":
-      return <RunFeedState loading>{gt("Loading…")}</RunFeedState>;
+      return <RunFeedState loading>{gt`Loading…`}</RunFeedState>;
     case "empty":
-      return <RunFeedState>{gt("No messages yet")}</RunFeedState>;
+      return <RunFeedState>{gt`No messages yet`}</RunFeedState>;
     case "error":
       return (
         <View className="gap-2">
           <ErrorBanner message={view.message} />
           <View className="flex-row justify-end">
             <Button
-              label={gt("Retry")}
-              accessibilityLabel={gt("Reload this feed")}
+              label={gt`Retry`}
+              accessibilityLabel={gt`Reload this feed`}
               icon="arrow.clockwise"
               size="compact"
               onPress={props.onRetry}
@@ -156,7 +156,7 @@ function RunFeedBody(props: {
           {view.hiddenCount > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Show {count} earlier steps", { count: view.hiddenCount })}
+              accessibilityLabel={gt`Show ${{ count: view.hiddenCount }} earlier steps`}
               onPress={props.onShowEarlier}
               className="min-h-10 flex-row items-center gap-1.5 active:opacity-70"
             >
@@ -166,7 +166,7 @@ function RunFeedBody(props: {
                 tintColorClassName="accent-foreground-muted"
               />
               <Text className="font-t3-medium text-sm text-foreground-muted">
-                {gt("Show {count} earlier steps", { count: view.hiddenCount })}
+                {gt`Show ${{ count: view.hiddenCount }} earlier steps`}
               </Text>
             </Pressable>
           ) : null}
@@ -195,7 +195,7 @@ function RunThreadFeed(props: {
   const error =
     projection !== null
       ? null
-      : (readError ?? (state.status === "deleted" ? gt("This thread could not be loaded.") : null));
+      : (readError ?? (state.status === "deleted" ? gt`This thread could not be loaded.` : null));
   const entries =
     projection !== null
       ? buildThreadFeed(projection.visibleTurnItems, {

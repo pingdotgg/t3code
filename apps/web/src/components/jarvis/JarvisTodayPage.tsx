@@ -84,7 +84,7 @@ function JarvisStartOffer({
   const permissionTooltipId = useId();
   const inFlight = useRef(false);
   const [state, setState] = useState<StartState>({ kind: "idle" });
-  const label = gt("Open today's thread");
+  const label = gt`Open today's thread`;
 
   async function openToday() {
     if (!canStart || inFlight.current) return;
@@ -101,7 +101,7 @@ function JarvisStartOffer({
         kind: "failed",
         message:
           errorDisplayMessage(squashAtomCommandFailure(result)) ??
-          gt("Today's Jarvis thread couldn't be started."),
+          gt`Today's Jarvis thread couldn't be started.`,
       });
     }
   }
@@ -111,7 +111,7 @@ function JarvisStartOffer({
   }
 
   return (
-    <JarvisTodayEmpty message={gt("Today's thread isn't open yet.")} detail={detail}>
+    <JarvisTodayEmpty message={gt`Today's thread isn't open yet.`} detail={detail}>
       {state.kind === "failed" && (
         <p role="alert" className="wrap-anywhere text-sm text-destructive-foreground">
           {state.message}
@@ -135,7 +135,7 @@ function JarvisStartOffer({
             {label}
           </TooltipTrigger>
           <TooltipPopup id={permissionTooltipId} role="tooltip">
-            {gt("You need permission to operate this environment.")}
+            {gt`You need permission to operate this environment.`}
           </TooltipPopup>
         </Tooltip>
       )}
@@ -150,23 +150,23 @@ export function JarvisTodayPage() {
   const view = jarvisTodayView({ environmentId, data, error });
 
   if (environmentId === null || view.kind === "no-environment") {
-    return <JarvisTodayEmpty message={gt("Connect an environment to open Jarvis.")} />;
+    return <JarvisTodayEmpty message={gt`Connect an environment to open Jarvis.`} />;
   }
 
   switch (view.kind) {
     case "open":
       return <JarvisThreadRedirect environmentId={environmentId} threadId={view.threadId} />;
     case "loading":
-      return <JarvisTodayEmpty loading message={gt("Loading Jarvis…")} />;
+      return <JarvisTodayEmpty loading message={gt`Loading Jarvis…`} />;
     case "can-start":
       return (
         <JarvisStartOffer key={environmentId} environmentId={environmentId} detail={view.detail} />
       );
     case "unavailable": {
       const messages = {
-        disabled: gt("Jarvis is off in this environment's settings."),
-        "not-installed": gt("Jarvis isn't installed where this environment expects it."),
-        "needs-update": gt("Jarvis needs updating before RuCode can use it."),
+        disabled: gt`Jarvis is off in this environment's settings.`,
+        "not-installed": gt`Jarvis isn't installed where this environment expects it.`,
+        "needs-update": gt`Jarvis needs updating before RuCode can use it.`,
       };
       const message = messages[view.availability];
       return (
@@ -175,9 +175,9 @@ export function JarvisTodayPage() {
     }
     case "failed":
       return (
-        <JarvisTodayEmpty message={gt("I can't reach this environment right now.")}>
+        <JarvisTodayEmpty message={gt`I can't reach this environment right now.`}>
           <Button size="sm-multiline" onClick={refresh}>
-            {gt("Try again")}
+            {gt`Try again`}
           </Button>
         </JarvisTodayEmpty>
       );

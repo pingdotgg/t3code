@@ -1,5 +1,5 @@
 import type { OrchestrationV2CommandSummaryChip } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import type { ComponentProps } from "react";
 
 import { tickTextContent } from "~/lib/tickTextContent";
@@ -25,63 +25,57 @@ export interface CommandSummaryText {
 function recallTitle(gt: Gt, tense: CommandSummaryRowModel["title"]["tense"], query?: string) {
   switch (tense) {
     case "present":
-      return query
-        ? gt("Searching past sessions for “{query}”…", { query })
-        : gt("Searching past sessions…");
+      return query ? gt`Searching past sessions for “${{ query }}”…` : gt`Searching past sessions…`;
     case "past":
-      return query
-        ? gt("Searched past sessions for “{query}”", { query })
-        : gt("Searched past sessions");
+      return query ? gt`Searched past sessions for “${{ query }}”` : gt`Searched past sessions`;
     case "failed":
       return query
-        ? gt("Couldn't search past sessions for “{query}”", { query })
-        : gt("Couldn't search past sessions");
+        ? gt`Couldn't search past sessions for “${{ query }}”`
+        : gt`Couldn't search past sessions`;
   }
 }
 
 function reviewTitle(gt: Gt, tense: CommandSummaryRowModel["title"]["tense"], ref?: string) {
   switch (tense) {
     case "present":
-      return ref ? gt("Reading review on {ref}…", { ref }) : gt("Reading review…");
+      return ref ? gt`Reading review on ${{ ref }}…` : gt`Reading review…`;
     case "past":
-      return ref ? gt("Read review on {ref}", { ref }) : gt("Read review");
+      return ref ? gt`Read review on ${{ ref }}` : gt`Read review`;
     case "failed":
-      return ref ? gt("Couldn't read review on {ref}", { ref }) : gt("Couldn't read review");
+      return ref ? gt`Couldn't read review on ${{ ref }}` : gt`Couldn't read review`;
   }
 }
 
 function pipelineTitle(gt: Gt, tense: CommandSummaryRowModel["title"]["tense"], ref?: string) {
   switch (tense) {
     case "present":
-      return ref ? gt("Checking pipeline {ref}…", { ref }) : gt("Checking pipeline…");
+      return ref ? gt`Checking pipeline ${{ ref }}…` : gt`Checking pipeline…`;
     case "past":
-      return ref ? gt("Checked pipeline {ref}", { ref }) : gt("Checked pipeline");
+      return ref ? gt`Checked pipeline ${{ ref }}` : gt`Checked pipeline`;
     case "failed":
-      return ref ? gt("Couldn't check pipeline {ref}", { ref }) : gt("Couldn't check the pipeline");
+      return ref ? gt`Couldn't check pipeline ${{ ref }}` : gt`Couldn't check the pipeline`;
   }
 }
 
 function initiativeTitle(gt: Gt, tense: CommandSummaryRowModel["title"]["tense"], ref?: string) {
   switch (tense) {
     case "present":
-      return ref ? gt("Checking initiative {ref}…", { ref }) : gt("Checking initiative…");
+      return ref ? gt`Checking initiative ${{ ref }}…` : gt`Checking initiative…`;
     case "past":
-      return ref ? gt("Checked initiative {ref}", { ref }) : gt("Checked initiative");
+      return ref ? gt`Checked initiative ${{ ref }}` : gt`Checked initiative`;
     case "failed":
-      return ref
-        ? gt("Couldn't check initiative {ref}", { ref })
-        : gt("Couldn't check the initiative");
+      return ref ? gt`Couldn't check initiative ${{ ref }}` : gt`Couldn't check the initiative`;
   }
 }
 
 function runTitle(gt: Gt, tense: CommandSummaryRowModel["title"]["tense"], ref?: string) {
   switch (tense) {
     case "present":
-      return ref ? gt("Checking run {ref}…", { ref }) : gt("Checking run…");
+      return ref ? gt`Checking run ${{ ref }}…` : gt`Checking run…`;
     case "past":
-      return ref ? gt("Checked run {ref}", { ref }) : gt("Checked run");
+      return ref ? gt`Checked run ${{ ref }}` : gt`Checked run`;
     case "failed":
-      return ref ? gt("Couldn't check run {ref}", { ref }) : gt("Couldn't check the run");
+      return ref ? gt`Couldn't check run ${{ ref }}` : gt`Couldn't check the run`;
   }
 }
 
@@ -94,28 +88,28 @@ function gatewayTitle(
   switch (tense) {
     case "present":
       return tool && service
-        ? gt("Calling {tool} in {service}…", { tool, service })
+        ? gt`Calling ${{ tool }} in ${{ service }}…`
         : tool
-          ? gt("Calling {tool}…", { tool })
+          ? gt`Calling ${{ tool }}…`
           : service
-            ? gt("Calling {service}…", { service })
-            : gt("Calling a tool…");
+            ? gt`Calling ${{ service }}…`
+            : gt`Calling a tool…`;
     case "past":
       return tool && service
-        ? gt("Called {tool} in {service}", { tool, service })
+        ? gt`Called ${{ tool }} in ${{ service }}`
         : tool
-          ? gt("Called {tool}", { tool })
+          ? gt`Called ${{ tool }}`
           : service
-            ? gt("Called {service}", { service })
-            : gt("Called a tool");
+            ? gt`Called ${{ service }}`
+            : gt`Called a tool`;
     case "failed":
       return tool && service
-        ? gt("Couldn't call {tool} in {service}", { tool, service })
+        ? gt`Couldn't call ${{ tool }} in ${{ service }}`
         : tool
-          ? gt("Couldn't call {tool}", { tool })
+          ? gt`Couldn't call ${{ tool }}`
           : service
-            ? gt("Couldn't call {service}", { service })
-            : gt("Couldn't call the tool");
+            ? gt`Couldn't call ${{ service }}`
+            : gt`Couldn't call the tool`;
   }
 }
 
@@ -156,69 +150,69 @@ export function commandChipText(gt: Gt, chip: OrchestrationV2CommandSummaryChip)
     case "passages":
       return count === undefined
         ? null
-        : gt("{count, plural, one {# passage} other {# passages}}", { count });
+        : gt`${plural({ count }, { one: part`${{ count }} passage`, other: part`${{ count }} passages` })}`;
     case "sessions":
       return count === undefined
         ? null
-        : gt("{count, plural, one {# session} other {# sessions}}", { count });
+        : gt`${plural({ count }, { one: part`${{ count }} session`, other: part`${{ count }} sessions` })}`;
     case "messages":
       return count === undefined
         ? null
-        : gt("{count, plural, one {# message} other {# messages}}", { count });
+        : gt`${plural({ count }, { one: part`${{ count }} message`, other: part`${{ count }} messages` })}`;
     case "channels":
       return count === undefined
         ? null
-        : gt("{count, plural, one {# channel} other {# channels}}", { count });
+        : gt`${plural({ count }, { one: part`${{ count }} channel`, other: part`${{ count }} channels` })}`;
     case "results":
       return count === undefined
         ? null
-        : gt("{count, plural, one {# result} other {# results}}", { count });
+        : gt`${plural({ count }, { one: part`${{ count }} result`, other: part`${{ count }} results` })}`;
     case "jobs":
       return count === undefined
         ? null
-        : gt("{count, plural, one {# job} other {# jobs}}", { count });
+        : gt`${plural({ count }, { one: part`${{ count }} job`, other: part`${{ count }} jobs` })}`;
     case "parts":
       return count === undefined
         ? null
-        : gt("{count, plural, one {# part} other {# parts}}", { count });
+        : gt`${plural({ count }, { one: part`${{ count }} part`, other: part`${{ count }} parts` })}`;
     case "flags":
       return count === undefined
         ? null
-        : gt("{count, plural, one {# flag} other {# flags}}", { count });
+        : gt`${plural({ count }, { one: part`${{ count }} flag`, other: part`${{ count }} flags` })}`;
     case "failedJobs":
-      return count === undefined ? null : gt("{count} failed", { count });
+      return count === undefined ? null : gt`${{ count }} failed`;
     case "unresolvedThreads":
-      return count === undefined ? null : gt("{count} unresolved", { count });
+      return count === undefined ? null : gt`${{ count }} unresolved`;
     case "stages":
       return count === undefined
         ? null
         : total === undefined
-          ? gt("{count, plural, one {# stage} other {# stages}}", { count })
-          : gt("{count} of {total} stages", { count, total });
+          ? gt`${plural({ count }, { one: part`${{ count }} stage`, other: part`${{ count }} stages` })}`
+          : gt`${{ count }} of ${{ total }} stages`;
     case "approvals":
       return count === undefined
         ? null
         : total === undefined
-          ? gt("{count, plural, one {# approval} other {# approvals}}", { count })
-          : gt("{count} of {total} approvals", { count, total });
+          ? gt`${plural({ count }, { one: part`${{ count }} approval`, other: part`${{ count }} approvals` })}`
+          : gt`${{ count }} of ${{ total }} approvals`;
     case "mergedParts":
       return count === undefined
         ? null
         : total === undefined
-          ? gt("{count} merged", { count })
-          : gt("{count} of {total} merged", { count, total });
+          ? gt`${{ count }} merged`
+          : gt`${{ count }} of ${{ total }} merged`;
     case "wave":
       return count === undefined
         ? null
         : total === undefined
-          ? gt("Wave {count}", { count })
-          : gt("Wave {count} of {total}", { count, total });
+          ? gt`Wave ${{ count }}`
+          : gt`Wave ${{ count }} of ${{ total }}`;
     case "spendUsd":
       return count === undefined
         ? null
         : total === undefined
           ? `$${count}`
-          : gt("{spent} of {budget}", { spent: `$${count}`, budget: `$${total}` });
+          : gt`${{ spent: `$${count}` }} of ${{ budget: `$${total}` }}`;
   }
 }
 
@@ -333,7 +327,7 @@ export function CommandSummaryFacts({
         <>
           {trailing.exitCode === null ? null : (
             <span className="shrink-0 font-mono text-destructive-foreground text-xs">
-              {gt("exit {code}", { code: trailing.exitCode })}
+              {gt`exit ${{ code: trailing.exitCode }}`}
             </span>
           )}
           {duration}

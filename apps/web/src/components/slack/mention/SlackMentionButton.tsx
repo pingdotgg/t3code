@@ -24,7 +24,7 @@ export function SlackMentionButton({
 }): JSX.Element {
   const gt = useGT();
   const mention = useMentionSlackInComposer();
-  const label = gt("Mention in composer");
+  const label = gt`Mention in composer`;
   const onClick = () => mention(input);
 
   if (variant === "filled") {

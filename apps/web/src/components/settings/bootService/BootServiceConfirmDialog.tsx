@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 
 import {
   AlertDialog,
@@ -37,22 +37,16 @@ export function BootServiceConfirmDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>
             {startsAt === "login"
-              ? gt("Start RuCode when you log in to {machine}?", { machine: machineLabel })
-              : gt("Start RuCode when {machine} boots?", { machine: machineLabel })}
+              ? gt`Start RuCode when you log in to ${{ machine: machineLabel }}?`
+              : gt`Start RuCode when ${{ machine: machineLabel }} boots?`}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {[
-              gt(
-                "RuCode installs a background service on {machine} and restarts its server under that service.",
-                { machine: machineLabel },
-              ),
+              gt`RuCode installs a background service on ${{ machine: machineLabel }} and restarts its server under that service.`,
               agentNames.length === 0
                 ? null
-                : gt(
-                    "{count, plural, one {The agent running there ({names}) restarts with it and carries on from its last step.} other {The {count} agents running there ({names}) restart with it and carry on from their last step.}}",
-                    { count: agentNames.length, names: agentNames.join(", ") },
-                  ),
-              gt("Your threads and history are unaffected, and this app reconnects on its own."),
+                : gt`${plural({ count: agentNames.length }, { one: part`The agent running there (${{ names: agentNames.join(", ") }}) restarts with it and carries on from its last step.`, other: part`The ${{ count: agentNames.length }} agents running there (${{ names: agentNames.join(", ") }}) restart with it and carry on from their last step.` })}`,
+              gt`Your threads and history are unaffected, and this app reconnects on its own.`,
             ]
               .filter((sentence) => sentence !== null)
               .join(" ")}

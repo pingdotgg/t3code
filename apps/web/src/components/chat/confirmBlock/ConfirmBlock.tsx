@@ -137,7 +137,7 @@ export function ConfirmBlock({
     <div
       ref={rootRef}
       role="group"
-      aria-label={gt("Questions from the agent")}
+      aria-label={gt`Questions from the agent`}
       className="group/confirm mt-4 border-t border-border/60"
       onKeyDown={handleKeyDown}
     >
@@ -158,10 +158,7 @@ export function ConfirmBlock({
                 ? {
                     role: "group",
                     tabIndex: question.number === focusedRow ? 0 : -1,
-                    "aria-label": gt("Question {number}: {text}", {
-                      number: question.number,
-                      text: question.text,
-                    }),
+                    "aria-label": gt`Question ${{ number: question.number }}: ${{ text: question.text }}`,
                     "aria-keyshortcuts": question.options
                       .slice(0, MAX_DIGIT_OPTIONS)
                       .map((_, index) => index + 1)
@@ -177,14 +174,14 @@ export function ConfirmBlock({
               <span className="min-w-0 text-sm leading-relaxed text-foreground/90">
                 <InlineText text={question.text} />
                 {question.multiple ? (
-                  <span className="text-muted-foreground"> {gt("Pick any")}</span>
+                  <span className="text-muted-foreground"> {gt`Pick any`}</span>
                 ) : null}
               </span>
               {question.kind === "choice" &&
               question.options.some((option) => option.label.length > STACK_LABEL_CHARS) ? (
                 <div
                   role="group"
-                  aria-label={gt("Answers to question {number}", { number: question.number })}
+                  aria-label={gt`Answers to question ${{ number: question.number }}`}
                   className="col-start-2 flex min-w-0 flex-col"
                 >
                   {question.options.map((option, index) => (
@@ -197,7 +194,7 @@ export function ConfirmBlock({
                       label={splitInlineCode(option.label)
                         .map((segment) => segment.text)
                         .join("")}
-                      description={option.suggested ? gt("my pick") : undefined}
+                      description={option.suggested ? gt`my pick` : undefined}
                       shortcutDigit={null}
                       className="text-start"
                       onClick={() => select(question, index)}
@@ -206,7 +203,7 @@ export function ConfirmBlock({
                 </div>
               ) : question.kind === "open" ? null : (
                 <ToggleGroup
-                  aria-label={gt("Answers to question {number}", { number: question.number })}
+                  aria-label={gt`Answers to question ${{ number: question.number }}`}
                   multiple={question.multiple}
                   value={picked.map(String)}
                   className="col-start-2 max-w-full flex-wrap justify-self-start"
@@ -228,15 +225,15 @@ export function ConfirmBlock({
                       <span>
                         {question.kind === "yes-no" ? (
                           option.reply === "yes" ? (
-                            gt("Yes")
+                            gt`Yes`
                           ) : (
-                            gt("No")
+                            gt`No`
                           )
                         ) : (
                           <InlineText text={option.label} />
                         )}
                       </span>
-                      {option.suggested ? <Badge variant="secondary">{gt("my pick")}</Badge> : null}
+                      {option.suggested ? <Badge variant="secondary">{gt`my pick`}</Badge> : null}
                     </Toggle>
                   ))}
                 </ToggleGroup>
@@ -248,10 +245,7 @@ export function ConfirmBlock({
       {answerable && answerableNumbers.length > 0 ? (
         <div className="mt-1 flex h-7 items-center justify-between text-xs text-muted-foreground">
           <span className="tabular-nums">
-            {gt("{answered} of {total} answered", {
-              answered: answeredCount,
-              total: answerableNumbers.length,
-            })}
+            {gt`${{ answered: answeredCount }} of ${{ total: answerableNumbers.length }} answered`}
           </span>
           <span className="flex items-center gap-1.5 opacity-0 transition-opacity duration-150 ease-out group-focus-within/confirm:opacity-100 motion-reduce:transition-none">
             <span className="flex items-center gap-1">
@@ -259,10 +253,10 @@ export function ConfirmBlock({
                 <Kbd key={digit}>{digit}</Kbd>
               ))}
             </span>
-            <span>{gt("Pick")}</span>
+            <span>{gt`Pick`}</span>
             <Kbd className="ml-2">↑</Kbd>
             <Kbd>↓</Kbd>
-            <span>{gt("Question")}</span>
+            <span>{gt`Question`}</span>
           </span>
         </div>
       ) : null}

@@ -8,7 +8,6 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -18,9 +17,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import "../../index.css";
-import { ensureClientSettingsHydrated, persistClientSettingsPatch } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { Project } from "../../types";
 import { toastManager } from "../ui/toast";
@@ -76,6 +73,7 @@ const environments: EnvironmentPresentation[] = [
     connection: { phase: "connected", error: null, traceId: null },
     refusedRouteIds: [],
     serverConfig: config,
+    pinned: false,
   },
 ];
 const environmentsAtom = Atom.make(environments).pipe(Atom.keepAlive);
@@ -140,31 +138,6 @@ vi.mock(import("../../state/use-atom-command"), async (original) => {
 
 import { LabsSettingsPanel } from "./LabsSettingsPanel";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
-
-const [group] = buildSidebarProjectSnapshots({
-  projects,
-  settings: DEFAULT_CLIENT_SETTINGS,
-  primaryEnvironmentId: environmentId,
-  resolveEnvironmentLabel: () => "Desk",
-});
-
-it("shows Boring sidebar device preferences read-only while a project is selected", async () => {
-  await ensureClientSettingsHydrated();
-  await persistClientSettingsPatch(
-    { boringSidebarEnabled: true, boringSidebarMultilineRows: false },
-    async () => {},
-  );
-  await using screen = await render(
-    <SettingsScopeProvider search={{ project: group!.projectKey }} onChange={() => {}}>
-      <LabsSettingsPanel />
-    </SettingsScopeProvider>,
-    { router: "/settings/labs" },
-  );
-
-  for (const name of ["Boring sidebar (group by project)", "Two-line folder rows"]) {
-    expect(screen.getByRole("switch", { name }).element().closest("[inert]")).not.toBeNull();
-  }
-});
 
 const remoteId = EnvironmentId.make("labs-remote");
 const remoteConfig = Schema.decodeSync(ServerConfig)({

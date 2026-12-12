@@ -38,29 +38,29 @@ function useIntentLabel() {
   const gt = useGT();
   return (intent: Iter8Intent) =>
     intent === "fix"
-      ? gt("Fix")
+      ? gt`Fix`
       : intent === "change"
-        ? gt("Change")
+        ? gt`Change`
         : intent === "question"
-          ? gt("Question")
-          : gt("Keep");
+          ? gt`Question`
+          : gt`Keep`;
 }
 
 function NoteStatus({ note }: { note: Iter8Note }) {
   const gt = useGT();
-  if (note.status === "draft") return <span className="text-muted-foreground">{gt("Draft")}</span>;
+  if (note.status === "draft") return <span className="text-muted-foreground">{gt`Draft`}</span>;
   if (note.status === "sent") {
     return (
       <span className="inline-flex items-center gap-1 text-muted-foreground">
         <SendIcon aria-hidden className="size-3" />
-        {gt("Sent")}
+        {gt`Sent`}
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1 font-medium text-success-foreground">
       <CircleCheckIcon aria-hidden className="size-3.5" />
-      {note.status === "answered" ? gt("Answered") : gt("Resolved")}
+      {note.status === "answered" ? gt`Answered` : gt`Resolved`}
     </span>
   );
 }
@@ -142,7 +142,7 @@ function NoteEditor({
     if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Couldn't save the note"),
+        title: gt`Couldn't save the note`,
         description: trimmed,
       });
     }
@@ -163,11 +163,11 @@ function NoteEditor({
     <div
       className="flex flex-col gap-2 px-2 py-1.5"
       role="group"
-      aria-label={gt("Edit note")}
+      aria-label={gt`Edit note`}
       onKeyDown={onKeyDown}
     >
       <ToggleGroup
-        aria-label={gt("Intent")}
+        aria-label={gt`Intent`}
         value={[intent]}
         onValueChange={(next) => {
           const value = next[0];
@@ -181,7 +181,7 @@ function NoteEditor({
         ))}
       </ToggleGroup>
       <Textarea
-        aria-label={gt("Note")}
+        aria-label={gt`Note`}
         size="sm"
         value={body}
         autoFocus
@@ -189,10 +189,10 @@ function NoteEditor({
       />
       <div className="flex justify-end gap-1">
         <Button size="xs" variant="ghost" onClick={onClose}>
-          {gt("Cancel")}
+          {gt`Cancel`}
         </Button>
         <Button size="xs" variant="default" disabled={trimmed === "" || saving} onClick={save}>
-          {gt("Save")}
+          {gt`Save`}
         </Button>
       </div>
     </div>
@@ -244,7 +244,7 @@ export function Iter8NoteRow({
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Couldn't delete the note"),
+        title: gt`Couldn't delete the note`,
         description: note.body,
       });
     }
@@ -254,11 +254,7 @@ export function Iter8NoteRow({
     <div
       role="button"
       tabIndex={0}
-      aria-label={gt("Note {label}, {intent}: {excerpt}", {
-        label,
-        intent: intentLabel(note.intent),
-        excerpt: excerpt(note.body),
-      })}
+      aria-label={gt`Note ${{ label }}, ${{ intent: intentLabel(note.intent) }}: ${{ excerpt: excerpt(note.body) }}`}
       aria-current={selected ? "true" : undefined}
       className={cn(
         "group/note relative flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -300,7 +296,7 @@ export function Iter8NoteRow({
                       <Button
                         size="icon-micro"
                         variant="ghost-muted"
-                        aria-label={gt("Edit note")}
+                        aria-label={gt`Edit note`}
                         onClick={(event) => {
                           event.stopPropagation();
                           setEditing(true);
@@ -310,7 +306,7 @@ export function Iter8NoteRow({
                   >
                     <PencilIcon />
                   </TooltipTrigger>
-                  <TooltipPopup>{gt("Edit note")}</TooltipPopup>
+                  <TooltipPopup>{gt`Edit note`}</TooltipPopup>
                 </Tooltip>
               ) : null}
               {canDelete ? (
@@ -320,7 +316,7 @@ export function Iter8NoteRow({
                       <Button
                         size="icon-micro"
                         variant="ghost-destructive"
-                        aria-label={gt("Delete note")}
+                        aria-label={gt`Delete note`}
                         disabled={deleting}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -331,7 +327,7 @@ export function Iter8NoteRow({
                   >
                     <Trash2Icon />
                   </TooltipTrigger>
-                  <TooltipPopup>{gt("Delete note")}</TooltipPopup>
+                  <TooltipPopup>{gt`Delete note`}</TooltipPopup>
                 </Tooltip>
               ) : null}
             </span>

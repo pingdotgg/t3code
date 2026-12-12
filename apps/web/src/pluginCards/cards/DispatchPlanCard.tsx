@@ -22,10 +22,10 @@ export function DispatchPlanCard({ card, threadRef }: PluginCardRendererProps<"d
   const showStatus = !isDraftPlan(data);
   return (
     <PluginCardShell
-      label={gt("Plan", { $context: "noun, an agent's work plan" })}
+      label={gt({ context: "noun, an agent's work plan" })`Plan`}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
-          <span className="shrink-0">{gt("Plan", { $context: "noun, an agent's work plan" })}</span>
+          <span className="shrink-0">{gt({ context: "noun, an agent's work plan" })`Plan`}</span>
           <span className="min-w-0 truncate font-mono font-normal">{data.task}</span>
           <span className="shrink-0 font-normal text-muted-foreground">
             {planSummary(data, messages)}
@@ -37,7 +37,7 @@ export function DispatchPlanCard({ card, threadRef }: PluginCardRendererProps<"d
         {phasesByWave(data.phases).map((group) => (
           <div key={group.wave}>
             <h4 className="mb-1 text-xs font-medium text-muted-foreground">
-              {gt("Wave {wave}", { wave: group.wave })}
+              {gt`Wave ${{ wave: group.wave }}`}
             </h4>
             <ul>
               {withUniqueKeys(group.phases, (phase) => phase.id).map(({ key, item: phase }) => (
@@ -48,7 +48,7 @@ export function DispatchPlanCard({ card, threadRef }: PluginCardRendererProps<"d
                   </span>
                   {phase.risk ? (
                     <Badge variant="warning" size="sm">
-                      {gt("Risk", { $context: "badge on a plan phase marked risky" })}
+                      {gt({ context: "badge on a plan phase marked risky" })`Risk`}
                     </Badge>
                   ) : null}
                   {showStatus ? (

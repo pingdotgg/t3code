@@ -45,8 +45,8 @@ export function NoteRepositoryPicker(props: {
     ...(props.value === null ? [] : [{ kind: "clear" } as const]),
   ];
   const keys = choices.map(choiceKey);
-  const label = gt("Repository");
-  const shown = props.value ?? gt("No repository");
+  const label = gt`Repository`;
+  const shown = props.value ?? gt`No repository`;
 
   return (
     <Combobox
@@ -74,7 +74,7 @@ export function NoteRepositoryPicker(props: {
           <Button
             size="xs"
             variant={props.variant === "chip" ? "outline" : "ghost-muted"}
-            aria-label={gt("Repository: {repository}", { repository: shown })}
+            aria-label={gt`Repository: ${{ repository: shown }}`}
           >
             <GitHubMark aria-hidden className="size-3.5" />
             <span className="max-w-48 truncate">{shown}</span>
@@ -85,7 +85,7 @@ export function NoteRepositoryPicker(props: {
       <ComboboxPopup align="start" side="bottom" className="w-72">
         <ComboboxSearchInput
           aria-label={label}
-          placeholder={gt("owner/name")}
+          placeholder={gt`owner/name`}
           value={query}
           maxLength={REPOSITORY_MAX}
           onChange={(event) => setQuery(event.target.value)}
@@ -93,7 +93,7 @@ export function NoteRepositoryPicker(props: {
         <ComboboxList scrollAreaClassName="max-h-72">
           {choices.length === 0 ? (
             <p className="p-2 text-xs text-muted-foreground">
-              {gt("Type owner/name to add a repository.")}
+              {gt`Type owner/name to add a repository.`}
             </p>
           ) : (
             choices.map((choice, index) => (
@@ -101,14 +101,14 @@ export function NoteRepositoryPicker(props: {
                 {choice.kind === "clear" ? (
                   <>
                     <XIcon aria-hidden />
-                    <span className="min-w-0 flex-1 truncate">{gt("No repository")}</span>
+                    <span className="min-w-0 flex-1 truncate">{gt`No repository`}</span>
                   </>
                 ) : (
                   <>
                     <GitHubMark aria-hidden className="size-3.5" />
                     <span className="min-w-0 flex-1 truncate">
                       {choice.kind === "typed"
-                        ? gt("Use ''{repository}''", { repository: choice.name })
+                        ? gt`Use '${{ repository: choice.name }}'`
                         : choice.name}
                     </span>
                   </>

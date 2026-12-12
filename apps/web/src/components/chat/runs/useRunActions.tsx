@@ -107,11 +107,11 @@ export function useRunActions(input: {
   const alsoCloseHintId = useId();
 
   const labels: Record<RunMenuAction, string> = {
-    "open-driver-terminal": gt("Open driver in terminal"),
-    "open-supervisor-terminal": gt("Open supervisor in terminal"),
-    "close-pair": gt("Close pair…"),
-    "take-over-driver": gt("Take over driver…"),
-    "take-over-supervisor": gt("Take over supervisor…"),
+    "open-driver-terminal": gt`Open driver in terminal`,
+    "open-supervisor-terminal": gt`Open supervisor in terminal`,
+    "close-pair": gt`Close pair…`,
+    "take-over-driver": gt`Take over driver…`,
+    "take-over-supervisor": gt`Take over supervisor…`,
   };
   const entries =
     run === null || status === null
@@ -140,11 +140,11 @@ export function useRunActions(input: {
       type: copied ? "success" : "info",
       title: copied
         ? runsOnThisMachine
-          ? gt("Copied the attach command")
-          : gt("Copied · run it on {environment}", { environment: environmentLabel })
+          ? gt`Copied the attach command`
+          : gt`Copied · run it on ${{ environment: environmentLabel }}`
         : runsOnThisMachine
-          ? gt("Run this in a terminal")
-          : gt("Run this in a terminal on {environment}", { environment: environmentLabel }),
+          ? gt`Run this in a terminal`
+          : gt`Run this in a terminal on ${{ environment: environmentLabel }}`,
       description: command,
     });
   };
@@ -204,17 +204,11 @@ export function useRunActions(input: {
       type: "info",
       title: copied
         ? runsOnThisMachine
-          ? gt("This dispatch is too old to close pairs from RuCode · copied the close command")
-          : gt(
-              "This dispatch is too old to close pairs from RuCode · copied the close command, for {environment}",
-              { environment: environmentLabel },
-            )
+          ? gt`This dispatch is too old to close pairs from RuCode · copied the close command`
+          : gt`This dispatch is too old to close pairs from RuCode · copied the close command, for ${{ environment: environmentLabel }}`
         : runsOnThisMachine
-          ? gt("This dispatch is too old to close pairs from RuCode · run this in a terminal")
-          : gt(
-              "This dispatch is too old to close pairs from RuCode · run this in a terminal on {environment}",
-              { environment: environmentLabel },
-            ),
+          ? gt`This dispatch is too old to close pairs from RuCode · run this in a terminal`
+          : gt`This dispatch is too old to close pairs from RuCode · run this in a terminal on ${{ environment: environmentLabel }}`,
       description: command,
     });
   };
@@ -222,13 +216,13 @@ export function useRunActions(input: {
   const submitClose = async (current: CloseDialogState) => {
     const reason = current.reason.trim();
     if (current.abandon && reason === "") {
-      setDialog({ ...current, error: gt("Say why you're abandoning it.") });
+      setDialog({ ...current, error: gt`Say why you're abandoning it.` });
       return;
     }
     if (reason.length > DROP_REASON_MAX_CHARS) {
       setDialog({
         ...current,
-        error: gt("Use {max} characters or fewer.", { max: DROP_REASON_MAX_CHARS }),
+        error: gt`Use ${{ max: DROP_REASON_MAX_CHARS }} characters or fewer.`,
       });
       return;
     }
@@ -264,15 +258,15 @@ export function useRunActions(input: {
     switch (outcome.kind) {
       case "closed":
         setDialog(null);
-        toastManager.add({ type: "success", title: gt("Closed the pair") });
+        toastManager.add({ type: "success", title: gt`Closed the pair` });
         setInitiativeTarget(initiativeToClose);
         return;
       case "closing":
         setDialog(null);
         toastManager.add({
           type: "success",
-          title: gt("Closing the pair"),
-          description: gt("It finishes once the supervisor has cleaned up."),
+          title: gt`Closing the pair`,
+          description: gt`It finishes once the supervisor has cleaned up.`,
         });
         setInitiativeTarget(initiativeToClose);
         return;
@@ -301,7 +295,7 @@ export function useRunActions(input: {
                   error:
                     outcome.kind === "failed"
                       ? outcome.message
-                      : gt("Couldn't confirm the pair closed. Check the card, or try again."),
+                      : gt`Couldn't confirm the pair closed. Check the card, or try again.`,
                 },
         );
         return;
@@ -316,8 +310,7 @@ export function useRunActions(input: {
       setDialog(null);
       toastManager.add({
         type: "success",
-        title:
-          current.role === "driver" ? gt("Took over the driver") : gt("Took over the supervisor"),
+        title: current.role === "driver" ? gt`Took over the driver` : gt`Took over the supervisor`,
       });
       return;
     }
@@ -333,9 +326,7 @@ export function useRunActions(input: {
                 ? m(refusal)
                 : outcome.kind === "refused"
                   ? outcome.error.message
-                  : gt(
-                      "Couldn't confirm the take-over. Check whether the session still runs in its terminal, or try again.",
-                    ),
+                  : gt`Couldn't confirm the take-over. Check whether the session still runs in its terminal, or try again.`,
           },
     );
   };
@@ -360,14 +351,12 @@ export function useRunActions(input: {
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {closeState?.abandon ? gt("Abandon this pair?") : gt("Close this pair?")}
+              {closeState?.abandon ? gt`Abandon this pair?` : gt`Close this pair?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {closeState?.abandon
-                ? gt(
-                    "Dispatch still lists unfinished work, so the pair can only be abandoned. That ends it without marking the work merged. Both threads stay here to read.",
-                  )
-                : gt("This closes the pair through dispatch. Both threads stay here to read.")}
+                ? gt`Dispatch still lists unfinished work, so the pair can only be abandoned. That ends it without marking the work merged. Both threads stay here to read.`
+                : gt`This closes the pair through dispatch. Both threads stay here to read.`}
             </AlertDialogDescription>
             {closeState?.unfinished ? (
               <p className="text-sm break-words text-muted-foreground">{closeState.unfinished}</p>
@@ -388,15 +377,15 @@ export function useRunActions(input: {
                       )
                     }
                   />
-                  {gt("Also close the initiative")}
+                  {gt`Also close the initiative`}
                 </Label>
                 <p id={alsoCloseHintId} className="ps-6 text-xs text-muted-foreground">
-                  {gt("The next step asks for the outcome. Closing an initiative can't be undone.")}
+                  {gt`The next step asks for the outcome. Closing an initiative can't be undone.`}
                 </p>
               </div>
             ) : null}
             <div className="mt-2 flex flex-col gap-1.5">
-              <Label htmlFor={reasonId}>{gt("Reason")}</Label>
+              <Label htmlFor={reasonId}>{gt`Reason`}</Label>
               <Textarea
                 id={reasonId}
                 rows={2}
@@ -404,8 +393,8 @@ export function useRunActions(input: {
                 disabled={closeState?.pending === true}
                 placeholder={
                   closeState?.abandon
-                    ? gt("Required. Recorded with the pair.")
-                    : gt("Optional. Recorded with the pair.")
+                    ? gt`Required. Recorded with the pair.`
+                    : gt`Optional. Recorded with the pair.`
                 }
                 onChange={(event) => {
                   const reason = event.target.value;
@@ -425,7 +414,7 @@ export function useRunActions(input: {
             <AlertDialogClose
               render={<Button variant="outline" disabled={closeState?.pending === true} />}
             >
-              {gt("Cancel")}
+              {gt`Cancel`}
             </AlertDialogClose>
             <Button
               variant={closeState?.abandon ? "destructive" : "default"}
@@ -435,10 +424,10 @@ export function useRunActions(input: {
               }}
             >
               {closeState?.error
-                ? gt("Try again")
+                ? gt`Try again`
                 : closeState?.abandon
-                  ? gt("Abandon pair")
-                  : gt("Close pair")}
+                  ? gt`Abandon pair`
+                  : gt`Close pair`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -448,19 +437,13 @@ export function useRunActions(input: {
           <AlertDialogHeader>
             <AlertDialogTitle>
               {takeOverState?.role === "supervisor"
-                ? gt("Take over the supervisor?")
-                : gt("Take over the driver?")}
+                ? gt`Take over the supervisor?`
+                : gt`Take over the driver?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {takeOverState?.role === "supervisor"
-                ? gt(
-                    "This detaches the supervisor from its pair. The driver keeps going without check-ins or flags, and the session moves out of tmux into RuCode on {environment}. To steer without detaching, keep using the composer.",
-                    { environment: environmentLabel },
-                  )
-                : gt(
-                    "This detaches the driver from its pair. The supervisor stops steering it and check-ins stop counting its work, and the session moves out of tmux into RuCode on {environment}. To steer without detaching, keep using the composer.",
-                    { environment: environmentLabel },
-                  )}
+                ? gt`This detaches the supervisor from its pair. The driver keeps going without check-ins or flags, and the session moves out of tmux into RuCode on ${{ environment: environmentLabel }}. To steer without detaching, keep using the composer.`
+                : gt`This detaches the driver from its pair. The supervisor stops steering it and check-ins stop counting its work, and the session moves out of tmux into RuCode on ${{ environment: environmentLabel }}. To steer without detaching, keep using the composer.`}
             </AlertDialogDescription>
             {takeOverState?.error ? (
               <p role="alert" className="text-sm text-destructive-foreground">
@@ -472,7 +455,7 @@ export function useRunActions(input: {
             <AlertDialogClose
               render={<Button variant="outline" disabled={takeOverState?.pending === true} />}
             >
-              {gt("Cancel")}
+              {gt`Cancel`}
             </AlertDialogClose>
             <Button
               variant="destructive"
@@ -482,8 +465,8 @@ export function useRunActions(input: {
               }}
             >
               {takeOverState?.role === "supervisor"
-                ? gt("Take over supervisor")
-                : gt("Take over driver")}
+                ? gt`Take over supervisor`
+                : gt`Take over driver`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>

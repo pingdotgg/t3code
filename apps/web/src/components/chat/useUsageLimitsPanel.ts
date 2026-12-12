@@ -174,25 +174,19 @@ export function useUsageLimitsPanel(input: {
     const count = Number.parseInt(window, 10);
     const dismissLabel =
       nearLimit.resetsAt === null
-        ? gt("Dismiss usage warning")
+        ? gt`Dismiss usage warning`
         : nearLimit.lengthLabel === null
-          ? gt("Dismiss until the {window} window resets", { window })
+          ? gt`Dismiss until the ${{ window }} window resets`
           : window.endsWith("h")
-            ? gt("Dismiss until the {count}-hour window resets", { count })
-            : gt("Dismiss until the {count}-day window resets", { count });
+            ? gt`Dismiss until the ${{ count }}-hour window resets`
+            : gt`Dismiss until the ${{ count }}-day window resets`;
     banner = usageNearLimitBannerItem({
       id: `usage-near-limit:${dismissalKey}`,
-      title: gt("{provider} usage · {window} at {used}%", {
-        provider: providerClients.get(provider.driver)?.label ?? String(provider.driver),
-        window,
-        used: nearLimit.usedPercent,
-      }),
+      title: gt`${{ provider: providerClients.get(provider.driver)?.label ?? String(provider.driver) }} usage · ${{ window }} at ${{ used: nearLimit.usedPercent }}%`,
       description:
         nearLimit.resetsAt === null
-          ? gt("Reset time unavailable")
-          : gt("Resets in {duration}", {
-              duration: formatDuration(nearLimit.resetsAt - now, messages),
-            }),
+          ? gt`Reset time unavailable`
+          : gt`Resets in ${{ duration: formatDuration(nearLimit.resetsAt - now, messages) }}`,
       dismissLabel,
       onDismiss: () =>
         setDismissals((current) => [

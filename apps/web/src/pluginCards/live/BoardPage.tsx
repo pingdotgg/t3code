@@ -12,7 +12,7 @@ import {
   type PluginRunPairState,
 } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import {
   CloudAlertIcon,
   CloudOffIcon,
@@ -102,6 +102,8 @@ import {
   type InitiativeBoardView,
 } from "./liveAtoms";
 import { boardIsLoading } from "./liveStateIndex";
+import { DispatchSummarySection } from "./summary/DispatchSummarySection";
+import { pickSummary } from "./summary/summary.logic";
 
 function BoardFrame({
   title,
@@ -117,10 +119,10 @@ function BoardFrame({
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt("Board breadcrumb")}>
+          <WorkspaceBreadcrumb ariaLabel={gt`Board breadcrumb`}>
             {title === undefined ? (
               <WorkspaceBreadcrumbItem current>
-                <h1 className="truncate">{gt("Board")}</h1>
+                <h1 className="truncate">{gt`Board`}</h1>
               </WorkspaceBreadcrumbItem>
             ) : (
               <>
@@ -130,7 +132,7 @@ function BoardFrame({
                     search={{}}
                     className="hover:text-foreground [-webkit-app-region:no-drag]"
                   >
-                    {gt("Board")}
+                    {gt`Board`}
                   </Link>
                 </WorkspaceBreadcrumbItem>
                 <WorkspaceBreadcrumbSeparator />
@@ -208,7 +210,7 @@ function InitiativeChooser({
               </span>
             ) : null}
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-              {gt("{merged} of {total} parts merged", { merged, total })}
+              {gt`${{ merged }} of ${{ total }} parts merged`}
             </span>
           </Link>
         </li>
@@ -262,20 +264,12 @@ function NoticeLine({ notice }: { readonly notice: BoardNotice }) {
   const { label } = notice;
   const text =
     notice.kind === "dispatch-missing"
-      ? gt("Dispatch isn't installed on {environment}, so nothing from it shows here.", {
-          environment: label,
-        })
+      ? gt`Dispatch isn't installed on ${{ environment: label }}, so nothing from it shows here.`
       : notice.kind === "board-unreadable"
-        ? gt(
-            "Can't read the board placements on {environment}, so moving and closing are off there: {detail}",
-            { environment: label, detail: notice.detail },
-          )
+        ? gt`Can't read the board placements on ${{ environment: label }}, so moving and closing are off there: ${{ detail: notice.detail }}`
         : notice.minutesAgo === null
-          ? gt("Couldn't read dispatch on {environment}.", { environment: label })
-          : gt(
-              "Couldn't read dispatch on {environment}. {count, plural, =0 {Last read under a minute ago.} other {Last read # min ago.}}",
-              { environment: label, count: notice.minutesAgo },
-            );
+          ? gt`Couldn't read dispatch on ${{ environment: label }}.`
+          : gt`Couldn't read dispatch on ${{ environment: label }}. ${plural({ count: notice.minutesAgo }, { "=0": "Last read under a minute ago.", other: part`Last read ${{ count: notice.minutesAgo }} min ago.` })}`;
   const Icon = notice.kind === "dispatch-missing" ? CloudOffIcon : CloudAlertIcon;
   return (
     <p className="flex items-start gap-1.5 px-2.5 text-xs text-muted-foreground">
@@ -315,10 +309,10 @@ function CloseDialogForEnvironment({
         type: "success",
         title:
           closedAs === "dropped"
-            ? gt("Dropped {title}", { title })
+            ? gt`Dropped ${{ title }}`
             : closedAs === "verified"
-              ? gt("Closed {title} as Verified", { title })
-              : gt("Closed {title} as Unverified", { title }),
+              ? gt`Closed ${{ title }} as Verified`
+              : gt`Closed ${{ title }} as Unverified`,
       });
     }
     return outcome;
@@ -437,6 +431,11 @@ function BoardKanbanScreen({
     state,
   }));
   const notices = boardNotices(known, nowMs);
+  const summary = pickSummary(
+    known
+      .filter(({ environmentId }) => connected.includes(environmentId))
+      .map(({ state, ...environment }) => ({ ...environment, summary: state?.summary })),
+  );
   const boards = new Map<EnvironmentId, PluginBoardState | undefined>(
     environments.map(({ environmentId, state }) => [environmentId, state?.board]),
   );
@@ -526,32 +525,27 @@ function BoardKanbanScreen({
     if (failure.kind === "conflict") {
       toastManager.add({
         type: "info",
-        title: gt("The board changed elsewhere"),
-        description: gt(
-          "It now shows the latest placement. Move the card again if you still want to.",
-        ),
+        title: gt`The board changed elsewhere`,
+        description: gt`It now shows the latest placement. Move the card again if you still want to.`,
       });
       return;
     }
-    const title = { title: card.title };
     toastManager.add({
       type: "error",
       title:
         edit.kind === "add"
-          ? gt("Couldn't add {title}", title)
+          ? gt`Couldn't add ${{ title: card.title }}`
           : edit.kind === "remove"
-            ? gt("Couldn't remove {title}", title)
-            : gt("Couldn't move {title}", title),
+            ? gt`Couldn't remove ${{ title: card.title }}`
+            : gt`Couldn't move ${{ title: card.title }}`,
       description:
         failure.kind === "refused"
           ? failure.message
           : edit.kind === "add"
-            ? gt("RuCode couldn't confirm the add. The card appears once the board records it.")
+            ? gt`RuCode couldn't confirm the add. The card appears once the board records it.`
             : edit.kind === "remove"
-              ? gt(
-                  "RuCode couldn't confirm the removal. The card leaves once the board records it.",
-                )
-              : gt("RuCode couldn't confirm the move. The card moves once the board records it."),
+              ? gt`RuCode couldn't confirm the removal. The card leaves once the board records it.`
+              : gt`RuCode couldn't confirm the move. The card moves once the board records it.`,
     });
   };
 
@@ -607,7 +601,7 @@ function BoardKanbanScreen({
 
   if (review) {
     return (
-      <BoardFrame title={gt("Review open initiatives")}>
+      <BoardFrame title={gt`Review open initiatives`}>
         {loading ? (
           <BoardSkeleton />
         ) : (
@@ -628,7 +622,7 @@ function BoardKanbanScreen({
   const addButton = (variant: "ghost" | "default") => (
     <Button size="sm" variant={variant} onClick={() => setAdding(true)}>
       <PlusIcon aria-hidden />
-      {gt("Add initiative")}
+      {gt`Add initiative`}
     </Button>
   );
 
@@ -653,7 +647,7 @@ function BoardKanbanScreen({
               render={<Link to="/board" search={{ view: "review" }} />}
             >
               <ListChecksIcon aria-hidden />
-              {gt("Review open initiatives")}
+              {gt`Review open initiatives`}
             </Button>
           ) : null}
           {addButton("ghost")}
@@ -666,14 +660,13 @@ function BoardKanbanScreen({
           ))}
         </div>
       ) : null}
+      {summary === null ? null : <DispatchSummarySection selection={summary} nowMs={nowMs} />}
       {loading ? (
         <BoardSkeleton />
       ) : empty ? (
         <BoardEmpty
-          title={gt("Nothing on the board yet")}
-          description={gt(
-            "A card appears when a chat starts planning an initiative, or when you add one.",
-          )}
+          title={gt`Nothing on the board yet`}
+          description={gt`A card appears when a chat starts planning an initiative, or when you add one.`}
           action={addButton("default")}
         />
       ) : (
@@ -831,8 +824,8 @@ function BoardEmptyDisconnected() {
   const gt = useGT();
   return (
     <BoardEmpty
-      title={gt("This initiative's environment isn't connected")}
-      description={gt("It opens when that environment reconnects.")}
+      title={gt`This initiative's environment isn't connected`}
+      description={gt`It opens when that environment reconnects.`}
     />
   );
 }

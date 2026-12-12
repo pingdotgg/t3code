@@ -18,17 +18,14 @@ export function SlackNotConnectedSentence({
       return (
         <>
           {pointsToSettings
-            ? gt(
-                "Install the MCP gateway CLI on the server's machine, or set its command in Settings.",
-              )
-            : gt("Install the MCP gateway CLI on the server's machine, or set its command.")}
+            ? gt`Install the MCP gateway CLI on the server's machine, or set its command in Settings.`
+            : gt`Install the MCP gateway CLI on the server's machine, or set its command.`}
         </>
       );
     case "unauthenticated": {
       // The slot keeps the command's place in each language's word order, so it can render as code.
-      const [before = "", after = ""] = gt("Run {command} on the server's machine.", {
-        command: COMMAND_SLOT,
-      }).split(COMMAND_SLOT);
+      const [before = "", after = ""] =
+        gt`Run ${{ command: COMMAND_SLOT }} on the server's machine.`.split(COMMAND_SLOT);
       return (
         <>
           {before}
@@ -38,8 +35,8 @@ export function SlackNotConnectedSentence({
       );
     }
     case "no-slack":
-      return <>{gt("The gateway account has no Slack access.")}</>;
+      return <>{gt`The gateway account has no Slack access.`}</>;
     case "unavailable":
-      return <>{gt("Slack can't be reached right now.")}</>;
+      return <>{gt`Slack can't be reached right now.`}</>;
   }
 }

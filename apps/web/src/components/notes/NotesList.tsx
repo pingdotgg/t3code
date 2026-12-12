@@ -16,7 +16,7 @@ import {
 import { groupBy } from "effect/Array";
 import { Atom } from "effect/reactivity";
 import { CircleCheckIcon, ImageIcon, MessageSquareIcon } from "lucide-react";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, plural, part } from "gt-react";
 import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
@@ -87,9 +87,8 @@ import { isSelectedNote, type NotesSearch } from "./notesSearch.logic";
 /** Paging is out of scope: each environment lists its newest notes up to this many. */
 const NOTES_LIST_LIMIT = 200;
 const NO_NOTES: ReadonlyArray<EnvironmentIssueEntry> = [];
-const MARKED_DONE = msg(
-  "{count, plural, one {Marked {count} note done} other {Marked {count} notes done}}",
-);
+const markedDone = (count: number) =>
+  msg`${plural({ count }, { one: part`Marked ${{ count }} note done`, other: part`Marked ${{ count }} notes done` })}`;
 
 export function useNotesListing(q: string | undefined) {
   const { environments } = useEnvironments();
@@ -192,9 +191,9 @@ function linkedThreadTitles(shells: ReadonlyArray<EnvironmentThreadShell>) {
 function useDayLabel(now: Date) {
   const gt = useGT();
   return (day: NoteDay) => {
-    if (day.kind === "today") return gt("Today", { $context: "day header in the notes list" });
+    if (day.kind === "today") return gt({ context: "day header in the notes list" })`Today`;
     if (day.kind === "yesterday") {
-      return gt("Yesterday", { $context: "day header in the notes list" });
+      return gt({ context: "day header in the notes list" })`Yesterday`;
     }
     const sameYear = day.date.slice(0, 4) === String(now.getFullYear());
     // The host's regional locale, as `timestampFormat.ts` uses for every other date.
@@ -326,9 +325,7 @@ const NotesListRow = memo(function NotesListRow({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Mark done: {title}", {
-                    title: noteTitleText(note.title, note.key),
-                  })}
+                  aria-label={gt`Mark done: ${{ title: noteTitleText(note.title, note.key) }}`}
                   disabled={!markable}
                   onClick={(event) =>
                     onStateChange(note, NOTE_DONE_STATE, event.currentTarget.closest("li"))
@@ -349,7 +346,7 @@ const NotesListRow = memo(function NotesListRow({
                 />
               ) : null}
             </TooltipTrigger>
-            <TooltipPopup>{gt("Mark done")}</TooltipPopup>
+            <TooltipPopup>{gt`Mark done`}</TooltipPopup>
           </Tooltip>
         )}
       </div>
@@ -382,15 +379,13 @@ const NotesListRow = memo(function NotesListRow({
             {images > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1">
                 <ImageIcon aria-hidden className="size-3" />
-                {gt("{count, plural, one {{count} image} other {{count} images}}", {
-                  count: images,
-                })}
+                {gt`${plural({ count: images }, { one: part`${{ count: images }} image`, other: part`${{ count: images }} images` })}`}
               </span>
             ) : null}
             {threadTitle !== undefined ? (
               <span className="inline-flex min-w-0 items-center gap-1">
                 <MessageSquareIcon aria-hidden className="size-3 shrink-0" />
-                <span className="truncate">{gt("In thread: {title}", { title: threadTitle })}</span>
+                <span className="truncate">{gt`In thread: ${{ title: threadTitle }}`}</span>
               </span>
             ) : null}
           </span>
@@ -406,7 +401,7 @@ const NotesListRow = memo(function NotesListRow({
               onStateChange(note, NOTE_OPEN_STATE, event.currentTarget.closest("li"))
             }
           >
-            {gt("Reopen")}
+            {gt`Reopen`}
           </Button>
         </div>
       ) : chip === null ? null : (
@@ -419,7 +414,7 @@ const NotesListRow = memo(function NotesListRow({
         >
           <Checkbox
             variant="contrast"
-            aria-label={gt("Select {title}", { title: noteTitleText(note.title, note.key) })}
+            aria-label={gt`Select ${{ title: noteTitleText(note.title, note.key) }}`}
             checked={checked}
             disabled={changing || selectionBusy}
             onCheckedChange={() => onToggle(chip)}
@@ -445,7 +440,7 @@ function AddToToday({
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
-  const label = gt("Add to today…");
+  const label = gt`Add to today…`;
   const canWrite = useAtomValue(issueEnvironment.create.permissionAtom(environmentId));
   const create = useAtomCommand(issueEnvironment.create, { reportFailure: false });
   const list = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
@@ -693,7 +688,7 @@ function NotesGroupedList({
     let undone = false;
     const toastId = toastManager.add({
       type: "success",
-      title: m(MARKED_DONE, { count: notes.length }),
+      title: m(markedDone(notes.length)),
       data: { actionVariant: "outline" },
       actionProps: {
         children: m(msg("Undo")),
@@ -902,7 +897,7 @@ function NotesGroupedList({
             {group.open.map((repositoryGroup) => {
               const { repository, rows: repositoryRows } = repositoryGroup;
               const first = repositoryRows[0];
-              const name = repository ?? gt("No repository");
+              const name = repository ?? gt`No repository`;
               return (
                 <div
                   key={repository ?? ""}
@@ -933,7 +928,7 @@ function NotesGroupedList({
                 <CollapsibleSectionHeader
                   expanded={dayExpanded}
                   aria-controls={doneListId}
-                  aria-label={gt("Done · {count}", { count: group.done.length })}
+                  aria-label={gt`Done · ${{ count: group.done.length }}`}
                   data-done-toggle=""
                   accessory={<span className="font-normal tabular-nums">{group.done.length}</span>}
                   onClick={() =>
@@ -944,7 +939,7 @@ function NotesGroupedList({
                     })
                   }
                 >
-                  {gt("Done")}
+                  {gt`Done`}
                 </CollapsibleSectionHeader>
                 <ul id={doneListId} data-done-list="" hidden={!dayExpanded}>
                   {dayExpanded ? group.done.map(renderRow) : null}
@@ -1037,8 +1032,8 @@ export function NotesList({
         <div className="shrink-0 px-2 pb-2">
           <PullRequestSearchInput
             value={search.q ?? ""}
-            label={gt("Search notes")}
-            placeholder={gt("Search notes")}
+            label={gt`Search notes`}
+            placeholder={gt`Search notes`}
             busy={
               (search.q ?? "") !== listing.query || (listing.query.length > 0 && listing.isPending)
             }

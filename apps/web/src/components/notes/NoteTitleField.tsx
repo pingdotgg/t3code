@@ -19,7 +19,7 @@ export function NoteTitleField(props: {
   const noteTitleText = useNoteTitleText();
   const placeholder = props.untitled
     ? noteTitleText("", "")
-    : gt("Title", { $context: "placeholder for a note's title" });
+    : gt({ context: "placeholder for a note's title" })`Title`;
   const errorId = useId();
   return (
     <div className="flex flex-col text-lg font-semibold text-foreground">
@@ -51,7 +51,7 @@ export function NoteTitleField(props: {
           id={errorId}
           className={cn("text-xs font-normal text-destructive-foreground", !props.flush && "px-3")}
         >
-          {gt("A note needs a title.")}
+          {gt`A note needs a title.`}
         </p>
       ) : null}
     </div>

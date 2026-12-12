@@ -72,12 +72,8 @@ export function AddInitiativeDialog({
       title: card.title,
       description:
         card.total === 0
-          ? gt("{machine} · No parts yet", { machine: card.environmentLabel })
-          : gt("{machine} · {merged} of {total} merged", {
-              machine: card.environmentLabel,
-              merged: card.merged,
-              total: card.total,
-            }),
+          ? gt`${{ machine: card.environmentLabel }} · No parts yet`
+          : gt`${{ machine: card.environmentLabel }} · ${{ merged: card.merged }} of ${{ total: card.total }} merged`,
       ...(card.activityAt === null
         ? {}
         : {
@@ -110,16 +106,16 @@ export function AddInitiativeDialog({
     >
       {open ? (
         <CommandDialogPopup
-          aria-label={gt("Add initiative")}
+          aria-label={gt`Add initiative`}
           className="overflow-hidden"
           onBackdropPointerDown={close}
         >
           <CommandPaletteContent
-            aria-label={gt("Add initiative")}
+            aria-label={gt`Add initiative`}
             autoHighlight="always"
-            escapeLabel={gt("Close")}
-            footerActionLabel={gt("Add to Next")}
-            inputProps={{ placeholder: gt("Add an open initiative to the board…") }}
+            escapeLabel={gt`Close`}
+            footerActionLabel={gt`Add to Next`}
+            inputProps={{ placeholder: gt`Add an open initiative to the board…` }}
             mode="none"
             onItemHighlighted={(value) => {
               setHighlightedItemValue(typeof value === "string" ? value : null);
@@ -136,7 +132,7 @@ export function AddInitiativeDialog({
                   ? [
                       {
                         value: "off-board-initiatives",
-                        label: gt("Open, not on the board"),
+                        label: gt`Open, not on the board`,
                         items,
                       },
                     ]
@@ -152,8 +148,8 @@ export function AddInitiativeDialog({
               }}
               emptyStateMessage={
                 query.trim() === ""
-                  ? gt("Every open initiative is already on the board.")
-                  : gt("No open initiative matches.")
+                  ? gt`Every open initiative is already on the board.`
+                  : gt`No open initiative matches.`
               }
             />
           </CommandPaletteContent>

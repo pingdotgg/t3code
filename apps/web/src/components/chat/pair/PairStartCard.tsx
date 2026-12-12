@@ -6,7 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { useState, type JSX } from "react";
 
 import { buildThreadRouteParams } from "../../../threadRoutes";
@@ -116,7 +116,7 @@ export function PairStartCard(props: {
           </span>
           <span className="text-xs">
             <InlineButton
-              aria-label={gt("Start the {slug} pair", { slug })}
+              aria-label={gt`Start the ${{ slug }} pair`}
               touchTarget="padded"
               disabled={!actions.can.putOff}
               onClick={() => void putOff(false)}
@@ -145,7 +145,7 @@ export function PairStartCard(props: {
     } else if (outcome.kind === "unknown") {
       setNotice({
         updatedAt: pair.updatedAt,
-        text: gt("RuCode couldn't confirm whether the pair started."),
+        text: gt`RuCode couldn't confirm whether the pair started.`,
         detail: null,
       });
     }
@@ -177,9 +177,7 @@ export function PairStartCard(props: {
         toastManager.add(
           stackedThreadToast({
             type: "warning",
-            title: gt("The pair started on {machine}, but the copy here wasn't cleaned up.", {
-              machine: target.label,
-            }),
+            title: gt`The pair started on ${{ machine: target.label }}, but the copy here wasn't cleaned up.`,
           }),
         );
         openPlanner(target.environmentId, outcome.targetThreadId);
@@ -195,9 +193,7 @@ export function PairStartCard(props: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("This chat moved to {machine}, but the pair did not come with it.", {
-              machine: target.label,
-            }),
+            title: gt`This chat moved to ${{ machine: target.label }}, but the pair did not come with it.`,
             description: outcome.message,
           }),
         );
@@ -206,7 +202,7 @@ export function PairStartCard(props: {
       case "nothing-changed":
         tell(
           {
-            text: gt("Nothing changed; the pair is still ready to start here."),
+            text: gt`Nothing changed; the pair is still ready to start here.`,
             detail: outcome.message,
           },
           null,
@@ -214,7 +210,7 @@ export function PairStartCard(props: {
         return;
       case "unknown":
         tell(
-          { text: gt("RuCode couldn't confirm whether the move finished."), detail: null },
+          { text: gt`RuCode couldn't confirm whether the move finished.`, detail: null },
           outcome.targetThreadId,
         );
         return;
@@ -229,21 +225,15 @@ export function PairStartCard(props: {
           <span className="min-w-0 flex-1">
             <span className="block text-xs font-semibold text-foreground">{slug}</span>
             <span className="block truncate text-2xs text-muted-foreground tabular-nums">
-              {gt(
-                "Ready to start · {parts, plural, one {{parts} part} other {{parts} parts}} in {waves, plural, one {{waves} wave} other {{waves} waves}}",
-                { parts: pair.progress.partsTotal, waves: pair.progress.wavesTotal },
-              )}
+              {gt`Ready to start · ${plural({ parts: pair.progress.partsTotal }, { one: part`${{ parts: pair.progress.partsTotal }} part`, other: part`${{ parts: pair.progress.partsTotal }} parts` })} in ${plural({ waves: pair.progress.wavesTotal }, { one: part`${{ waves: pair.progress.wavesTotal }} wave`, other: part`${{ waves: pair.progress.wavesTotal }} waves` })}`}
             </span>
           </span>
           <span className="flex shrink-0 flex-col items-end leading-tight @max-md/pair-start:basis-full @max-md/pair-start:items-start @max-md/pair-start:ps-8.5">
             <span className="text-xs font-medium text-foreground tabular-nums">
-              {gt("{amount} ceiling", { amount: formatCeiling(pair.start.ceilingUsd) })}
+              {gt`${{ amount: formatCeiling(pair.start.ceilingUsd) }} ceiling`}
             </span>
             <span className="text-2xs text-muted-foreground">
-              {gt("{driver} driver · {supervisor} supervisor", {
-                driver: modelName(pair.start.driverModel),
-                supervisor: modelName(pair.start.supervisorModel),
-              })}
+              {gt`${{ driver: modelName(pair.start.driverModel) }} driver · ${{ supervisor: modelName(pair.start.supervisorModel) }} supervisor`}
             </span>
           </span>
         </div>
@@ -283,16 +273,10 @@ export function PairStartCard(props: {
                     {chosen === null
                       ? null
                       : !moving
-                        ? gt("The pair starts here, next to this chat.")
+                        ? gt`The pair starts here, next to this chat.`
                         : otherAccount
-                          ? gt(
-                              "This chat moves to the {account} account first, so the planner and the pair share it.",
-                              { account },
-                            )
-                          : gt(
-                              "This chat moves to {machine} first, so the planner and the pair share it.",
-                              { machine },
-                            )}
+                          ? gt`This chat moves to the ${{ account }} account first, so the planner and the pair share it.`
+                          : gt`This chat moves to ${{ machine }} first, so the planner and the pair share it.`}
                   </p>
                   <span className="flex shrink-0 items-center gap-1.5">
                     <Button
@@ -318,10 +302,10 @@ export function PairStartCard(props: {
                     >
                       {busy === "authorize" ? <Spinner size="sm" /> : null}
                       {!moving
-                        ? gt("Start pair")
+                        ? gt`Start pair`
                         : otherAccount
-                          ? gt("Move to the {account} account and start…", { account })
-                          : gt("Move to {machine} and start…", { machine })}
+                          ? gt`Move to the ${{ account }} account and start…`
+                          : gt`Move to ${{ machine }} and start…`}
                     </Button>
                   </span>
                 </div>

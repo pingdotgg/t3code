@@ -16,7 +16,7 @@ export function NoteBodyField(props: {
 }) {
   const gt = useGT();
   const [dragActive, setDragActive] = useState(false);
-  const label = gt("Note", { $context: "the body of a note" });
+  const label = gt({ context: "the body of a note" })`Note`;
   const drop = makeWorkspaceFileDropHandlers({
     setDragActive,
     addFiles: (files) => props.onPasteFiles(files),
@@ -25,7 +25,7 @@ export function NoteBodyField(props: {
   return (
     <textarea
       aria-label={label}
-      placeholder={gt("Write in Markdown…")}
+      placeholder={gt`Write in Markdown…`}
       maxLength={NOTE_BODY_MAX}
       value={props.value}
       onChange={(event) => props.onChange(event.currentTarget.value)}

@@ -2,7 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { PluginDispatchReadiness } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -21,7 +23,7 @@ interface Reply {
   readonly code?: number;
 }
 
-const closeReply = (state: "closing" | "closed", next: ReadonlyArray<string>): Reply => ({
+const closeReply = (state: "closing" | "closed", next: ReadonlyArray<string> | null): Reply => ({
   stdout: JSON.stringify({
     v: 1,
     type: "pair-close",
@@ -53,8 +55,10 @@ const readiness = (version: string): PluginDispatchReadiness => ({
 const setup = Effect.fn("PairCloseTest.setup")(function* (
   replies: ReadonlyArray<Reply>,
   version = "0.83.0",
+  beforeRun?: Effect.Effect<void>,
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const runner = yield* ProcessRunner.ProcessRunner;
   const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-pair-close-" }));
   const bin = `${dir}/bin`;
   yield* fs.makeDirectory(bin);
@@ -74,6 +78,9 @@ const setup = Effect.fn("PairCloseTest.setup")(function* (
     Effect.provideService(HostProcess.Environment, {
       PATH: `${bin}:/usr/bin:/bin`,
       FAKE_DP_DIR: dir,
+    }),
+    Effect.provideService(ProcessRunner.ProcessRunner, {
+      run: (request) => Effect.andThen(beforeRun ?? Effect.void, runner.run(request)),
     }),
   );
   const calls = Effect.gen(function* () {
@@ -95,45 +102,48 @@ it.layer(services)("pair close", (it) => {
     }),
   );
 
-  it.effect("abandons with the reason and relays dp's cleanup to an idle supervisor", () =>
-    Effect.gen(function* () {
-      const { close, calls } = yield* setup([
-        closeReply("closing", [cleanup]),
-        { stdout: JSON.stringify({ v: 1, type: "tab-send", ok: true }) },
-      ]);
-      expect(yield* close({ slug, abandon: true, reason })).toEqual({ slug, state: "closing" });
-      expect(yield* calls).toEqual([
-        [
-          "pair",
-          "close",
-          slug,
-          "--abandon",
-          `--reason=${reason}`,
-          "--operator=rucode",
-          `--confirm=pair close --abandon ${slug}`,
-          "--json",
-        ].join("\t"),
-        [
-          "tab",
-          "send",
-          "sup-session",
-          "--text",
-          cleanup,
-          "--key",
-          `pair-close:${slug}:238`,
-          "--json",
-        ].join("\t"),
-      ]);
-    }),
+  it.effect.each([{ next: [cleanup] }, { next: [] }, { next: null }] as const)(
+    "reports closing with cleanup instructions $next and only calls pair close",
+    ({ next }) =>
+      Effect.gen(function* () {
+        const { close, calls } = yield* setup([closeReply("closing", next)]);
+        expect(yield* close({ slug, abandon: true, reason })).toEqual({ slug, state: "closing" });
+        expect(yield* calls).toEqual([
+          [
+            "pair",
+            "close",
+            slug,
+            "--abandon",
+            `--reason=${reason}`,
+            "--operator=rucode",
+            `--confirm=pair close --abandon ${slug}`,
+            "--json",
+          ].join("\t"),
+        ]);
+      }),
   );
 
-  it.effect("still reports closing when the cleanup could not reach the supervisor", () =>
+  it.effect("holds the close claim until dp answers and releases it for a later close", () =>
     Effect.gen(function* () {
-      const { close } = yield* setup([
-        closeReply("closing", [cleanup]),
-        refusal("tab_refused", "pane %43 is dead"),
-      ]);
-      expect(yield* close({ slug, abandon: false })).toEqual({ slug, state: "closing" });
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const { close, calls } = yield* setup(
+        [closeReply("closing", [cleanup]), closeReply("closed", [])],
+        "0.83.0",
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+      );
+      const input = { slug, abandon: false };
+      const first = yield* Effect.forkChild(close(input));
+      yield* Effect.raceFirst(Deferred.await(started), Fiber.join(first));
+      expect((yield* Effect.flip(close(input))).reason).toBe("close-in-progress");
+      yield* Deferred.succeed(finish, undefined);
+      expect(yield* Fiber.join(first)).toEqual({ slug, state: "closing" });
+      expect(yield* close(input)).toEqual({ slug, state: "closed" });
+      expect(yield* calls).toEqual(
+        Array(2).fill(
+          `pair\tclose\t${slug}\t--operator=rucode\t--confirm=pair close ${slug}\t--json`,
+        ),
+      );
     }),
   );
 

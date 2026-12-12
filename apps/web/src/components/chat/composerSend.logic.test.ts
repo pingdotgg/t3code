@@ -14,29 +14,25 @@ import {
   type ComposerThreadDraftState,
 } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
-import { buildMessageContext, threadContextReference } from "../../lib/composerContextRecords";
+import { buildMessageContext } from "../../lib/composerContextRecords";
 import { type NoteChipRef, noteContextReference } from "../../lib/noteContext";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { snapshotComposerSend } from "../ChatView.logic";
 import { restoreComposerDraft } from "./chatViewSend";
 import {
-  approvalRedirectNotice,
   composerDraftContentChanged,
   linkSentNotes,
-  loadBalancingSendWarning,
   multipleModelSendBlock,
   type NoteSendPreparation,
   noteSendFailureCopy,
   prepareNoteSend,
   skippedNoteFilesCopy,
   referencedNoteContexts,
-  referencedThreadContexts,
 } from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
-const remoteThread = threadContextRecord(scopeThreadRef(remote, ThreadId.make("b")), "Remote");
 const slack = {
   version: 1,
   kind: "slack",
@@ -46,9 +42,18 @@ const slack = {
 } as const;
 
 it("detects draft edits during upload preparation without treating upload metadata as an edit", () => {
+  const image = {
+    type: "image" as const,
+    id: "image",
+    name: "a.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+    previewUrl: "blob:image",
+    file: new File(["before"], "a.png", { type: "image/png" }),
+  };
   const draft: ComposerThreadDraftState = {
     prompt: "before",
-    images: [],
+    images: [image],
     files: [
       {
         type: "file",
@@ -85,6 +90,13 @@ it("detects draft edits during upload preparation without treating upload metada
   expect(composerDraftContentChanged(draft, { ...draft, threadContexts: [localThread] })).toBe(
     true,
   );
+  expect(composerDraftContentChanged(draft, { ...draft, images: [{ ...image }] })).toBe(false);
+  expect(
+    composerDraftContentChanged(draft, {
+      ...draft,
+      images: [{ ...image, file: new File(["after"], "a.png", { type: "image/png" }) }],
+    }),
+  ).toBe(true);
   expect(composerDraftContentChanged(draft, { ...draft, slackContexts: [slack] })).toBe(true);
 });
 
@@ -103,6 +115,7 @@ it("sends the Slack identity with the inline reference and restores both after a
     threadContexts: [],
     environmentContexts: [],
     slackContexts: [slack],
+    noteContexts: [],
     replyTo: null,
   };
   try {
@@ -119,47 +132,6 @@ it("sends the Slack identity with the inline reference and restores both after a
   } finally {
     store.clearComposerContent(target);
   }
-});
-
-describe("referencedThreadContexts", () => {
-  it("keeps only the attached threads the prompt still links", () => {
-    const prompt = `see ${formatInlineContextReference(threadContextReference(remoteThread))}`;
-    expect(
-      referencedThreadContexts({ prompt, threadContexts: [localThread, remoteThread] }),
-    ).toEqual([remoteThread]);
-  });
-});
-
-describe("loadBalancingSendWarning", () => {
-  it("asks the user to wait while resource checks run", () => {
-    expect(
-      loadBalancingSendWarning({
-        pending: true,
-        threadContexts: [localThread, remoteThread],
-        candidateEnvironmentIds: [],
-      }).title,
-    ).toBe("Checking machine resources");
-  });
-
-  it("blames the attached threads when no machine can read all of them", () => {
-    expect(
-      loadBalancingSendWarning({
-        pending: false,
-        threadContexts: [localThread, remoteThread],
-        candidateEnvironmentIds: [local, remote],
-      }).description,
-    ).toMatch(/No machine can read every attached thread/);
-  });
-
-  it("blames resources when one machine can read every attached thread", () => {
-    expect(
-      loadBalancingSendWarning({
-        pending: false,
-        threadContexts: [localThread],
-        candidateEnvironmentIds: [remote, local],
-      }).description,
-    ).toMatch(/No eligible machine has available resources/);
-  });
 });
 
 describe("multipleModelSendBlock", () => {
@@ -192,41 +164,6 @@ describe("multipleModelSendBlock", () => {
     { selectionCount: 0 },
   ])("needs a new Git thread with a branch and models (%o)", (override) => {
     expect(multipleModelSendBlock({ ...ready, ...override })).toBe("needs-new-git-thread");
-  });
-});
-
-describe("approvalRedirectNotice", () => {
-  const settled = {
-    draftChanged: false,
-    declined: true,
-    approvalResponding: false,
-    approvalArrived: false,
-  };
-
-  it("says the decline went through when the draft changed after it", () => {
-    expect(approvalRedirectNotice({ ...settled, draftChanged: true })).toBe(
-      "Approval declined. Your message changed, so it wasn't sent.",
-    );
-    expect(approvalRedirectNotice({ ...settled, draftChanged: true, declined: false })).toBe(
-      "Your message changed, so it wasn't sent.",
-    );
-  });
-
-  it("explains an approval already being answered", () => {
-    expect(
-      approvalRedirectNotice({ ...settled, declined: false, approvalResponding: true }),
-    ).toMatch(/already being answered/);
-  });
-
-  it("explains an approval that arrived during the decline", () => {
-    expect(approvalRedirectNotice({ ...settled, approvalArrived: true })).toMatch(
-      /Another approval arrived/,
-    );
-  });
-
-  it("stays quiet when the decline failed or the user left the thread", () => {
-    expect(approvalRedirectNotice({ ...settled, declined: false })).toBeNull();
-    expect(approvalRedirectNotice(settled)).toBeNull();
   });
 });
 

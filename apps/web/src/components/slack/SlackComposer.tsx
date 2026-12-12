@@ -6,7 +6,7 @@ import type {
   SlackMessage,
   SlackUserId,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, part, plural } from "gt-react";
 import { ArrowUpIcon, CircleAlertIcon } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 
@@ -15,7 +15,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ComposerBanner } from "../chat/ComposerBanner";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "../chat/ComposerBannerStack";
-import { ComposerSurface } from "../chat/ComposerSurface";
+import { ComposerSurface, composerMainSurfaceClassName } from "../chat/ComposerSurface";
 import { Button } from "../ui/button";
 import {
   reconcileSlackOutbox,
@@ -132,25 +132,23 @@ function failureText(gt: Gt, failure: SlackSendFailure | null): string {
   switch (failure?.reason) {
     case "rate-limited":
       return failure.retryAfterSeconds === undefined
-        ? gt("Slack is busy. Try again in a moment.")
-        : gt("Slack is busy. Try again in {count, plural, one {# second} other {# seconds}}.", {
-            count: failure.retryAfterSeconds,
-          });
+        ? gt`Slack is busy. Try again in a moment.`
+        : gt`Slack is busy. Try again in ${plural({ count: failure.retryAfterSeconds }, { one: part`${{ count: failure.retryAfterSeconds }} second`, other: part`${{ count: failure.retryAfterSeconds }} seconds` })}.`;
     case "unauthenticated":
-      return gt("RuCode is signed out of Slack.");
+      return gt`RuCode is signed out of Slack.`;
     case "missing-tool":
-      return gt("RuCode can't find the Slack command on this machine.");
+      return gt`RuCode can't find the Slack command on this machine.`;
     case "missing-scope":
-      return gt("Slack hasn't given RuCode access to post here.");
+      return gt`Slack hasn't given RuCode access to post here.`;
     case "not-found":
-      return gt("Slack couldn't find this conversation.");
+      return gt`Slack couldn't find this conversation.`;
     case "unavailable":
-      return gt("Slack can't be reached right now.");
+      return gt`Slack can't be reached right now.`;
     case "forbidden":
-      return gt("This connection can only read Slack.");
+      return gt`This connection can only read Slack.`;
     case "failed":
     case undefined:
-      return gt("Slack refused the message.");
+      return gt`Slack refused the message.`;
   }
 }
 
@@ -178,10 +176,10 @@ export function SlackComposer({
   const gt = useGT();
   const [draft, setDraft] = useState("");
   const placeholder = isThread
-    ? gt("Reply in thread")
+    ? gt`Reply in thread`
     : recipient === ""
-      ? gt("Write a message")
-      : gt("Message {recipient}", { recipient });
+      ? gt`Write a message`
+      : gt`Message ${{ recipient }}`;
   const blank = draft.trim().length === 0;
 
   const submit = () => {
@@ -200,20 +198,20 @@ export function SlackComposer({
           variant: unconfirmed ? "warning" : "error",
           icon: <CircleAlertIcon />,
           title: unconfirmed
-            ? gt("Slack didn't confirm this message")
+            ? gt`Slack didn't confirm this message`
             : recipient === ""
-              ? gt("Your message wasn't sent")
-              : gt("Your reply to {recipient} wasn't sent", { recipient }),
+              ? gt`Your message wasn't sent`
+              : gt`Your reply to ${{ recipient }} wasn't sent`,
           description: unconfirmed
-            ? gt("Check the conversation before you retry.")
+            ? gt`Check the conversation before you retry.`
             : failureText(gt, item.reason),
           actions: (
             <>
               <Button size="xs" variant="outline" onClick={() => onRetry(item.id)}>
-                {gt("Retry")}
+                {gt`Retry`}
               </Button>
               <Button size="xs" variant="ghost" onClick={() => onDiscard(item.id)}>
-                {gt("Discard")}
+                {gt`Discard`}
               </Button>
             </>
           ),
@@ -240,7 +238,7 @@ export function SlackComposer({
                 <ComposerBannerStack items={banners} />
               </ComposerBanner.Column>
             </ComposerBanner.Dock>
-            <ComposerSurface.Main>
+            <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
               <textarea
                 rows={2}
                 className="field-sizing-content max-h-64 min-h-[2lh] w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 sm:text-sm"
@@ -260,12 +258,12 @@ export function SlackComposer({
                   type="submit"
                   className={SEND_BUTTON_CLASS}
                   disabled={blank}
-                  aria-label={isThread ? gt("Reply") : gt("Send")}
+                  aria-label={isThread ? gt`Reply` : gt`Send`}
                 >
                   <ArrowUpIcon aria-hidden className="size-4" />
                 </button>
               </div>
-            </ComposerSurface.Main>
+            </div>
           </form>
         </ComposerSurface.Host>
       </ComposerSurface.Shell>

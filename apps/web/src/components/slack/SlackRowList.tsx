@@ -70,8 +70,8 @@ export function SlackRowList({
     );
   return (
     <>
-      {section(gt("New"), groups.fresh)}
-      {section(gt("Earlier"), groups.earlier)}
+      {section(gt`New`, groups.fresh)}
+      {section(gt`Earlier`, groups.earlier)}
     </>
   );
 }
