@@ -523,12 +523,16 @@ export const AnnotationOverlay = <M>(
                   .attr("aria-label", colorLabels[swatch] ?? swatch)
                   .class(
                     "flex size-7 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                    state.color === swatch ? "bg-accent" : "",
+                    state.color === swatch
+                      ? "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+                      : "",
                   )
                   .on("click", on.pickedColor(swatch))
                   .children(
                     h.span
-                      .class("size-4 rounded-full ring-1 ring-foreground/20 ring-inset")
+                      .class(
+                        "size-4 rounded-full ring-1 ring-foreground/20 ring-inset forced-color-adjust-none",
+                      )
                       .style({ background: swatch }),
                   ),
               ),
