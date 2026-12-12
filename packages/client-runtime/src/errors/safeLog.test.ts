@@ -37,6 +37,48 @@ describe("safeErrorLogAttributes", () => {
     expect(diagnosticText).not.toContain("token=secret");
   });
 
+  it("keeps anonymous and top-level Gecko and WebKit frames", () => {
+    const error = new Error("boom");
+    error.stack = [
+      "removeAll@https://example.com/app.js:12:5",
+      "@https://example.com/app.js?token=secret:40:9",
+      "global code@https://example.com/app.js:1:1",
+      "module code@https://example.com/app.js:2:2",
+      "async*run@https://example.com/app.js:3:3",
+      "secret message text@https://example.com/app.js:4:4",
+      "@https://example.com/app.js:5:5 password=secret",
+    ].join("\n");
+
+    expect(safeErrorLogAttributes(error).stack).toBe(
+      [
+        "removeAll@https://example.com/app.js:12:5",
+        "@https://example.com/app.js:40:9",
+        "global code@https://example.com/app.js:1:1",
+        "module code@https://example.com/app.js:2:2",
+        "async*run@https://example.com/app.js:3:3",
+      ].join("\n"),
+    );
+  });
+
+  it("redacts URLs throughout Gecko and WebKit frames", () => {
+    const error = new Error("boom");
+    error.stack = [
+      "@https://example.com/a(b).js?token=secret#frag:7:3",
+      "run@https://user:password@example.com/app.js?token=secret line 2 > eval:1:1",
+      "https://example.com/fn?token=secret@https://example.com/app.js:1:1",
+      "@https://user:password@[::1/app.js?token=secret:9:9",
+    ].join("\n");
+
+    expect(safeErrorLogAttributes(error).stack).toBe(
+      [
+        "@https://example.com/a(b).js:7:3",
+        "run@https://example.com/app.js line 2 > eval:1:1",
+        "https://example.com/fn@https://example.com/app.js:1:1",
+        "@https://[unparseable]:9:9",
+      ].join("\n"),
+    );
+  });
+
   it("does not trust arbitrary object messages or tags", () => {
     const attributes = safeErrorLogAttributes({
       _tag: "payload-secret-sentinel",
