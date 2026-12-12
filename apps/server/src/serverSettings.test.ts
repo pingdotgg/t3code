@@ -2075,10 +2075,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               codex: { driver: cursor, enabled: true },
             },
             textGenerationModelSelection: { instanceId: cursorId, model: "auto" },
+            projectSettingsOverrides: {
+              "project-cursor": {
+                textGenerationModelSelection: { instanceId: cursorId, model: "auto" },
+                sourceControlWriterModelSelection: { instanceId: cursorId, model: "auto" },
+                reviewGuideModelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5" },
+                defaultAutoPull: true,
+              },
+              "project-cleared": { reviewGuideModelSelection: null },
+              "project-review": {
+                reviewGuideModelSelection: { instanceId: cursorId, model: "auto" },
+              },
+            },
           }),
         );
 
         const settings = yield* service.getSettings;
+        // Project overrides fall back to the filtered global selections instead of a disallowed one.
+        assert.deepEqual(settings.projectSettingsOverrides[ProjectId.make("project-cursor")], {
+          reviewGuideModelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-haiku-5-5",
+          },
+          defaultAutoPull: true,
+        });
+        assert.deepEqual(settings.projectSettingsOverrides[ProjectId.make("project-cleared")], {
+          reviewGuideModelSelection: null,
+        });
+        const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(
+          stored.projectSettingsOverrides["project-cursor"].sourceControlWriterModelSelection,
+          {
+            instanceId: cursorId,
+            model: "auto",
+          },
+        );
+        // Editing another project setting echoes the filtered entry; the hidden selections stay.
+        yield* service.updateSettings({
+          projectSettingsOverrides: {
+            [ProjectId.make("project-cursor")]: {
+              ...settings.projectSettingsOverrides[ProjectId.make("project-cursor")],
+              sourceControlWriterModelSelection: null,
+              defaultAutoPull: false,
+            },
+            [ProjectId.make("project-cleared")]: {},
+            [ProjectId.make("project-review")]: { defaultAutoPull: true },
+          },
+        });
+        const edited = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(edited.projectSettingsOverrides["project-cursor"], {
+          textGenerationModelSelection: { instanceId: cursorId, model: "auto" },
+          sourceControlWriterModelSelection: null,
+          reviewGuideModelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5" },
+          defaultAutoPull: false,
+        });
+        assert.isUndefined(edited.projectSettingsOverrides["project-cleared"]);
+        assert.deepEqual(edited.projectSettingsOverrides["project-review"], {
+          reviewGuideModelSelection: { instanceId: cursorId, model: "auto" },
+          defaultAutoPull: true,
+        });
         // Never deleted: the instance stays for its threads, and the registry shows it unavailable.
         assert.equal(settings.providerInstances[cursorId]?.driver, cursor);
         // Built-in text generation does not fall back onto a disallowed driver either.

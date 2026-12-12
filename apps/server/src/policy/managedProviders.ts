@@ -15,6 +15,7 @@ import {
   type RuntimeMode,
   type ServerSettings,
 } from "@t3tools/contracts";
+import * as Struct from "effect/Struct";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
 import { fxClient } from "@t3tools/provider-fx/client";
@@ -384,6 +385,25 @@ export function makeManagedProviders(
         ProviderDriverKind.make(selection.instanceId),
     );
 
+  const PROJECT_SELECTION_KEYS = [
+    "textGenerationModelSelection",
+    "sourceControlWriterModelSelection",
+    "reviewGuideModelSelection",
+  ] as const;
+  // An omitted key follows the global selection, which is filtered the same way. Clients never
+  // see the selections hidden here, so an entry they rewrite (`next`) gets them back.
+  const limitProjectOverrides = (stored: ServerSettings, next?: ServerSettings) => {
+    const source = (next ?? stored).projectSettingsOverrides;
+    const limited = Object.entries(source).flatMap(([projectId, entry]) => {
+      const kept = stored.projectSettingsOverrides[projectId as keyof typeof source] ?? {};
+      const hidden = PROJECT_SELECTION_KEYS.filter((key) => !allowedSelection(stored, kept[key]));
+      if (hidden.length === 0) return [];
+      const value = next ? { ...Struct.pick(kept, hidden), ...entry } : Struct.omit(entry, hidden);
+      return [[projectId, value] as const];
+    });
+    return limited.length === 0 ? source : { ...source, ...Object.fromEntries(limited) };
+  };
+
   const cache = new WeakMap<ServerSettings, ServerSettings>();
   const applyLimits = (settings: ServerSettings): ServerSettings => {
     const cached = cache.get(settings);
@@ -418,6 +438,7 @@ export function makeManagedProviders(
       reviewGuideModelSelection: allowedSelection(settings, settings.reviewGuideModelSelection)
         ? settings.reviewGuideModelSelection
         : null,
+      projectSettingsOverrides: limitProjectOverrides(settings),
     };
     cache.set(settings, result);
     return result;
@@ -595,6 +616,7 @@ export function makeManagedProviders(
       settings: {
         ...next,
         providerInstances: providerInstances as ServerSettings["providerInstances"],
+        projectSettingsOverrides: limitProjectOverrides(current, next),
       },
     };
   };
