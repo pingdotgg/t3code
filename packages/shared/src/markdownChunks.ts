@@ -1202,7 +1202,9 @@ function splitMarkdownBlocks(
       });
     }
     const source = lines.join("\n");
-    if (parsedContainer?.start === start && parsedContainer.source === source) return parsedContainer;
+    if (parsedContainer?.start === start && parsedContainer.source === source) {
+      return parsedContainer;
+    }
     let tree: Root | undefined;
     try {
       tree = parseMarkdownWithMath(source);
