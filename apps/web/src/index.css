@@ -2854,7 +2854,9 @@ code {
       --chat-lane-inset-end 200ms ease-out,
       --html-preview-lane-offset 200ms ease-out;
   }
+  /* The lane's width falls back to auto when a preview narrows to the chat column. */
   [data-chat-canvas][data-lane-glide] .html-preview-lane {
+    interpolate-size: allow-keywords;
     transition: width 200ms ease-out;
   }
   @media (prefers-reduced-motion: reduce) {
