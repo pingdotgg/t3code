@@ -4,7 +4,7 @@ import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
-import { pendingReviewCommentsAtom, removeReviewComment } from "../../state/reviewComments.ts";
+import { removeReviewComment, scopedReviewCommentsAtom } from "../../state/reviewComments.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -16,7 +16,7 @@ export function PendingReviewComments(props: {
   readonly onOpenReview: () => void;
 }) {
   const theme = useTheme();
-  const comments = useAtomValue(pendingReviewCommentsAtom(props.threadRef));
+  const comments = useAtomValue(scopedReviewCommentsAtom(props.threadRef));
   if (comments.length === 0) return null;
   const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
   return (

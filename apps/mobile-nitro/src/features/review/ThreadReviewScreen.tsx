@@ -31,9 +31,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { reviewEnvironment } from "../../state/review.ts";
 import {
   addReviewComment,
-  pendingReviewCommentsAtom,
   relocateReviewComments,
+  scopedReviewCommentsAtom,
 } from "../../state/reviewComments.ts";
+import { isQueuedRunEditSaving } from "../../state/queuedRunEdits.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -184,7 +185,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       }),
     [diffText, files, truncated, sectionKey, m],
   );
-  const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
+  const pending = useAtomValue(scopedReviewCommentsAtom(threadRef));
   const sectionId = section?.id;
   // Pending comments live in an app atom; a refreshed diff moves the lines they quote.
   useEffect(() => {
@@ -258,6 +259,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   }, [quotedCount]);
   const quoteRange = () => {
     if (rangeTarget === null) return;
+    if (isQueuedRunEditSaving(threadRef)) {
+      alert(m(msg("Could not add the comment")), m(msg("Try again.")));
+      return;
+    }
     if (!addReviewComment(threadRef, rangeTarget, "")) {
       alert(
         m(msg("Too many context items")),

@@ -50,6 +50,7 @@ const state = vi.hoisted(() => ({
   setFreshPending: vi.fn(),
   clearDraft: vi.fn(),
   appendAttachments: vi.fn(),
+  insertContext: vi.fn(() => true),
   mergeDraft: vi.fn(),
   fileHolds: [] as string[],
   questionDrafts: {} as Record<
@@ -142,6 +143,7 @@ vi.mock("./queued-run-edit", async () => ({
   ...(await import("./queued-edit-draft-key")),
   useQueuedRunEdit: () => null,
   getQueuedRunEdit: () => state.queuedEdit,
+  isQueuedRunEditSaving: () => false,
   keptQueuedEditAttachments: () => [],
   startQueuedRunEditSave: () => () => true,
   resolveQueuedEditPayload: () => ({ attachments: [] }),
@@ -227,6 +229,7 @@ vi.mock("./use-composer-drafts", async () => {
     ensureComposerDraftsLoaded: () => {},
     scheduleUnusedComposerAttachmentCleanup: () => {},
     appendComposerDraftAttachments: state.appendAttachments,
+    insertComposerDraftContext: state.insertContext,
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
     removeComposerDraftAttachment: vi.fn(),
@@ -253,9 +256,10 @@ vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
 import { Alert } from "react-native";
-import { useThreadComposerState } from "./use-thread-composer-state";
+import { appendReviewCommentToDraft, useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
+import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   questionAttachmentDraftKey,
   questionAttachmentPreparationAtom,
@@ -300,6 +304,33 @@ beforeEach(() => {
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
+});
+
+describe("appendReviewCommentToDraft", () => {
+  it("adds the comment and its attachments to the queued message being edited", () => {
+    state.queuedEdit = {
+      runId: RunId.make("run-1"),
+      messageId: MessageId.make("message-1"),
+      originalText: "queued",
+      existingAttachments: [],
+    };
+    const attachment = { id: "shot" } as DraftComposerImageAttachment;
+
+    expect(
+      appendReviewCommentToDraft({
+        environmentId: EnvironmentId.make("primary"),
+        threadId: ThreadId.make("thread"),
+        draft: { text: "Look here", records: [] },
+        attachments: [attachment],
+      }),
+    ).toBe(true);
+
+    const editDraftKey = queuedEditDraftKey("primary:thread", "run-1");
+    expect(state.insertContext).toHaveBeenCalledWith(editDraftKey, expect.anything());
+    expect(state.appendAttachments).toHaveBeenCalledWith(editDraftKey, [attachment], {
+      appendReference: true,
+    });
+  });
 });
 
 describe("mobile task permissions", () => {

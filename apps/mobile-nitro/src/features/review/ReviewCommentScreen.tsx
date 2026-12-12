@@ -14,6 +14,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
+import { isQueuedRunEditSaving } from "../../state/queuedRunEdits.ts";
 import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -75,6 +76,10 @@ export function ReviewCommentScreen() {
 
   const commit = (text: string) => {
     dismissKeyboard();
+    if (isQueuedRunEditSaving(params)) {
+      alert(m(msg("Could not add the comment")), m(msg("Try again.")));
+      return;
+    }
     if (!addReviewComment(params, target, text)) {
       alert(
         m(msg("Too many context items")),
