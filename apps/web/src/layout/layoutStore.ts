@@ -607,7 +607,9 @@ export const useLayoutStore = create<LayoutStoreState>()(
         focusWorkspace: (workspaceId) =>
           apply((layout) => focusLayoutWorkspace(layout, workspaceId)),
         focusDirection: (direction) =>
-          focusSoon((layout) => focusLayoutDirection(layout, direction)),
+          focusSoon((layout) =>
+            focusLayoutDirection(layout, direction, getLayoutBehavior().scrollingWorkspaces),
+          ),
         resizeColumn: (columnId, width) =>
           apply((layout) => resizeLayoutColumn(layout, columnId, width), true),
         cycleColumnWidth: (columnId) => apply((layout) => cycleLayoutColumnWidth(layout, columnId)),
