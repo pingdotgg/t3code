@@ -28,8 +28,8 @@ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
   /**
-   * A sent user message: a single `~` stays text, and a written list number that breaks the
-   * sequence stays, so the bubble shows what the composer showed.
+   * A sent user message: a single `~` stays text, and every written list number stays, `1.` `1.`
+   * included, so the bubble shows what the composer showed.
    */
   readonly userMessage?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
@@ -741,17 +741,31 @@ function isLooseList(list: Root | Element, source: string): boolean {
 
 const WRITTEN_NUMBER = /[ \t]*(\d{1,9})[.)]/y;
 
-function keepListNumbers(list: Element, source: string) {
+function writtenNumber(item: Element, source: string): number | undefined {
+  const offset = item.position?.start.offset;
+  if (offset === undefined) return undefined;
+  WRITTEN_NUMBER.lastIndex = offset;
+  const digits = WRITTEN_NUMBER.exec(source)?.[1];
+  return digits === undefined ? undefined : Number(digits);
+}
+
+/**
+ * CommonMark numbers a list from its first marker, so prose lines "8. sınıf" then "6. sınıf" would
+ * read 8 and 9. Unless `always`, a list written as `1.` `1.` `1.` or as a sequence keeps that.
+ */
+function keepListNumbers(list: Element, source: string, always: boolean) {
+  const items = list.children.filter((item) => isElement(item, "li"));
+  const written = items.map((item) => writtenNumber(item, source));
+  const shorthand =
+    written.every((value) => value === written[0]) ||
+    written.every((value, index) => index === 0 || value === (written[index - 1] ?? NaN) + 1);
+  if (!always && shorthand) return;
   let expected = Number(list.properties.start ?? 1);
-  for (const item of list.children) {
-    if (!isElement(item, "li")) continue;
-    const offset = item.position?.start.offset;
-    WRITTEN_NUMBER.lastIndex = offset ?? 0;
-    const digits = offset === undefined ? undefined : WRITTEN_NUMBER.exec(source)?.[1];
-    const value = digits === undefined ? expected : Number(digits);
+  items.forEach((item, index) => {
+    const value = written[index] ?? expected;
     if (value !== expected) item.properties.value = String(value);
     expected = value + 1;
-  }
+  });
 }
 
 /** What the chat's remark plugins add that Words does not. */
@@ -875,8 +889,8 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       }
     } else if (tagName === "code" && !inLink) {
       props.dataInlineCode = "";
-    } else if (tagName === "ol" && walk.options.extensions.userMessage) {
-      keepListNumbers(child, walk.source);
+    } else if (tagName === "ol") {
+      keepListNumbers(child, walk.source, walk.options.extensions.userMessage === true);
     } else if (tagName === "li") {
       const firstBlock = child.children.find(isElementNode);
       if (isElement(firstBlock, "pre") && recoverIndentedCode(child, node, walk, inLink, inCode)) {

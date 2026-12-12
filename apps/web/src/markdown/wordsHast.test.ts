@@ -247,6 +247,16 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown, { extensions: { userMessage: true } })).toBe(
       '<p dir="ltr">Install as ~/a/x, then (~/b.md). ~one~ <del>two</del></p>\n<ol start="3" dir="ltr">\n<li>three</li>\n<li value="5">five</li>\n</ol>',
     );
+    // Replies keep a written number only when the list is neither `1.` shorthand nor a sequence.
+    const values = (source: string, options: Partial<WordsHastOptions> = {}) =>
+      [...wordsHtml(source, options).matchAll(/<li(?: value="(\d+)")?>/g)].map((m) => m[1]);
+    expect(values("8. sınıf tamamlandı.\n\n6. sınıf da bitti.")).toEqual([undefined, "6"]);
+    expect(values("1. one\n1. two")).toEqual([undefined, undefined]);
+    expect(values("4. four\n5. five")).toEqual([undefined, undefined]);
+    expect(values("1. one\n1. two", { extensions: { userMessage: true } })).toEqual([
+      undefined,
+      "1",
+    ]);
     // Typed indentation past a wide list marker counts from where the item's text starts.
     expect(
       wordsHtml("-      wide\n         continued", {
