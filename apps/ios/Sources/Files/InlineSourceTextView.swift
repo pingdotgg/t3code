@@ -100,9 +100,14 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     }
 
     func revealSelectionOnLayout() {
+        repairedViewport = false
         reading = nil
         pannedLink = false
-        followedSelection = (selectedRange, contentOffset.y <= -adjustedContentInset.top + 0.5, nil)
+        // Undo can return to a paragraph whose height is still an estimate.
+        let jump = (undoManager?.isUndoing == true || undoManager?.isRedoing == true)
+            && visibleCharacters?.contains(selectedRange.location) == false
+        let top = !jump && contentOffset.y <= -adjustedContentInset.top + 0.5
+        followedSelection = (selectedRange, top, jump ? readingPage.height / 3 : nil)
         setNeedsLayout()
     }
 
@@ -640,7 +645,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     // After a fold TextKit can put two different paragraphs at the same y.
     // If the tracked character looks visible but belongs to another page, lay
-    // out the span between them together, once for this size.
+    // out the span between them together, once for this location and size.
     private func scheduleViewportCheck() {
         guard !repairedViewport, !checkingViewport,
               reading != nil || followedSelection != nil || followsMatch else { return }
