@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -516,7 +517,7 @@ export const ArchivedSettings = Html.component({
         const ref = threadRefOf(thread);
         const busy = model.pending.includes(threadKey(ref));
         return Settings.Row(h, {
-          title: thread.title,
+          title: h.span.attr("dir", textDirection(thread.title)).children(thread.title),
           description: m(
             msg`Archived ${{ archived: relative(thread.archivedAt) }} · Created ${{ created: relative(thread.createdAt) }}`,
           ),
