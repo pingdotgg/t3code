@@ -9,6 +9,7 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderAuthResponse,
   type ServerProvider,
@@ -28,6 +29,7 @@ import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
@@ -98,7 +100,7 @@ function EnvironmentProviders(props: {
           provider={provider}
         />
       ))}
-      {accounts.length === 0 ? (
+      {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <TextBlock
           lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
         />
@@ -219,7 +221,8 @@ function ProviderAccount(props: {
                 ? m(msg("Not installed"))
                 : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
-  const name = provider.displayName ?? provider.driver;
+  const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
   const signOut = async () => {
     const choice = await showAlert(
@@ -238,7 +241,17 @@ function ProviderAccount(props: {
 
   return (
     <View>
-      <ProviderAccountSummary key={email} name={name} status={status} email={email} />
+      <ProviderAccountSummary
+        key={email}
+        provider={provider}
+        name={name}
+        status={
+          name === providerName || provider.driver === "acpRegistry"
+            ? status
+            : [providerName, status].filter(Boolean).join(" · ")
+        }
+        email={email}
+      />
       {needsExternalSetup && provider.setup?.documentationUrl ? (
         <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
           <OpenLink url={provider.setup.documentationUrl} label={m(msg("Docs"))} />
@@ -395,6 +408,7 @@ function ProviderAccount(props: {
 
 /** apps/mobile's ProviderAccountSummary: the account email stays masked until tapped. */
 function ProviderAccountSummary(props: {
+  readonly provider: ServerProvider;
   readonly name: string;
   readonly status: string | null | undefined;
   readonly email: string | undefined;
@@ -402,15 +416,28 @@ function ProviderAccountSummary(props: {
   const theme = useTheme();
   const [revealed, setRevealed] = useState(false);
   const content = (
-    <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
-      <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
-        {props.name}
-      </Text>
-      <Text fontSize={14} color={theme.secondary} numberOfLines={0} lineHeight={19}>
-        {props.email
-          ? `${props.status} · ${revealed ? props.email : "••••••@••••••"}`
-          : (props.status ?? "")}
-      </Text>
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 14,
+        paddingBottom: 14,
+      }}
+    >
+      <ProviderIcon driver={props.provider.driver} iconUrl={props.provider.iconUrl} size={22} />
+      <View layout={{ flex: 1, gap: 4 }}>
+        <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
+          {props.name}
+        </Text>
+        <Text fontSize={14} color={theme.secondary} numberOfLines={0} lineHeight={19}>
+          {props.email
+            ? `${props.status} · ${revealed ? props.email : "••••••@••••••"}`
+            : (props.status ?? "")}
+        </Text>
+      </View>
     </View>
   );
   if (!props.email) return content;

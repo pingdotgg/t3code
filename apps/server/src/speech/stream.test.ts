@@ -15,10 +15,12 @@ import type * as NetAddress from "effect/net/NetAddress";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
-function client(url: string) {
+function client(url: string, wire: { audioEncoding?: "pcm16"; partialText?: boolean } = {}) {
   const socket = new WebSocket(url);
   socket.addEventListener("open", () =>
-    socket.send(JSON.stringify({ type: "start", options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS })),
+    socket.send(
+      JSON.stringify({ type: "start", options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, ...wire }),
+    ),
   );
   const events: SpeechStreamEvent[] = [];
   let waiter: ReturnType<typeof Promise.withResolvers<SpeechStreamEvent>> | undefined;
@@ -62,6 +64,34 @@ const withServer = Effect.fn("test.speech.withServer")(function* (
   const host = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
   const url = `ws://${host}:${address.port}/ws/voice`;
   yield* Effect.promise(() => run(url));
+});
+
+it.live.each([
+  { client: "older", sent: {}, expected: { audioEncoding: "float32", partialText: true } },
+  {
+    client: "PCM16",
+    sent: { audioEncoding: "pcm16", partialText: false },
+    expected: { audioEncoding: "pcm16", partialText: false },
+  },
+] as const)("passes an $client client's audio choices to the stream", ({ sent, expected }) => {
+  const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
+  let wire: unknown;
+  return withServer(
+    (_options, choices) =>
+      Effect.sync(() => {
+        wire = choices;
+        return stream;
+      }),
+    async (url) => {
+      const connection = client(url, sent);
+      try {
+        expect(await connection.next()).toEqual({ type: "ready" });
+        expect(wire).toEqual(expected);
+      } finally {
+        connection.socket.close();
+      }
+    },
+  ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });
 
 it.live("acknowledges binary audio and returns the finalized transcript over a real socket", () => {

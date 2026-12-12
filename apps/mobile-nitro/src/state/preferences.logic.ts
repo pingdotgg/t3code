@@ -10,6 +10,7 @@ import {
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  ProjectId,
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
@@ -182,6 +183,13 @@ export function resolveMobileFontId(
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 
+/** apps/mobile's reviewDefaultSection: the diff a thread without its own pick opens on. */
+export const ReviewDefaultSection = Schema.Literals([
+  "branch-range",
+  "working-tree",
+  "latest-turn",
+]);
+
 /** apps/mobile's composerEnterBehavior: what Return does in the composer with a hardware keyboard. */
 export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
 export type ComposerEnterBehavior = typeof ComposerEnterBehavior.Type;
@@ -217,6 +225,8 @@ export const IssueSavedView = Schema.Struct({
   assignee: Schema.NullOr(
     Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
   ),
+  projectId: Schema.optional(ProjectId),
+  projectEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
 
@@ -255,6 +265,7 @@ const Preferences = Schema.Struct({
   /** Android-only: `null` defaults to One UI on Samsung, Material elsewhere. */
   androidNavigationStyle: Schema.NullOr(AndroidNavigationStyle),
   followUpBehavior: FollowUpBehavior,
+  reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
@@ -290,6 +301,8 @@ const Preferences = Schema.Struct({
   liveActivitiesEnabled: Schema.Boolean,
   /** Whether haptic ticks play while assistant replies stream in. */
   streamingHapticsEnabled: Schema.Boolean,
+  /** Scale attached images down to 2000px on the longest edge. */
+  resizeImageAttachments: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
 });
@@ -310,6 +323,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   terminalFontSize: null,
   androidNavigationStyle: null,
   followUpBehavior: "steer",
+  reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
@@ -337,6 +351,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   microphones: [],
   liveActivitiesEnabled: true,
   streamingHapticsEnabled: false,
+  resizeImageAttachments: true,
   usageLimitsShowUsed: false,
 };
 
@@ -404,6 +419,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       FollowUpBehavior,
       record.followUpBehavior,
       DEFAULT_PREFERENCES.followUpBehavior,
+    ),
+    reviewDefaultSection: fieldOr(
+      ReviewDefaultSection,
+      record.reviewDefaultSection,
+      DEFAULT_PREFERENCES.reviewDefaultSection,
     ),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,
@@ -520,6 +540,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.streamingHapticsEnabled,
       DEFAULT_PREFERENCES.streamingHapticsEnabled,
+    ),
+    resizeImageAttachments: fieldOr(
+      Schema.Boolean,
+      record.resizeImageAttachments,
+      DEFAULT_PREFERENCES.resizeImageAttachments,
     ),
     usageLimitsShowUsed: fieldOr(
       Schema.Boolean,

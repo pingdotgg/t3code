@@ -134,6 +134,19 @@ describe("wordsHast", () => {
   });
 
   it.each([
+    [
+      "<ruby>漢<rp>(<rt>kan<rp>)</ruby>",
+      '<p dir="ltr"><ruby>漢<rp>(</rp><rt>kan</rt><rp>)</rp></ruby></p>',
+    ],
+    [
+      "<ruby>東<rt>とう<rb>京<rt>きょう</ruby>",
+      '<p dir="ltr"><ruby>東<rt>とう</rt>京<rt>きょう</rt></ruby></p>',
+    ],
+  ])("closes ruby readings and brackets at the next one in %j", (markdown, html) => {
+    expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it.each([
     '<SVG width="16"><circle r="4"/></SVG> Status\n\n- [x] done\n- [ ] open\n\n<ul><li>one<li>two</ul>',
     '<p align="center"><Svg height="20"></Svg></p>\n\n<table><tr><td>a<td>b<tr><td>c<td>d</table>',
   ])("reads an svg tag name in any case, as an HTML parser does: %j", (markdown) => {
@@ -177,6 +190,22 @@ describe("wordsHast", () => {
     ],
   ])(
     "closes a heading at any heading end tag in %j, as an HTML parser does",
+    (markdown, closed) => {
+      expect(wordsHtml(markdown)).toBe(wordsHtml(closed));
+    },
+  );
+
+  it.each([
+    [
+      "<h1>Project<h2>Install</h2>\n\nRun the script.",
+      "<h1>Project</h1><h2>Install</h2>\n\nRun the script.",
+    ],
+    [
+      '<div><h2 align="center">Notes<h3>Fast</h3></div>\n\nBody.',
+      '<div><h2 align="center">Notes</h2><h3>Fast</h3></div>\n\nBody.',
+    ],
+  ])(
+    "closes an open heading at the next heading start tag in %j, as an HTML parser does",
     (markdown, closed) => {
       expect(wordsHtml(markdown)).toBe(wordsHtml(closed));
     },
