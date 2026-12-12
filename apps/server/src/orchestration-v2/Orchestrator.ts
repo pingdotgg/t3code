@@ -8445,6 +8445,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.deliveryIntent === "auto" &&
       command.createdBy === "agent" &&
+      (command.senderThreadId !== undefined || command.linkedSender !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       const queuedRuns = projection.runs.filter(
@@ -8458,10 +8459,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
           .pipe(mapDispatchError(command));
         if (
-          [...queuedMessages.values()].some(
-            (message) =>
-              message.createdBy === "agent" && message.senderThreadId === command.senderThreadId,
-          )
+          [...queuedMessages.values()].some((message) => {
+            if (message.createdBy !== "agent") return false;
+            if (command.linkedSender !== undefined) {
+              return (
+                message.linkedSender?.environmentId === command.linkedSender.environmentId &&
+                message.linkedSender.threadId === command.linkedSender.threadId
+              );
+            }
+            return (
+              message.linkedSender === undefined &&
+              message.senderThreadId === command.senderThreadId
+            );
+          })
         ) {
           dispatchMode = { type: "queue_after_active" };
         }
