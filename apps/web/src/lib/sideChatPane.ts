@@ -15,12 +15,13 @@ import type { useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
+import { isElementOfAnyWindow } from "./ownerWindow";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
   return (
-    target instanceof Element &&
+    isElementOfAnyWindow(target) &&
     target.closest("[data-side-chat-pane], [data-side-chat-pane-layer]") !== null
   );
 }

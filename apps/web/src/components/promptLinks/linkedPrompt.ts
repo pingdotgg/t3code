@@ -1,8 +1,13 @@
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
-import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
+import { discardComposerDraftContent } from "~/lib/discardComposerDraft";
 
 import { toastManager } from "../ui/toast";
 
@@ -12,10 +17,13 @@ export function warnAboutHiddenCharacters(prompt: LinkedPrompt): void {
     type: "warning",
     title: m(msg("This prompt had hidden characters, it may be malicious")),
     description: m(
-      msg(
-        "{count, plural, one {RuCode removed {count} hidden character. Read the prompt before you send it.} other {RuCode removed {count} hidden characters. Read the prompt before you send it.}}",
+      msg`${plural(
         { count: prompt.hiddenCharacters },
-      ),
+        {
+          one: part`RuCode removed ${{ count: prompt.hiddenCharacters }} hidden character. Read the prompt before you send it.`,
+          other: part`RuCode removed ${{ count: prompt.hiddenCharacters }} hidden characters. Read the prompt before you send it.`,
+        },
+      )}`,
     ),
     timeout: 0,
   });
@@ -35,8 +43,12 @@ export function placeLinkedPrompt(
       description: [m(msg("Read it before you send.")), ...notes].join(" "),
     });
   };
-  const existing = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
-  if (existing.trim().length === 0 || existing === prompt.text) {
+  const draft = useComposerDraftStore.getState().getComposerDraft(target);
+  const existing = draft?.prompt ?? "";
+  if (
+    (existing.trim().length === 0 || existing === prompt.text) &&
+    !composerDraftHasUserContent(draft && { ...draft, prompt: "" })
+  ) {
     place();
     return;
   }
@@ -49,6 +61,7 @@ export function placeLinkedPrompt(
       children: m(msg("Replace draft")),
       onClick: () => {
         toastManager.close(id);
+        discardComposerDraftContent(target);
         place();
       },
     },

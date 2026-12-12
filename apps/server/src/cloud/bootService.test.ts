@@ -193,6 +193,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   xdgConfigHome?: string,
   managerXdgConfigHome = xdgConfigHome,
   installBinDir?: string,
+  installerPwd?: string,
   homePrefix = "t3-boot-service-test-",
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -436,6 +437,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 USERDOMAIN: "PC",
                 windir: "D:\\WinNT",
                 USERNAME: "theo",
+                ...(installerPwd === undefined ? {} : { PWD: installerPwd }),
                 ...(environmentPath === undefined || environmentPath === ""
                   ? {}
                   : { PATH: environmentPath }),
@@ -901,6 +903,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         undefined,
         undefined,
         undefined,
+        undefined,
         "t3's test-",
       );
       const quotedHome = home.replace("t3's test-", "t3'\\''s test-");
@@ -1213,7 +1216,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  // regression: #29881
   it.effect.each([
     { logind: "has lingering disabled", linger: "no" },
     { logind: "does not know the user", linger: undefined },
@@ -1261,7 +1263,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  // regression: #29881
   it.effect("installs into the unit directory of the user manager that lingering starts", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -1285,7 +1286,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  // regression: #29881
   it.effect.each([
     { manager: "starts after three probes", upAfterPauses: 3, pauses: 3 },
     { manager: "never starts", upAfterPauses: undefined, pauses: 10 },
@@ -1327,7 +1327,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  // regression: #29881
   it.effect("points systemd user commands at the user's runtime directory when none is set", () =>
     Effect.gen(function* () {
       const { service, invocations, makeService } = yield* makeHarness();
@@ -1477,10 +1476,10 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         activeVersion: "1.2.3",
       });
       expect(plan.program).toEqual([runtime.entryPath, "__service-launcher"]);
-      expect(yield* fs.readFileString(plan.unitPath)).not.toContain("T3CODE_INSTALL_BIN_DIR");
-      expect(yield* fs.readFileString(plan.unitPath)).toContain(
-        `ExecStart=${runtime.entryPath} __service-launcher`,
-      );
+      const unit = yield* fs.readFileString(plan.unitPath);
+      expect(unit).not.toContain("T3CODE_INSTALL_BIN_DIR");
+      expect(unit).toContain(`ExecStart=${runtime.entryPath} __service-launcher`);
+      expect(unit).not.toContain("ManagedOOMPreference=");
       expect(yield* service.status).toMatchObject({
         current: true,
         installedVersion: "1.2.3",
@@ -1539,7 +1538,28 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  // regression: #5302 prevent accidental service downgrades
+  it.effect.each(["linux", "darwin"] as const)(
+    "installs an older CLI after the newer service was uninstalled on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const { service, fs, statePath } = yield* makeHarness(platform);
+        yield* service.install();
+        yield* fs.writeFileString(
+          statePath,
+          `{"protocol":${SERVICE_LAUNCHER_PROTOCOL},"activeVersion":"1.2.4"}`,
+        );
+        expect(yield* service.uninstall).toBe(true);
+        expect((yield* service.status).installed).toBe(false);
+
+        yield* service.install();
+
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.2.3",
+        });
+      }),
+  );
+
   it.effect("reports an unknown version for invalid service state", () =>
     Effect.gen(function* () {
       const { service, fs, statePath } = yield* makeHarness();
@@ -1599,7 +1619,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  // regression: #5302 prevent accidental service downgrades
   it.effect("allows an explicit downgrade", () =>
     Effect.gen(function* () {
       const { service, fs, statePath } = yield* makeHarness();
@@ -1831,7 +1850,6 @@ process.disconnect();
             path.join(path.dirname(statePath), SERVICE_RESTART_PENDING_FILE),
           ),
         ).toBe("1.2.4\n");
-        // The next installer reclaims the dead owner and releases its own lease.
         yield* newer.install({ start: false });
         expect(yield* fs.exists(plan.unitPath + ".selection-lock")).toBe(false);
       }),
@@ -2133,7 +2151,6 @@ process.disconnect();
       }),
   );
 
-  // regression: #36319
   it.effect("starts a service whose systemd start limit tripped after repairing it", () =>
     Effect.gen(function* () {
       const { service, control, makeService } = yield* makeHarness();
@@ -2398,7 +2415,6 @@ process.disconnect();
     }),
   );
 
-  // regression: #8173 keep provider CLIs available in the macOS service
   it.effect("reconstructs a launch agent search path when the installer has no PATH", () =>
     Effect.gen(function* () {
       const { service, fs } = yield* makeHarness("darwin", "");
@@ -2470,6 +2486,87 @@ process.disconnect();
       );
       expect(plist).not.toContain("\u0001");
       expect((yield* service.status).current).toBe(true);
+    }),
+  );
+
+  it.effect("puts the runtime an update installs on PATH through a symlinked RuCode home", () =>
+    Effect.gen(function* () {
+      const { makeService, fs, home, baseDir, runtime } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const linkedBaseDir = path.join(home, "t3-link");
+      yield* fs.symlink(baseDir, linkedBaseDir);
+      const installed = pinnedRuntimePaths(path, linkedBaseDir, "1.2.4", "darwin").versionDir;
+      // The update runs through the link while PATH still names 1.2.3 by its physical path.
+      const updated = yield* makeService(
+        `/usr/bin:${runtime.versionDir}:/bin`,
+        "1.2.4",
+        linkedBaseDir,
+        false,
+        pinnedRuntimePaths(path, linkedBaseDir, "1.2.3", "darwin").entryPath,
+      );
+      const plan = yield* updated.install();
+
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>/usr/bin:${installed}:/bin:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
+      );
+    }),
+  );
+
+  it.effect("leaves project and package runner directories off the launch agent PATH", () =>
+    Effect.gen(function* () {
+      const project = yield* HostProcess.WorkingDirectory;
+      const { service, fs } = yield* makeHarness(
+        "darwin",
+        [
+          "/opt/homebrew/bin",
+          `${project}/node_modules/.bin`,
+          "/Users/theo/node_modules/.bin",
+          "/Users/theo/.npm/_npx/0123abcd/node_modules/.bin",
+          `${project}/bin`,
+          "relative/bin",
+          "/usr/bin",
+        ].join(":"),
+      );
+      const plan = yield* service.install();
+
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        "    <key>PATH</key>\n    <string>/opt/homebrew/bin:/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin</string>",
+      );
+    }),
+  );
+
+  it.effect("leaves the enclosing project off the launch agent PATH from a subdirectory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-boot-service-project-" });
+      const project = path.join(root, "project");
+      const linked = path.join(root, "linked");
+      yield* fs.makeDirectory(path.join(project, ".git"), { recursive: true });
+      yield* fs.makeDirectory(path.join(project, "packages", "app"), { recursive: true });
+      yield* fs.symlink(project, linked);
+      const { service } = yield* makeHarness(
+        "darwin",
+        [
+          "/opt/homebrew/bin",
+          `${project}/bin`,
+          `${project}/..tools`,
+          `${linked}/bin`,
+          `${root}/tools`,
+          "/usr/bin",
+        ].join(":"),
+        undefined,
+        undefined,
+        undefined,
+        path.join(linked, "packages", "app"),
+      ).pipe(
+        Effect.provideService(HostProcess.WorkingDirectory, path.join(project, "packages", "app")),
+      );
+      const plan = yield* service.install();
+
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>/opt/homebrew/bin:${root}/tools:/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin</string>`,
+      );
     }),
   );
 

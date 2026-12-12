@@ -42,12 +42,12 @@ function NotesList({
     return (
       <p className="px-2 py-3 text-sm text-muted-foreground">
         {composerOpen
-          ? gt("No notes yet.")
+          ? gt`No notes yet.`
           : canAddNotes
             ? composeMode
-              ? gt("No notes yet. Use Add note to write one about this page.")
-              : gt("No notes yet. Use Add note to pin one on the page.")
-            : gt("No notes yet. Open the page in a new tab to add notes with iter8.")}
+              ? gt`No notes yet. Use Add note to write one about this page.`
+              : gt`No notes yet. Use Add note to pin one on the page.`
+            : gt`No notes yet. Open the page in a new tab to add notes with iter8.`}
       </p>
     );
   }
@@ -132,14 +132,14 @@ export function Iter8ReviewPane({
   const gt = useGT();
   return (
     <section
-      aria-label={gt("iter8 review")}
+      aria-label={gt`iter8 review`}
       className="flex h-70 shrink-0 flex-col border-t border-border"
       onKeyDown={onKeyDown}
     >
       {snapshot !== null && match !== null ? (
         <div className="flex h-10 shrink-0 items-center gap-2 px-2">
           <ToggleGroup
-            aria-label={gt("Review list")}
+            aria-label={gt`Review list`}
             value={[view]}
             onValueChange={(next) => {
               const value = next[0];
@@ -147,11 +147,11 @@ export function Iter8ReviewPane({
             }}
           >
             <Toggle value="notes">
-              {gt("Notes")}
+              {gt`Notes`}
               <span className="tabular-nums opacity-70">{match.page.notes.length}</span>
             </Toggle>
             <Toggle value="sessions">
-              {gt("Sessions")}
+              {gt`Sessions`}
               <span className="tabular-nums opacity-70">{snapshot.sessions.length}</span>
             </Toggle>
           </ToggleGroup>
@@ -162,7 +162,7 @@ export function Iter8ReviewPane({
           <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
           <span className="min-w-0 flex-1 text-xs text-muted-foreground">{writeBlocked.text}</span>
           <Button size="xs" variant="outline" onClick={writeBlocked.onRetry}>
-            {gt("Retry")}
+            {gt`Retry`}
           </Button>
         </div>
       ) : null}
@@ -172,10 +172,10 @@ export function Iter8ReviewPane({
           {failed ? (
             <div className="flex flex-col items-start gap-2 px-2 py-3">
               <p role="alert" className="text-sm text-muted-foreground">
-                {gt("Couldn't read iter8's review state.")}
+                {gt`Couldn't read iter8's review state.`}
               </p>
               <Button size="xs" variant="outline" onClick={onRetry}>
-                {gt("Retry")}
+                {gt`Retry`}
               </Button>
             </div>
           ) : snapshot === null || match === null ? null : view === "notes" ? (

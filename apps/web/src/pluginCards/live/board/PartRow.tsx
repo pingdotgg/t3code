@@ -1,5 +1,5 @@
 import type { PluginInitiativePart } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part as gtPart } from "gt-react";
 import { useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
@@ -21,52 +21,48 @@ export function usePartStatusText(): (part: PluginInitiativePart) => string {
   return (part) => {
     switch (part.status) {
       case "planned":
-        return gt("Planned");
+        return gt`Planned`;
       case "briefed":
-        return gt("Briefed");
+        return gt`Briefed`;
       case "specced":
         return part.phases.length === 0
-          ? gt("Spec written")
-          : gt("Spec written · {count, plural, one {# phase} other {# phases}}", {
-              count: part.phases.length,
-            });
+          ? gt`Spec written`
+          : gt`Spec written · ${plural({ count: part.phases.length }, { one: gtPart`${{ count: part.phases.length }} phase`, other: gtPart`${{ count: part.phases.length }} phases` })}`;
       case "queued":
-        return gt("Up next");
+        return gt`Up next`;
       case "running": {
         const { current, total } = phaseSummary(part.phases);
-        if (current === null) return gt("Running");
+        if (current === null) return gt`Running`;
         const name = phaseNameWithoutNumber(current.phase.name, current.index);
         const where =
           name === ""
-            ? gt("Phase {index} of {total}", { index: current.index, total })
-            : gt("Phase {index} of {total} · {name}", { index: current.index, total, name });
+            ? gt`Phase ${{ index: current.index }} of ${{ total }}`
+            : gt`Phase ${{ index: current.index }} of ${{ total }} · ${{ name }}`;
         const failed = failedPhase(part.phases);
         if (failed === null) return where;
         return failed.index === current.index
-          ? gt("{where} failed", { where })
-          : gt("{where} · phase {failed} failed", { where, failed: failed.index });
+          ? gt`${{ where }} failed`
+          : gt`${{ where }} · phase ${{ failed: failed.index }} failed`;
       }
       case "gating":
-        return gt("Running the gate");
+        return gt`Running the gate`;
       case "gate-fail": {
         const count = failedCheckCount(part.gate);
         const attempt = phaseSummary(part.phases).attempt;
         const failure =
           count === 0
-            ? gt("Gate failed")
-            : gt("{count, plural, =1 {One gate check failing} other {# gate checks failing}}", {
-                count,
-              });
+            ? gt`Gate failed`
+            : gt`${plural({ count }, { "=1": "One gate check failing", other: gtPart`${{ count }} gate checks failing` })}`;
         return attempt !== null && attempt >= 2
-          ? gt("{failure} · attempt {attempt}", { failure, attempt })
+          ? gt`${{ failure }} · attempt ${{ attempt }}`
           : failure;
       }
       case "gate-pass":
-        return gt("Gate passed");
+        return gt`Gate passed`;
       case "mr-open":
-        return gt("MR open");
+        return gt`MR open`;
       case "merged":
-        return gt("Merged");
+        return gt`Merged`;
     }
   };
 }
@@ -94,7 +90,7 @@ function PartMergeRequest({ part }: { readonly part: PluginInitiativePart }) {
   return (
     <span className="truncate text-xs text-muted-foreground group-hover/part-row:text-foreground/80">
       {status === "running" || status === "gating" || status === "gate-fail"
-        ? gt("MR after gate")
+        ? gt`MR after gate`
         : null}
     </span>
   );
@@ -127,12 +123,12 @@ export function PartRow({
   const cost = formatCost(part.cost);
   const age =
     part.lastEventAt === null ? "" : formatElapsedDurationLabel(part.lastEventAt, Date.parse(now));
-  const ageText = age === "just now" ? gt("just now") : age;
+  const ageText = age === "just now" ? gt`just now` : age;
 
   return (
     <div
       role="group"
-      aria-label={gt("{part}, {status}", { part: title, status })}
+      aria-label={gt`${{ part: title }}, ${{ status }}`}
       className="group/part-row relative isolate grid h-9 grid-cols-[16px_minmax(0,1fr)_minmax(0,1.15fr)_64px_84px_88px] items-center gap-x-2.5 rounded-md px-2.5 hover:bg-accent max-sm:grid-cols-[16px_minmax(0,1fr)_64px_72px]"
     >
       <StatusIcon
@@ -147,7 +143,7 @@ export function PartRow({
       />
       <button
         type="button"
-        aria-label={gt("{title}, {status}. Open details", { title, status })}
+        aria-label={gt`${{ title }}, ${{ status }}. Open details`}
         className="flex min-w-0 items-center gap-1.5 text-start text-sm text-foreground/90 outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
         onClick={(event) => {
           // Safari does not focus buttons on click, so the sheet needs an explicit return target.
@@ -158,7 +154,7 @@ export function PartRow({
         <span className="truncate">{title}</span>
         {failing ? (
           <span className="shrink-0 text-xs text-destructive-foreground sm:hidden">
-            {gt("Failed")}
+            {gt`Failed`}
           </span>
         ) : null}
       </button>
@@ -179,7 +175,7 @@ export function PartRow({
       ) : (
         <div
           role="img"
-          aria-label={gt("{done} of {total} phases done", { done, total })}
+          aria-label={gt`${{ done }} of ${{ total }} phases done`}
           className="flex items-center gap-1.5"
         >
           <div className="flex w-16 min-w-0 gap-0.5">
@@ -194,13 +190,13 @@ export function PartRow({
             ))}
           </div>
           <span className="shrink-0 text-2xs tabular-nums text-muted-foreground group-hover/part-row:text-foreground/80">
-            {gt("{done}/{total}", { done, total })}
+            {gt`${{ done }}/${{ total }}`}
           </span>
         </div>
       )}
       <PartMergeRequest part={part} />
       <span className="truncate text-end text-xs tabular-nums text-muted-foreground group-hover/part-row:text-foreground/80 max-sm:hidden">
-        {cost && ageText ? gt("{cost} · {age}", { cost, age: ageText }) : cost || ageText}
+        {cost && ageText ? gt`${{ cost }} · ${{ age: ageText }}` : cost || ageText}
       </span>
       {animate ? (
         <span

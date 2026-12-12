@@ -222,14 +222,14 @@ function ReviewAskEditor({
   const originThread = (threadWhere: Where, label: string) => ({
     where: threadWhere,
     label,
-    name: gt("{label} thread", { label }),
-    detail: gt("where this work started"),
+    name: gt`${{ label }} thread`,
+    detail: gt`where this work started`,
   });
   const lastAskedThread = (threadWhere: Where) => ({
     where: threadWhere,
     label: null,
-    name: gt("Slack thread"),
-    detail: gt("where you asked last time"),
+    name: gt`Slack thread`,
+    detail: gt`where you asked last time`,
   });
   const knownOptions: ReadonlyArray<{
     where: Where;
@@ -240,8 +240,8 @@ function ReviewAskEditor({
     {
       where: { kind: "dm" },
       label: null,
-      name: gt("Direct message"),
-      detail: reviewer === null ? "" : gt("with {name}", { name: firstName(reviewer.name) }),
+      name: gt`Direct message`,
+      detail: reviewer === null ? "" : gt`with ${{ name: firstName(reviewer.name) }}`,
     },
     ...(originWhere === null ? [] : [originThread(originWhere, origin!.label)]),
     ...(prefillThread === null ||
@@ -398,24 +398,24 @@ function ReviewAskEditor({
     const drafting = current.mode === "draft";
     switch (current.reason) {
       case "ready-failed":
-        return gt("Couldn't mark {ref} ready, so nothing was sent.", { ref });
+        return gt`Couldn't mark ${{ ref }} ready, so nothing was sent.`;
       case "slack-user-unresolved":
-        return gt("Slack doesn't know this reviewer. Pick them from Slack search.");
+        return gt`Slack doesn't know this reviewer. Pick them from Slack search.`;
       case "disabled":
-        return gt("Review asks are off. Turn them on in Settings, Labs.");
+        return gt`Review asks are off. Turn them on in Settings, Labs.`;
       case "slack":
         if (current.detail.length === 0) {
-          return drafting ? gt("Slack refused the draft.") : gt("Slack refused the message.");
+          return drafting ? gt`Slack refused the draft.` : gt`Slack refused the message.`;
         }
         return drafting
-          ? gt("Slack refused the draft: {detail}", { detail: current.detail })
-          : gt("Slack refused the message: {detail}", { detail: current.detail });
+          ? gt`Slack refused the draft: ${{ detail: current.detail }}`
+          : gt`Slack refused the message: ${{ detail: current.detail }}`;
       case "draft-exists":
       case "not-found":
       case "other":
         return drafting
-          ? gt("Couldn't save the draft. Nothing was saved.")
-          : gt("Couldn't send the ask. Nothing went out.");
+          ? gt`Couldn't save the draft. Nothing was saved.`
+          : gt`Couldn't send the ask. Nothing went out.`;
     }
   };
 
@@ -423,14 +423,14 @@ function ReviewAskEditor({
     <Button
       variant="ghost"
       size="icon-xs"
-      aria-label={gt("Copy message")}
-      title={gt("Copy message")}
+      aria-label={gt`Copy message`}
+      title={gt`Copy message`}
       onClick={() => copyToClipboard(shownMessage, undefined)}
     >
       {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
     </Button>
   );
-  const sendLabel = gt("Send now (⌘↵)");
+  const sendLabel = gt`Send now (⌘↵)`;
 
   const footerNote =
     status.kind === "draft-exists" ? (
@@ -441,13 +441,8 @@ function ReviewAskEditor({
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 flex-none" />
         <span>
           {where.kind === "dm" && reviewer !== null
-            ? gt(
-                "Your messages with {name} already hold a draft. Slack keeps one per conversation, so send this one now or finish the old draft in Slack.",
-                { name: firstName(reviewer.name) },
-              )
-            : gt(
-                "That thread already holds a draft. Slack keeps one per conversation, so send this one now or finish the old draft in Slack.",
-              )}
+            ? gt`Your messages with ${{ name: firstName(reviewer.name) }} already hold a draft. Slack keeps one per conversation, so send this one now or finish the old draft in Slack.`
+            : gt`That thread already holds a draft. Slack keeps one per conversation, so send this one now or finish the old draft in Slack.`}
         </span>
       </span>
     ) : status.kind === "unknown" ? (
@@ -458,12 +453,8 @@ function ReviewAskEditor({
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 flex-none" />
         <span>
           {status.mode === "draft"
-            ? gt(
-                "Slack didn't confirm the draft. Check your Slack drafts before you save again, so you don't end up with two.",
-              )
-            : gt(
-                "Slack didn't confirm the send. Check Slack before you send again, so it doesn't go out twice.",
-              )}
+            ? gt`Slack didn't confirm the draft. Check your Slack drafts before you save again, so you don't end up with two.`
+            : gt`Slack didn't confirm the send. Check Slack before you send again, so it doesn't go out twice.`}
         </span>
       </span>
     ) : status.kind === "error" ? (
@@ -472,20 +463,20 @@ function ReviewAskEditor({
       </span>
     ) : tooLong ? (
       <span role="alert" className="min-w-0 flex-1 text-destructive-foreground">
-        {gt("This message is too long. Shorten it to send or save it.")}
+        {gt`This message is too long. Shorten it to send or save it.`}
       </span>
     ) : (
       <span role="status" className="min-w-0 flex-1 text-secondary-label">
         {status.kind === "sending" ? (
           status.mode === "draft" ? (
-            gt("Saving draft…")
+            gt`Saving draft…`
           ) : (
-            gt("Sending…")
+            gt`Sending…`
           )
         ) : slackSignInNeeded && !isMenuOpen ? (
           <SlackNotConnectedSentence reason="unauthenticated" command={slackCommand} />
         ) : (
-          gt("Sends as you, from your Slack account.")
+          gt`Sends as you, from your Slack account.`
         )}
       </span>
     );
@@ -500,7 +491,7 @@ function ReviewAskEditor({
             size="xs"
             render={<a href={draftConversationUrl} target="_blank" rel="noopener noreferrer" />}
           >
-            {gt("Open in Slack")}
+            {gt`Open in Slack`}
             <ArrowUpRightIcon aria-hidden className="size-3.5" />
           </Button>
         )}
@@ -510,23 +501,23 @@ function ReviewAskEditor({
           disabled={!canSubmit}
           onClick={() => void submit("send")}
         >
-          {gt("Send instead")}
+          {gt`Send instead`}
         </Button>
       </>
     ) : (
       <>
         {copyButton}
         <Button variant="ghost" size="xs" disabled={busy} onClick={cancel}>
-          {gt("Cancel")}
+          {gt`Cancel`}
         </Button>
         <Button
           variant="ghost"
           size="xs"
-          title={gt("Put it in your Slack drafts to finish there")}
+          title={gt`Put it in your Slack drafts to finish there`}
           disabled={!canSubmit}
           onClick={() => void submit("draft")}
         >
-          {gt("Save as draft")}
+          {gt`Save as draft`}
         </Button>
         <Button
           size="xs"
@@ -534,7 +525,7 @@ function ReviewAskEditor({
           disabled={!canSubmit}
           onClick={() => void submit("send")}
         >
-          {gt("Send", { $context: "verb, sends the review ask in Slack" })}
+          {gt({ context: "verb, sends the review ask in Slack" })`Send`}
         </Button>
       </>
     );
@@ -546,22 +537,18 @@ function ReviewAskEditor({
   const messageId = `${ids}-message`;
   const sourceLabel =
     suggestions.data?.source === "gitlab"
-      ? gt("From GitLab approval rules")
-      : gt("Suggested by reviewdesk");
+      ? gt`From GitLab approval rules`
+      : gt`Suggested by reviewdesk`;
 
   return (
     <ComposerBanner.Attachment>
-      <ComposerBanner.Root
-        role="region"
-        aria-label={gt("Ask for review")}
-        onKeyDown={onPanelKeyDown}
-      >
+      <ComposerBanner.Root role="region" aria-label={gt`Ask for review`} onKeyDown={onPanelKeyDown}>
         <ComposerBanner.Row>
           <ComposerBanner.Icon>
             {snapshot.isDraft ? <PullRequestGlyph.draft /> : <PullRequestGlyph.pullRequest />}
           </ComposerBanner.Icon>
           <ComposerBanner.Content>
-            <span className="flex-none text-foreground">{gt("Ask for review")}</span>
+            <span className="flex-none text-foreground">{gt`Ask for review`}</span>
             <ComposerBanner.Separator />
             <span className="min-w-0 flex-1 truncate text-muted-foreground">
               {ref} {snapshot.title}
@@ -571,8 +558,8 @@ function ReviewAskEditor({
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label={gt("Hide the ask")}
-              title={gt("Hide the ask")}
+              aria-label={gt`Hide the ask`}
+              title={gt`Hide the ask`}
               disabled={busy}
               onClick={() => leave(state.hideEditor)}
             >
@@ -585,7 +572,7 @@ function ReviewAskEditor({
             <ComposerBanner.Body className="pe-3">
               <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 pt-1.5 pb-2 text-xs">
                 <span id={toLabelId} className="text-secondary-label">
-                  {gt("To", { $context: "label, the person the review ask goes to" })}
+                  {gt({ context: "label, the person the review ask goes to" })`To`}
                 </span>
                 <Combobox<ToOption>
                   items={options}
@@ -619,15 +606,15 @@ function ReviewAskEditor({
                         )}
                       </span>
                     ) : suggestionsLoading ? (
-                      <span className="text-muted-foreground">{gt("Finding reviewers…")}</span>
+                      <span className="text-muted-foreground">{gt`Finding reviewers…`}</span>
                     ) : (
-                      <span className="text-placeholder">{gt("Choose a reviewer")}</span>
+                      <span className="text-placeholder">{gt`Choose a reviewer`}</span>
                     )}
                   </ComboboxTrigger>
                   <ComboboxPopup align="start" className="w-72">
                     <ComboboxSearchInput
-                      aria-label={gt("Search people in Slack")}
-                      placeholder={gt("Search people in Slack")}
+                      aria-label={gt`Search people in Slack`}
+                      placeholder={gt`Search people in Slack`}
                       value={query}
                       maxLength={SLACK_SEARCH_MAX_LENGTH}
                       onChange={(event) => {
@@ -638,16 +625,16 @@ function ReviewAskEditor({
                     <ComboboxList>
                       {suggestionsLoading ? (
                         <div role="status" className={MENU_NOTE_CLASS}>
-                          {gt("Finding reviewers…")}
+                          {gt`Finding reviewers…`}
                         </div>
                       ) : null}
                       {suggestionsFailed ? (
                         <div role="alert" className="flex items-center gap-2 ps-2 text-xs">
                           <span className="min-w-0 flex-1 text-muted-foreground">
-                            {gt("Couldn't load suggestions")}
+                            {gt`Couldn't load suggestions`}
                           </span>
                           <Button variant="ghost" size="xs" onClick={suggestions.refresh}>
-                            {gt("Retry")}
+                            {gt`Retry`}
                           </Button>
                         </div>
                       ) : null}
@@ -661,7 +648,7 @@ function ReviewAskEditor({
                       ))}
                       {searchQuery.length > 0 && slackOptions.length > 0 ? (
                         <div role="presentation" className={GROUP_LABEL_CLASS}>
-                          {gt("In Slack")}
+                          {gt`In Slack`}
                         </div>
                       ) : null}
                       {slackOptions.map((option) => (
@@ -676,22 +663,22 @@ function ReviewAskEditor({
                         </div>
                       ) : search.error !== null ? (
                         <div role="alert" className={MENU_NOTE_CLASS}>
-                          {gt("Couldn't search Slack")}
+                          {gt`Couldn't search Slack`}
                         </div>
                       ) : search.data === null ? (
                         <div role="status" className={MENU_NOTE_CLASS}>
-                          {gt("Searching Slack…")}
+                          {gt`Searching Slack…`}
                         </div>
                       ) : search.data.length === 0 ? (
                         <div role="status" className={MENU_NOTE_CLASS}>
-                          {gt("No one in Slack matches")}
+                          {gt`No one in Slack matches`}
                         </div>
                       ) : null}
                     </ComboboxList>
                   </ComboboxPopup>
                 </Combobox>
                 <span id={whereLabelId} className="text-secondary-label">
-                  {gt("Where", { $context: "label, the Slack conversation the ask goes to" })}
+                  {gt({ context: "label, the Slack conversation the ask goes to" })`Where`}
                 </span>
                 <Select
                   value={whereKey(selectedWhere.where)}
@@ -736,7 +723,7 @@ function ReviewAskEditor({
                   </SelectPopup>
                 </Select>
                 <label htmlFor={messageId} className="self-start pt-1.5 text-secondary-label">
-                  {gt("Message", { $context: "label, the text of the review ask" })}
+                  {gt({ context: "label, the text of the review ask" })`Message`}
                 </label>
                 <Textarea
                   id={messageId}
@@ -764,7 +751,7 @@ function ReviewAskEditor({
                         disabled={busy}
                         onCheckedChange={(checked) => updateForm({ markReady: checked === true })}
                       />
-                      {gt("Mark {ref} ready first", { ref })}
+                      {gt`Mark ${{ ref }} ready first`}
                     </label>
                   </>
                 ) : null}
@@ -792,7 +779,7 @@ function ToItem({ option, reviewer }: { option: ToOption; reviewer: Reviewer | n
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{option.name}</span>
         {option.slackUserId === null ? (
-          <span className="truncate text-xs text-muted-foreground">{gt("Pick in Slack")}</span>
+          <span className="truncate text-xs text-muted-foreground">{gt`Pick in Slack`}</span>
         ) : option.detail.length > 0 ? (
           <span className="truncate text-xs text-muted-foreground">{option.detail}</span>
         ) : null}

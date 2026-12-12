@@ -52,23 +52,15 @@ function courseHeadline(
   switch (course.type) {
     case "default":
       return course.protectedStop
-        ? resolve(msg("Holding off at {time} unless you approve", { time: formatTime(course.at) }))
+        ? resolve(msg`Holding off at ${{ time: formatTime(course.at) }} unless you approve`)
         : resolve(
-            msg("Going with {option} at {time}", {
-              option: course.optionLabel,
-              time: formatTime(course.at),
-            }),
+            msg`Going with ${{ option: course.optionLabel }} at ${{ time: formatTime(course.at) }}`,
           );
     case "overdue":
       return applyAfter === null
-        ? resolve(
-            msg("Default {option} is overdue; nothing applied it", { option: course.optionLabel }),
-          )
+        ? resolve(msg`Default ${{ option: course.optionLabel }} is overdue; nothing applied it`)
         : resolve(
-            msg("Default {option} was due at {time}; nothing applied it", {
-              option: course.optionLabel,
-              time: formatTime(applyAfter),
-            }),
+            msg`Default ${{ option: course.optionLabel }} was due at ${{ time: formatTime(applyAfter) }}; nothing applied it`,
           );
     case "recommended":
     case "choose":
@@ -202,7 +194,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
   const headerText = headline ?? (collapsed ? data.question : null);
   const terminalOnly = data.answerable === "terminal-only";
   const primaryLabel = (idle: string) =>
-    busy ? gt("Recording answer…") : view.status === "failed" ? gt("Try again") : idle;
+    busy ? gt`Recording answer…` : view.status === "failed" ? gt`Try again` : idle;
   const answerStatus = (
     <p
       role={view.status === "failed" ? "alert" : "status"}
@@ -213,7 +205,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
     >
       {view.status === "failed"
         ? view.message
-        : gt("Your answer is posted as a message in this chat.")}
+        : gt`Your answer is posted as a message in this chat.`}
     </p>
   );
   const optionDescription = (option: DispatchDecisionCard["data"]["options"][number]) => {
@@ -222,10 +214,10 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
       data.applyAfter !== null &&
       (course.type === "default" || course.type === "overdue")
     ) {
-      return gt("Default · {time}", { time: formatTime(data.applyAfter) });
+      return gt`Default · ${{ time: formatTime(data.applyAfter) }}`;
     }
     return option.recommended
-      ? gt("Recommended", { $context: "the option the agent suggests" })
+      ? gt({ context: "the option the agent suggests" })`Recommended`
       : undefined;
   };
 
@@ -234,9 +226,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
       <CollapsibleTrigger
         render={<ComposerBanner.Row render={<button type="button" />} />}
         title={
-          collapsed
-            ? gt("Show the decision and its options")
-            : gt("Hide the decision and its options")
+          collapsed ? gt`Show the decision and its options` : gt`Hide the decision and its options`
         }
         className="px-4 py-1.5"
       >
@@ -315,7 +305,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
                       if (selectedKey !== null) void send(selectedKey);
                     }}
                   >
-                    {primaryLabel(gt("Answer", { $context: "verb, sends the picked option" }))}
+                    {primaryLabel(gt({ context: "verb, sends the picked option" })`Answer`)}
                   </Button>
                 ) : (
                   <>
@@ -338,7 +328,7 @@ export const ComposerPluginDecisionPanel = memo(function ComposerPluginDecisionP
                         else void send(recommendedKey);
                       }}
                     >
-                      {primaryLabel(gt("Go with it"))}
+                      {primaryLabel(gt`Go with it`)}
                     </Button>
                   </>
                 )}

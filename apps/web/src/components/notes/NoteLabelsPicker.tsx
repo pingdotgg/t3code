@@ -30,8 +30,8 @@ export function NoteLabelsPicker(props: {
     ![...visible.map((label) => label.name), ...props.value].some(
       (name) => name.toLowerCase() === typed.toLowerCase(),
     );
-  const summary = props.value.length === 0 ? gt("No labels") : props.value.join(", ");
-  const triggerLabel = gt("Labels: {labels}", { labels: summary });
+  const summary = props.value.length === 0 ? gt`No labels` : props.value.join(", ");
+  const triggerLabel = gt`Labels: ${{ labels: summary }}`;
 
   return (
     <Menu onOpenChange={(open) => (open ? undefined : setQuery(""))}>
@@ -47,7 +47,7 @@ export function NoteLabelsPicker(props: {
         <TagIcon aria-hidden />
         {props.variant === "inline" ? (
           <span className="max-w-48 truncate">
-            {props.value.length === 0 ? gt("Labels") : props.value.join(", ")}
+            {props.value.length === 0 ? gt`Labels` : props.value.join(", ")}
           </span>
         ) : null}
       </MenuTrigger>
@@ -56,8 +56,8 @@ export function NoteLabelsPicker(props: {
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder={gt("Search or add a label")}
-          aria-label={gt("Search or add a label")}
+          placeholder={gt`Search or add a label`}
+          aria-label={gt`Search or add a label`}
         />
         {canAdd ? (
           <MenuItem
@@ -66,7 +66,7 @@ export function NoteLabelsPicker(props: {
               setQuery("");
             }}
           >
-            {gt("Add ''{name}''", { name: typed })}
+            {gt`Add '${{ name: typed }}'`}
           </MenuItem>
         ) : null}
         {visible.map((label) => (

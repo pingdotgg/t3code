@@ -7,16 +7,20 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { codexRunThreadId, parseCodexExecCommand } from "@t3tools/shared/codexExecRun";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
+import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useQuietThreadShell } from "../../state/entities";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 import { Button, InlineButton } from "../ui/button";
 import {
   Dialog,
@@ -86,33 +90,13 @@ export function useCodexRun(
   };
 }
 
-function BackgroundTask(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly task: OrchestrationV2PendingBackgroundTask;
-  readonly turnItems: ThreadStructure["turnItems"];
-  readonly streamsOutput: boolean;
-  readonly onOpenThread: (threadId: ThreadId) => void;
-  readonly onClose: () => void;
-}) {
-  const { task } = props;
-  const gt = useGT();
-  const kindLabel = (kind: string) => {
-    switch (kind) {
-      case "subagent":
-        return gt("subagent", { $context: "kind of background work" });
-      case "command":
-        return gt("command", { $context: "kind of background work" });
-      case "monitor":
-        return gt("monitor", { $context: "kind of background work" });
-      case "background_task":
-        return gt("background task", { $context: "kind of background work" });
-      default:
-        return kind.replaceAll("_", " ");
-    }
-  };
-  const [commandOpen, setCommandOpen] = useState(false);
-  const item = props.turnItems.findLast((candidate) =>
+function backgroundTaskSection(
+  task: OrchestrationV2PendingBackgroundTask,
+  turnItems: ThreadStructure["turnItems"],
+  threadId: ThreadId,
+  streamsOutput: boolean,
+) {
+  const item = turnItems.findLast((candidate) =>
     task.itemId === undefined
       ? (candidate.nativeItemRef?.nativeId || candidate.id) === (task.nativeItemId ?? task.taskId)
       : candidate.id === task.itemId,
@@ -120,23 +104,70 @@ function BackgroundTask(props: {
   const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
   const description = task.description?.trim();
   const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
-  const outputThreadId = task.sourceThreadId ?? item?.threadId ?? props.threadId;
+  return {
+    task,
+    command,
+    description: description !== command?.trim() ? description : undefined,
+    itemId,
+    outputItemId: streamsOutput && item?.status === "running" ? itemId : undefined,
+    outputThreadId: task.sourceThreadId ?? item?.threadId ?? threadId,
+    childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
+    remoteChild:
+      task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined,
+  };
+}
+
+function BackgroundTask(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly section: ReturnType<typeof backgroundTaskSection>;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
+  readonly onClose: () => void;
+}) {
+  const {
+    task,
+    command,
+    description,
+    itemId,
+    outputItemId,
+    outputThreadId,
+    childThreadId,
+    remoteChild,
+  } = props.section;
+  const gt = useGT();
+  const trigger = useSideThreadTrigger();
+  const kindLabel = (kind: string) => {
+    switch (kind) {
+      case "subagent":
+        return gt({ context: "kind of background work" })`subagent`;
+      case "command":
+        return gt({ context: "kind of background work" })`command`;
+      case "monitor":
+        return gt({ context: "kind of background work" })`monitor`;
+      case "background_task":
+        return gt({ context: "kind of background work" })`background task`;
+      default:
+        return kind.replaceAll("_", " ");
+    }
+  };
+  const [commandOpen, setCommandOpen] = useState(false);
   const run = useCodexRun(props.environmentId, {
     threadId: outputThreadId,
     itemId,
     text: command,
   });
-  const descriptionTitle = description && description !== command?.trim() ? description : null;
+  const descriptionTitle = description || null;
   const title =
     run !== null
-      ? (run.child?.title ?? descriptionTitle ?? gt("Codex run"))
+      ? (run.child?.title ?? descriptionTitle ?? gt`Codex run`)
       : (descriptionTitle ??
         (command
-          ? gt("Command", { $context: "title of a background shell command" })
+          ? gt({ context: "title of a background shell command" })`Command`
           : kindLabel(task.kind)));
-  const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-  const remoteChild =
-    task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
   const commandHidden = run?.child != null && !commandOpen;
   const indent = run === null ? undefined : "ps-6";
   return (
@@ -157,14 +188,14 @@ function BackgroundTask(props: {
         )}
         <span className="shrink-0 text-xs text-muted-foreground">
           {backgroundWorkHoldsCompletion([task])
-            ? gt("Waiting", { $context: "status of background work" })
-            : gt("Running", { $context: "status of background work" })}
+            ? gt({ context: "status of background work" })`Waiting`
+            : gt({ context: "status of background work" })`Running`}
         </span>
       </div>
       {run?.child != null ? (
         <div className="flex items-baseline gap-3 ps-6">
           <InlineButton
-            aria-label={gt("Open agent: {title}", { title })}
+            aria-label={gt`Open agent: ${{ title }}`}
             onClick={() => {
               props.onClose();
               props.onOpenThread(run.child!.threadId);
@@ -177,7 +208,7 @@ function BackgroundTask(props: {
             aria-expanded={commandOpen}
             onClick={() => setCommandOpen(!commandOpen)}
           >
-            {commandOpen ? gt("Hide command") : gt("Show command")}
+            {commandOpen ? gt`Hide command` : gt`Show command`}
           </InlineButton>
         </div>
       ) : null}
@@ -196,12 +227,12 @@ function BackgroundTask(props: {
           </div>
         </div>
       ) : null}
-      {itemId && props.streamsOutput && item?.status === "running" ? (
+      {outputItemId ? (
         <div className="font-mono text-xs whitespace-pre-wrap break-words">
           <CommandOutputPanel
             environmentId={props.environmentId}
             threadId={outputThreadId}
-            itemId={itemId}
+            itemId={outputItemId}
           />
         </div>
       ) : null}
@@ -209,10 +240,11 @@ function BackgroundTask(props: {
         <Button
           size="sm"
           variant="outline"
-          onClick={() => {
+          {...trigger((intent) => {
             props.onClose();
-            props.onOpenThread(childThreadId);
-          }}
+            if (intent === "primary") props.onOpenThread(childThreadId);
+            else props.onOpenThread(childThreadId, undefined, intent);
+          })}
         >
           <T>Open subagent</T>
         </Button>
@@ -233,13 +265,62 @@ export function BackgroundWorkDetails(props: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
+  readonly lineLabel: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
+  const sections = props.tasks.map((task) =>
+    backgroundTaskSection(task, props.turnItems, props.threadId, streamsOutput),
+  );
+  const [only] = sections.length === 1 ? sections : [];
+  const addsToLine =
+    only !== undefined &&
+    ((!!only.description && only.description !== props.lineLabel) ||
+      (!!only.command && only.command.trim() !== props.lineLabel) ||
+      only.childThreadId !== undefined ||
+      only.remoteChild != null ||
+      (only.itemId !== undefined &&
+        only.command !== undefined &&
+        parseCodexExecCommand(only.command) !== null));
+  const [outputSeenFor, setOutputSeenFor] = useState<TurnItemId | null>(null);
+  // Only the output says whether a running command has printed anything, so watch it until the
+  // first text arrives, then stop. A silent command sends nothing after the first frame.
+  const probedItemId =
+    only && !addsToLine && only.outputItemId !== outputSeenFor ? only.outputItemId : undefined;
+  const probe = useEnvironmentQuery<CommandOutputView, unknown>(
+    only && probedItemId
+      ? orchestrationEnvironment.v2.commandOutput({
+          environmentId: props.environmentId,
+          input: {
+            threadId: only.outputThreadId,
+            itemId: probedItemId,
+          },
+        })
+      : null,
+  );
+  if (probedItemId && probe.data && probe.data.output.text.length > 0) {
+    setOutputSeenFor(probedItemId);
+  }
+  const repeatsLine =
+    !!only &&
+    !addsToLine &&
+    probe.error === null &&
+    (!only.outputItemId || only.outputItemId !== outputSeenFor);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<InlineButton />}>
+      <DialogTrigger
+        // Opening a dialog that only repeats the line is noise, unless the line is cut off.
+        render={
+          <InlineButton
+            className={repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : undefined}
+          />
+        }
+      >
         <T>Details</T>
       </DialogTrigger>
       <DialogPopup>
@@ -250,14 +331,12 @@ export function BackgroundWorkDetails(props: {
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-5">
-            {props.tasks.map((task) => (
+            {sections.map((section) => (
               <BackgroundTask
-                key={task.taskId}
+                key={section.task.taskId}
                 environmentId={props.environmentId}
                 threadId={props.threadId}
-                task={task}
-                turnItems={props.turnItems}
-                streamsOutput={streamsOutput}
+                section={section}
                 onOpenThread={props.onOpenThread}
                 onClose={() => setOpen(false)}
               />

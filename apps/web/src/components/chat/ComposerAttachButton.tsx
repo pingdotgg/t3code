@@ -30,7 +30,7 @@ export function ComposerAttachButton({
             size="icon-sm"
             onPointerDown={(event) => event.preventDefault()}
             onClick={onOpenPicker}
-            aria-label={gt("Attach files")}
+            aria-label={gt`Attach files`}
           />
         }
         label={
@@ -45,10 +45,10 @@ export function ComposerAttachButton({
   }
   const label =
     onPickNote === undefined
-      ? gt("Attach files or a folder")
+      ? gt`Attach files or a folder`
       : onPickFolder === undefined
-        ? gt("Attach files or a note")
-        : gt("Attach files, a folder or a note");
+        ? gt`Attach files or a note`
+        : gt`Attach files, a folder or a note`;
   return (
     <Menu>
       <SharedTooltipTrigger

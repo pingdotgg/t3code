@@ -24,25 +24,22 @@ export function groupDeviceHosts(
 ): ReadonlyArray<DeviceHostGroup> | null {
   const groups = new Map<string, DeviceHostGroup>();
   const identities = new Map<string, string>();
-  const configurations = new Map<string, string>();
   for (const environment of environments) {
     const destinations = new Set<string>();
     for (const host of environment.hosts) {
       const destination = JSON.stringify([host.target, host.port, host.identityFile]);
       const configuration = JSON.stringify([host.label, host.target, host.port, host.identityFile]);
       const previousConfiguration = identities.get(host.id);
-      const targetConfiguration = configurations.get(host.target);
       const group = groups.get(destination);
       if (
         destinations.has(destination) ||
         (previousConfiguration !== undefined && previousConfiguration !== configuration) ||
-        (targetConfiguration !== undefined && targetConfiguration !== configuration)
+        (group !== undefined && group.host.label !== host.label)
       ) {
         return null;
       }
       destinations.add(destination);
       identities.set(host.id, configuration);
-      configurations.set(host.target, configuration);
       const member = {
         environmentId: environment.environmentId,
         label: environment.label,

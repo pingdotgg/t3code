@@ -133,7 +133,6 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
         }
         if (options.preflightStarted) yield* Deferred.succeed(options.preflightStarted, undefined);
         if (options.preflightDuration !== undefined) {
-          // Like the real runner, fail once the caller's timeout elapses.
           const timeout = Duration.fromInputUnsafe(input.timeout ?? "60 seconds");
           const finished = yield* Effect.sleep(options.preflightDuration).pipe(
             Effect.timeoutOption(timeout),
@@ -587,7 +586,6 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
-  // regression: #5181 make remote updates rollback-safe
   it.effect("rejects invalid versions and desktop-managed servers before staging", () =>
     Effect.gen(function* () {
       const web = yield* makeHarness();
@@ -856,7 +854,6 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
-  // regression: #28198 a slow staged preflight on a loaded host no longer fails the update
   it.effect("waits for a staged preflight that takes a minute on a loaded host", () =>
     Effect.gen(function* () {
       const preflightStarted = yield* Deferred.make<void>();

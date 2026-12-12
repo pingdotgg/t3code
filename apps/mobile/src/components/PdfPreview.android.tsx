@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg, useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import Pdf from "react-native-pdf-jsi";
 
@@ -14,6 +14,7 @@ import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview
 import { m } from "../i18n/messages";
 import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
+import type { PdfPreviewProps } from "./PdfPreview";
 
 const preparedPdfAtom = Atom.family((uri: string) =>
   Atom.make(
@@ -49,15 +50,48 @@ const preparedPdfAtom = Atom.family((uri: string) =>
   ).pipe(Atom.withLabel(`android-pdf-preview:${uri}`)),
 );
 
-export function PdfPreview(props: { readonly uri: string }) {
-  return <PdfPreviewSession key={props.uri} uri={props.uri} />;
+export function PdfPreview(props: PdfPreviewProps) {
+  // A retry can mint a URL on the connection's current address; a new opening URI replaces it.
+  const [retried, setRetried] = useState<{ readonly from: string; readonly uri: string } | null>(
+    null,
+  );
+  const uri = retried?.from === props.uri ? retried.uri : props.uri;
+  return (
+    <PdfPreviewSession
+      key={uri}
+      uri={uri}
+      refreshUri={props.refreshUri}
+      onRefreshedUri={(next) => setRetried({ from: props.uri, uri: next })}
+    />
+  );
 }
 
-function PdfPreviewSession(props: { readonly uri: string }) {
+function PdfPreviewSession(props: {
+  readonly uri: string;
+  readonly refreshUri: PdfPreviewProps["refreshUri"];
+  readonly onRefreshedUri: (uri: string) => void;
+}) {
   const gt = useGT();
   const atom = preparedPdfAtom(props.uri);
   const prepared = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
+  const [retrying, setRetrying] = useState(false);
+  const closed = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a retry that settles after the viewer closes must not start another download
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+  const retry = async () => {
+    setRetrying(true);
+    const next = await props.refreshUri?.().catch(() => null);
+    if (closed.current) return;
+    setRetrying(false);
+    if (next && next !== props.uri) props.onRefreshedUri(next);
+    else refresh();
+  };
   // A render failure belongs to the downloaded copy that failed; Retry replaces it.
   const [unrenderable, setUnrenderable] = useState<unknown>(null);
   const file = prepared._tag === "Success" && !prepared.waiting ? prepared.value : null;
@@ -67,24 +101,24 @@ function PdfPreviewSession(props: { readonly uri: string }) {
   const [attempt, setAttempt] = useState<{ file: typeof file; password: string } | null>(null);
   const error =
     file !== null && unrenderable === file
-      ? gt("The PDF could not be rendered. It may be damaged.")
+      ? gt`The PDF could not be rendered. It may be damaged.`
       : prepared._tag === "Failure" && !prepared.waiting
-        ? Option.getOrElse(AsyncResult.error(prepared), () => gt("The PDF could not be loaded."))
+        ? Option.getOrElse(AsyncResult.error(prepared), () => gt`The PDF could not be loaded.`)
         : null;
   const localUri = file?.uri ?? null;
 
-  if (error) {
+  if (error && !retrying) {
     return (
       <View className="flex-1 gap-4 bg-card">
-        <FilePreviewNotice title={gt("Could not load PDF")}>{error}</FilePreviewNotice>
+        <FilePreviewNotice title={gt`Could not load PDF`}>{error}</FilePreviewNotice>
         <View className="items-center">
-          <ControlPill label={gt("Try again")} variant="pill" onPress={refresh} />
+          <ControlPill label={gt`Try again`} variant="pill" onPress={() => void retry()} />
         </View>
       </View>
     );
   }
-  if (localUri === null)
-    return <FilePreviewLoading message={gt("Loading PDF...")} background="card" />;
+  if (localUri === null || retrying)
+    return <FilePreviewLoading message={gt`Loading PDF...`} background="card" />;
 
   return (
     <View className="flex-1 bg-card">

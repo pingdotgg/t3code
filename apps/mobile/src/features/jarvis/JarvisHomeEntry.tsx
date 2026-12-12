@@ -75,8 +75,8 @@ function JarvisOpenRow(props: {
   );
   return (
     <ListRow
-      label={gt("Jarvis · {day}", { day: formatJarvisDay(props.day, locale) })}
-      {...(count === 0 ? {} : { detail: gt("{count} waiting", { count }) })}
+      label={gt`Jarvis · ${{ day: formatJarvisDay(props.day, locale) }}`}
+      {...(count === 0 ? {} : { detail: gt`${{ count }} waiting` })}
       onPress={props.onPress}
     />
   );
@@ -152,7 +152,7 @@ export function useJarvisHomeEntry(visible: boolean) {
     activeAttempt?.kind === "rejected"
       ? activeAttempt.message
       : activeAttempt?.kind === "unconfirmed" && threadId === null
-        ? gt("I couldn't confirm that today's thread opened.")
+        ? gt`I couldn't confirm that today's thread opened.`
         : null;
 
   let row: ReactNode;
@@ -173,7 +173,7 @@ export function useJarvisHomeEntry(visible: boolean) {
     case "can-start":
       row = (
         <ListActionRow
-          label={gt("Open today's thread")}
+          label={gt`Open today's thread`}
           {...(view.detail === null ? {} : { description: view.detail })}
           disabled={!canStart || activeAttempt?.kind === "confirmed"}
           loading={activeAttempt?.kind === "pending"}
@@ -186,16 +186,16 @@ export function useJarvisHomeEntry(visible: boolean) {
         <AppText className="px-4 py-3 text-sm text-foreground-muted">
           {view.detail ??
             (today.data?.status.availability === "needs-update"
-              ? gt("Jarvis needs updating before RuCode can use it.")
-              : gt("Jarvis isn't installed where this environment expects it."))}
+              ? gt`Jarvis needs updating before RuCode can use it.`
+              : gt`Jarvis isn't installed where this environment expects it.`)}
         </AppText>
       );
       break;
     case "failed":
       row = (
         <ListActionRow
-          label={gt("Retry", { $context: "verb, button" })}
-          description={gt("I can't reach this environment right now.")}
+          label={gt({ context: "verb, button" })`Retry`}
+          description={gt`I can't reach this environment right now.`}
           onPress={today.refresh}
         />
       );

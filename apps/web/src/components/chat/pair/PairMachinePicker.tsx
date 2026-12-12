@@ -68,7 +68,7 @@ export function PickerMachineInputs({
   const handoff = useAtomValue(handoffOptions);
   const here =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? "";
-  const notLinked = gt("Not linked to {machine}", { machine: here });
+  const notLinked = gt`Not linked to ${{ machine: here }}`;
   const optionsFailure = AsyncResult.isFailure(handoff) ? Cause.squash(handoff.cause) : null;
   const noMachineReachable = !canMove
     ? notLinked
@@ -183,7 +183,7 @@ export function PairMachinePicker({
   const gt = useGT();
   return (
     <RadioGroup
-      aria-label={gt("Machine to run the pair on")}
+      aria-label={gt`Machine to run the pair on`}
       value={value ?? ""}
       onValueChange={(next) => onValueChange(next as EnvironmentId)}
     >
@@ -256,21 +256,21 @@ function MachineFacts({ row, id }: { readonly row: PickerRow; readonly id?: stri
     const reason = (() => {
       switch (row.disabled.kind) {
         case "not-connected":
-          return gt("Not connected");
+          return gt`Not connected`;
         case "dispatch-missing":
-          return gt("Dispatch isn't installed");
+          return gt`Dispatch isn't installed`;
         case "dispatch-incompatible":
-          return gt("Needs a newer dispatch");
+          return gt`Needs a newer dispatch`;
         case "server-too-old":
-          return gt("Update RuCode on {machine}", { machine: input.label });
+          return gt`Update RuCode on ${{ machine: input.label }}`;
         case "operator-unbound":
-          return gt("Dispatch on {machine} isn't accepting RuCode", { machine: input.label });
+          return gt`Dispatch on ${{ machine: input.label }} isn't accepting RuCode`;
         case "unreadable":
-          return gt("Can't read dispatch on {machine}", { machine: input.label });
+          return gt`Can't read dispatch on ${{ machine: input.label }}`;
         case "no-permission":
-          return gt("This connection can't start pairs on {machine}", { machine: input.label });
+          return gt`This connection can't start pairs on ${{ machine: input.label }}`;
         case "pick-project-there":
-          return gt("Open this project on {machine} first", { machine: input.label });
+          return gt`Open this project on ${{ machine: input.label }} first`;
         case "move-unavailable":
           return row.disabled.reason;
         case "pack-failed":
@@ -287,21 +287,21 @@ function MachineFacts({ row, id }: { readonly row: PickerRow; readonly id?: stri
   const bootFact = (() => {
     switch (row.bootFact) {
       case "starts-at-boot":
-        return gt("Starts at boot");
+        return gt`Starts at boot`;
       case "starts-at-login":
-        return gt("Starts at login");
+        return gt`Starts at login`;
       case "stops-when-mac-sleeps":
-        return gt("Stops when this Mac sleeps");
+        return gt`Stops when this Mac sleeps`;
       case "no-boot-start":
         return (
           <Link {...bootServiceSettingsLink(input.environmentId)} className="relative underline">
-            {gt("Doesn't start at boot")}
+            {gt`Doesn't start at boot`}
           </Link>
         );
       case "no-login-start":
         return (
           <Link {...bootServiceSettingsLink(input.environmentId)} className="relative underline">
-            {gt("Doesn't start at login")}
+            {gt`Doesn't start at login`}
           </Link>
         );
       case null:
@@ -309,13 +309,13 @@ function MachineFacts({ row, id }: { readonly row: PickerRow; readonly id?: stri
     }
   })();
   const facts: ReadonlyArray<readonly [string, ReactNode]> = [
-    ...(input.isCurrent ? [["current", gt("This chat's machine")] as const] : []),
+    ...(input.isCurrent ? [["current", gt`This chat's machine`] as const] : []),
     ...(input.account === null
       ? []
-      : [["account", gt("Account {account}", { account: input.account })] as const]),
+      : [["account", gt`Account ${{ account: input.account }}`] as const]),
     ...(bootFact === null ? [] : [["boot", bootFact] as const]),
     ...(input.referee?.status === "present"
-      ? [["referee", gt("Referee: {mode}", { mode: modeLabel(input.referee.mode) })] as const]
+      ? [["referee", gt`Referee: ${{ mode: modeLabel(input.referee.mode) }}`] as const]
       : []),
   ];
   if (facts.length === 0) return null;

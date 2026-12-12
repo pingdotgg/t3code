@@ -50,9 +50,9 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
       summary,
       ref: conversation,
       copy: {
-        thread: gt("thread"),
-        directMessage: gt("Direct message"),
-        groupMessage: gt("Group message"),
+        thread: gt`thread`,
+        directMessage: gt`Direct message`,
+        groupMessage: gt`Group message`,
       },
     });
     const record = slackContextRecord({ ref: conversation, label, permalink });
@@ -71,7 +71,7 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
       }
       toastManager.add({
         type: "warning",
-        title: gt("Answer the agent's question before mentioning a Slack conversation"),
+        title: gt`Answer the agent's question before mentioning a Slack conversation`,
       });
       return true;
     };
@@ -101,7 +101,7 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
     if (thread === null) {
       toastManager.add({
         type: "warning",
-        title: gt("Start a thread on this machine to mention this conversation"),
+        title: gt`Start a thread on this machine to mention this conversation`,
       });
       return;
     }
@@ -118,10 +118,10 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
     const toastId = toastManager.add({
       id: `slack-mention:${target.environmentId}:${target.threadId}`,
       type: "success",
-      title: gt("Added to composer in {thread}", { thread: thread.title }),
+      title: gt`Added to composer in ${{ thread: thread.title }}`,
       data: { actionVariant: "outline" },
       actionProps: {
-        children: gt("Open thread"),
+        children: gt`Open thread`,
         onClick: () => {
           toastManager.close(toastId);
           void navigate({

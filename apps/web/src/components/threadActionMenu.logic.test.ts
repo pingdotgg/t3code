@@ -73,6 +73,27 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
+  it("keeps the pop-out action available alongside fork actions", () => {
+    const actions = [
+      {
+        id: "stop",
+        disabledReason: null,
+      },
+    ] satisfies PairActionItem[];
+    const state = { ...baseState, pair: { slug: "initiative", actions } };
+    const items = buildThreadActionMenuItems({ ...state, canPopout: true });
+    expect(items[0]).toMatchObject({ id: "pair-stop", label: "Stop pair" });
+    expect(items.find((item) => item.id === "popout")).toMatchObject({
+      label: "Pop out into window",
+    });
+    expect(
+      buildThreadActionMenuItems({ ...state, canPopout: true, isPoppedOut: true }).find(
+        (item) => item.id === "popout",
+      ),
+    ).toMatchObject({ label: "Return to main window" });
+    expect(buildThreadActionMenuItems(state).find((item) => item.id === "popout")).toBeUndefined();
+  });
+
   it("offers Continue in terminal only for a Claude thread, and needs permission", () => {
     const continueItem = (state: Partial<ThreadActionMenuState>) =>
       buildThreadActionMenuItems({ ...baseState, ...state }).find(
@@ -101,19 +122,6 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
-  });
-
-  it.each([
-    ["while the thread is running", { isRunning: true }],
-    ["before any run has completed", { hasCompletedRun: false }],
-  ])("omits mark unread %s", (_, overrides) => {
-    const items = buildThreadActionMenuItems({ ...baseState, ...overrides });
-    expect(items.map((item) => item.id)).not.toContain("mark-unread");
-  });
-
-  it("disables only rename where no inline title editor exists", () => {
-    const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
-    expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
 });
 

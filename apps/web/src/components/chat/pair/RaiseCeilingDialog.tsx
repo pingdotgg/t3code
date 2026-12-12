@@ -83,7 +83,7 @@ export function RaiseCeilingDialog(props: {
           setOpen(true);
         }}
       >
-        {gt("Raise ceiling", { $context: "dispatch pair action" })}
+        {gt({ context: "dispatch pair action" })`Raise ceiling`}
       </InlineButton>
       <Dialog
         open={open}
@@ -94,17 +94,14 @@ export function RaiseCeilingDialog(props: {
         <DialogPopup finalFocus={returnFocus}>
           <form onSubmit={(event) => void submit(event)}>
             <DialogHeader>
-              <DialogTitle>{gt("Raise the {slug} ceiling", { slug: pair.initiative })}</DialogTitle>
+              <DialogTitle>{gt`Raise the ${{ slug: pair.initiative }} ceiling`}</DialogTitle>
               <DialogDescription>
-                {gt("{total} of the {ceiling} ceiling is spent so far.", {
-                  total: formatUsd(totalUsd),
-                  ceiling: formatUsd(ceilingUsd),
-                })}
+                {gt`${{ total: formatUsd(totalUsd) }} of the ${{ ceiling: formatUsd(ceilingUsd) }} ceiling is spent so far.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor={inputId}>{gt("New ceiling in dollars")}</Label>
+                <Label htmlFor={inputId}>{gt`New ceiling in dollars`}</Label>
                 <Input
                   id={inputId}
                   type="number"
@@ -119,19 +116,17 @@ export function RaiseCeilingDialog(props: {
                 />
                 {valid ? null : (
                   <p id={helpId} className="text-destructive-foreground text-xs">
-                    {gt("Must be more than {amount}", {
-                      amount: `$${floorUsd.toLocaleString("en-US", { maximumFractionDigits: 2 })}`,
-                    })}
+                    {gt`Must be more than ${{ amount: `$${floorUsd.toLocaleString("en-US", { maximumFractionDigits: 2 })}` }}`}
                   </p>
                 )}
               </div>
             </DialogPanel>
             <DialogFooter>
               <DialogClose render={<Button variant="outline" disabled={pending} />}>
-                {gt("Cancel")}
+                {gt`Cancel`}
               </DialogClose>
               <Button type="submit" disabled={!valid || pending}>
-                {gt("Raise ceiling", { $context: "dispatch pair action" })}
+                {gt({ context: "dispatch pair action" })`Raise ceiling`}
               </Button>
             </DialogFooter>
           </form>

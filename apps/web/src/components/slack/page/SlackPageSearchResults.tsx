@@ -41,15 +41,15 @@ export function SlackPageSearchResults({
     );
 
   return (
-    <SlackPageQueryBody query={search} failedTitle={gt("Couldn't search Slack")}>
+    <SlackPageQueryBody query={search} failedTitle={gt`Couldn't search Slack`}>
       {(result) => {
         if (result.hits.length === 0) {
           return (
             <Empty size="compact">
               <EmptyHeader>
-                <EmptyTitle>{gt("No messages match")}</EmptyTitle>
+                <EmptyTitle>{gt`No messages match`}</EmptyTitle>
                 <EmptyDescription>
-                  {gt("Try fewer words, or Slack filters like in:#channel or from:@name")}
+                  {gt`Try fewer words, or Slack filters like in:#channel or from:@name`}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -63,11 +63,8 @@ export function SlackPageSearchResults({
         );
         return (
           <>
-            {section(
-              gt("Today and yesterday · {count}", { count: groups.recent.length }),
-              groups.recent,
-            )}
-            {section(gt("Older · {count}", { count: groups.older.length }), groups.older)}
+            {section(gt`Today and yesterday · ${{ count: groups.recent.length }}`, groups.recent)}
+            {section(gt`Older · ${{ count: groups.older.length }}`, groups.older)}
           </>
         );
       }}

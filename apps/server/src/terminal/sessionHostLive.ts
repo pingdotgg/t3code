@@ -48,6 +48,7 @@ const decodeLaunchRecord = Schema.decodeUnknownOption(
     worktreePath: Schema.NullOr(Schema.String),
     shell: Schema.String,
     runtimeEnv: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
+    runtimeUnsetEnv: Schema.optionalKey(Schema.Array(Schema.String)),
     stopOnSettle: Schema.Boolean,
     cols: Schema.Int,
     rows: Schema.Int,

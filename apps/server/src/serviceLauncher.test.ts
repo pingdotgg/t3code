@@ -39,10 +39,10 @@ import {
   compareExactServiceVersions,
   decodeServiceLauncherContext,
   decodeServiceLauncherParentMessage,
-  decodeServiceState,
   isExactServiceVersion,
   decodeServiceUnit,
   disabledServiceTask,
+  parseServiceState,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_RESTART_PENDING_FILE,
@@ -115,44 +115,50 @@ it("orders exact semantic versions without treating build metadata as precedence
 
 it("rejects contradictory service state", () => {
   assert.isUndefined(
-    decodeServiceState({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      activeVersion: "0.0.31",
-      update: {
-        id: "update-1",
-        fromVersion: "0.0.30",
-        targetVersion: "0.0.32",
-        dbPath: "/tmp/state.sqlite",
-        status: "pending",
-      },
-    }),
+    parseServiceState(
+      JSON.stringify({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "0.0.31",
+        update: {
+          id: "update-1",
+          fromVersion: "0.0.30",
+          targetVersion: "0.0.32",
+          dbPath: "/tmp/state.sqlite",
+          status: "pending",
+        },
+      }),
+    ),
   );
 
   assert.isUndefined(
-    decodeServiceState({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      activeVersion: "1.0.0",
-      update: {
-        id: "update-3",
-        fromVersion: "1.0.0",
-        targetVersion: "1.1.0",
-        status: "pending",
-      },
-    }),
+    parseServiceState(
+      JSON.stringify({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.0.0",
+        update: {
+          id: "update-3",
+          fromVersion: "1.0.0",
+          targetVersion: "1.1.0",
+          status: "pending",
+        },
+      }),
+    ),
   );
 
   assert.isUndefined(
-    decodeServiceState({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      activeVersion: "1.0.0",
-      update: {
-        id: "update-2",
-        fromVersion: "1.0.0",
-        targetVersion: "0.9.0",
-        dbPath: "/tmp/state.sqlite",
-        status: "pending",
-      },
-    }),
+    parseServiceState(
+      JSON.stringify({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.0.0",
+        update: {
+          id: "update-2",
+          fromVersion: "1.0.0",
+          targetVersion: "0.9.0",
+          dbPath: "/tmp/state.sqlite",
+          status: "pending",
+        },
+      }),
+    ),
   );
 });
 
@@ -1660,12 +1666,14 @@ if (context.update?.status === "pending") {
       }),
   );
 
-  it.effect.each(["wal", "delete"] as const)(
-    "backs up a %s-mode database (online when WAL) and restores its final state",
-    (journalMode) =>
+  it.effect.each(["wal", "delete", "wal-crash"] as const)(
+    "backs up a %s database and restores its final state",
+    (scenario) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        const journalMode = scenario === "delete" ? "delete" : "wal";
+        const crash = scenario === "wal-crash";
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-online-" });
         const statePath = path.join(root, "runtime", "service-state.json");
         const databasePath = path.join(root, "userdata", "state.sqlite");
@@ -1682,7 +1690,13 @@ if (context.update?.status === "pending") {
       `);
         seed.close();
 
-        const encoded = JSON.stringify({ root, databasePath, observationsPath, journalMode });
+        const encoded = JSON.stringify({
+          root,
+          databasePath,
+          observationsPath,
+          journalMode,
+          crash,
+        });
         const childSource = `
 import { readdirSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -1702,7 +1716,7 @@ if (context.update?.status === "pending") {
   db.exec("PRAGMA journal_mode = " + paths.journalMode + ";");
   const insert = db.prepare("INSERT INTO events (payload) VALUES (?)");
   const writer = setInterval(() => insert.run("written while serving"), 1);
-  process.once("SIGTERM", () => {
+  const stop = () => {
     clearInterval(writer);
     insert.run("last write before stopping");
     const backupRoot = paths.root + "/runtime/db-backup";
@@ -1710,9 +1724,15 @@ if (context.update?.status === "pending") {
       backupsAtStop: readdirSync(backupRoot).map((entry) => readdirSync(backupRoot + "/" + entry)),
       rows: db.prepare("SELECT count(*) AS n FROM events").get().n,
     }));
-    db.close();
-    process.exit(0);
-  });
+    if (!paths.crash) db.close();
+    process.exit(paths.crash ? 1 : 0);
+  };
+  process.once("SIGTERM", stop);
+  if (paths.crash) {
+    process.on("message", (message) => {
+      if (message.type === "update-accepted") stop();
+    });
+  }
   process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.databasePath });
 } else {
   process.exit(0);
@@ -1751,13 +1771,18 @@ if (context.update?.status === "pending") {
         assert.equal(state.update?.status, "rolled-back");
         const observed = JSON.parse(yield* fs.readFileString(observationsPath));
         // A WAL database's main file is copied before the server is asked to stop; others fall back offline.
-        assert.deepEqual(observed.backupsAtStop, journalMode === "wal" ? [["database"]] : []);
-        assert.isAbove(observed.rows, 501);
-        // Only the online copy holds no -shm: the offline fallback copies the one the server left.
         assert.deepEqual(
-          JSON.parse(yield* fs.readFileString(`${observationsPath}.trial`)),
-          journalMode === "wal" ? ["database", "database-wal"] : ["database"],
+          observed.backupsAtStop,
+          journalMode === "wal" && !crash ? [["database"]] : [],
         );
+        assert.isAbove(observed.rows, crash ? 500 : 501);
+        // Only the online copy holds no -shm: the offline fallback copies the one the server left.
+        if (!crash) {
+          assert.deepEqual(
+            JSON.parse(yield* fs.readFileString(`${observationsPath}.trial`)),
+            journalMode === "wal" ? ["database", "database-wal"] : ["database"],
+          );
+        }
         const restored = new NodeSqlite.DatabaseSync(databasePath);
         try {
           assert.equal(restored.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
@@ -2385,7 +2410,6 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
 
-      // The lock is released only once the launcher is done with the home.
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsRunning(lockPath)));
       assert.deepEqual(yield* Effect.promise(() => readServiceState(statePath)), pending);
     }),

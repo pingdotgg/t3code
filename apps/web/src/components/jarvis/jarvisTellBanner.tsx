@@ -26,9 +26,9 @@ export function useJarvisTellBannerItem(
     id: "jarvis-tell",
     variant: "info",
     icon: <MessageSquareTextIcon />,
-    title: gt("About {title}", { title }),
+    title: gt`About ${{ title }}`,
     description: source,
-    dismissLabel: gt("Remove card context"),
+    dismissLabel: gt`Remove card context`,
     onDismiss: dismiss,
   };
 }

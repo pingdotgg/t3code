@@ -40,6 +40,14 @@ const decodeSearchPeopleSuccess = Schema.decodeSync(
 
 describe("WebSocket RPC contracts", () => {
   it.each([
+    ["projectActions.suggest", ["settings:write"]],
+    ["threads.moveWorkspace", ["orchestration:operate"]],
+    ["threads.futureAction", []],
+  ])("requires the declared client scopes for %s", (method, scopes) => {
+    expect(clientRpcRequiredScopes(method, undefined)).toStrictEqual(scopes);
+  });
+
+  it.each([
     ["pluginCards.sendRunMessage", PluginRunSendInput, PluginRunSendResult],
     ["pluginCards.cancelRunMessage", PluginRunMessageRef, Schema.Void],
     ["pluginCards.retryRunMessage", PluginRunMessageRef, PluginRunSendResult],

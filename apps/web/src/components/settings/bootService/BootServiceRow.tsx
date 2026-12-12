@@ -40,7 +40,7 @@ export function BootServiceRow({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not copy the command"),
+          title: gt`Could not copy the command`,
           description: error.message,
         }),
       );
@@ -82,9 +82,7 @@ export function BootServiceRow({
                   {toggle}
                 </span>
               }
-              label={gt("This connection can't manage RuCode on {machine}.", {
-                machine: machineLabel,
-              })}
+              label={gt`This connection can't manage RuCode on ${{ machine: machineLabel }}.`}
             />
           ) : (
             toggle
@@ -104,7 +102,7 @@ export function BootServiceRow({
                 className="shrink-0"
                 onClick={() => copyToClipboard(linger.command, undefined)}
               >
-                {isCopied ? gt("Copied") : gt("Copy", { $context: "verb, copies a command" })}
+                {isCopied ? gt`Copied` : gt({ context: "verb, copies a command" })`Copy`}
               </Button>
             </div>
           </div>

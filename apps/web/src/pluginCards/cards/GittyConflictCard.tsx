@@ -13,12 +13,12 @@ export function GittyConflictCard({ card, threadRef }: PluginCardRendererProps<"
   const file = splitPath(data.file);
   return (
     <PluginCardShell
-      label={gt("Merge conflict")}
+      label={gt`Merge conflict`}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
           <span className="inline-flex shrink-0 items-center gap-1.5 text-warning-foreground">
             <CircleAlertIcon aria-hidden className="size-3.5" />
-            {gt("Conflict", { $context: "noun, a merge conflict" })}
+            {gt({ context: "noun, a merge conflict" })`Conflict`}
           </span>
           <Tooltip>
             <TooltipTrigger render={<span className="flex min-w-0 font-mono font-normal" />}>

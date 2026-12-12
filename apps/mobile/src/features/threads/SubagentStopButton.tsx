@@ -1,5 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import {
+  resolveOverviewSubagentStopTarget,
+  type OverviewSubagentStopTarget,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -7,43 +17,60 @@ import { View } from "react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  resolveSubagentRowPresentation,
-  resolveSubagentStopTarget,
-} from "./threadAgentsPresentation";
+import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
 export function SubagentStopButton(props: {
   readonly environmentId: EnvironmentId;
-  readonly subagent: OrchestrationV2Subagent;
+  readonly subagent: OrchestrationV2Subagent | null;
+  readonly childThreadId?: ThreadId | null;
+  readonly childShell?: OrchestrationV2ThreadShell | null;
+  readonly active?: boolean;
+  readonly stopTarget?: OverviewSubagentStopTarget | null;
+  readonly label?: string;
   readonly className?: string;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const target = resolveSubagentStopTarget(props.subagent);
-  const canStop = useAtomValue(
+  const target =
+    props.stopTarget !== undefined
+      ? props.stopTarget
+      : resolveOverviewSubagentStopTarget({
+          subagent: props.subagent,
+          childThreadId: props.childThreadId ?? props.subagent?.childThreadId ?? null,
+          childShell: props.childShell ?? null,
+          active: props.active ?? false,
+        });
+  const canStopWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
   );
+  const canInterrupt = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const stopWorkflow = useAtomCommand(orchestrationEnvironment.stopWorkflow);
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
-  const [stopping, setStopping] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "confirming" | "stopping">("idle");
 
-  if (target === null || !canStop) return null;
+  const workflow = target?.kind === "workflow";
+  if (target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;
 
-  const workflow = target.kind === "workflow";
+  const busy = phase !== "idle";
+  const stopping = phase === "stopping";
   const label =
-    props.subagent.workflow?.name ??
-    resolveSubagentRowPresentation(props.subagent, false, messages).title;
+    props.label ??
+    props.subagent?.workflow?.name ??
+    (props.subagent !== null
+      ? resolveSubagentRowPresentation(props.subagent, false, messages).title
+      : props.childShell?.title?.trim() || gt`Subagent`);
   const stop = async () => {
-    setStopping(true);
+    setPhase("stopping");
     const result = await (
       target.kind === "workflow"
         ? stopWorkflow({ environmentId: props.environmentId, input: target.input })
         : interruptTurn({ environmentId: props.environmentId, input: target.input })
-    ).finally(() => setStopping(false));
+    ).finally(() => setPhase("idle"));
     if (result._tag === "Failure") {
-      Dialog.alert(workflow ? gt("Could not stop workflow") : gt("Could not stop agent"));
+      Dialog.alert(workflow ? gt`Could not stop workflow` : gt`Could not stop agent`);
     }
   };
 
@@ -55,24 +82,27 @@ export function SubagentStopButton(props: {
         accessibilityLabel={
           workflow
             ? stopping
-              ? gt("Stopping workflow {label}", { label })
-              : gt("Stop workflow {label}", { label })
+              ? gt`Stopping workflow ${{ label }}`
+              : gt`Stop workflow ${{ label }}`
             : stopping
-              ? gt("Stopping agent {label}", { label })
-              : gt("Stop agent {label}", { label })
+              ? gt`Stopping agent ${{ label }}`
+              : gt`Stop agent ${{ label }}`
         }
-        disabled={stopping}
-        onPress={() =>
+        disabled={busy}
+        onPress={() => {
+          if (busy) return;
+          setPhase("confirming");
           Dialog.confirm({
-            title: workflow ? gt("Stop workflow?") : gt("Stop agent?"),
+            title: workflow ? gt`Stop workflow?` : gt`Stop agent?`,
             message: workflow
-              ? gt("Every running agent in {label} stops.", { label })
-              : gt("Stop {label}?", { label }),
-            confirmText: gt("Stop", { $context: "verb, confirm button" }),
+              ? gt`Every running agent in ${{ label }} stops.`
+              : gt`Stop ${{ label }}?`,
+            confirmText: gt({ context: "verb, confirm button" })`Stop`,
             destructive: true,
+            onCancel: () => setPhase("idle"),
             onConfirm: () => void stop(),
-          })
-        }
+          });
+        }}
       />
     </View>
   );

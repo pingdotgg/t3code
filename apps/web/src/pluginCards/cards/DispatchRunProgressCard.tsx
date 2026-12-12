@@ -20,14 +20,14 @@ export function DispatchRunProgressCard({ card }: PluginCardRendererProps<"dispa
   const reason = settledReason(data);
   return (
     <PluginCardShell
-      label={gt("Run", { $context: "noun, one agent run of a plan part" })}
+      label={gt({ context: "noun, one agent run of a plan part" })`Run`}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
           <span className="shrink-0">
-            {gt("Run", { $context: "noun, one agent run of a plan part" })}
+            {gt({ context: "noun, one agent run of a plan part" })`Run`}
           </span>
           <span className="min-w-0 truncate font-normal text-muted-foreground">
-            {data.part} · {gt("wave {wave}", { wave: data.wave })}
+            {data.part} · {gt`wave ${{ wave: data.wave }}`}
           </span>
           <span className="shrink-0 font-normal text-muted-foreground">
             {runSummary(data, messages)}

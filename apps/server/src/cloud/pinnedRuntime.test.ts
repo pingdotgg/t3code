@@ -26,12 +26,17 @@ import {
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
   PinnedRuntimeInstallError,
+  pointServicePathAtRuntime,
   type PinnedRuntimeProgress,
   posixLauncherScript,
   prunePinnedRuntimes,
   resolveLauncherPath,
 } from "./pinnedRuntime.ts";
-import { SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
+import {
+  SERVICE_ENV_FILE,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_LAUNCHER_PROTOCOL,
+} from "./serviceProtocol.ts";
 
 const version = "1.2.3";
 const archiveName = `t3-${version}-linux-x64.tar.gz`;
@@ -547,7 +552,6 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           platform: "linux",
           arch: "x64",
           httpClient: releaseHttpClient(checksums, requests),
-          // A signed mirror URL keeps its query on every file it serves.
           releaseBaseUrl: "https://updates.example.com/t3code/?token=abc",
           requirePublishedRelease: true,
           runner: extractingRunner(fs, path),
@@ -558,7 +562,6 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.include(withdrawn.message, `finding ${archiveName} in the t3 release checksums`);
       const requests: string[] = [];
       assert.equal((yield* install(yield* validChecksums, requests)).entryPath, cached.entryPath);
-      // Listed, so the cached runtime is used without downloading it again.
       assert.deepEqual(requests, [
         `https://updates.example.com/t3code/v${version}/SHA256SUMS?token=abc`,
       ]);
@@ -1116,9 +1119,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
   );
 
   it.effect.each([
-    // An interrupted append cut this record short.
     { name: "an unterminated launcher record", recorded: "/opt/t", cut: "" },
-    // Another process's append is cut short after prune reads the records.
     { name: "a record cut short after the read", recorded: "/opt/t3\n", cut: "/opt/t" },
   ])("remembers a launcher found on PATH after $name", ({ recorded, cut }) =>
     Effect.gen(function* () {
@@ -1153,7 +1154,6 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
               ),
         }),
       );
-      // A service that cannot see the interactive PATH.
       const removed = yield* prune({});
 
       assert.deepEqual(removed, []);
@@ -1266,7 +1266,6 @@ it.layer(NodeServices.layer)("launcher lookup on PATH", (it) => {
         assert.equal(yield* lookup("linux", `:${missing}`), launcher);
         assert.equal(yield* lookup("linux", `${missing}:`), launcher);
         assert.equal(yield* lookup("linux", `${missing}::${missing}`), launcher);
-        // An empty PATH searches nothing, and Windows has no such rule.
         assert.isUndefined(yield* lookup("linux", ""));
         assert.isUndefined(yield* lookup("win32", `;${missing}`));
       }),
@@ -1299,8 +1298,27 @@ it.layer(NodeServices.layer)("launcher lookup on PATH", (it) => {
 
       assert.equal(yield* lookup(`:${missing}`), script);
       assert.equal(yield* lookup(`${missing}:`), script);
-      // An empty PATH searches nothing, not even the working directory.
       assert.isUndefined(yield* lookup(""));
     }),
+  );
+});
+
+it.layer(NodeServices.layer)("pointServicePathAtRuntime", (it) => {
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "points only a service child's PATH at its own runtime",
+    () =>
+      Effect.gen(function* () {
+        const installedPath = "/home/user/.t3/runtime/versions/1.0.0:/usr/bin:/bin";
+        const service = { PATH: installedPath, [SERVICE_LAUNCHER_CONTEXT_ENV]: "{}" };
+        const foreground = { PATH: installedPath };
+        for (const environment of [service, foreground]) {
+          yield* pointServicePathAtRuntime("/home/user/.t3", "1.1.0").pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(HostProcess.Environment, environment),
+          );
+        }
+        assert.equal(service.PATH, "/home/user/.t3/runtime/versions/1.1.0:/usr/bin:/bin");
+        assert.equal(foreground.PATH, installedPath);
+      }),
   );
 });

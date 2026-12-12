@@ -74,6 +74,7 @@ vi.mock(import("~/state/environments"), async (original) => ({
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
           environment: { platform: { os: "linux", arch: "x64" }, capabilities: { issues: true } },
+          settings: { mcpGatewayEnabled: false },
         },
       },
     ],

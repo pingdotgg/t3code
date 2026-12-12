@@ -71,17 +71,8 @@ export function PairSeatRow(props: {
   const statusText = duration === null ? statusLabel : `${statusLabel} ${duration}`;
   const description =
     props.machine === null
-      ? gt("{role} · {status} · {model}", {
-          role: roleLabel,
-          status: statusText,
-          model: view.model,
-        })
-      : gt("{role} · {status} · {model} on {machine}", {
-          role: roleLabel,
-          status: statusText,
-          model: view.model,
-          machine: props.machine,
-        });
+      ? gt`${{ role: roleLabel }} · ${{ status: statusText }} · ${{ model: view.model }}`
+      : gt`${{ role: roleLabel }} · ${{ status: statusText }} · ${{ model: view.model }} on ${{ machine: props.machine }}`;
 
   const content = (
     <>

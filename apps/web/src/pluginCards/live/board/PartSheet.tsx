@@ -30,22 +30,22 @@ function PartPhases({ phases }: { readonly phases: ReadonlyArray<PluginInitiativ
   const gt = useGT();
   const { done, total, next } = phaseSummary(phases);
   const labels = {
-    done: gt("Done"),
-    running: gt("Running"),
-    failed: gt("Failed"),
-    stale: gt("Stale"),
-    pending: gt("Pending"),
+    done: gt`Done`,
+    running: gt`Running`,
+    failed: gt`Failed`,
+    stale: gt`Stale`,
+    pending: gt`Pending`,
   };
 
   return (
     <section>
       <h3 className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
-        {gt("Phases · {done} of {total} done", { done, total })}
+        {gt`Phases · ${{ done }} of ${{ total }} done`}
       </h3>
       <ul>
         {phases.map((phase) => {
           const { icon: Icon, className } = PHASE_STATE_LOOK[phase.state];
-          const status = phase === next ? gt("Next") : labels[phase.state];
+          const status = phase === next ? gt`Next` : labels[phase.state];
           return (
             <li key={phase.id} className="flex h-7 items-center gap-2.5 px-2.5">
               <Icon aria-hidden className={cn("size-4 shrink-0", className)} />
@@ -55,7 +55,7 @@ function PartPhases({ phases }: { readonly phases: ReadonlyArray<PluginInitiativ
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 {phase.attempt === null
                   ? status
-                  : gt("{status} · attempt {attempt}", { status, attempt: phase.attempt })}
+                  : gt`${{ status }} · attempt ${{ attempt: phase.attempt }}`}
               </span>
             </li>
           );
@@ -73,25 +73,23 @@ function PartGate({
   readonly age: string | null;
 }) {
   const gt = useGT();
-  const state = { passed: gt("passed"), failed: gt("failed"), running: gt("running") }[gate.state];
+  const state = { passed: gt`passed`, failed: gt`failed`, running: gt`running` }[gate.state];
   const checkLabels = {
-    pass: gt("Passed"),
-    fail: gt("Failed"),
-    running: gt("Running"),
-    pending: gt("Pending"),
-    stale: gt("Stale"),
-    skipped: gt("Skipped"),
+    pass: gt`Passed`,
+    fail: gt`Failed`,
+    running: gt`Running`,
+    pending: gt`Pending`,
+    stale: gt`Stale`,
+    skipped: gt`Skipped`,
   };
 
   return (
     <section>
       <h3 className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
-        {age === null
-          ? gt("Gate · {state}", { state })
-          : gt("Gate · {state} · {age}", { state, age })}
+        {age === null ? gt`Gate · ${{ state }}` : gt`Gate · ${{ state }} · ${{ age }}`}
       </h3>
       {gate.checks.length === 0 ? (
-        <p className="px-2.5 text-xs text-muted-foreground">{gt("No check details yet")}</p>
+        <p className="px-2.5 text-xs text-muted-foreground">{gt`No check details yet`}</p>
       ) : (
         <ul>
           {gate.checks.map((check) => {
@@ -151,7 +149,7 @@ export function PartSheet({
   function ageLabel(date: string | null) {
     const age = date === null ? "" : formatElapsedDurationLabel(date, nowMs);
     if (!age) return null;
-    return age === "just now" ? gt("just now") : gt("{age} ago", { age });
+    return age === "just now" ? gt`just now` : gt`${{ age }} ago`;
   }
 
   return (
@@ -162,11 +160,7 @@ export function PartSheet({
             <SheetTitle className="break-words">{partTitle(board, part.id)}</SheetTitle>
           </div>
           <SheetDescription className="break-words">
-            {gt("Wave {number} · {wave} · {status}", {
-              number: wave.number,
-              wave: wave.name,
-              status: statusText,
-            })}
+            {gt`Wave ${{ number: wave.number }} · ${{ wave: wave.name }} · ${{ status: statusText }}`}
           </SheetDescription>
         </SheetHeader>
         <div
@@ -174,15 +168,15 @@ export function PartSheet({
           data-slot="sheet-panel"
         >
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-2.5 text-xs text-muted-foreground">
-            <dt>{gt("Branch")}</dt>
+            <dt>{gt`Branch`}</dt>
             <dd className="break-words">
               {branch ? (
                 <span className="font-mono text-foreground/80">{branch}</span>
               ) : (
-                gt("Created when the part starts")
+                gt`Created when the part starts`
               )}
             </dd>
-            <dt>{gt("Merge request")}</dt>
+            <dt>{gt`Merge request`}</dt>
             <dd className="break-words">
               {mergeRequest ? (
                 mrUrl ? (
@@ -198,17 +192,17 @@ export function PartSheet({
                   <span className="text-foreground/80">{mergeRequest.ref}</span>
                 )
               ) : passedGate ? (
-                gt("None")
+                gt`None`
               ) : (
-                gt("Opens after the gate passes")
+                gt`Opens after the gate passes`
               )}
             </dd>
-            <dt>{gt("Started")}</dt>
-            <dd className="tabular-nums">{ageLabel(part.startedAt) ?? gt("Not started")}</dd>
-            <dt>{gt("Last activity")}</dt>
-            <dd className="tabular-nums">{ageLabel(part.lastEventAt) ?? gt("No activity yet")}</dd>
-            <dt>{gt("Cost")}</dt>
-            <dd className="tabular-nums">{formatCost(part.cost) ?? gt("Nothing spent yet")}</dd>
+            <dt>{gt`Started`}</dt>
+            <dd className="tabular-nums">{ageLabel(part.startedAt) ?? gt`Not started`}</dd>
+            <dt>{gt`Last activity`}</dt>
+            <dd className="tabular-nums">{ageLabel(part.lastEventAt) ?? gt`No activity yet`}</dd>
+            <dt>{gt`Cost`}</dt>
+            <dd className="tabular-nums">{formatCost(part.cost) ?? gt`Nothing spent yet`}</dd>
           </dl>
           {phases.length > 0 ? <PartPhases phases={phases} /> : null}
           {gate ? <PartGate gate={gate} age={ageLabel(gate.at)} /> : null}
@@ -221,7 +215,7 @@ export function PartSheet({
             {branch ? (
               <Button variant="outline" size="sm" onClick={() => copyToClipboard(branch)}>
                 <GitBranchIcon />
-                {isCopied ? gt("Copied") : gt("Copy branch")}
+                {isCopied ? gt`Copied` : gt`Copy branch`}
               </Button>
             ) : null}
             {mrUrl ? (
@@ -231,7 +225,7 @@ export function PartSheet({
                 render={<a href={mrUrl} target="_blank" rel="noreferrer" />}
               >
                 <PullRequestGlyph.pullRequest />
-                {gt("Open MR")}
+                {gt`Open MR`}
               </Button>
             ) : null}
           </div>

@@ -42,7 +42,7 @@ export function PluginCardActionButton({
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: m(msg("Could not {action}", { action: action.label.toLowerCase() })),
+          title: m(msg`Could not ${{ action: action.label.toLowerCase() }}`),
           description: error instanceof Error ? error.message : undefined,
         });
       })

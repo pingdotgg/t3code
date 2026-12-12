@@ -1,7 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, TextGenerationError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderInstallationGate from "../../../../apps/server/src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../../../../apps/server/src/provider/ProviderInstanceRegistry.ts";
@@ -43,6 +45,52 @@ const projectActionsInput = {
   existingCommands: ["pnpm run lint"],
   modelSelection: { instanceId: ProviderInstanceId.make("acme-provider"), model: "acme-model" },
 };
+
+it.effect.each([
+  { name: "default deadline", responseTimeout: "1 second", timesResponse: undefined, fails: true },
+  { name: "zero deadline", responseTimeout: "0 seconds", timesResponse: false, fails: true },
+  {
+    name: "answer before deadline",
+    responseTimeout: "3 seconds",
+    timesResponse: false,
+    fails: false,
+  },
+  { name: "no deadline", responseTimeout: undefined, timesResponse: undefined, fails: false },
+  { name: "runner owns deadline", responseTimeout: "1 second", timesResponse: true, fails: false },
+] as const)("generates a branch name with $name", ({ responseTimeout, timesResponse, fails }) =>
+  Effect.gen(function* () {
+    const textGeneration = fromRunner(
+      "Stub",
+      (request) =>
+        Effect.sleep("2 seconds").pipe(
+          Effect.andThen(decodeJsonReply(request, "Stub", '{"branch":"feature/add-check"}')),
+        ),
+      timesResponse === undefined ? undefined : { timesResponse },
+    );
+    const fiber = yield* Effect.forkChild(
+      textGeneration
+        .generateBranchName({
+          cwd: projectActionsInput.cwd,
+          message: "Add a check",
+          modelSelection: projectActionsInput.modelSelection,
+          responseTimeout,
+        })
+        .pipe(Effect.result),
+    );
+    yield* TestClock.adjust("2 seconds");
+    const result = yield* Fiber.join(fiber);
+
+    if (fails) {
+      assert(result._tag === "Failure");
+      assert.instanceOf(result.failure, TextGenerationError);
+      assert.strictEqual(result.failure.operation, "generateBranchName");
+      assert.strictEqual(result.failure.detail, `Timed out after ${responseTimeout}.`);
+    } else {
+      assert(result._tag === "Success");
+      assert.deepEqual(result.success, { branch: "feature/add-check" });
+    }
+  }),
+);
 
 it.effect("sends the project actions request once and trims both ends of every field", () =>
   Effect.gen(function* () {

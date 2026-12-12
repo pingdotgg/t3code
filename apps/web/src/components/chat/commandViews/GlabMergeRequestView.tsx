@@ -14,11 +14,11 @@ type BadgeVariant = NonNullable<ComponentProps<typeof Badge>["variant"]>;
 function stateBadge(gt: Gt, state: string): { text: string; variant: BadgeVariant } {
   switch (state) {
     case "opened":
-      return { text: gt("Open"), variant: "info" };
+      return { text: gt`Open`, variant: "info" };
     case "merged":
-      return { text: gt("Merged"), variant: "success" };
+      return { text: gt`Merged`, variant: "success" };
     case "closed":
-      return { text: gt("Closed"), variant: "secondary" };
+      return { text: gt`Closed`, variant: "secondary" };
     default:
       return { text: state, variant: "secondary" };
   }
@@ -37,10 +37,10 @@ export function GlabMergeRequestView({ view }: { readonly view: MergeRequestView
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
         <Badge variant={state.variant}>{state.text}</Badge>
-        {view.draft ? <Badge variant="outline">{gt("Draft")}</Badge> : null}
-        {view.hasConflicts ? <Badge variant="warning">{gt("Conflicts")}</Badge> : null}
+        {view.draft ? <Badge variant="outline">{gt`Draft`}</Badge> : null}
+        {view.hasConflicts ? <Badge variant="warning">{gt`Conflicts`}</Badge> : null}
         {view.blockingDiscussionsResolved === false ? (
-          <Badge variant="warning">{gt("Unresolved threads")}</Badge>
+          <Badge variant="warning">{gt`Unresolved threads`}</Badge>
         ) : null}
         {view.sourceBranch || view.targetBranch ? (
           <span className="inline-flex min-w-0 items-center gap-1">
@@ -49,7 +49,7 @@ export function GlabMergeRequestView({ view }: { readonly view: MergeRequestView
               <span className="truncate font-mono">{view.sourceBranch}</span>
             ) : null}
             {view.sourceBranch && view.targetBranch ? (
-              <ArrowRightIcon aria-label={gt("into")} className="size-3 shrink-0 text-icon-muted" />
+              <ArrowRightIcon aria-label={gt`into`} className="size-3 shrink-0 text-icon-muted" />
             ) : null}
             {view.targetBranch ? (
               <span className="shrink-0 font-mono">{view.targetBranch}</span>
@@ -64,17 +64,17 @@ export function GlabMergeRequestView({ view }: { readonly view: MergeRequestView
                 tone="muted"
                 render={<a href={pipelineHref} target="_blank" rel="noreferrer" />}
               >
-                {gt("Pipeline #{id}", { id: view.pipeline.id })}
+                {gt`Pipeline #${{ id: view.pipeline.id }}`}
               </InlineButton>
             ) : (
-              <span>{gt("Pipeline #{id}", { id: view.pipeline.id })}</span>
+              <span>{gt`Pipeline #${{ id: view.pipeline.id }}`}</span>
             )}
             <PipelineStatusBadge status={view.pipeline.status} />
           </span>
         ) : null}
         {href ? (
           <InlineButton tone="muted" render={<a href={href} target="_blank" rel="noreferrer" />}>
-            {gt("Open merge request")}
+            {gt`Open merge request`}
             <ExternalLinkIcon aria-hidden className="size-3 shrink-0" />
           </InlineButton>
         ) : null}

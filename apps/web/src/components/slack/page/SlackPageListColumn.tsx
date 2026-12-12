@@ -4,7 +4,7 @@ import type {
   SlackListTab,
   SlackRow,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { InboxIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -143,7 +143,7 @@ function SlackPageQueryRetry({
       title={title}
       action={
         <Button size="sm" variant="outline" disabled={disabled} onClick={onRetry}>
-          {gt("Try again")}
+          {gt`Try again`}
         </Button>
       }
     />
@@ -167,7 +167,7 @@ export function SlackPageQueryBody<A>({
   if (query.data !== null) return <>{children(query.data)}</>;
   if (query.error === null && query.isPending) {
     return expired ? (
-      <SlackPageQueryRetry title={gt("Slack is busy. Try again in a moment.")} onRetry={retry} />
+      <SlackPageQueryRetry title={gt`Slack is busy. Try again in a moment.`} onRetry={retry} />
     ) : (
       <SlackPageRowsSkeleton />
     );
@@ -179,10 +179,8 @@ export function SlackPageQueryBody<A>({
         busy === null
           ? failedTitle
           : busy.retryAfterSeconds === undefined
-            ? gt("Slack is busy. Try again in a moment.")
-            : gt("Slack is busy. Try again in {count, plural, one {# second} other {# seconds}}.", {
-                count: busy.retryAfterSeconds,
-              })
+            ? gt`Slack is busy. Try again in a moment.`
+            : gt`Slack is busy. Try again in ${plural({ count: busy.retryAfterSeconds }, { one: part`${{ count: busy.retryAfterSeconds }} second`, other: part`${{ count: busy.retryAfterSeconds }} seconds` })}.`
       }
       disabled={query.isPending && !expired}
       onRetry={retry}
@@ -210,30 +208,30 @@ function SlackPageList({
   const gt = useGT();
   const empty =
     tab === "dms" ? (
-      <SlackPageEmpty title={gt("No direct messages yet")} />
+      <SlackPageEmpty title={gt`No direct messages yet`} />
     ) : tab === "threads" ? (
       <SlackPageEmpty
-        title={gt("No threads yet")}
-        description={gt("Threads you've replied in show up here")}
+        title={gt`No threads yet`}
+        description={gt`Threads you've replied in show up here`}
       />
     ) : (
       <SlackPageEmpty
-        title={gt("No recent channels")}
-        description={gt("Channels you've posted or been mentioned in show up here")}
+        title={gt`No recent channels`}
+        description={gt`Channels you've posted or been mentioned in show up here`}
       />
     );
   return (
-    <SlackPageQueryBody query={query} failedTitle={gt("Couldn't load conversations")}>
+    <SlackPageQueryBody query={query} failedTitle={gt`Couldn't load conversations`}>
       {(list) => (
         <>
           {list.stale && list.rows.length > 0 ? (
             <p className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
-              {gt("Slack's search limit was reached, so this list may be out of date.")}
+              {gt`Slack's search limit was reached, so this list may be out of date.`}
             </p>
           ) : null}
           {tab === "channels" && list.rows.length > 0 ? (
             <h3 className="select-none px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-              {gt("Recent")}
+              {gt`Recent`}
             </h3>
           ) : null}
           <SlackRowList
@@ -247,7 +245,7 @@ function SlackPageList({
           />
           {tab === "channels" && list.rows.length > 0 ? (
             <p className="px-3 pt-2 text-xs text-muted-foreground">
-              {gt("Showing channels you've been active in recently.")}
+              {gt`Showing channels you've been active in recently.`}
             </p>
           ) : null}
         </>
@@ -306,10 +304,10 @@ export function SlackPageListColumn({
     channels: 0,
   };
   const labels: Readonly<Record<SlackPageTab, string>> = {
-    activity: gt("Activity"),
-    dms: gt("DMs"),
-    threads: gt("Threads"),
-    channels: gt("Channels"),
+    activity: gt`Activity`,
+    dms: gt`DMs`,
+    threads: gt`Threads`,
+    channels: gt`Channels`,
   };
 
   const submit = () => {
@@ -344,13 +342,13 @@ export function SlackPageListColumn({
       activityRows.length === 0 ? (
         <SlackPageEmpty
           icon={<InboxIcon aria-hidden className="size-6 text-muted-foreground" />}
-          title={gt("You're all caught up")}
-          description={gt("Mentions, replies in your threads and direct messages show up here")}
+          title={gt`You're all caught up`}
+          description={gt`Mentions, replies in your threads and direct messages show up here`}
         />
       ) : (
         <>
-          {section(gt("New"), groups.fresh)}
-          {section(gt("Earlier"), groups.earlier)}
+          {section(gt`New`, groups.fresh)}
+          {section(gt`Earlier`, groups.earlier)}
         </>
       );
   } else {
@@ -377,8 +375,8 @@ export function SlackPageListColumn({
           <InputGroupInput
             type="search"
             value={draft}
-            placeholder={gt("Search Slack")}
-            aria-label={gt("Search Slack")}
+            placeholder={gt`Search Slack`}
+            aria-label={gt`Search Slack`}
             onChange={(event) => setDraft(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -393,12 +391,7 @@ export function SlackPageListColumn({
           />
           {draft === "" ? null : (
             <InputGroupAddon align="inline-end">
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt("Clear search")}
-                onClick={clear}
-              >
+              <Button size="icon-xs" variant="ghost" aria-label={gt`Clear search`} onClick={clear}>
                 <XIcon aria-hidden />
               </Button>
             </InputGroupAddon>
@@ -406,7 +399,7 @@ export function SlackPageListColumn({
         </InputGroup>
         <SlackPageSearchStatus environmentId={environmentId} query={query} />
         <ToggleGroup
-          aria-label={gt("Slack lists")}
+          aria-label={gt`Slack lists`}
           value={query === undefined ? [tab] : []}
           onValueChange={(value) => {
             const next = value[0];

@@ -65,7 +65,7 @@ export function LivecheckThumbnail({
           onExpand ? (
             <button
               type="button"
-              aria-label={gt("Preview {caption}", { caption })}
+              aria-label={gt`Preview ${{ caption }}`}
               className="block size-full cursor-zoom-in"
               onClick={onExpand}
             >

@@ -280,8 +280,21 @@ describe("bootServiceCommandOutcomeUnknown", () => {
 
 describe("translated boot-service strings", () => {
   const english = catalogs["../../../i18n/translations/en.json"]!;
+  const icu = (entry: unknown): string => {
+    if (typeof entry === "string") return entry;
+    if (!Array.isArray(entry)) return String(entry);
+    return entry
+      .map((part: unknown) => {
+        if (!Array.isArray(part)) return icu(part);
+        const [name, type, branches] = part as [string, string?, Record<string, unknown>?];
+        if (type === undefined || branches === undefined) return `{${name}}`;
+        const cases = Object.entries(branches).map(([branch, body]) => `${branch} {${icu(body)}}`);
+        return `{${name}, ${type}, ${cases.join(" ")}}`;
+      })
+      .join("");
+  };
   const variables = (message: unknown) =>
-    [...new Set(String(message).match(/\{(?:machine|names|reason|count)\b/g))].sort();
+    [...new Set(icu(message).match(/\{(?:machine|names|reason|count)\b/g))].sort();
 
   it.each([
     "Start RuCode when {machine} boots",
@@ -299,7 +312,7 @@ describe("translated boot-service strings", () => {
     "Couldn't turn on the service on {machine}",
     "Couldn't turn off the service on {machine}",
   ])("keeps the variables of %j in every locale", (source) => {
-    const key = Object.keys(english).find((entry) => english[entry] === source);
+    const key = Object.keys(english).find((entry) => icu(english[entry]) === source);
     expect(key).toBeDefined();
     expect(Object.keys(catalogs).length).toBeGreaterThan(1);
     for (const [path, catalog] of Object.entries(catalogs)) {

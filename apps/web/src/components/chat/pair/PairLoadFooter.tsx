@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { refereeOverview } from "@t3tools/client-runtime/state/referee";
 import { worstHostPressureLevel, type EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { ServerIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -82,41 +82,30 @@ export function PairLoadFooter({ environmentId }: { readonly environmentId: Envi
     head !== null
       ? ahead <= 0
         ? gate
-          ? gt("Gate queued, next in line")
-          : gt("Job queued, next in line")
+          ? gt`Gate queued, next in line`
+          : gt`Job queued, next in line`
         : gate
-          ? gt("Gate queued behind {count, plural, one {{count} job} other {{count} jobs}}", {
-              count: ahead,
-            })
-          : gt("Job queued behind {count, plural, one {{count} job} other {{count} jobs}}", {
-              count: ahead,
-            })
+          ? gt`Gate queued behind ${plural({ count: ahead }, { one: part`${{ count: ahead }} job`, other: part`${{ count: ahead }} jobs` })}`
+          : gt`Job queued behind ${plural({ count: ahead }, { one: part`${{ count: ahead }} job`, other: part`${{ count: ahead }} jobs` })}`
       : overview?.runningLabelKind === "gates"
-        ? gt("{count, plural, one {{count} gate running} other {{count} gates running}}", {
-            count: referee?.runningCount ?? 0,
-          })
+        ? gt`${plural({ count: referee?.runningCount ?? 0 }, { one: part`${{ count: referee?.runningCount ?? 0 }} gate running`, other: part`${{ count: referee?.runningCount ?? 0 }} gates running` })}`
         : overview?.runningLabelKind === "jobs"
-          ? gt("{count, plural, one {{count} job running} other {{count} jobs running}}", {
-              count: referee?.runningCount ?? 0,
-            })
+          ? gt`${plural({ count: referee?.runningCount ?? 0 }, { one: part`${{ count: referee?.runningCount ?? 0 }} job running`, other: part`${{ count: referee?.runningCount ?? 0 }} jobs running` })}`
           : null;
 
   const parts: Array<LinePart> = [];
   if (machine !== null && machine !== "") parts.push({ key: "machine", node: machine });
   if (connected) {
-    if (onMac) parts.push({ key: "sleep", node: gt("Stops when this Mac sleeps") });
+    if (onMac) parts.push({ key: "sleep", node: gt`Stops when this Mac sleeps` });
     if (referee !== null) parts.push({ key: "mode", node: modeLabel(referee.mode) });
     if (sample !== null && sample.cpuUtilization !== null) {
       const percent = Math.round(Math.max(0, Math.min(1, sample.cpuUtilization)) * 100);
-      parts.push({ key: "cpu", node: gt("CPU {percent}%", { percent }) });
+      parts.push({ key: "cpu", node: gt`CPU ${{ percent }}%` });
     }
     if (sample !== null && sample.totalMemoryBytes > 0) {
       parts.push({
         key: "memory",
-        node: gt("{used} of {total} GB", {
-          used: Math.round((sample.totalMemoryBytes - sample.availableMemoryBytes) / GiB),
-          total: Math.round(sample.totalMemoryBytes / GiB),
-        }),
+        node: gt`${{ used: Math.round((sample.totalMemoryBytes - sample.availableMemoryBytes) / GiB) }} of ${{ total: Math.round(sample.totalMemoryBytes / GiB) }} GB`,
       });
     }
     if (activity !== null) parts.push({ key: "activity", node: activity });

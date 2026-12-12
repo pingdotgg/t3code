@@ -4,7 +4,7 @@ import {
   type PluginCard,
   type PluginCheckState,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
@@ -105,22 +105,22 @@ function verifyOutcome(
   const states = new Set(checks.map((check) => check.state));
   if (states.has("fail"))
     return {
-      label: resolve(msg("Failed", { $context: "status of a check, phase or run" })),
+      label: resolve(msg({ context: "status of a check, phase or run" })`Failed`),
       tone: "destructive",
     };
   if (states.has("running") || states.has("pending")) {
     return {
-      label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
+      label: resolve(msg({ context: "status of a check, phase or run" })`Running`),
       tone: "muted",
     };
   }
   if (states.has("stale"))
     return {
-      label: resolve(msg("Stale", { $context: "status of a check, phase or run" })),
+      label: resolve(msg({ context: "status of a check, phase or run" })`Stale`),
       tone: "warning",
     };
   return {
-    label: resolve(msg("Passed", { $context: "status of a check, phase or run" })),
+    label: resolve(msg({ context: "status of a check, phase or run" })`Passed`),
     tone: "success",
   };
 }
@@ -138,7 +138,7 @@ export function cardSummary(
         outcome:
           card.data.state === "open" && decisionWaitsOnPerson(card.data)
             ? {
-                label: resolve(msg("Waiting", { $context: "status of a check, phase or run" })),
+                label: resolve(msg({ context: "status of a check, phase or run" })`Waiting`),
                 tone: "warning",
               }
             : null,
@@ -146,7 +146,7 @@ export function cardSummary(
     case "dispatch.plan": {
       const status = phaseStatus(card.data.status, resolve);
       return {
-        label: `${resolve(msg("Plan", { $context: "noun, an agent's work plan" }))} · ${card.data.task} · ${planSummary(card.data, resolve)}`,
+        label: `${resolve(msg({ context: "noun, an agent's work plan" })`Plan`)} · ${card.data.task} · ${planSummary(card.data, resolve)}`,
         outcome: isDraftPlan(card.data)
           ? null
           : { label: tierLabel(status.label), tone: status.tone },
@@ -155,9 +155,9 @@ export function cardSummary(
     case "dispatch.runProgress":
       return {
         label: [
-          resolve(msg("Run", { $context: "noun, one agent run of a plan part" })),
+          resolve(msg({ context: "noun, one agent run of a plan part" })`Run`),
           card.data.part,
-          resolve(msg("wave {wave}", { wave: card.data.wave })),
+          resolve(msg`wave ${{ wave: card.data.wave }}`),
           runSummary(card.data, resolve),
         ].join(" · "),
         outcome: {
@@ -168,12 +168,10 @@ export function cardSummary(
     case "dispatch.verify":
       return {
         label: [
-          resolve(msg("Verify", { $context: "noun, a verification run" })),
+          resolve(msg({ context: "noun, a verification run" })`Verify`),
           card.data.task,
           resolve(
-            msg("{count, plural, one {{count} check} other {{count} checks}}", {
-              count: card.data.checks.length,
-            }),
+            msg`${plural({ count: card.data.checks.length }, { one: part`${{ count: card.data.checks.length }} check`, other: part`${{ count: card.data.checks.length }} checks` })}`,
           ),
         ].join(" · "),
         outcome: verifyOutcome(card.data.checks, resolve),
@@ -187,24 +185,22 @@ export function cardSummary(
     }
     case "livecheck.progress": {
       const meta = progressMeta(card.data, resolve);
-      const checking = resolve(msg("Checking {target}", { target: card.data.target }));
+      const checking = resolve(msg`Checking ${{ target: card.data.target }}`);
       return {
         label: meta === null ? checking : `${checking} · ${meta}`,
         outcome: {
-          label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
+          label: resolve(msg({ context: "status of a check, phase or run" })`Running`),
           tone: "muted",
         },
       };
     }
     case "iter8.round":
       return {
-        label: `${resolve(msg("Round {round}", { round: card.data.round }))} · ${
+        label: `${resolve(msg`Round ${{ round: card.data.round }}`)} · ${
           card.data.notes.length === 0
             ? resolve(msg("No notes yet"))
             : resolve(
-                msg("{count, plural, one {{count} note} other {{count} notes}}", {
-                  count: card.data.notes.length,
-                }),
+                msg`${plural({ count: card.data.notes.length }, { one: part`${{ count: card.data.notes.length }} note`, other: part`${{ count: card.data.notes.length }} notes` })}`,
               )
         }`,
         outcome: null,
@@ -218,7 +214,7 @@ export function cardSummary(
         label: `${summary.verb} ${card.data.branch} · ${summary.label}`,
         outcome: failedBatch
           ? {
-              label: resolve(msg("Failed", { $context: "status of a check, phase or run" })),
+              label: resolve(msg({ context: "status of a check, phase or run" })`Failed`),
               tone: "destructive",
             }
           : pipelineText === null

@@ -16,53 +16,53 @@ export function SshLinkRoutesSetting() {
   const describe = (machine: SshMachineLinkStatus): { text: string; failed: boolean } => {
     switch (machine.state) {
       case "linked":
-        return { text: gt("Linked both ways"), failed: false };
+        return { text: gt`Linked both ways`, failed: false };
       case "linking":
-        return { text: gt("Linking…"), failed: false };
+        return { text: gt`Linking…`, failed: false };
       case "route-starting":
-        return { text: gt("Connecting…"), failed: false };
+        return { text: gt`Connecting…`, failed: false };
       case "route-unavailable":
         switch (machine.reason) {
           case "auth":
-            return { text: gt("Needs SSH key or agent sign-in"), failed: true };
+            return { text: gt`Needs SSH key or agent sign-in`, failed: true };
           case "forward-failed":
             return {
-              text: gt("Couldn't open the connection; retries when you reconnect"),
+              text: gt`Couldn't open the connection; retries when you reconnect`,
               failed: true,
             };
           case "exited":
-            return { text: gt("Connection dropped; retries when you reconnect"), failed: true };
+            return { text: gt`Connection dropped; retries when you reconnect`, failed: true };
           case "exposed":
             return {
-              text: gt("The SSH server shares forwarded ports with its network; link stopped"),
+              text: gt`The SSH server shares forwarded ports with its network; link stopped`,
               failed: true,
             };
           case "unverified":
             return {
-              text: gt("Couldn't confirm the return port is private; link stopped"),
+              text: gt`Couldn't confirm the return port is private; link stopped`,
               failed: true,
             };
           case "no-local-server":
-            return { text: gt("This Mac's local server is off"), failed: false };
+            return { text: gt`This Mac's local server is off`, failed: false };
           default:
             return {
-              text: gt("Off", { $context: "status of an SSH machine whose link is switched off" }),
+              text: gt({ context: "status of an SSH machine whose link is switched off" })`Off`,
               failed: false,
             };
         }
       case "not-connected":
-        return { text: gt("Not connected"), failed: false };
+        return { text: gt`Not connected`, failed: false };
       case "no-route":
-        return { text: gt("Can't keep this machine linked over this connection"), failed: false };
+        return { text: gt`Can't keep this machine linked over this connection`, failed: false };
       case "linked-environments-off":
         return {
-          text: gt("Turn on Linked environments in Labs on both machines"),
+          text: gt`Turn on Linked environments in Labs on both machines`,
           failed: false,
         };
       case "no-permission":
-        return { text: gt("This device can't manage links there"), failed: false };
+        return { text: gt`This device can't manage links there`, failed: false };
       case "failed":
-        return { text: gt("Couldn't link; reconnect to try again"), failed: true };
+        return { text: gt`Couldn't link; reconnect to try again`, failed: true };
     }
   };
 
@@ -70,12 +70,10 @@ export function SshLinkRoutesSetting() {
     <SettingsRow
       {...searchableSetting("ssh-link-routes")}
       devicePreference
-      description={gt(
-        "While RuCode is open, this Mac and your connected SSH machines can reach each other, so threads can move between them in either direction.",
-      )}
+      description={gt`While RuCode is open, this Mac and your connected SSH machines can reach each other, so threads can move between them in either direction.`}
       status={
         state === null ? undefined : machines.length === 0 ? (
-          <span className="block">{gt("No SSH machines connected")}</span>
+          <span className="block">{gt`No SSH machines connected`}</span>
         ) : (
           machines.map((machine) => {
             const { text, failed } = describe(machine);
@@ -98,7 +96,7 @@ export function SshLinkRoutesSetting() {
               console.warn("Couldn't change SSH link routes", cause);
             });
           }}
-          aria-label={gt("Keep SSH machines linked")}
+          aria-label={gt`Keep SSH machines linked`}
         />
       }
     />

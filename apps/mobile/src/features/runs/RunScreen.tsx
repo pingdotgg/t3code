@@ -71,21 +71,21 @@ function useRunActionFailureSentence(failure: RunActionFailure): string {
   const gt = useGT();
   switch (failure) {
     case "interrupted":
-      return gt("The connection dropped before the server answered.");
+      return gt`The connection dropped before the server answered.`;
     case "no-permission":
-      return gt("You can't send messages on this environment.");
+      return gt`You can't send messages on this environment.`;
     case "run-closed":
-      return gt("This run has closed.");
+      return gt`This run has closed.`;
     case "run-not-found":
-      return gt("This run could not be found.");
+      return gt`This run could not be found.`;
     case "refused":
-      return gt("The server refused the message.");
+      return gt`The server refused the message.`;
     case "steering-unavailable":
-      return gt("Messaging isn't available on this environment.");
+      return gt`Messaging isn't available on this environment.`;
     case "dispatch":
-      return gt("Dispatch could not take the message.");
+      return gt`Dispatch could not take the message.`;
     case "unknown":
-      return gt("The server didn't confirm it.");
+      return gt`The server didn't confirm it.`;
   }
 }
 
@@ -103,18 +103,18 @@ function RunNoticeBanner(props: {
   const message =
     notice.action === "send"
       ? unconfirmed
-        ? gt("Your message wasn't confirmed and may not have arrived. {reason}", { reason })
-        : gt("Your message wasn't sent. {reason}", { reason })
+        ? gt`Your message wasn't confirmed and may not have arrived. ${{ reason }}`
+        : gt`Your message wasn't sent. ${{ reason }}`
       : notice.action === "retry"
-        ? gt("Couldn't send that message again. {reason}", { reason })
-        : gt("Couldn't cancel that message. {reason}", { reason });
+        ? gt`Couldn't send that message again. ${{ reason }}`
+        : gt`Couldn't cancel that message. ${{ reason }}`;
   return (
     <View className="gap-2">
       <ErrorBanner message={message} />
       {unconfirmed ? (
         <View className="flex-row justify-end">
           <Button
-            label={gt("Send again")}
+            label={gt`Send again`}
             size="compact"
             disabled={props.disabled}
             onPress={props.onSendAgain}
@@ -130,13 +130,13 @@ function useAvailabilityMessage(availability: RunsAvailability, env: string): st
   if (availability.kind !== "unavailable") return null;
   switch (availability.reason) {
     case "dp-missing":
-      return gt("Dispatch isn't installed on {env}, so this run can't be messaged.", { env });
+      return gt`Dispatch isn't installed on ${{ env }}, so this run can't be messaged.`;
     case "dp-incompatible":
-      return gt("Dispatch on {env} is too old to message this run.", { env });
+      return gt`Dispatch on ${{ env }} is too old to message this run.`;
     case "dp-failed":
-      return gt("Dispatch failed on {env}, so this run can't be messaged.", { env });
+      return gt`Dispatch failed on ${{ env }}, so this run can't be messaged.`;
     case "claude-signed-out":
-      return gt("Claude is signed out on {env}, so this run can't be messaged.", { env });
+      return gt`Claude is signed out on ${{ env }}, so this run can't be messaged.`;
   }
 }
 
@@ -163,7 +163,7 @@ export function RunScreen(props: {
   const [composerHeight, setComposerHeight] = useState(0);
 
   const environmentLabel =
-    useSavedRemoteConnection(environmentId)?.environmentLabel ?? gt("Environment");
+    useSavedRemoteConnection(environmentId)?.environmentLabel ?? gt`Environment`;
   const viewContext = useRunViewContext(environmentId, live);
   const statusLine = runStatusLineView(run, live, viewContext);
   const { status } = statusLine;
@@ -271,7 +271,7 @@ export function RunScreen(props: {
       : [
           {
             id: "open-supervisor-thread",
-            title: gt("Open supervisor thread"),
+            title: gt`Open supervisor thread`,
             icon: "text.bubble",
             onPress: () => openRoleThread(supervisorThreadId),
           },
@@ -281,7 +281,7 @@ export function RunScreen(props: {
       : [
           {
             id: "open-driver-thread",
-            title: gt("Open driver thread"),
+            title: gt`Open driver thread`,
             icon: "terminal",
             onPress: () => openRoleThread(driverThreadId),
           },
@@ -306,7 +306,7 @@ export function RunScreen(props: {
           menus={
             menuItems.length === 0
               ? []
-              : [{ title: gt("Run actions"), icon: "ellipsis", items: menuItems }]
+              : [{ title: gt`Run actions`, icon: "ellipsis", items: menuItems }]
           }
           hideBottomBorder
         />
@@ -344,8 +344,8 @@ export function RunScreen(props: {
               role="tab"
               size="compact"
               options={[
-                { value: "driver", label: gt("Driver") },
-                { value: "supervisor", label: gt("Supervisor check-ins") },
+                { value: "driver", label: gt`Driver` },
+                { value: "supervisor", label: gt`Supervisor check-ins` },
               ]}
               selected={role}
               onSelect={setRole}

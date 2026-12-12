@@ -19,10 +19,10 @@ export function useSlackDismiss(environmentId: EnvironmentId) {
     const result = await runDismiss({ environmentId, input });
     if (result._tag !== "Success") return;
     const id = toastManager.add({
-      title: gt("Dismissed"),
+      title: gt`Dismissed`,
       data: { actionVariant: "outline" },
       actionProps: {
-        children: gt("Undo"),
+        children: gt`Undo`,
         onClick: () => {
           toastManager.close(id);
           void runUndismiss({ environmentId, input });

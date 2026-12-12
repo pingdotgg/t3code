@@ -21,7 +21,7 @@ function useNotesFolderLabel(environmentId: EnvironmentId | null) {
   const configs = useServerConfigs();
   const configured =
     environmentId === null ? undefined : configs.get(environmentId)?.settings.notesDirectory;
-  return configured ?? gt("RuCode home/notes");
+  return configured ?? gt`RuCode home/notes`;
 }
 
 function NotesFolderLine({
@@ -54,7 +54,7 @@ function NotesSkeletonRow({ children }: { readonly children: ReactNode }) {
 export function NotesListSkeleton() {
   const gt = useGT();
   return (
-    <div role="status" aria-label={gt("Loading notes")} className="flex flex-col gap-0.5 px-2">
+    <div role="status" aria-label={gt`Loading notes`} className="flex flex-col gap-0.5 px-2">
       <Skeleton className="mx-2 mt-3 mb-2 h-3 w-16" />
       <NotesSkeletonRow>
         <Skeleton className="h-4 w-3/4" />

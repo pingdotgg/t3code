@@ -159,12 +159,14 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       checkArgs.push(args);
       yield* Queue.offer(listenerChecks, remotePort);
       const stdout = (options.remoteListeners ?? loopbackListener)(remotePort);
+      const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(stdout === null ? 255 : 0));
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(999),
         stdout: Stream.make(new TextEncoder().encode(stdout ?? "")),
         stderr: Stream.empty,
         all: Stream.empty,
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(stdout === null ? 255 : 0)),
+        exitCode,
+        exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -207,6 +209,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
         stderr,
         all: stderr,
         exitCode: Deferred.await(exitCode),
+        exitStatus: Effect.map(Deferred.await(exitCode), (code) => ({ _tag: "Exited", code })),
         isRunning: Deferred.isDone(exitCode).pipe(Effect.map((done) => !done)),
         kill: () =>
           Effect.sync(() => {

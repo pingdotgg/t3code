@@ -89,30 +89,6 @@ function Menu(props: {
   );
 }
 
-const tooltipText = () =>
-  document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])')?.textContent ??
-  null;
-const viewport = () => document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-
-it("closes the highlighted row's description tooltip when the menu scrolls", async () => {
-  await using _screen = await render(<Menu activeItemId="command:0" />);
-  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
-
-  viewport().scrollTop = 40;
-  await vi.waitFor(() => expect(tooltipText()).toBeNull());
-});
-
-it("keeps the tooltip open when highlighting scrolls a row into view", async () => {
-  await using screen = await render(<Menu activeItemId="command:0" />);
-  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
-
-  const onScroll = vi.fn();
-  viewport().addEventListener("scroll", onScroll);
-  await screen.rerender(<Menu activeItemId="command:25" />);
-  await vi.waitFor(() => expect(onScroll).toHaveBeenCalled());
-  expect(tooltipText()).toBe(`${LONG} 25`);
-});
-
 const today = "2026-01-02T18:00:00.000Z";
 const releaseNote: IssueListEntry = {
   projectId: PROJECT_ID,

@@ -3,7 +3,7 @@ import type {
   GlabPipelineJob,
   GlabPipelineView as PipelineViewModel,
 } from "@t3tools/shared/commandViews/types";
-import { useGT } from "gt-react";
+import { useGT, plural } from "gt-react";
 import {
   ChevronRightIcon,
   CircleCheckIcon,
@@ -44,20 +44,20 @@ function pipelineStatusVariant(status: string): BadgeVariant {
 }
 
 function pipelineStatusText(gt: Gt, status: string): string {
-  if (WAITING_STATUSES.has(status)) return gt("Pending");
+  if (WAITING_STATUSES.has(status)) return gt`Pending`;
   switch (status) {
     case "success":
-      return gt("Passed");
+      return gt`Passed`;
     case "failed":
-      return gt("Failed");
+      return gt`Failed`;
     case "running":
-      return gt("Running");
+      return gt`Running`;
     case "canceled":
-      return gt("Canceled");
+      return gt`Canceled`;
     case "skipped":
-      return gt("Skipped");
+      return gt`Skipped`;
     case "manual":
-      return gt("Manual");
+      return gt`Manual`;
     default:
       return status;
   }
@@ -80,17 +80,17 @@ const STAGE_ICON: Record<StageStatus, { readonly icon: LucideIcon; readonly tone
 function stageStatusText(gt: Gt, status: StageStatus): string {
   switch (status) {
     case "failed":
-      return gt("failed");
+      return gt`failed`;
     case "running":
-      return gt("running");
+      return gt`running`;
     case "pending":
-      return gt("pending");
+      return gt`pending`;
     case "warning":
-      return gt("passed with warnings");
+      return gt`passed with warnings`;
     case "passed":
-      return gt("passed");
+      return gt`passed`;
     case "skipped":
-      return gt("skipped");
+      return gt`skipped`;
   }
 }
 
@@ -98,7 +98,7 @@ function FailedJobRow({ job }: { readonly job: GlabPipelineJob }) {
   const gt = useGT();
   const href = resolveExternalWebLinkHref(job.webUrl);
   const detail = [
-    job.allowFailure ? gt("Allowed to fail") : null,
+    job.allowFailure ? gt`Allowed to fail` : null,
     job.failureReason ?? null,
     job.durationSeconds === undefined ? null : formatDuration(job.durationSeconds * 1000),
   ].filter((part) => part !== null);
@@ -118,9 +118,9 @@ function FailedJobRow({ job }: { readonly job: GlabPipelineJob }) {
         <InlineButton
           tone="muted"
           render={<a href={href} target="_blank" rel="noreferrer" />}
-          aria-label={gt("Open the {job} log", { job: job.name })}
+          aria-label={gt`Open the ${{ job: job.name }} log`}
         >
-          {gt("Open log")}
+          {gt`Open log`}
           <ExternalLinkIcon aria-hidden className="size-3 shrink-0" />
         </InlineButton>
       ) : null}
@@ -141,7 +141,7 @@ export function GlabPipelineView({ view }: { readonly view: PipelineViewModel })
     <div className="space-y-1.5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
         <span className="text-sm font-medium text-foreground">
-          {gt("Pipeline #{id}", { id: view.id })}
+          {gt`Pipeline #${{ id: view.id }}`}
         </span>
         <PipelineStatusBadge status={view.status} />
         {view.ref ? (
@@ -153,10 +153,10 @@ export function GlabPipelineView({ view }: { readonly view: PipelineViewModel })
         {view.durationSeconds === undefined ? null : (
           <span className="tabular-nums">{formatDuration(view.durationSeconds * 1000)}</span>
         )}
-        {finishedAt ? <span>{gt("Finished {time}", { time: finishedAt })}</span> : null}
+        {finishedAt ? <span>{gt`Finished ${{ time: finishedAt }}`}</span> : null}
         {href ? (
           <InlineButton tone="muted" render={<a href={href} target="_blank" rel="noreferrer" />}>
-            {gt("View pipeline")}
+            {gt`View pipeline`}
             <ExternalLinkIcon aria-hidden className="size-3 shrink-0" />
           </InlineButton>
         ) : null}
@@ -164,7 +164,7 @@ export function GlabPipelineView({ view }: { readonly view: PipelineViewModel })
       {view.stages.length > 0 ? (
         <ol
           className="flex flex-wrap items-center gap-x-1.5 gap-y-1"
-          aria-label={gt("Pipeline stages")}
+          aria-label={gt`Pipeline stages`}
         >
           {view.stages.map((stage, index) => {
             const status = stageStatus(stage);
@@ -198,9 +198,7 @@ export function GlabPipelineView({ view }: { readonly view: PipelineViewModel })
       {failedJobs.length > 0 ? (
         <div>
           <div className="pt-1.5 pb-0.5 font-medium text-muted-foreground">
-            {gt("{count, plural, one {Failed job} other {Failed jobs}}", {
-              count: failedJobs.length,
-            })}
+            {gt`${plural({ count: failedJobs.length }, { one: "Failed job", other: "Failed jobs" })}`}
           </div>
           <ul className="flex flex-col">
             {failedJobs.map((job) => (

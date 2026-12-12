@@ -8,10 +8,12 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isCommandAvailable } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
+import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,6 +23,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
+import { readAlwaysOn } from "../cloud/alwaysOn.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
@@ -28,7 +31,7 @@ import { claudeTerminalSessionsDefault as resolveClaudeTerminalSessionsDefault }
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { SlackFixtureState } from "../slack/SlackFixture.ts";
 import { SLACK_FIXTURE_ENV } from "../slack/SlackLayer.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
@@ -206,8 +209,15 @@ export const make = Effect.gen(function* () {
   const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const environmentId = yield* identity.getEnvironmentId;
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
-  const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
-  const machine = yield* detectServerEnvironmentMachineKind();
+  // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.
+  const hostMetadataFiber = yield* Effect.all(
+    {
+      label: resolveServerEnvironmentLabel({ cwdBaseName }),
+      machine: detectServerEnvironmentMachineKind(),
+    },
+    { concurrency: "unbounded" },
+  ).pipe(Effect.forkScoped);
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
@@ -224,14 +234,8 @@ export const make = Effect.gen(function* () {
     serverConfig.baseDir,
   );
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
-  const descriptor: ExecutionEnvironmentDescriptor = {
+  const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
-    label,
-    platform: {
-      os: platformOs(hostPlatform),
-      arch: platformArch(hostArchitecture),
-      ...(machine === null ? {} : { machine }),
-    },
     serverVersion: packageJson.version,
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
     ...(databaseMigration === undefined ? {} : { databaseMigration }),
@@ -240,6 +244,7 @@ export const make = Effect.gen(function* () {
       connectionProbe: true,
       attachmentUploads: true,
       accessTokenRenewal: true,
+      sessionKeyPairing: true,
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       pullRequests: true,
@@ -292,9 +297,11 @@ export const make = Effect.gen(function* () {
       threadPullRequestLinking: true,
       serverResolvedCommandContext: true,
       threadStop: true,
+      threadWorkspaceMoves: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
       previewTunnelSetting: true,
       environmentIcon: true,
+      environmentName: true,
       projectCloneTracking: true,
       projectOrganization: true,
       ignoredFileListing: true,
@@ -315,12 +322,14 @@ export const make = Effect.gen(function* () {
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       peerLinks: true,
+      threadGroups: true,
       mcpModeLimitHeader: true,
       linkFence: true,
       linkThreadStream: true,
       linkClientPairing: true,
       linkPairingForLink: true,
       threadImport: true,
+      runScopedThreadWait: true,
       mcpApprovalCodes: true,
       peerLinkPairingCodes: true,
       mcpHostedApproval: true,
@@ -328,23 +337,29 @@ export const make = Effect.gen(function* () {
       shellOlderSettled: true,
       htmlPreviewTheme: true,
       agentFeedback: true,
+      wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };
 
-  // Publishing opt-in and relay links change at runtime (also from the `t3 connect` CLI), so the
-  // capability is read per request. The descriptor is the clients' liveness probe: when file I/O
-  // stalls, answer with the last value read and keep one shared read in flight instead of hanging.
+  // Publishing opt-in, relay links and uptime change at runtime (also from the `t3 connect` CLI),
+  // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
+  // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
-  let lastAgentActivityPublishing = false;
-  let pendingRead: Deferred.Deferred<boolean> | undefined;
+  const readRuntimeFields = Effect.all({
+    agentActivityPublishing: readAgentActivityPublishingActive(secrets),
+    alwaysOn: readAlwaysOn(secrets),
+  });
+  type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
+  let lastRuntimeFields: RuntimeFields = { agentActivityPublishing: false, alwaysOn: undefined };
+  let pendingRead: Deferred.Deferred<RuntimeFields> | undefined;
   const startRead = Effect.suspend(() => {
     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
-    const read = Deferred.makeUnsafe<boolean>();
+    const read = Deferred.makeUnsafe<RuntimeFields>();
     pendingRead = read;
-    return readAgentActivityPublishingActive(secrets).pipe(
-      Effect.tap((active) =>
+    return readRuntimeFields.pipe(
+      Effect.tap((fields) =>
         Effect.sync(() => {
-          lastAgentActivityPublishing = active;
+          lastRuntimeFields = fields;
         }),
       ),
       Effect.ensuring(
@@ -357,9 +372,31 @@ export const make = Effect.gen(function* () {
       Effect.as(read),
     );
   }).pipe(Effect.uninterruptible);
-  const agentActivityPublishing = startRead.pipe(
+  const runtimeFields = startRead.pipe(
     Effect.flatMap((read) => Deferred.await(read).pipe(Effect.timeoutOption("1 second"))),
-    Effect.map(Option.getOrElse(() => lastAgentActivityPublishing)),
+    Effect.map(Option.getOrElse(() => lastRuntimeFields)),
+  );
+
+  // A settings `environmentName` renames this environment live; empty uses the machine's name.
+  // Settings are cached in memory, but a reload can wait on disk, so a stall keeps the last name.
+  let lastEnvironmentName = "";
+  const currentSettings = Effect.serviceOption(ServerSettings.ServerSettingsService).pipe(
+    Effect.map(Option.orElse(() => serverSettings)),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.undefined,
+        onSome: (settings) => settings.getSettings,
+      }),
+    ),
+  );
+  const environmentName = currentSettings.pipe(
+    Effect.map((settings) => {
+      lastEnvironmentName = settings?.environmentName.trim() ?? "";
+      return lastEnvironmentName;
+    }),
+    Effect.timeoutOption("1 second"),
+    Effect.map(Option.getOrElse(() => lastEnvironmentName)),
+    Effect.orElseSucceed(() => lastEnvironmentName),
   );
 
   // Same gate the Slack layer applies, so a fixture-backed dev server reports a gateway.
@@ -369,22 +406,17 @@ export const make = Effect.gen(function* () {
       Effect.map((fixture) => Option.flatMap(fixture, decodeSlackFixture).pipe(Option.isSome)),
       Effect.orElseSucceed(() => false),
     ));
-  // Settings are read from the requesting fiber: this layer is built before the settings service
-  // exists in server.ts, so a build-time lookup would never see it.
   const slackGatewayAvailable = Effect.fn("ServerEnvironment.slackGateway")(function* () {
     if (slackFixtureActive) return true;
-    const settings = yield* Effect.serviceOption(ServerSettingsService);
-    const command = Option.isNone(settings)
-      ? SLACK_DEFAULT_COMMAND
-      : yield* settings.value.getSettings.pipe(
-          Effect.map((current) => current.slack.command),
-          Effect.catchTags({
-            ServerSettingsError: (cause) =>
-              Effect.logWarning("Failed to read the Slack command setting", { cause }).pipe(
-                Effect.as(SLACK_DEFAULT_COMMAND),
-              ),
-          }),
-        );
+    const command = yield* currentSettings.pipe(
+      Effect.map((settings) => settings?.slack.command ?? SLACK_DEFAULT_COMMAND),
+      Effect.catchTags({
+        ServerSettingsError: (cause) =>
+          Effect.logWarning("Failed to read the Slack command setting", { cause }).pipe(
+            Effect.as(SLACK_DEFAULT_COMMAND),
+          ),
+      }),
+    );
     return yield* isCommandAvailable(command);
   });
   const cachedSlackGateway = yield* makeStaleWhileRevalidate(
@@ -394,22 +426,41 @@ export const make = Effect.gen(function* () {
     ),
     "1 minute",
   );
-  const slackGateway = cachedSlackGateway.pipe(
+  const slackGateway = cachedSlackGateway.read.pipe(
     Effect.timeoutOption("1 second"),
     Effect.map(Option.getOrElse(() => false)),
   );
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-    getDescriptor: Effect.all(
-      { agentActivityPublishing, slackGateway },
-      { concurrency: "unbounded" },
-    ).pipe(
-      Effect.map((dynamic) => ({
-        ...descriptor,
-        capabilities: { ...descriptor.capabilities, ...dynamic },
-      })),
-    ),
+    getDescriptor: Effect.gen(function* () {
+      const [
+        { label: machineLabel, machine },
+        { agentActivityPublishing, alwaysOn },
+        name,
+        slackGatewayAvailable,
+      ] = yield* Effect.all(
+        [Fiber.join(hostMetadataFiber), runtimeFields, environmentName, slackGateway],
+        {
+          concurrency: "unbounded",
+        },
+      );
+      return {
+        ...baseDescriptor,
+        label: name || machineLabel,
+        platform: {
+          os: platformOs(hostPlatform),
+          arch: platformArch(hostArchitecture),
+          ...(machine === null ? {} : { machine }),
+        },
+        ...(alwaysOn === undefined ? {} : { alwaysOn }),
+        capabilities: {
+          ...baseDescriptor.capabilities,
+          agentActivityPublishing,
+          slackGateway: slackGatewayAvailable,
+        },
+      };
+    }),
   });
 });
 

@@ -49,10 +49,10 @@ export function JiraIssueView({ view }: { readonly view: JiraIssueViewModel }) {
             {view.assignee}
           </span>
         ) : null}
-        {updated ? <span>{gt("Updated {time}", { time: updated })}</span> : null}
+        {updated ? <span>{gt`Updated ${{ time: updated }}`}</span> : null}
         {href ? (
           <InlineButton tone="muted" render={<a href={href} target="_blank" rel="noreferrer" />}>
-            {gt("Open in Jira")}
+            {gt`Open in Jira`}
             <ExternalLinkIcon aria-hidden className="size-3 shrink-0" />
           </InlineButton>
         ) : null}

@@ -1,5 +1,5 @@
 import type { SlackSearchView as SlackSearchViewModel } from "@t3tools/shared/commandViews/types";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { HashIcon } from "lucide-react";
 
 import { usePrimarySettings } from "~/hooks/useSettings";
@@ -20,7 +20,7 @@ export function SlackSearchView({ view }: { readonly view: SlackSearchViewModel 
   return (
     <div className="space-y-1.5">
       <div className="text-muted-foreground">
-        {gt("{count, plural, one {# message} other {# messages}}", { count: view.messages.length })}
+        {gt`${plural({ count: view.messages.length }, { one: part`${{ count: view.messages.length }} message`, other: part`${{ count: view.messages.length }} messages` })}`}
       </div>
       {view.messages.length > 0 ? (
         <ul className="flex flex-col">
@@ -42,9 +42,7 @@ export function SlackSearchView({ view }: { readonly view: SlackSearchViewModel 
                   </span>
                   {message.replyCount ? (
                     <span className="shrink-0 text-muted-foreground">
-                      {gt("{count, plural, one {# reply} other {# replies}}", {
-                        count: message.replyCount,
-                      })}
+                      {gt`${plural({ count: message.replyCount }, { one: part`${{ count: message.replyCount }} reply`, other: part`${{ count: message.replyCount }} replies` })}`}
                     </span>
                   ) : null}
                   {iso ? (

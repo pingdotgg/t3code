@@ -139,9 +139,9 @@ function SeatRow(props: {
   const { request } = props;
   const statusLabel =
     request === "approval"
-      ? gt("Approval", { $context: "thread status: needs approval" })
+      ? gt({ context: "thread status: needs approval" })`Approval`
       : request === "input"
-        ? gt("Input", { $context: "thread status: needs user input" })
+        ? gt({ context: "thread status: needs user input" })`Input`
         : seatStatusLabel;
   const style =
     request === null
@@ -170,17 +170,8 @@ function SeatRow(props: {
   const statusWithDuration = duration === null ? statusLabel : `${statusLabel} ${duration}`;
   const name =
     props.machineLabel === null
-      ? gt("{role} · {status} · {model}", {
-          role: roleLabel,
-          status: statusWithDuration,
-          model: view.model,
-        })
-      : gt("{role} · {status} · {model} on {machine}", {
-          role: roleLabel,
-          status: statusWithDuration,
-          model: view.model,
-          machine: props.machineLabel,
-        });
+      ? gt`${{ role: roleLabel }} · ${{ status: statusWithDuration }} · ${{ model: view.model }}`
+      : gt`${{ role: roleLabel }} · ${{ status: statusWithDuration }} · ${{ model: view.model }} on ${{ machine: props.machineLabel }}`;
 
   return (
     <SidebarMenuSubItem>

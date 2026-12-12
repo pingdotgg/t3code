@@ -50,8 +50,8 @@ export function useRunComposerBanner(input: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not reconnect environment"),
-          description: error instanceof Error ? error.message : gt("Failed to reconnect."),
+          title: gt`Could not reconnect environment`,
+          description: error instanceof Error ? error.message : gt`Failed to reconnect.`,
         }),
       );
     }
@@ -61,10 +61,10 @@ export function useRunComposerBanner(input: {
   const id = `run:${environmentId}:${run.slug}:${status.kind}`;
   const retryAction = (
     <Button size="xs" variant="ghost" onClick={() => void retryNow()}>
-      {gt("Retry now")}
+      {gt`Retry now`}
     </Button>
   );
-  const unreachableDetail = gt("It was running when last seen. Sending resumes when it's back.");
+  const unreachableDetail = gt`It was running when last seen. Sending resumes when it's back.`;
 
   switch (status.kind) {
     case "rate-limited":
@@ -74,10 +74,7 @@ export function useRunComposerBanner(input: {
         group: "attention",
         icon: <HourglassIcon />,
         title: statusLabel,
-        description: gt(
-          "Claude's usage window on {environment} is spent. Messages are still delivered, but the run can't act on them until the window resets.",
-          { environment: environmentLabel },
-        ),
+        description: gt`Claude's usage window on ${{ environment: environmentLabel }} is spent. Messages are still delivered, but the run can't act on them until the window resets.`,
       };
     case "offline":
       return {
@@ -95,7 +92,7 @@ export function useRunComposerBanner(input: {
         variant: "warning",
         group: "environment",
         icon: <WifiOffIcon />,
-        title: gt("Reconnecting to {environment}…", { environment: environmentLabel }),
+        title: gt`Reconnecting to ${{ environment: environmentLabel }}…`,
         description: unreachableDetail,
         actions: retryAction,
       };
@@ -105,15 +102,11 @@ export function useRunComposerBanner(input: {
         variant: "default",
         group: "attention",
         icon: <CircleStopIcon />,
-        title: gt("Pair closed"),
+        title: gt`Pair closed`,
         description:
           waves === null
             ? budget.text
-            : gt("{settled} of {total} waves merged, {budget}", {
-                settled: waves.settled,
-                total: waves.total,
-                budget: budget.text,
-              }),
+            : gt`${{ settled: waves.settled }} of ${{ total: waves.total }} waves merged, ${{ budget: budget.text }}`,
       };
     default:
       return null;

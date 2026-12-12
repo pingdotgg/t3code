@@ -6,7 +6,7 @@ import { SkillChipIcon } from "../SkillInlineText";
 export function LocalCommandChip({ name }: { readonly name: string }) {
   const gt = useGT();
   return (
-    <ContextChip kind="skill" aria-label={gt("Command {name}", { name })}>
+    <ContextChip kind="skill" aria-label={gt`Command ${{ name }}`}>
       <SkillChipIcon />
       <ContextChipLabel>{name}</ContextChipLabel>
     </ContextChip>

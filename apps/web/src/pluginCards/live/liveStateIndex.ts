@@ -8,7 +8,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -92,10 +92,10 @@ export function initiativeForThread(
 }
 
 const SPEND_TOOLTIPS = {
-  exact: msg("Exact", { $context: "how precise a spend total is" }),
-  estimated: msg("Estimated", { $context: "how precise a spend total is" }),
+  exact: msg({ context: "how precise a spend total is" })`Exact`,
+  estimated: msg({ context: "how precise a spend total is" })`Estimated`,
   incomplete: msg("Incomplete: some runs have no cost yet"),
-  unknown: msg("Unknown", { $context: "how precise a spend total is" }),
+  unknown: msg({ context: "how precise a spend total is" })`Unknown`,
 } as const;
 
 function spendMetric(
@@ -104,10 +104,10 @@ function spendMetric(
 ): InitiativeMetric {
   const approximate = spend.state === "estimated" || spend.state === "incomplete";
   return {
-    label: resolve(msg("Spend", { $context: "noun, money spent on runs" })),
+    label: resolve(msg({ context: "noun, money spent on runs" })`Spend`),
     value:
       spend.usd === null
-        ? resolve(msg("Unknown", { $context: "a spend total with no value" }))
+        ? resolve(msg({ context: "a spend total with no value" })`Unknown`)
         : `${approximate ? "~" : ""}$${spend.usd.toFixed(2)}`,
     fill: null,
     tone: null,
@@ -118,18 +118,15 @@ function spendMetric(
 type Wave = PluginLiveInitiative["wave"];
 
 const waveLabel = (wave: Wave, resolve: MessageResolver) =>
-  resolve(msg("Wave {current} of {total}", { current: wave.current, total: wave.total }));
+  resolve(msg`Wave ${{ current: wave.current }} of ${{ total: wave.total }}`);
 
 const noneValue = (resolve: MessageResolver) =>
-  resolve(msg("None", { $context: "a metric with nothing to count" }));
+  resolve(msg({ context: "a metric with nothing to count" })`None`);
 
 const wavePartsValue = (wave: Wave, resolve: MessageResolver) =>
   wave.partsTotal > 0
     ? resolve(
-        msg("{settled} of {total, plural, one {{total} part} other {{total} parts}}", {
-          settled: wave.partsSettled,
-          total: wave.partsTotal,
-        }),
+        msg`${{ settled: wave.partsSettled }} of ${plural({ total: wave.partsTotal }, { one: part`${{ total: wave.partsTotal }} part`, other: part`${{ total: wave.partsTotal }} parts` })}`,
       )
     : noneValue(resolve);
 
@@ -148,10 +145,7 @@ export function initiativeMetrics(
             fill: share(wave.partsSettled, wave.partsTotal),
             tone: null,
             tooltip: resolve(
-              msg("Parts settled in wave {current} of {total}", {
-                current: wave.current,
-                total: wave.total,
-              }),
+              msg`Parts settled in wave ${{ current: wave.current }} of ${{ total: wave.total }}`,
             ),
           },
         ]),
@@ -159,25 +153,23 @@ export function initiativeMetrics(
       label: resolve(msg("Runs settled")),
       value:
         settled.total > 0
-          ? resolve(msg("{count} of {total}", { count: settled.count, total: settled.total }))
+          ? resolve(msg`${{ count: settled.count }} of ${{ total: settled.total }}`)
           : noneValue(resolve),
       fill: share(settled.count, settled.total),
       tone: null,
       tooltip: resolve(msg("Runs settled out of all runs started")),
     },
     {
-      label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
+      label: resolve(msg({ context: "status of a check, phase or run" })`Running`),
       value: `${running}`,
       fill: null,
       tone: null,
       tooltip: resolve(msg("Runs working right now")),
     },
     {
-      label: resolve(msg("Decisions", { $context: "noun, choices agents ask for" })),
+      label: resolve(msg({ context: "noun, choices agents ask for" })`Decisions`),
       value:
-        openDecisions > 0
-          ? resolve(msg("{count} open", { count: openDecisions }))
-          : noneValue(resolve),
+        openDecisions > 0 ? resolve(msg`${{ count: openDecisions }} open`) : noneValue(resolve),
       fill: null,
       tone: openDecisions > 0 ? "warning" : null,
       tooltip: resolve(msg("Decisions waiting for an answer")),
@@ -190,12 +182,12 @@ export function formatAsOf(asOf: string, now: string, resolve: MessageResolver =
   const elapsed = Date.parse(now) - Date.parse(asOf);
   if (!(elapsed >= MINUTE_MS)) return resolve(msg("updated just now"));
   if (elapsed < HOUR_MS) {
-    return resolve(msg("updated {count}m ago", { count: Math.floor(elapsed / MINUTE_MS) }));
+    return resolve(msg`updated ${{ count: Math.floor(elapsed / MINUTE_MS) }}m ago`);
   }
   if (elapsed < DAY_MS) {
-    return resolve(msg("updated {count}h ago", { count: Math.floor(elapsed / HOUR_MS) }));
+    return resolve(msg`updated ${{ count: Math.floor(elapsed / HOUR_MS) }}h ago`);
   }
-  return resolve(msg("updated {count}d ago", { count: Math.floor(elapsed / DAY_MS) }));
+  return resolve(msg`updated ${{ count: Math.floor(elapsed / DAY_MS) }}d ago`);
 }
 
 type MemberShell = Pick<

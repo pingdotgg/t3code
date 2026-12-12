@@ -65,7 +65,7 @@ function ReviewRow({
       <TableCell>
         {card.activityAt === null ? (
           <span className="text-muted-foreground">
-            {gt("Unknown", { $context: "an activity time that cannot be read" })}
+            {gt({ context: "an activity time that cannot be read" })`Unknown`}
           </span>
         ) : (
           <span className="tabular-nums text-muted-foreground">
@@ -78,17 +78,14 @@ function ReviewRow({
       </TableCell>
       <TableCell>
         <span className="tabular-nums text-muted-foreground">
-          {gt("{merged} of {total} parts merged", {
-            merged: card.partsMerged,
-            total: card.partsTotal,
-          })}
+          {gt`${{ merged: card.partsMerged }} of ${{ total: card.partsTotal }} parts merged`}
         </span>
       </TableCell>
       <TableCell>
         {suggestion === "unverified"
-          ? gt("Unverified")
+          ? gt`Unverified`
           : suggestion === "dropped"
-            ? gt("Dropped", { $context: "initiative outcome" })
+            ? gt({ context: "initiative outcome" })`Dropped`
             : null}
       </TableCell>
       <TableCell className="w-px">
@@ -98,12 +95,12 @@ function ReviewRow({
           disabled={!close}
           aria-label={
             kind === "dropped"
-              ? gt("Drop {title}…", { title: card.title })
-              : gt("Close {title}…", { title: card.title })
+              ? gt`Drop ${{ title: card.title }}…`
+              : gt`Close ${{ title: card.title }}…`
           }
           onClick={() => onClose(card, kind)}
         >
-          {kind === "dropped" ? gt("Drop…") : gt("Close…")}
+          {kind === "dropped" ? gt`Drop…` : gt`Close…`}
         </Button>
       </TableCell>
     </TableRow>
@@ -132,8 +129,8 @@ export function BoardCleanupTable({
           <ArchiveIcon />
         </EmptyMedia>
         <EmptyHeader>
-          <EmptyTitle>{gt("Nothing open")}</EmptyTitle>
-          <EmptyDescription>{gt("Every initiative is closed.")}</EmptyDescription>
+          <EmptyTitle>{gt`Nothing open`}</EmptyTitle>
+          <EmptyDescription>{gt`Every initiative is closed.`}</EmptyDescription>
         </EmptyHeader>
       </Empty>
     );
@@ -142,13 +139,13 @@ export function BoardCleanupTable({
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>{gt("Initiative", { $context: "a multi-part plan an agent runs" })}</TableHead>
-          <TableHead>{gt("Environment")}</TableHead>
-          <TableHead>{gt("Last activity")}</TableHead>
-          <TableHead>{gt("Parts")}</TableHead>
-          <TableHead>{gt("Suggested")}</TableHead>
+          <TableHead>{gt({ context: "a multi-part plan an agent runs" })`Initiative`}</TableHead>
+          <TableHead>{gt`Environment`}</TableHead>
+          <TableHead>{gt`Last activity`}</TableHead>
+          <TableHead>{gt`Parts`}</TableHead>
+          <TableHead>{gt`Suggested`}</TableHead>
           <TableHead>
-            <span className="sr-only">{gt("Actions")}</span>
+            <span className="sr-only">{gt`Actions`}</span>
           </TableHead>
         </TableRow>
       </TableHeader>

@@ -78,7 +78,7 @@ export function NumberField(props: NumberFieldProps) {
             </Picker>
             <HStack>
               <Button
-                label={gt("Cancel")}
+                label={gt`Cancel`}
                 systemImage="xmark"
                 onPress={() => setOpen(false)}
                 modifiers={[
@@ -90,7 +90,7 @@ export function NumberField(props: NumberFieldProps) {
               />
               <Spacer />
               <Button
-                label={gt("Done")}
+                label={gt`Done`}
                 systemImage="checkmark"
                 onPress={() => {
                   setOpen(false);

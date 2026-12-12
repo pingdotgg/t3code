@@ -1,40 +1,38 @@
 import type { DispatchPairThreadRole } from "@t3tools/client-runtime/state/dispatch-pair";
-import { msg, useMessages } from "gt-react";
+import { msg, useMessages, type Msg } from "gt-react";
 
 import type { PairAction, PairSeatStatusKind } from "./pairView.logic";
 
-const ROLE_LABELS: Record<DispatchPairThreadRole, string> = {
-  planner: msg("Plan", { $context: "dispatch pair role, the chat that planned the work" }),
-  driver: msg("Driver", { $context: "dispatch pair role, the agent that does the work" }),
-  supervisor: msg("Supervisor", {
-    $context: "dispatch pair role, the agent that watches the driver",
-  }),
+const ROLE_LABELS: Record<DispatchPairThreadRole, string | Msg> = {
+  planner: msg({ context: "dispatch pair role, the chat that planned the work" })`Plan`,
+  driver: msg({ context: "dispatch pair role, the agent that does the work" })`Driver`,
+  supervisor: msg({ context: "dispatch pair role, the agent that watches the driver" })`Supervisor`,
 };
 
-const SEAT_STATUS_LABELS: Record<PairSeatStatusKind, string> = {
-  starting: msg("Starting", { $context: "dispatch pair seat status" }),
-  working: msg("Working", { $context: "dispatch pair seat status" }),
-  idle: msg("Idle", { $context: "dispatch pair seat status" }),
-  decision: msg("Decision", { $context: "dispatch pair seat status" }),
-  paused: msg("Paused", { $context: "dispatch pair seat status" }),
-  late: msg("Late", { $context: "dispatch pair seat status" }),
-  stuck: msg("Stuck", { $context: "dispatch pair seat status" }),
-  failed: msg("Failed", { $context: "dispatch pair seat status" }),
-  stopped: msg("Stopped", { $context: "dispatch pair seat status" }),
-  done: msg("Done", { $context: "dispatch pair seat status" }),
+const SEAT_STATUS_LABELS: Record<PairSeatStatusKind, string | Msg> = {
+  starting: msg({ context: "dispatch pair seat status" })`Starting`,
+  working: msg({ context: "dispatch pair seat status" })`Working`,
+  idle: msg({ context: "dispatch pair seat status" })`Idle`,
+  decision: msg({ context: "dispatch pair seat status" })`Decision`,
+  paused: msg({ context: "dispatch pair seat status" })`Paused`,
+  late: msg({ context: "dispatch pair seat status" })`Late`,
+  stuck: msg({ context: "dispatch pair seat status" })`Stuck`,
+  failed: msg({ context: "dispatch pair seat status" })`Failed`,
+  stopped: msg({ context: "dispatch pair seat status" })`Stopped`,
+  done: msg({ context: "dispatch pair seat status" })`Done`,
 };
 
-const ACTION_LABELS: Record<PairAction, string> = {
-  "pause-supervision": msg("Pause supervision", { $context: "dispatch pair action" }),
-  "resume-supervision": msg("Resume supervision", { $context: "dispatch pair action" }),
-  "check-in": msg("Check in now", { $context: "dispatch pair action" }),
-  stop: msg("Stop pair", { $context: "dispatch pair action" }),
-  settle: msg("Settle pair", { $context: "dispatch pair action" }),
+const ACTION_LABELS: Record<PairAction, string | Msg> = {
+  "pause-supervision": msg({ context: "dispatch pair action" })`Pause supervision`,
+  "resume-supervision": msg({ context: "dispatch pair action" })`Resume supervision`,
+  "check-in": msg({ context: "dispatch pair action" })`Check in now`,
+  stop: msg({ context: "dispatch pair action" })`Stop pair`,
+  settle: msg({ context: "dispatch pair action" })`Settle pair`,
 };
 
-const AFTER_IT_STOPS = msg("After it stops", {
-  $context: "dispatch pair, why Settle pair is unavailable while the pair still runs",
-});
+const AFTER_IT_STOPS = msg({
+  context: "dispatch pair, why Settle pair is unavailable while the pair still runs",
+})`After it stops`;
 
 export function usePairRoleLabel(): (role: DispatchPairThreadRole) => string {
   const m = useMessages();

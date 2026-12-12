@@ -18,23 +18,23 @@ export function useRunComposerHintText(
     case "blocked":
       return blockedReason;
     case "slash-command":
-      return gt("Slash commands can't be sent to a terminal session");
+      return gt`Slash commands can't be sent to a terminal session`;
     case "bang-command":
-      return gt("Shell commands can't be sent to a terminal session");
+      return gt`Shell commands can't be sent to a terminal session`;
     case "too-long":
-      return gt("Too long to send");
+      return gt`Too long to send`;
     case "too-many-attachments":
-      return gt("At most 4 attachments");
+      return gt`At most 4 attachments`;
     case "attachment-too-large":
-      return gt("Each attachment must be under 5 MB");
+      return gt`Each attachment must be under 5 MB`;
     case "stuck":
-      return gt("Later messages are blocked until the session restarts");
+      return gt`Later messages are blocked until the session restarts`;
     case "file":
-      return gt("Sent as a file the session reads");
+      return gt`Sent as a file the session reads`;
     case "flattened":
-      return gt("Sent as one line");
+      return gt`Sent as one line`;
     case "driver-bypass":
-      return gt("Goes around the supervisor; it won't see this message.");
+      return gt`Goes around the supervisor; it won't see this message.`;
   }
 }
 
@@ -50,9 +50,9 @@ export function RunComposerControls(props: {
   const HintIcon = warning ? TriangleAlertIcon : hint === "file" ? PaperclipIcon : InfoIcon;
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
-      <span className="shrink-0 text-muted-foreground text-xs">{gt("To")}</span>
+      <span className="shrink-0 text-muted-foreground text-xs">{gt`To`}</span>
       <ToggleGroup
-        aria-label={gt("Send to")}
+        aria-label={gt`Send to`}
         variant="segmented"
         value={[steering.recipient]}
         onValueChange={(next) => {
@@ -60,8 +60,8 @@ export function RunComposerControls(props: {
           if (value === "supervisor" || value === "driver") steering.onRecipientChange(value);
         }}
       >
-        <Toggle value="supervisor">{gt("Supervisor")}</Toggle>
-        <Toggle value="driver">{gt("Driver")}</Toggle>
+        <Toggle value="supervisor">{gt`Supervisor`}</Toggle>
+        <Toggle value="driver">{gt`Driver`}</Toggle>
       </ToggleGroup>
       {hintText === null ? null : (
         <Tooltip>

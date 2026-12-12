@@ -76,7 +76,7 @@ export function useCliSessionComposer(
       const result = await updateProjectGroup(
         [member],
         { archived: true },
-        gt("Failed to archive project"),
+        gt`Failed to archive project`,
       );
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
         setArchiveAttempt(null);
@@ -89,7 +89,7 @@ export function useCliSessionComposer(
         message:
           error instanceof Error && error.message.trim().length > 0
             ? error.message
-            : gt("Couldn't archive the project."),
+            : gt`Couldn't archive the project.`,
       });
     };
 
@@ -99,13 +99,11 @@ export function useCliSessionComposer(
         variant: "info",
         group: "attention",
         icon: <ArchiveIcon />,
-        title: gt("Terminal sync created this project"),
+        title: gt`Terminal sync created this project`,
         description:
           currentArchive?.status === "failed"
             ? currentArchive.message
-            : gt(
-                "Archive it to hide it from project pickers. Its chats are kept, and Settings › Projects can unarchive it.",
-              ),
+            : gt`Archive it to hide it from project pickers. Its chats are kept, and Settings › Projects can unarchive it.`,
         actions: (
           <>
             <Button
@@ -115,15 +113,15 @@ export function useCliSessionComposer(
               onClick={() => void runArchive()}
             >
               {archivePending
-                ? gt("Archiving…")
-                : gt("Archive", { $context: "verb, archives a project" })}
+                ? gt`Archiving…`
+                : gt({ context: "verb, archives a project" })`Archive`}
             </Button>
             <Button
               size="xs"
               variant="ghost"
               onClick={() => setKeptProjects((kept) => [...kept, projectKey])}
             >
-              {gt("Keep", { $context: "verb, keeps a project unarchived" })}
+              {gt({ context: "verb, keeps a project unarchived" })`Keep`}
             </Button>
           </>
         ),
@@ -141,22 +139,20 @@ export function useCliSessionComposer(
   ]);
   const current = attempt?.key === attemptKey ? attempt : null;
   const inTerminal = session.owner === "terminal";
-  const place = inTerminal ? gt("Open in a terminal") : gt("Open in another Claude process");
+  const place = inTerminal ? gt`Open in a terminal` : gt`Open in another Claude process`;
   const statusLabel =
     session.status === "busy"
-      ? gt("working")
+      ? gt`working`
       : session.status === "idle"
-        ? gt("idle")
+        ? gt`idle`
         : session.status === "shell"
-          ? gt("running a command")
+          ? gt`running a command`
           : null;
   const notes = [
     current?.status === "failed" ? current.message : null,
-    turnActive
-      ? gt("A turn here is still finishing; restart the terminal session to see it.")
-      : null,
+    turnActive ? gt`A turn here is still finishing; restart the terminal session to see it.` : null,
     session.backgroundWorkKept
-      ? gt("Background work started here is still running and may add to this chat.")
+      ? gt`Background work started here is still running and may add to this chat.`
       : null,
   ].filter((note) => note !== null);
 
@@ -182,7 +178,7 @@ export function useCliSessionComposer(
           ? m(refusal)
           : error instanceof Error && error.message.trim().length > 0
             ? error.message
-            : gt("Couldn't take over the terminal session."),
+            : gt`Couldn't take over the terminal session.`,
     });
   };
 
@@ -198,8 +194,8 @@ export function useCliSessionComposer(
       notes.length > 0
         ? notes.join(" ")
         : takeOverState === "available"
-          ? gt("Exit it there, or take over here.")
-          : gt("Exit it there to continue here."),
+          ? gt`Exit it there, or take over here.`
+          : gt`Exit it there to continue here.`,
   };
   return {
     bannerItem:
@@ -214,12 +210,10 @@ export function useCliSessionComposer(
                 disabled={takeOverState !== "available" || pending}
                 onClick={() => void runTakeOver()}
               >
-                {pending ? gt("Taking over…") : gt("Take over")}
+                {pending ? gt`Taking over…` : gt`Take over`}
               </Button>
             ),
           },
-    sendDisabledReason: inTerminal
-      ? gt("Open in a terminal")
-      : gt("Open in another Claude process"),
+    sendDisabledReason: inTerminal ? gt`Open in a terminal` : gt`Open in another Claude process`,
   };
 }

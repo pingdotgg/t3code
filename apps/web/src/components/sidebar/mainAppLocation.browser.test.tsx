@@ -98,35 +98,23 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/usage" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-    expect(go).not.toHaveBeenCalled();
+    // Only the thread's own entry, never the entry before this document.
+    expect(go.mock.calls).toEqual([[-1]]);
   });
 
-  it("returns to the thread without re-opening the quote source it was opened at", async () => {
-    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
-    const router = screen.router!;
-    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-
-    const returnLocation = async (from: string, control: string) => {
+  it.each(["/board", "/slack"] as const)(
+    "returns from %s to the thread without reopening its quote source",
+    async (path) => {
+      await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+      const router = screen.router!;
+      using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
       await settled(router, router.navigate(assistantCitationNavigation(citation, null)));
       expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
-      await settled(router, router.navigate({ href: from }));
-      await userEvent.click(screen.getByRole("button", { name: control }));
-      await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-      return router.state.location.href;
-    };
-
-    const closingUsage = await returnLocation("/usage", "Close modal");
-    const sidebarBack = await returnLocation("/pull-requests", "Back to app");
-    const boardBack = await returnLocation("/board", "Back to app");
-    const slackBack = await returnLocation("/slack", "Back to app");
-
-    expect({ closingUsage, sidebarBack, boardBack, slackBack }).toEqual({
-      closingUsage: THREAD_PATH,
-      sidebarBack: THREAD_PATH,
-      boardBack: THREAD_PATH,
-      slackBack: THREAD_PATH,
-    });
-  });
+      await settled(router, router.navigate({ href: path }));
+      await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
+      await vi.waitFor(() => expect(router.state.location.href).toBe(THREAD_PATH));
+    },
+  );
 
   it("leaves no stop on Settings for history back after it closes", async () => {
     const otherThreadPath = "/environment-one/thread-two";

@@ -10,6 +10,7 @@ export function ComposerOptionRow({
   label,
   description,
   shortcutDigit,
+  shortcutPrefix = "",
   className,
   onClick,
 }: {
@@ -19,6 +20,7 @@ export function ComposerOptionRow({
   label: string;
   description?: string | undefined;
   shortcutDigit: number | null;
+  shortcutPrefix?: string;
   className?: string;
   onClick: () => void;
 }) {
@@ -55,8 +57,8 @@ export function ComposerOptionRow({
         ) : null}
       </div>
       {shortcutDigit !== null ? (
-        <span className="flex h-5 w-7 shrink-0 items-center justify-center sm:w-6">
-          <Kbd>{shortcutDigit}</Kbd>
+        <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
+          <Kbd>{`${shortcutPrefix}${shortcutDigit}`}</Kbd>
         </span>
       ) : null}
     </button>

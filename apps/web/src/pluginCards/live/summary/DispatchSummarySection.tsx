@@ -1,5 +1,5 @@
 import { formatUsd } from "@t3tools/shared/usageFormat";
-import { useGT, useLocale, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages, num, plural, part } from "gt-react";
 import { useId } from "react";
 
 import { Badge } from "~/components/ui/badge";
@@ -39,26 +39,26 @@ export function DispatchSummarySection({
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2 px-2.5">
       <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
         <h2 id={headingId} className="font-medium text-foreground/80">
-          {gt("Dispatch summary")}
+          {gt`Dispatch summary`}
         </h2>
         <time dateTime={summary.generatedAt} className="text-muted-foreground">
-          {gt("Updated {age}", { age })}
+          {gt`Updated ${{ age }}`}
         </time>
         {cached ? (
           <span className="wrap-anywhere text-muted-foreground">
-            {gt("Cached copy from {environment}", { environment: label })}
+            {gt`Cached copy from ${{ environment: label }}`}
           </span>
         ) : null}
         {outOfDate ? (
           <Badge variant="warning" size="sm">
-            {gt("Out of date")}
+            {gt`Out of date`}
           </Badge>
         ) : null}
       </header>
       {attention.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{gt("Nothing needs you")}</p>
+        <p className="text-sm text-muted-foreground">{gt`Nothing needs you`}</p>
       ) : (
-        <ul aria-label={gt("Attention")} className="space-y-1 text-sm">
+        <ul aria-label={gt`Attention`} className="space-y-1 text-sm">
           {withUniqueKeys(attention, ({ text }) => JSON.stringify(text)).map(({ key, item }) => (
             <li key={key} className="wrap-anywhere">
               <CardStatusLabel icon={item.icon} tone={item.tone} label={item.text} />
@@ -69,18 +69,15 @@ export function DispatchSummarySection({
       {allowance.length > 0 ? (
         <div className="space-y-1">
           <h3 id={allowanceId} className="text-xs font-medium text-foreground/80">
-            {gt("Weekly allowance")}
+            {gt`Weekly allowance`}
           </h3>
           <ul aria-labelledby={allowanceId} className="space-y-1 text-xs tabular-nums">
             {withUniqueKeys(allowance, ({ account }) => JSON.stringify(account)).map(
               ({ key, item: { account, usedPercentage, runOut, tone, icon } }) => {
                 const usage =
                   usedPercentage === null
-                    ? gt("{account} · Usage unknown", { account })
-                    : gt("{account} · {percent} used", {
-                        account,
-                        percent: percentFormat.format(usedPercentage / 100),
-                      });
+                    ? gt`${{ account }} · Usage unknown`
+                    : gt`${{ account }} · ${{ percent: percentFormat.format(usedPercentage / 100) }} used`;
                 const time =
                   runOut === null ? null : formatShortTimestamp(runOut.at, timestampFormat);
                 return (
@@ -89,11 +86,8 @@ export function DispatchSummarySection({
                     {runOut !== null && time !== null ? (
                       <time dateTime={runOut.at} className={toneClassName(tone)}>
                         {runOut.hoursLeft === null
-                          ? gt("Runs out {time}", { time })
-                          : gt("Runs out {time} ({hours, number} h left)", {
-                              time,
-                              hours: runOut.hoursLeft,
-                            })}
+                          ? gt`Runs out ${{ time }}`
+                          : gt`Runs out ${{ time }} (${num({ hours: runOut.hoursLeft })} h left)`}
                       </time>
                     ) : null}
                   </li>
@@ -106,7 +100,7 @@ export function DispatchSummarySection({
       {pauseCandidates.length > 0 ? (
         <div className="space-y-1">
           <h3 id={pauseId} className="text-xs font-medium text-foreground/80">
-            {gt("What to pause")}
+            {gt`What to pause`}
           </h3>
           <ul aria-labelledby={pauseId} className="space-y-1 text-xs">
             {withUniqueKeys(pauseCandidates, ({ machine, account, initiative }) =>
@@ -114,10 +108,7 @@ export function DispatchSummarySection({
             ).map(({ key, item: { initiative, usdPerHour, command } }) => (
               <li key={key} className="flex flex-wrap items-baseline gap-x-2 wrap-anywhere">
                 <span className="text-secondary-label tabular-nums">
-                  {gt("{initiative} · {rate}/h", {
-                    initiative,
-                    rate: formatUsd(usdPerHour, locale),
-                  })}
+                  {gt`${{ initiative }} · ${{ rate: formatUsd(usdPerHour, locale) }}/h`}
                 </span>
                 {command !== null ? (
                   <code className="min-w-0 select-text font-mono whitespace-pre-wrap text-foreground">
@@ -130,10 +121,7 @@ export function DispatchSummarySection({
         </div>
       ) : null}
       <p className="text-xs text-muted-foreground tabular-nums">
-        {gt(
-          "{needsYou} waiting on you · {openPairs, plural, one {{openPairs} open pair} other {{openPairs} open pairs}} · {running} running · {queued} queued",
-          counts,
-        )}
+        {gt`${{ needsYou: counts.needsYou }} waiting on you · ${plural({ openPairs: counts.openPairs }, { one: part`${{ openPairs: counts.openPairs }} open pair`, other: part`${{ openPairs: counts.openPairs }} open pairs` })} · ${{ running: counts.running }} running · ${{ queued: counts.queued }} queued`}
       </p>
     </section>
   );

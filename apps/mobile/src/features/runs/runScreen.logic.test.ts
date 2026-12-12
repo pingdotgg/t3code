@@ -10,7 +10,7 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ThreadFeedEntry } from "../../lib/threadActivity";
+import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { buildRunFeedRows, mapSendFailure, nextRequestId } from "./runScreen.logic";
 
 const failedWith = (error: unknown) => AsyncResult.failure(Cause.fail(error));

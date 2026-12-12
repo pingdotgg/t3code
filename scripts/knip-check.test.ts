@@ -83,7 +83,7 @@ it("agrees with an uncached run after a new file takes over an import or an impo
   }
 });
 
-it("reuses Knip's cache until the install layout or root lockfile changes", () => {
+it("reuses Knip's cache until the install layout or a lockfile changes", () => {
   const cwd = NodeFS.mkdtempSync(NodePath.join(import.meta.dirname, ".knip-test-"));
   const workspace = "apps/example";
   const cache = NodePath.join(cwd, "node_modules/.cache/knip-check");
@@ -130,7 +130,8 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
         workspaces: { "${workspace}": { entry: ["main.fixture"], project: ["**/*.{ts,fixture}"] } },
       };`,
     );
-    write(`${workspace}/main.fixture`, 'console.log("entry");');
+    write(`${workspace}/main.fixture`, 'import "./used"; console.log("entry");');
+    write(`${workspace}/used.ts`, 'console.log("used");');
     write(`${workspace}/unused.ts`, "export {};");
     write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n# a\n");
     write("node_modules/.pnpm/lock.yaml", "lockfileVersion: '9.0'\n");
@@ -141,21 +142,27 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
     expect(NodeFS.readFileSync(compilerLog, "utf8")).toBe("compiled\n");
     const initial = NodeFS.readFileSync(stamp, "utf8");
     NodeFS.writeFileSync(cacheEntry, "reusable cache");
-    const [gitignoreFile] = NodeFS.globSync("gitignore-*.cache", { cwd: cache });
+    const [globFile] = NodeFS.globSync("glob-paths-*.cache", { cwd: cache });
     const [analysisFile] = NodeFS.globSync("root--*", { cwd: cache });
-    expect(gitignoreFile).toBeDefined();
+    expect(globFile).toBeDefined();
     expect(analysisFile).toBeDefined();
-    const gitignoreCache = NodePath.join(cache, gitignoreFile!);
+    const globCache = NodePath.join(cache, globFile!);
     const analysisCache = NodePath.join(cache, analysisFile!);
     const oldTimeSeconds = 946684800;
-    NodeFS.utimesSync(gitignoreCache, oldTimeSeconds, oldTimeSeconds);
+    NodeFS.utimesSync(globCache, oldTimeSeconds, oldTimeSeconds);
     NodeFS.utimesSync(analysisCache, oldTimeSeconds, oldTimeSeconds);
 
     expect(runKnip(cwd)).toEqual(first);
     expect(NodeFS.readFileSync(compilerLog, "utf8")).toBe("compiled\n");
-    // Knip rewrites the analysis cache on each cached run, but only flushes gitignore data on a miss.
+    expect(NodeFS.statSync(globCache).mtimeMs).toBe(oldTimeSeconds * 1000);
+    expect(NodeFS.readFileSync(stamp, "utf8")).toBe(initial);
+    expect(NodeFS.readFileSync(cacheEntry, "utf8")).toBe("reusable cache");
+
+    // Knip only flushes the analysis cache when an analysis entry changes.
+    write(`${workspace}/used.ts`, 'console.log("changed");');
+    expect(runKnip(cwd)).toEqual(first);
     expect(NodeFS.statSync(analysisCache).mtimeMs).toBeGreaterThan(oldTimeSeconds * 1000);
-    expect(NodeFS.statSync(gitignoreCache).mtimeMs).toBe(oldTimeSeconds * 1000);
+    expect(NodeFS.readFileSync(compilerLog, "utf8")).toBe("compiled\n");
     expect(NodeFS.readFileSync(stamp, "utf8")).toBe(initial);
     expect(NodeFS.readFileSync(cacheEntry, "utf8")).toBe("reusable cache");
 
@@ -166,7 +173,7 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
     NodeFS.utimesSync(NodePath.join(cwd, ".gitignore"), oldTimeSeconds, oldTimeSeconds);
     expect(runKnip(cwd)).toEqual(first);
     expect(NodeFS.readFileSync(stamp, "utf8")).toBe(initial);
-    expect(NodeFS.statSync(gitignoreCache).mtimeMs).toBeGreaterThan(oldTimeSeconds * 1000);
+    expect(NodeFS.statSync(globCache).mtimeMs).toBeGreaterThan(oldTimeSeconds * 1000);
 
     for (const [install, copy] of [
       [NodePath.join(cwd, "node_modules"), NodePath.join(cwd, ".installs/root")],
@@ -190,6 +197,9 @@ it("reuses Knip's cache until the install layout or root lockfile changes", () =
     expectInvalidation(() => NodeFS.mkdirSync(workspaceInstall));
     expect(NodeFS.readFileSync(stamp, "utf8")).toBe(initial);
     expectInvalidation(() => write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n# b\n"));
+    expectInvalidation(() =>
+      write("node_modules/.pnpm/lock.yaml", "lockfileVersion: '9.0'\n# installed\n"),
+    );
   } finally {
     NodeFS.rmSync(cwd, { recursive: true, force: true });
   }

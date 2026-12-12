@@ -16,6 +16,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { act, render, type Screen } from "../../../../test/render";
 import { BranchToolbarBranchSelector } from "../../BranchToolbarBranchSelector";
 import { ThreadDetailsNoteRows } from "./ThreadDetailsNoteRows";
@@ -114,6 +115,7 @@ function setup() {
   readDetail.mockReset().mockReturnValue(null);
   readDetailQuery.mockReset().mockReturnValue(Atom.make(AsyncResult.success(completedChecklist)));
   readThread.mockReset();
+  removeThreadDetailsExpanded(threadRef);
 }
 
 function branchSelector(

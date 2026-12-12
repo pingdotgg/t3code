@@ -30,13 +30,11 @@ export function DpInitiativeView({ view }: { readonly view: InitiativeViewModel 
       <div className="flex min-w-0 items-baseline gap-2">
         <span className="shrink-0 font-mono text-muted-foreground">{view.slug}</span>
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{view.title}</span>
-        {view.closed ? <Badge variant="secondary">{gt("Closed")}</Badge> : null}
+        {view.closed ? <Badge variant="secondary">{gt`Closed`}</Badge> : null}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground">
         {view.currentWave === undefined ? null : (
-          <span>
-            {gt("Wave {wave} of {total}", { wave: view.currentWave, total: view.waveCount })}
-          </span>
+          <span>{gt`Wave ${{ wave: view.currentWave }} of ${{ total: view.waveCount }}`}</span>
         )}
         {view.currentWave !== undefined && view.partCount > 0 ? (
           <span aria-hidden className="text-muted-foreground/60">
@@ -45,10 +43,7 @@ export function DpInitiativeView({ view }: { readonly view: InitiativeViewModel 
         ) : null}
         {view.partCount > 0 ? (
           <span>
-            {gt("{merged} of {total} parts merged", {
-              merged: view.mergedPartCount,
-              total: view.partCount,
-            })}
+            {gt`${{ merged: view.mergedPartCount }} of ${{ total: view.partCount }} parts merged`}
           </span>
         ) : null}
       </div>
@@ -58,7 +53,7 @@ export function DpInitiativeView({ view }: { readonly view: InitiativeViewModel 
             <li key={part.id} className="flex min-h-7 min-w-0 items-center gap-2">
               <span className="min-w-0 flex-1 truncate text-foreground/90">{part.title}</span>
               <span className="w-14 shrink-0 text-muted-foreground">
-                {gt("Wave {wave}", { wave: part.wave })}
+                {gt`Wave ${{ wave: part.wave }}`}
               </span>
               <span className="flex w-20 shrink-0 justify-end">
                 <Badge variant={partStatusVariant(part.status)}>{part.status}</Badge>
