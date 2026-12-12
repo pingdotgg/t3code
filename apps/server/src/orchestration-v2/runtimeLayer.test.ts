@@ -5103,6 +5103,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "same instance",
+    "different instance",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5250,7 +5252,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
-      yield* orchestrator.autoArmLimitRecovery(automaticArm);
+      const pickingModel = scenario === "same instance" || scenario === "different instance";
+      if (pickingModel) yield* orchestrator.dispatch(arm);
+      else yield* orchestrator.autoArmLimitRecovery(automaticArm);
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
       )!;
@@ -5307,6 +5311,52 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           ),
           Date.parse(resetAt),
         );
+      }
+      if (pickingModel) {
+        assert.isTrue(armedShell.limitRecovery?.autoResume);
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`recovery:select:${scenario}`),
+          threadId,
+          modelSelection: {
+            instanceId:
+              scenario === "same instance" ? modelSelection.instanceId : alternateInstanceId,
+            model: "gpt-5.5",
+          },
+        });
+        const sameInstance = scenario === "same instance";
+        const current = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        assert.equal(
+          current.providerInstanceId,
+          sameInstance ? modelSelection.instanceId : alternateInstanceId,
+        );
+        yield* TestClock.adjust("1 minute");
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const due = yield* store.getLimitRecoveryCandidates({
+          now: yield* DateTime.now,
+          autoResume: false,
+          snooze: false,
+        });
+        const scheduled =
+          current.status === "failed" &&
+          current.lastErrorClass === "usage_limit" &&
+          current.usageLimitResetAt === resetAt &&
+          current.limitRecovery?.runId === run.id &&
+          current.limitRecovery.autoResume;
+        assert.equal(scheduled, sameInstance);
+        assert.equal(
+          due.some((candidate) => candidate.id === threadId),
+          sameInstance,
+        );
+        if (!sameInstance) {
+          const rearm = yield* orchestrator
+            .dispatch({ ...arm, commandId: CommandId.make("recovery:rearm") })
+            .pipe(Effect.flip);
+          assert.include(String(rearm.cause), "Switch back");
+        }
+        return;
       }
       yield* TestClock.adjust("1 minute");
       const resume = limitRecoveryCommand(
