@@ -312,10 +312,12 @@ export interface EffectOutboxV2Shape {
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
-  readonly succeed: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-  }) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly succeed: (
+    input: { readonly effectId: string } & (
+      | { readonly workerId: string }
+      | { readonly cascade: true }
+    ),
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly retry: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -777,7 +779,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       ),
       succeed: Effect.fn("EffectOutbox.succeed")(
-        function* ({ effectId, workerId }) {
+        function* (input) {
+          const { effectId } = input;
+          // Foreground delivery and replay hold the same source lock as a claimed cascade.
+          const eligible =
+            "workerId" in input
+              ? sql`status = 'running' AND lease_owner = ${input.workerId}`
+              : sql`effect_type = 'subagent-threads.cascade' AND status IN ('pending', 'running', 'failed')`;
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -787,9 +795,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               completed_at = ${now},
               updated_at = ${now},
               last_error = NULL
-            WHERE effect_id = ${effectId}
-              AND status = 'running'
-              AND lease_owner = ${workerId}
+            WHERE effect_id = ${effectId} AND ${eligible}
             RETURNING effect_id
           `;
           if (rows.length === 1) {

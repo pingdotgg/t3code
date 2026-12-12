@@ -36,6 +36,10 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
+import { msg } from "gt-i18n";
+import { m } from "../i18n/messages.ts";
+import { confirm } from "../ui/uikit.ts";
+import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
@@ -75,11 +79,23 @@ export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
+const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
+  shellState: environmentShell.stateValueAtom,
+});
+export const archivedSnapshotAtom = (environmentId: EnvironmentId) =>
+  orchestration.archivedShellSnapshot({ environmentId, input: {} });
+
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
+  async ({ environmentId, message, retry }) => {
+    if (await confirm({ title: m(msg("Threads")), message, confirmText: m(msg("Retry")) })) {
+      await retry();
+      appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+    }
+  },
 );
 
 // The trial has no thread-tag filter setting, so no tag hides a thread.

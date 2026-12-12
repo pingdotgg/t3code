@@ -2,8 +2,10 @@ import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3to
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
+  OrchestrationV2DispatchCommandError,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
@@ -22,6 +24,8 @@ import * as DateTime from "effect/DateTime";
 
 import {
   type AtomCommand,
+  runAtomCommand,
+  squashAtomCommandFailure,
   createAtomCommandScheduler,
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
@@ -81,6 +85,8 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
+
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
@@ -142,6 +148,11 @@ export function createThreadEnvironmentAtoms<R, E>(
   commandHistoryAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
+  onPendingCascade?: (notice: {
+    environmentId: EnvironmentId;
+    message: string;
+    retry: () => Promise<void>;
+  }) => void,
 ) {
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
@@ -587,11 +598,46 @@ export function createThreadEnvironmentAtoms<R, E>(
         }),
     }),
   };
+  // The parent has committed. Keep its normal navigation and undo, and retry only
+  // the original command, even after its row disappears from the current list.
+  const archiveAction = (command: typeof sent.archive): typeof sent.archive =>
+    rowAction({
+      label: command.label,
+      run: (registry, target) =>
+        command.run(registry, target).pipe(
+          Effect.catch((error) => {
+            if (!onPendingCascade || !isDispatchError(error) || !error.pendingCascade)
+              return Effect.fail(error);
+            const { environmentId } = target;
+            const retry = async () => {
+              const result = await runAtomCommand(
+                registry,
+                command,
+                {
+                  environmentId,
+                  input: { ...target.input, commandId: error.commandId },
+                },
+                { reportFailure: false },
+              );
+              if (result._tag === "Failure") {
+                const failure = squashAtomCommandFailure(result);
+                onPendingCascade({
+                  environmentId,
+                  message: failure instanceof Error ? failure.message : error.message,
+                  retry,
+                });
+              }
+            };
+            onPendingCascade({ environmentId, message: error.message, retry });
+            return Effect.succeed(error.pendingCascade);
+          }),
+        ),
+    });
   const commands = {
     ...sent,
     delete: rowAction(sent.delete),
-    archive: rowAction(sent.archive),
-    unarchive: rowAction(sent.unarchive),
+    archive: archiveAction(sent.archive),
+    unarchive: archiveAction(sent.unarchive),
     settle: rowAction(sent.settle),
     unsettle: rowAction(sent.unsettle),
     snooze: rowAction(sent.snooze),

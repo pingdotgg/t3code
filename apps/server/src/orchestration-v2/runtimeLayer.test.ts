@@ -5830,10 +5830,36 @@ describe("subagent lifecycle cascade", () => {
         });
       const first = ThreadId.make("before-delete");
       const last = ThreadId.make("after-delete");
-      const queued = offer(last);
       yield* offer(first);
-      yield* f.run("delete");
-      yield* queued;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const { withLock } = executor;
+      const discovered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const waiting = yield* Deferred.make<void>();
+      let offering = false;
+      const lock: typeof withLock = (id, effect) => {
+        if (id === app)
+          return Deferred.succeed(discovered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(withLock(id, effect)),
+          );
+        if (offering && id === parent)
+          return Deferred.succeed(waiting, undefined).pipe(Effect.andThen(withLock(id, effect)));
+        return withLock(id, effect);
+      };
+      using _lock = vi.spyOn(executor, "withLock").mockImplementation(lock);
+      const deletion = yield* Effect.forkChild(f.run("delete"));
+      yield* Deferred.await(discovered);
+      offering = true;
+      const offered = yield* Effect.forkChild(offer(last));
+      yield* Effect.raceFirst(
+        Deferred.await(waiting),
+        Fiber.join(offered).pipe(Effect.andThen(Effect.die("Offer bypassed the parent lock"))),
+      );
+      assert.isNull(yield* store.findThread(last));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(deletion);
+      yield* Fiber.join(offered);
       assert.isNotNull((yield* store.getThread(first)).deletedAt);
       assert.isNull(yield* store.findThread(last));
     }).pipe(
@@ -6132,8 +6158,17 @@ describe("subagent lifecycle cascade", () => {
     Effect.gen(function* () {
       const f = yield* fixture;
       yield* f.commit("archive");
+      const claimed = Option.getOrThrow(yield* f.outbox.claimNext({ workerId: "delayed" }));
+      assert.equal(claimed.request.type, "subagent-threads.cascade");
+      yield* f.outbox.retry({
+        effectId: claimed.id,
+        workerId: "delayed",
+        error: "busy",
+        delayMs: 800,
+      });
       // Newer choices whose IDs only look like this cascade's still win.
       yield* f.commit("unarchive", parent, "archive:parent:subagent:parent");
+      assert.equal((yield* f.cascade).status, "cancelled");
       yield* f.drain;
       assert.isTrue(Option.isNone(yield* receipt("archive:parent:subagent:app")));
       yield* f.commit("archive", app);
@@ -6169,8 +6204,10 @@ describe("subagent lifecycle cascade", () => {
       yield* f.sideChat(parent, allowed);
       yield* f.set(allowed, limit);
       yield* f.run("archive").pipe(Effect.provideService(DispatchModeLimit, limit));
+      yield* f.set(app, limit);
       yield* f.drain;
-      assert.equal(yield* f.archived(parent, side, child, allowed), "1001");
+      assert.equal(yield* f.archived(parent, side, child, allowed, app, grandchild), "100100");
+      yield* f.set(app, { runtimeMode: "full-access" });
       yield* f.set(allowed, { interactionMode: "default" });
       yield* f.run("unarchive").pipe(Effect.provideService(DispatchModeLimit, limit));
       yield* f.drain;
@@ -6265,9 +6302,24 @@ describe("subagent lifecycle cascade", () => {
             : withLock(id, effect);
         });
       using _lock = vi.spyOn(executor, "withLock").mockImplementation(lock);
+      const claimedAgain = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const { cascadeSubagentLifecycle } = f.threads;
+      using _worker = vi
+        .spyOn(f.threads, "cascadeSubagentLifecycle")
+        .mockImplementation((job) =>
+          Deferred.succeed(claimedAgain, undefined).pipe(
+            Effect.andThen(Deferred.await(resume)),
+            Effect.andThen(cascadeSubagentLifecycle(job)),
+          ),
+        );
+      const worker = yield* Effect.forkChild(f.drain);
+      yield* Deferred.await(claimedAgain);
       assert.isTrue((yield* f.run("archive")).replayed);
+      assert.equal((yield* f.cascade).status, "succeeded");
       assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
-      yield* f.drain;
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(worker);
       assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
       assert.equal((yield* f.cascade).status, "succeeded");
       assert.equal(

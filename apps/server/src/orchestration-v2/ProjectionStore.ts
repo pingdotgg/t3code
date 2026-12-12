@@ -8227,7 +8227,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
-    const listNestedThreadIds: ProjectionStoreV2Shape["listNestedThreadIds"] = (threadId) =>
+    const listNestedThreadIds: ProjectionStoreV2Shape["listNestedThreadIds"] = Effect.fn(
+      "ProjectionStore.listNestedThreadIds",
+    )((threadId) =>
       sql<{ readonly thread_id: string }>`
         SELECT thread_id FROM orchestration_v2_projection_threads
         WHERE CASE WHEN json_valid(payload_json)
@@ -8238,7 +8240,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `.pipe(
         Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
         Effect.mapError(controlReadError(threadId)),
-      );
+      ),
+    );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task

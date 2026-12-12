@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
+  OrchestrationV2DispatchCommandError,
   EnvironmentId,
   MessageId,
   RunId,
@@ -93,6 +94,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly loadEarlier?: () => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly connected?: boolean;
+  readonly onPendingCascade?: Parameters<typeof createThreadEnvironmentAtoms>[4];
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
   /** Another tab's writes to `storage`. */
@@ -181,7 +183,13 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     Atom.make<EnvironmentShellStatus>(options?.connected === false ? "cached" : "live"),
   );
   const history = Atom.family(() => Atom.make<EnvironmentShellState["commandHistory"]>(undefined));
-  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, statusAtom, history);
+  const commands = createThreadEnvironmentAtoms(
+    runtime,
+    snapshotAtom,
+    statusAtom,
+    history,
+    options?.onPendingCascade,
+  );
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
@@ -208,6 +216,58 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     connectionFollowed,
   };
 });
+
+it.effect("retries the committed archive after the parent leaves the list", () =>
+  Effect.gen(function* () {
+    const notices: Array<() => Promise<void>> = [];
+    const h = yield* makeHarness({
+      onPendingCascade: ({ environmentId, retry }) => {
+        expect(environmentId).toBe(ENVIRONMENT_ID);
+        notices.push(retry);
+      },
+    });
+    const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };
+    const archive = yield* Effect.forkChild(h.commands.archive.run(h.registry, target));
+    const { command, reply } = yield* Queue.take(h.requests);
+    const error = {
+      commandId: command.commandId,
+      commandType: command.type,
+      message: "Parent archived. Child busy.",
+    };
+    const pending = new OrchestrationV2DispatchCommandError({
+      ...error,
+      pendingCascade: { sequence: 42 },
+    });
+    yield* Deferred.fail(reply, pending);
+    expect(yield* Fiber.join(archive)).toEqual({ sequence: 42 });
+    h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, threads: [] });
+    const retry = notices.shift()!();
+    const next = yield* Queue.take(h.requests);
+    expect(next.command).toEqual(command);
+    yield* Deferred.fail(next.reply, pending);
+    yield* Effect.promise(() => retry);
+    const again = notices.shift()!();
+    const final = yield* Queue.take(h.requests);
+    expect(final.command).toEqual(command);
+    yield* Deferred.succeed(final.reply, { sequence: 42 });
+    yield* Effect.promise(() => again);
+    const rejected = yield* Effect.forkChild(
+      Effect.exit(h.commands.unarchive.run(h.registry, target)),
+    );
+    const restore = yield* Queue.take(h.requests);
+    yield* Deferred.fail(
+      restore.reply,
+      new OrchestrationV2DispatchCommandError({
+        ...error,
+        commandId: restore.command.commandId,
+        commandType: restore.command.type,
+        message: "Restore refused",
+      }),
+    );
+    expect(Exit.isFailure(yield* Fiber.join(rejected))).toBe(true);
+    expect(notices).toHaveLength(0);
+  }),
+);
 
 describe("history loading", () => {
   it.effect("sends a message on the thread while earlier history is loading", () =>

@@ -276,10 +276,17 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
 
 export class OrchestratorCascadePendingError extends Schema.TaggedError<OrchestratorCascadePendingError>()(
   "OrchestratorCascadePendingError",
-  { commandId: CommandId, commandType: Schema.String, cause: Schema.Defect() },
+  {
+    commandId: CommandId,
+    commandType: Schema.String,
+    sequence: Schema.Number,
+    cause: Schema.Defect(),
+  },
 ) {
   override get message(): string {
-    return "The parent thread changed, but some subagent updates are still pending. Retry the same command to resume them.";
+    return this.commandType === "thread.archive"
+      ? "The parent thread was archived. Some subagent updates are still pending."
+      : "The parent thread was restored. Some subagent updates are still pending.";
   }
 }
 
@@ -582,6 +589,11 @@ export interface OrchestratorV2Shape {
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, OrchestratorV2Error>;
+  readonly deliverSubagentCascade: <E>(
+    effectId: string,
+    threadId: ThreadId,
+    walk: Effect.Effect<void, E>,
+  ) => Effect.Effect<void, E | EffectOutbox.EffectOutboxError>;
   readonly getSubagentChildThreads: (
     ...args: Parameters<ProjectionStoreV2["Service"]["getSubagentChildThreads"]>
   ) => Effect.Effect<
@@ -18085,6 +18097,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const parent = yield* findThread(command.threadId);
         const parentArchivedAt = parent?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
+        const transitioned = [command.threadId];
+        cancelUnsettledEffects = {
+          threadIds: transitioned,
+          effectTypes: ["subagent-threads.cascade"],
+          reason: "Superseded by a newer archive or restore.",
+        };
         if (parent === null || cascadeIds.length === 0) break;
         const cascade = yield* EffectOutbox.SubagentCascade;
         const parentArchive =
@@ -18148,6 +18166,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId: sideChatLifecycleCommandId(command.commandId, threadId),
             threadId,
           };
+          transitioned.push(threadId);
           yield* dispatchThreadMutation(sideChatCommand, events, effects, {
             parentThreadId: parent.id,
             projectId: parent.projectId,
@@ -19952,6 +19971,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
+    deliverSubagentCascade: Effect.fn("OrchestratorV2.deliverSubagentCascade")(function* <E>(
+      effectId: string,
+      threadId: ThreadId,
+      walk: Effect.Effect<void, E>,
+    ) {
+      yield* threadDispatch.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const job = Option.getOrUndefined(yield* effectOutbox.get(effectId));
+          if (!job || job.status === "succeeded" || job.status === "cancelled") return;
+          yield* walk;
+          yield* effectOutbox.succeed({ effectId, cascade: true });
+        }),
+      );
+    }),
     // The projection read owns the discovery span.
     getSubagentChildThreads: Effect.fnUntraced(function* (threadId: ThreadId) {
       return yield* projectionStore
