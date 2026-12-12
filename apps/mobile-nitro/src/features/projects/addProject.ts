@@ -30,7 +30,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { fillOrAskToReplaceDraft } from "../prompt-links/prompt-link-actions.ts";
 
 /** Add project's screens sit in the Chats and Settings stacks, so they navigate by name. */
 export type AnyStack = StackNavigationProp<Record<string, object | undefined>>;
@@ -134,9 +134,10 @@ export function openNewChatOnProject(
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
     if (draft !== null) {
-      queueComposerDraft(
+      void fillOrAskToReplaceDraft(
         { environmentId: ref.environmentId, threadId: draft.threadId },
         ref.prompt,
+        "",
       );
     }
   };

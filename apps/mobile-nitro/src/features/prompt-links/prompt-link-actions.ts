@@ -26,18 +26,27 @@ export async function applyLinkedPromptToThreadDraft(
     );
     return;
   }
-  const draftKey = `${ref.environmentId}:${ref.threadId}`;
-  const action = linkedThreadDraftAction(readComposerDraft(draftKey).text, prompt.text);
-  if (action !== "ask") {
-    if (action === "fill") queueComposerDraft(ref, prompt.text);
-    showPromptLinkNotice(notice);
-    return;
-  }
-  const index = await showAlert(m(msg("Linked prompt ready. Replace draft?")), notice, [
+  if (await fillOrAskToReplaceDraft(ref, prompt.text, notice)) showPromptLinkNotice(notice);
+}
+
+/** Puts a linked prompt in the thread's draft, asking first when it holds other text; false if it asked. */
+export async function fillOrAskToReplaceDraft(
+  ref: ScopedThreadRef,
+  text: string,
+  message: string,
+): Promise<boolean> {
+  const action = linkedThreadDraftAction(
+    readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text,
+    text,
+  );
+  if (action === "fill") queueComposerDraft(ref, text);
+  if (action !== "ask") return true;
+  const index = await showAlert(m(msg("Linked prompt ready. Replace draft?")), message, [
     { title: m(msg("Keep mine")), style: "cancel" },
     { title: m(msg({ context: "verb, replaces the draft" })`Replace`), style: "default" },
   ]);
-  if (index === 1) queueComposerDraft(ref, prompt.text);
+  if (index === 1) queueComposerDraft(ref, text);
+  return false;
 }
 
 export function copyPromptLink(prompt: string): void {
