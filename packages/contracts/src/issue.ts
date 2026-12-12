@@ -131,7 +131,13 @@ export const IssueSummary = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   closedAt: Schema.NullOr(IsoDateTime),
-  assignees: Schema.Array(IssueActor),
+  assignees: Schema.Array(
+    Schema.Struct({
+      ...IssueActor.fields,
+      /** Stable write identity when the visible login is a non-unique display name. */
+      id: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
 });
@@ -223,6 +229,8 @@ export const IssueCapabilities = Schema.Struct({
   comment: Schema.Boolean,
   labels: Schema.Boolean,
   assignees: Schema.Boolean,
+  /** A new pick replaces the current assignee. */
+  singleAssignee: Schema.optional(Schema.Boolean),
   /** Reactions can be read and written on the issue and its comments. */
   reactions: Schema.Boolean,
   /** The scope offers starting points for a new issue. */

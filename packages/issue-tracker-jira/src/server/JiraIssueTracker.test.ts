@@ -3,9 +3,11 @@ import { IssueTrackerAccountId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
 import type {
   IssueTrackerCredential,
   StandaloneIssueTrackerApi,
@@ -293,7 +295,14 @@ describe("JiraIssueTracker", () => {
           createdAt: "2026-07-01T08:00:00.000Z",
           updatedAt: "2026-07-02T10:00:00.000Z",
           closedAt: "2026-07-03T00:00:00.000Z",
-          assignees: [{ login: "Theo", name: "Theo", avatarUrl: "https://avatars.test/acc_theo" }],
+          assignees: [
+            {
+              id: "acc_theo",
+              login: "Theo",
+              name: "Theo",
+              avatarUrl: "https://avatars.test/acc_theo",
+            },
+          ],
           labels: [{ name: "bug", color: null }],
           commentCount: 0,
         },
@@ -422,6 +431,9 @@ describe("JiraIssueTracker", () => {
               transitions: [
                 { id: "31", name: "Finish", to: DONE },
                 { id: "41", name: "Cancel", to: DONE },
+                { id: "51", name: "Done", to: status("Cancelled", "done") },
+                { id: "61", name: "Close", to: status("Closed", "done") },
+                { id: "62", name: "Closed", to: status("Closed", "done") },
               ],
             },
           ),
@@ -435,6 +447,9 @@ describe("JiraIssueTracker", () => {
       expect(ambiguous.detail).toContain('"Finish", "Cancel"');
       yield* api.setState({ ...target, key: "ENG-7", state: "Finish" });
       expect(requests.at(-1)?.body).toEqual({ transition: { id: "31" } });
+
+      yield* api.setState({ ...target, key: "ENG-7", state: "Closed" });
+      expect(requests.at(-1)?.body).toEqual({ transition: { id: "62" } });
 
       const refused = yield* api
         .setState({ ...target, key: "ENG-7", state: "To Do" })
@@ -529,7 +544,8 @@ describe("JiraIssueTracker", () => {
         const { tracker, requests } = fakeJira({
           "GET /rest/api/3/issue/HELP-3": () =>
             issue("HELP-3", { project: { key: "HELP", projectTypeKey: "service_desk" } }),
-          "POST /rest/api/3/issue/HELP-3/comment": () => ({}),
+          "POST /rest/api/3/issue/HELP-3/comment": () =>
+            Response.json({ id: "42" }, { status: 201 }),
         });
         const api = yield* tracker;
         const help = { ...target, scope: "HELP", key: "HELP-3" };
@@ -544,7 +560,7 @@ describe("JiraIssueTracker", () => {
       }),
   );
 
-  it.effect("rejects an HTML sign-in page returned by a Cloud comment POST", () =>
+  it.effect("accepts a created comment or 204 and rejects success pages from a sign-in proxy", () =>
     Effect.gen(function* () {
       let answer = new Response("<html>Sign in</html>", {
         headers: { "content-type": "text/html; charset=utf-8" },
@@ -560,12 +576,25 @@ describe("JiraIssueTracker", () => {
         reason: "unauthenticated",
         detail: expect.stringContaining("sign-in proxy"),
       });
+      for (const invalid of [
+        new Response("Sign in"),
+        Response.json({}),
+        Response.json({ id: " " }),
+        Response.json(null),
+        new Response(null),
+      ]) {
+        answer = invalid;
+        expect(yield* api.comment(comment).pipe(Effect.flip)).toMatchObject({
+          reason: "failed",
+          detail: expect.stringContaining("Check the issue"),
+        });
+      }
       answer = new Response(null, { status: 204 });
       yield* api.comment(comment);
     }),
   );
 
-  it.effect("releases an unread comment response before returning success", () =>
+  it.effect("times out and releases a stalled comment response without reporting success", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({
         "GET /rest/api/3/issue/ENG-1": () =>
@@ -577,7 +606,14 @@ describe("JiraIssueTracker", () => {
           }),
       });
       const api = yield* tracker;
-      yield* api.comment({ ...target, key: "ENG-1", body: "A comment" });
+      const posted = yield* api
+        .comment({ ...target, key: "ENG-1", body: "A comment" })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("31 seconds");
+      expect(yield* Fiber.join(posted)).toMatchObject({
+        reason: "failed",
+        detail: expect.stringContaining("Check the issue"),
+      });
       expect(requests.at(-1)?.signal.aborted).toBe(true);
     }),
   );
@@ -631,6 +667,7 @@ describe("JiraIssueTracker", () => {
               "ENG-1",
               {
                 reporter: DC_USER,
+                assignee: DC_USER,
                 description: "h2. Details\nFirst line\nSecond line",
               },
               { transitions: [{ id: "31", name: "Finish", to: DONE }] },
@@ -691,6 +728,7 @@ describe("JiraIssueTracker", () => {
       expect(detail).toMatchObject({
         url: "https://jira.example.test:8443/jira/browse/ENG-1",
         viewer: "Theo",
+        assignees: [{ id: "theo", login: "Theo" }],
         body: "h2. Details\nFirst line\nSecond line",
         states: [{ name: "In Progress" }, { name: "Done" }],
         viewerPermissions: { edit: true, assignees: false },
@@ -743,6 +781,7 @@ describe("JiraIssueTracker", () => {
             return {
               fields: { status: IN_PROGRESS },
               transitions: [
+                { id: "11", name: "Done", to: status("Cancelled", "done"), fields: {} },
                 {
                   id: "31",
                   name: "Finish",
@@ -848,12 +887,15 @@ describe("JiraIssueTracker", () => {
             };
           },
           "POST /jira/rest/api/2/issue/ENG-9/transitions": () => undefined,
-          "POST /jira/rest/api/2/issue/ENG-9/comment": () => ({}),
+          "POST /jira/rest/api/2/issue/ENG-9/comment": () => ({ id: "43" }),
           "GET /jira/rest/api/2/project/ENG": () => ({ projectTypeKey: "software" }),
           "GET /jira/rest/api/2/issue/HELP-3": () => issue("HELP-3", { project: { key: "HELP" } }),
           "GET /jira/rest/api/2/issue/HELP-3/comment": () => ({ comments: [], total: 0 }),
           "GET /jira/rest/api/2/project/HELP": () => ({ projectTypeKey: "service_desk" }),
-          "POST /jira/rest/servicedeskapi/request/HELP-3/comment": () => ({}),
+          "POST /jira/rest/servicedeskapi/request/HELP-3/comment": () => ({
+            id: "44",
+            public: false,
+          }),
         },
         DATA_CENTER,
       );
@@ -947,7 +989,7 @@ describe("JiraIssueTracker", () => {
   );
 
   it.effect(
-    "keeps confirmed ordinary comments available and blocks unknown audiences per connection",
+    "requires a fresh project type before posting even after a confirmed ordinary read",
     () =>
       Effect.gen(function* () {
         let type: string | null = "software";
@@ -959,14 +1001,13 @@ describe("JiraIssueTracker", () => {
             "GET /jira/rest/api/2/project/ENG": () =>
               type === null ? new Response(null, { status: 503 }) : { projectTypeKey: type },
             "POST /jira/rest/api/2/issue/ENG-1/comment": () => undefined,
-            "POST /jira/rest/servicedeskapi/request/ENG-1/comment": () => ({}),
+            "POST /jira/rest/servicedeskapi/request/ENG-1/comment": () => ({ id: "45" }),
           },
           () => stored,
         );
         const api = yield* tracker;
         const eng = { ...target, key: "ENG-1" };
         expect((yield* api.getIssue(eng)).commentAudiences).toBe(false);
-        type = null;
         yield* api.comment({ ...eng, body: "Ordinary comment" });
         expect(requests.at(-1)).toMatchObject({
           method: "POST",
@@ -974,6 +1015,14 @@ describe("JiraIssueTracker", () => {
           body: { body: "Ordinary comment" },
         });
 
+        type = null;
+        expect(
+          yield* api.comment({ ...eng, body: "Keep private" }).pipe(Effect.flip),
+        ).toMatchObject({
+          reason: "failed",
+          detail: expect.stringContaining("Reload the issue"),
+        });
+        expect((yield* api.getIssue(eng)).commentAudienceUnknown).toBe(true);
         const otherAccount = IssueTrackerAccountId.make("other");
         const asOther = <A, E>(effect: Effect.Effect<A, E>) =>
           Effect.provideService(effect, IssueTrackerHost.IssueTrackerAccount, otherAccount);
@@ -1031,7 +1080,7 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
-  it.effect("preserves the comment retry deadline with or without cached project type", () =>
+  it.effect("preserves the comment retry deadline before and after a confirmed project read", () =>
     Effect.gen(function* () {
       let limited = true;
       const { tracker, requests } = fakeJira(

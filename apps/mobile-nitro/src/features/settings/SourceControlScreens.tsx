@@ -976,7 +976,10 @@ function IssueTrackerCredentialForm(props: {
             label={field.label}
             placeholder={field.placeholder ?? field.label}
             defaultValue={drafts[field.key] ?? ""}
-            onChange={(value) => setDrafts({ ...drafts, [field.key]: value })}
+            onChange={(value) => {
+              setFailure(null);
+              setDrafts({ ...drafts, [field.key]: value });
+            }}
           />
         ))}
         <SecretRow

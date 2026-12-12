@@ -1,7 +1,6 @@
 /**
  * Jira Cloud uses REST v3 and Basic authentication. Data Center uses REST v2 and bearer tokens.
  */
-import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -11,7 +10,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts";
+import {
+  type IssueCommentAudience,
+  IssueTrackerKind,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -126,6 +129,9 @@ const Issue = Schema.Struct({
   changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
 });
 export type JiraIssue = typeof Issue.Type;
+
+// Both the Jira and Service Management comment APIs return an id. A 204 has no body.
+const CreatedComment = Schema.UndefinedOr(Schema.Struct({ id: TrimmedNonEmptyString }));
 
 const Comment = Schema.Struct({
   id: Schema.String,
@@ -390,11 +396,6 @@ export class JiraApi extends Context.Service<
 export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const host = yield* IssueTrackerHost.IssueTrackerHost;
-  const ordinaryProjects = yield* Cache.make({
-    lookup: (_key: readonly [string | null, JiraSite["mode"], string, string]) => Effect.void,
-    capacity: 256,
-    timeToLive: "5 minutes",
-  });
 
   const storedSite = (operation: string) =>
     host.credentials.get(KIND).pipe(
@@ -507,8 +508,12 @@ export const make = Effect.gen(function* () {
       : site.mode === "cloud"
         ? HttpClientRequest.basicAuth(base, site.email, site.token)
         : HttpClientRequest.bearerToken(base, site.token);
+    const unconfirmed =
+      schema.ast === CreatedComment.ast
+        ? "Jira did not confirm the comment. Check the issue before trying again."
+        : undefined;
     const unreachable = (cause: unknown) =>
-      fail(operation, "failed", "Jira could not be reached.", { cause });
+      fail(operation, "failed", unconfirmed ?? "Jira could not be reached.", { cause });
     // The deadline covers the body too: a site can send its headers and then stall.
     return yield* Effect.gen(function* () {
       const execution = httpClient.execute(
@@ -538,21 +543,20 @@ export const make = Effect.gen(function* () {
           "Jira did not accept the personal access token.",
         );
       }
-      const voidResult = schema.ast === Schema.Void.ast;
-      if (cloud && voidResult && response.status !== 204 && isHtml(response)) {
+      if (cloud && response.status !== 204 && isHtml(response)) {
         return yield* fail(
           operation,
           "unauthenticated",
           "Jira returned an HTML sign-in page. Check your Jira Cloud site URL and any sign-in proxy in front of it.",
         );
       }
-      const decoded =
-        voidResult || response.status === 204
-          ? Schema.decodeEffect(schema)(undefined)
-          : HttpClientResponse.schemaBodyJson(schema)(response);
-      return yield* decoded.pipe(
+      // Only a 204 can stand in for the created comment. An empty 200 decodes to JSON null.
+      const body =
+        schema.ast === Schema.Void.ast || response.status === 204 ? Effect.void : response.json;
+      return yield* body.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(schema)),
         Effect.mapError((cause) =>
-          fail(operation, "failed", "Jira returned an unexpected body.", { cause }),
+          fail(operation, "failed", unconfirmed ?? "Jira returned an unexpected body.", { cause }),
         ),
       );
     }).pipe(
@@ -697,33 +701,20 @@ export const make = Effect.gen(function* () {
   const commentAudiences: JiraApi["Service"]["commentAudiences"] = Effect.fn(
     "JiraApi.commentAudiences",
   )(function* (key, project, site) {
-    const projectKey = project?.key ?? key.slice(0, key.lastIndexOf("-"));
-    const account = yield* IssueTrackerHost.IssueTrackerAccount;
-    const cacheKey = [account, site.mode, site.origin, projectKey] as const;
+    // A project key can be reused. A stale classification could make an internal note public.
     let type = project?.projectTypeKey;
     if (type === undefined) {
+      const projectKey = project?.key ?? key.slice(0, key.lastIndexOf("-"));
       const lookup = yield* send("projectType", Schema.Struct({ projectTypeKey: Schema.String }), {
         method: "GET",
         path: `/project/${encodeURIComponent(projectKey)}`,
         site,
-      }).pipe(Effect.result);
-      if (lookup._tag === "Failure") {
-        if (lookup.failure.reason === "rate-limited") return yield* lookup.failure;
-        if (yield* Cache.has(ordinaryProjects, cacheKey)) return false;
-        return yield* lookup.failure;
-      }
-      type = lookup.success.projectTypeKey;
+      });
+      type = lookup.projectTypeKey;
     }
-    switch (type) {
-      case "software":
-      case "business":
-      case "product_discovery":
-        yield* Cache.set(ordinaryProjects, cacheKey, undefined);
-        return false;
-      default:
-        yield* Cache.invalidate(ordinaryProjects, cacheKey);
-        return type === "service_desk" ? true : null;
-    }
+    if (type === "service_desk") return true;
+    if (type === "software" || type === "business" || type === "product_discovery") return false;
+    return null;
   });
 
   const getComments: JiraApi["Service"]["getComments"] = (input, site) =>
@@ -878,17 +869,18 @@ export const make = Effect.gen(function* () {
         );
         transitions = result.transitions;
       }
-      // A move's own name picks one of several that reach the same status (Resolve, Cancel).
-      const named = transitions.find((transition) => transition.name === state);
-      const reaching = transitions.filter((transition) => transition.to.name === state);
-      if (named === undefined && reaching.length > 1) {
+      // The picker sends a destination. A move of the same name may lead elsewhere.
+      const reaching = transitions.filter((move) => move.to.name === state);
+      const candidates = reaching.length === 0 ? transitions : reaching;
+      const wanted =
+        reaching.length === 1 ? reaching[0] : candidates.find((move) => move.name === state);
+      if (wanted === undefined && reaching.length > 1) {
         return yield* fail(
           "setState",
           "failed",
-          `Several moves reach "${state}": ${reaching.map((transition) => `"${transition.name}"`).join(", ")}. Name the move to make.`,
+          `Several moves reach "${state}": ${reaching.map((move) => `"${move.name}"`).join(", ")}. Name the move to make.`,
         );
       }
-      const wanted = named ?? reaching[0];
       if (wanted === undefined) {
         return yield* fail(
           "setState",
@@ -959,29 +951,21 @@ export const make = Effect.gen(function* () {
           `${key} is not in a Service Management project, so it has no internal notes.`,
         );
       }
-      if (site.mode === DATA_CENTER && serviceDesk) {
-        // The Service Management API sets visibility on creation.
-        return yield* send("addComment", Schema.Void, {
-          method: "POST",
-          path: `/request/${encodeURIComponent(key)}/comment`,
-          serviceDesk: true,
-          body: { body, public: audience === "public" },
-          site,
-        });
-      }
+      const requestApi = site.mode === DATA_CENTER && serviceDesk;
       const formatted = site.mode === "cloud" ? markdownToAdf(body) : body;
-      // A service desk comment is a reply the customer sees unless marked internal.
-      return yield* send("addComment", Schema.Void, {
+      const isPublic = audience === "public";
+      yield* send("addComment", CreatedComment, {
         method: "POST",
-        path: `${path}/comment`,
-        body: serviceDesk
-          ? {
+        path: requestApi ? `/request/${encodeURIComponent(key)}/comment` : `${path}/comment`,
+        serviceDesk: requestApi,
+        body: requestApi
+          ? { body, public: isPublic }
+          : {
               body: formatted,
-              properties: [
-                { key: "sd.public.comment", value: { internal: audience !== "public" } },
-              ],
-            }
-          : { body: formatted },
+              ...(serviceDesk
+                ? { properties: [{ key: "sd.public.comment", value: { internal: !isPublic } }] }
+                : {}),
+            },
         site,
       });
     },

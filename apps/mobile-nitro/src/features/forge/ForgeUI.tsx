@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
@@ -192,6 +192,7 @@ const SEND_SIZE = 40;
 export function CommentComposer(props: {
   readonly placeholder: string;
   readonly blocked?: string | null;
+  readonly children?: ReactNode;
   /** Defaults to the bottom safe area. */
   readonly bottomInset?: number;
   readonly onSend: (body: string) => Promise<string | null>;
@@ -242,6 +243,7 @@ export function CommentComposer(props: {
           {message}
         </Text>
       )}
+      {props.children}
       <LiquidGlassView
         style={{
           cornerRadius: COMPOSER_MIN_HEIGHT / 2,

@@ -227,14 +227,20 @@ export function IssueTrackerCredentialForm(props: {
           placeholder={field.placeholder ?? field.label}
           editable={!locked}
           value={drafts[field.key] ?? ""}
-          onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
+          onChangeText={(value) => {
+            setFailure(null);
+            setDrafts({ ...drafts, [field.key]: value });
+          }}
         />
       ))}
       <SecretTextInput
         accessibilityLabel={form.label}
         placeholder={replacing ? gt`Saved. Enter a new value to replace it` : form.label}
         value={draft}
-        onChangeText={setDraft}
+        onChangeText={(value) => {
+          setFailure(null);
+          setDraft(value);
+        }}
         onSubmitEditing={(value) => {
           if (value.trim()) void submit(value.trim());
         }}

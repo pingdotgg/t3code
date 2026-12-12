@@ -78,6 +78,7 @@ const CAPABILITIES: IssueCapabilities = {
   comment: true,
   labels: true,
   assignees: true,
+  singleAssignee: true,
   reactions: false,
   templates: false,
   linkedPullRequests: false,
@@ -113,10 +114,7 @@ const toState = (status: JiraApi.JiraStatus): IssueState => ({
   name: status.name,
 });
 
-/**
- * The login is the display name, which is all Jira Cloud shows of a person; the account id that
- * filters and writes need is looked up from it inside this adapter.
- */
+/** Keep the display name in the UI and carry the write identity separately on assignees. */
 function toActor(user: JiraApi.JiraUser): IssueActor {
   return {
     ...(user.accountType === "app" ? { isBot: true } : {}),
@@ -125,6 +123,8 @@ function toActor(user: JiraApi.JiraUser): IssueActor {
     avatarUrl: user.avatarUrls?.["48x48"] ?? null,
   };
 }
+
+const toAssignee = (user: JiraApi.JiraUser) => ({ ...toActor(user), id: user.accountId });
 
 const actorOf = (user: JiraApi.JiraUser | null | undefined) =>
   user == null ? null : toActor(user);
@@ -146,7 +146,7 @@ function toSummary(
     updatedAt: iso(fields.updated),
     closedAt:
       isClosed(fields.status) && fields.resolutiondate != null ? iso(fields.resolutiondate) : null,
-    assignees: fields.assignee == null ? [] : [toActor(fields.assignee)],
+    assignees: fields.assignee == null ? [] : [toAssignee(fields.assignee)],
     labels: (fields.labels ?? []).map((name) => ({ name, color: null })),
     commentCount,
   };
@@ -571,7 +571,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             labels: labels.names.flatMap((name) =>
               name.trim() ? [{ name, color: null, description: null }] : [],
             ),
-            assignees: people.users.map((user) => ({ ...toActor(user), id: user.accountId })),
+            assignees: people.users.map(toAssignee),
             // Jira filters each assignable page after reading it, so no page shows the list ended.
             assigneeSearch: true,
             truncated: labels.truncated || people.truncated,
