@@ -203,6 +203,9 @@ import {
   findNewTaskDraftKeys,
   flushComposerDrafts,
   getComposerDraftSnapshot,
+  addComposerPendingMedia,
+  keepPendingComposerMedia,
+  removeComposerDraftAttachment,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
@@ -843,6 +846,36 @@ describe("mobile composer drafts", () => {
     expect(clearComposerDraftContentState(restored, draftKey)[draftKey]?.context).toBeUndefined();
     setComposerDraftText(draftKey, "Fix next");
     expect(getComposerDraftSnapshot(draftKey).context).toBeUndefined();
+  });
+
+  it("releases picked media whose placeholder was removed while it processed", async () => {
+    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => outboxLoad.mockRestore());
+    const cleanup = Promise.withResolvers<void>();
+    composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
+      cleanup.resolve();
+    });
+    const video = (id: string) => ({
+      id,
+      type: "file" as const,
+      name: `${id}.mov`,
+      mimeType: "video/quicktime",
+      sizeBytes: 42,
+      fileUri: `file:///documents/t3-composer-attachments/${id}.mov`,
+    });
+    const draftKey = "thread-pending-media";
+    appAtomRegistry.set(composerDraftsAtom, { [draftKey]: { text: "", attachments: [] } });
+    addComposerPendingMedia(draftKey, [video("kept"), video("removed")]);
+
+    removeComposerDraftAttachment(draftKey, "removed");
+
+    expect(keepPendingComposerMedia(draftKey, [video("kept"), video("removed")])).toEqual([
+      video("kept"),
+    ]);
+    await cleanup.promise;
+    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledExactlyOnceWith(
+      video("removed").fileUri,
+    );
   });
 
   it("keeps one photo when its cut chip is pasted back into the draft", () => {
