@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
@@ -113,25 +115,40 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
 
-const heldSidePopupTest =
-  "keeps a held side popup in place when its trigger moves as the pointer enters the popup";
-// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- K2 fork: on 4-vCPU GitHub runners the row sometimes loses hover before the popup opens; cause unknown.
-it(heldSidePopupTest, { retry: 2 }, async () => {
+function HeldSidePopupRow() {
+  const [actionsVisible, setActionsVisible] = useState(true);
+  return (
+    <div
+      className="flex w-80 justify-end p-2"
+      // Flush before the trigger's pointerleave so the badge shifts like CSS hover actions hiding.
+      onPointerOutCapture={(event) => {
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          flushSync(() => setActionsVisible(false));
+        }
+      }}
+    >
+      <SharedTooltipTrigger
+        label="Linked pull request"
+        side="right"
+        align="start"
+        sideOffset={0}
+        holdPositionOnExit
+        render={<button type="button" />}
+      >
+        Badge
+      </SharedTooltipTrigger>
+      {actionsVisible ? <div className="w-24 shrink-0" /> : null}
+    </div>
+  );
+}
+
+it("keeps a held side popup in place when its trigger moves as the pointer enters the popup", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
-      <div className="group flex w-80 justify-end p-2">
-        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover. */}
-        <SharedTooltipTrigger
-          label="Linked pull request"
-          side="right"
-          align="start"
-          sideOffset={0}
-          holdPositionOnExit
-          render={<button type="button" className="group-hover:mr-24" />}
-        >
-          Badge
-        </SharedTooltipTrigger>
-      </div>
+      <HeldSidePopupRow />
     </SharedTooltipProvider>,
   );
 
