@@ -5921,7 +5921,7 @@ describe("subagent lifecycle cascade", () => {
         yield* TestClock.adjust("1 second");
         yield* f.commit("archive", side);
         yield* f.drain;
-        assert.equal(yield* f.archived(parent, app, side, child), "0001");
+        assert.equal(yield* f.archived(parent, app, side, child), "0011");
       }).pipe(Effect.provide(layerTest)),
   );
 

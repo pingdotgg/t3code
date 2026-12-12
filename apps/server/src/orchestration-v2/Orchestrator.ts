@@ -18106,48 +18106,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .getLatestLifecycle(parent.id, ["thread.archive"])
                 .pipe(mapDispatchError(command))
             : null;
-        // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
-          const follows =
-            command.type === "thread.archive"
-              ? sideChatArchivedAt === null
-              : sideChatArchivedAt !== null &&
-                parentArchivedAt !== null &&
-                DateTime.toEpochMillis(sideChatArchivedAt) >=
-                  DateTime.toEpochMillis(parentArchivedAt);
-          if (!follows) continue;
-          // Archive refuses a side chat still waiting on delegated tasks, so it stays active.
+          let archiveCommandId: CommandId | undefined;
           if (command.type === "thread.archive") {
+            if (sideChatArchivedAt !== null) continue;
+            // Archive refuses a side chat still waiting on delegated tasks, so it stays active.
             const { subagents } = yield* projectionStore
               .getThreadRecords(threadId, ["subagents"])
               .pipe(mapDispatchError(command));
             if (hasRunningDelegatedTasks(subagents)) continue;
+          } else {
+            // Unarchive restores the side chats this parent's archive took, not ones archived
+            // before it or archived again on their own after it.
+            if (
+              sideChatArchivedAt === null ||
+              parentArchivedAt === null ||
+              DateTime.toEpochMillis(sideChatArchivedAt) < DateTime.toEpochMillis(parentArchivedAt)
+            )
+              continue;
+            const sideChatArchive = yield* commandReceipts
+              .getLatestLifecycle(threadId, ["thread.archive"])
+              .pipe(mapDispatchError(command));
+            if (
+              sideChatArchive !== null &&
+              parentArchive !== null &&
+              sideChatArchive.resultSequence > parentArchive.resultSequence
+            )
+              continue;
+            archiveCommandId =
+              parentArchive !== null &&
+              sideChatArchive?.commandId ===
+                sideChatLifecycleCommandId(parentArchive.commandId, threadId) &&
+              sideChatArchive.resultSequence === parentArchive.resultSequence
+                ? sideChatArchive.commandId
+                : undefined;
           }
           const sideChatCommand = {
             ...command,
             commandId: sideChatLifecycleCommandId(command.commandId, threadId),
             threadId,
           };
-          const derivedArchiveId =
-            parentArchive !== null
-              ? sideChatLifecycleCommandId(parentArchive.commandId, threadId)
-              : undefined;
-          const sideChatArchive =
-            derivedArchiveId === undefined
-              ? null
-              : yield* commandReceipts
-                  .getLatestLifecycle(threadId, ["thread.archive"])
-                  .pipe(mapDispatchError(command));
           yield* dispatchThreadMutation(sideChatCommand, events, effects, {
             parentThreadId: parent.id,
             projectId: parent.projectId,
-            archiveCommandId:
-              sideChatArchive !== null &&
-              sideChatArchive.commandId === derivedArchiveId &&
-              sideChatArchive.resultSequence === parentArchive?.resultSequence
-                ? sideChatArchive.commandId
-                : undefined,
+            archiveCommandId,
           });
         }
         break;
