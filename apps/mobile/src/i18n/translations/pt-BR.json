@@ -3685,7 +3685,6 @@
     " O texto termina com:"
   ],
   "1da0581ed9634ac7": "Esta conexão não pode responder a aprovações.",
-  "c7fbdfe4a3bb4ac9": "Resposta do usuário necessária",
   "a42873ec14e92426": [
     [
       "count",
@@ -12599,34 +12598,6 @@
     ]
   ],
   "14e81fc5c0d311d9": "Recolher entrada do usuário",
-  "4a498d0b15b91d52": "Resposta do usuário necessária",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " pergunta"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " perguntas"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "d6b5637818cf8693": "Selecione todas as opções aplicáveis",
   "545e67cafc32dc6b": "Esta conexão não pode enviar respostas.",
   "24072b0c95f5549b": [
