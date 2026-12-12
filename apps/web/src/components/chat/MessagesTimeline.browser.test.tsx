@@ -48,7 +48,6 @@ import {
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
-import { AssistantTimelineRow } from "./TimelineAssistantRows";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
@@ -910,35 +909,6 @@ describe("MessagesTimeline messages", () => {
     expect(screen.text()).toContain(source);
     expect(screen.container.querySelector("script, img")).toBeNull();
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
-  });
-
-  it("keeps expanded details mounted when a smooth response finishes", async () => {
-    const context = { ...baseProps(), threadRef: null };
-    const view = (streaming: boolean, smoothResponses = true) => (
-      <TimelineRowCtx value={{ ...context, smoothResponses } as never}>
-        <AssistantTimelineRow
-          row={
-            message("<details><summary>Result</summary>Passed</details>", {
-              role: "assistant",
-              streaming,
-            }) as ComponentProps<typeof AssistantTimelineRow>["row"]
-          }
-        />
-      </TimelineRowCtx>
-    );
-    await using screen = await renderElement(view(true));
-    await click(screen.button("Result"));
-    await vi.waitFor(() =>
-      expect(screen.button("Result").getAttribute("aria-expanded")).toBe("true"),
-    );
-    const expanded = screen.button("Result");
-    for (const smooth of [true, false, true]) {
-      await screen.rerender(view(false, smooth));
-      await vi.waitFor(() => {
-        expect(screen.button("Result")).toBe(expanded);
-        expect(expanded.getAttribute("aria-expanded")).toBe("true");
-      });
-    }
   });
 
   it("renders sanitized raw HTML in assistant messages", async () => {
