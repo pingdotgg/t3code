@@ -686,6 +686,7 @@ export const make = Effect.gen(function* () {
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
     const pendingSubagentRequest = yield* currentSubagentRequestFor(threadId);
+    if (pendingSubagentRequest === null) childAlertByThread.delete(threadId);
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
@@ -821,8 +822,6 @@ export const make = Effect.gen(function* () {
     }).pipe(withRelayClientTracing);
     if (state !== null && childRequestId !== undefined) {
       childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
-    } else if (pendingSubagentRequest === null) {
-      childAlertByThread.delete(threadId);
     }
     publishConfirmDeadlines.delete(threadId);
     heldCompletions.delete(threadId);
