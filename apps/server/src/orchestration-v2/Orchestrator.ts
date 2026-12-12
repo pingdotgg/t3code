@@ -42,6 +42,7 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
+  type ThreadPullRequestKey,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   type PullRequestWatchUntil,
@@ -1051,6 +1052,74 @@ export function foldDuplicatesInto(
       link === existing ? [survivor] : duplicates.includes(link) ? [] : [link],
     ),
   };
+}
+
+function isDismissedPullRequest(thread: OrchestrationV2AppThread, key: ThreadPullRequestKey) {
+  return (
+    thread.dismissedPullRequests?.some((entry) => threadPullRequestKeysEqual(entry, key)) ||
+    thread.pullRequests?.some(
+      (link) => link.source === "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+    )
+  );
+}
+
+function unlinkThreadPullRequest(thread: OrchestrationV2AppThread, key: ThreadPullRequestKey) {
+  const links = threadPullRequestsOf(thread);
+  const existing = links.find((link) => threadPullRequestKeysEqual(link, key));
+  const removesLegacy =
+    thread.linkedPullRequest != null &&
+    threadPullRequestKeysEqual(legacyThreadPullRequestKey(thread.linkedPullRequest), key);
+  if (!existing && !removesLegacy) return undefined;
+  // Clients show the branch's pull request when nothing is linked, so it needs a
+  // tombstone too, or unlinking it brings it straight back.
+  const isBranchPullRequest =
+    thread.branchPullRequest != null &&
+    threadPullRequestKeysEqual(legacyThreadPullRequestKey(thread.branchPullRequest), key);
+  const keepsTombstone =
+    isBranchPullRequest ||
+    existing?.source === "stack" ||
+    existing?.stack != null ||
+    links.some(
+      (link) => link.source === "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+    ) ||
+    links.some(
+      (link) =>
+        normalizeThreadPullRequestKey(link).host === key.host &&
+        normalizeThreadPullRequestKey(link).repository === key.repository &&
+        link.stack?.layers.some((layer) => layer.number === key.number),
+    );
+  const folded = existing && foldDuplicatesInto(existing, links);
+  const pullRequests = folded
+    ? folded.links.flatMap((link) =>
+        link !== folded.existing
+          ? [link]
+          : keepsTombstone
+            ? [
+                {
+                  ...withPullRequestWatch(link, undefined),
+                  source: "stack-dismissed" as const,
+                },
+              ]
+            : [],
+      )
+    : links;
+  return {
+    pullRequests,
+    linkedPullRequest: removesLegacy ? null : thread.linkedPullRequest,
+    ...(!(folded && keepsTombstone) &&
+      !thread.dismissedPullRequests?.some((entry) => threadPullRequestKeysEqual(entry, key)) && {
+        dismissedPullRequests: [...(thread.dismissedPullRequests ?? []), key],
+      }),
+  };
+}
+
+function clearPullRequestDismissal(thread: OrchestrationV2AppThread, key: ThreadPullRequestKey) {
+  const dismissed = thread.dismissedPullRequests;
+  if (!dismissed?.length) return thread;
+  const remaining = dismissed.filter((entry) => !threadPullRequestKeysEqual(entry, key));
+  return remaining.length === dismissed.length
+    ? thread
+    : { ...thread, dismissedPullRequests: remaining };
 }
 
 function legacyPullRequestLink(
@@ -5716,8 +5785,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
+          const key =
+            command.linkedPullRequest && legacyThreadPullRequestKey(command.linkedPullRequest);
+          const dismissed =
+            key && !command.restoreDismissedPullRequest && isDismissedPullRequest(thread, key);
+          const linkedPullRequest = dismissed ? undefined : command.linkedPullRequest;
           return {
-            ...thread,
+            ...(key && command.restoreDismissedPullRequest
+              ? clearPullRequestDismissal(thread, key)
+              : thread),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
@@ -5737,33 +5813,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
-            ...(command.linkedPullRequest === undefined
+            ...(linkedPullRequest === undefined
               ? {}
-              : {
-                  linkedPullRequest: command.linkedPullRequest,
-                  pullRequests: [
-                    ...threadPullRequestsOf(thread).filter(
-                      (link) =>
-                        !(
-                          thread.linkedPullRequest &&
-                          threadPullRequestKeysEqual(
+              : linkedPullRequest === null
+                ? ((thread.linkedPullRequest &&
+                    unlinkThreadPullRequest(
+                      thread,
+                      legacyThreadPullRequestKey(thread.linkedPullRequest),
+                    )) ?? { linkedPullRequest: null })
+                : {
+                    linkedPullRequest,
+                    pullRequests: [
+                      ...threadPullRequestsOf(thread).filter(
+                        (link) =>
+                          !(
+                            thread.linkedPullRequest &&
+                            threadPullRequestKeysEqual(
+                              link,
+                              legacyThreadPullRequestKey(thread.linkedPullRequest),
+                            )
+                          ) &&
+                          !threadPullRequestKeysEqual(
                             link,
-                            legacyThreadPullRequestKey(thread.linkedPullRequest),
-                          )
-                        ) &&
-                        !(
-                          command.linkedPullRequest &&
-                          threadPullRequestKeysEqual(
-                            link,
-                            legacyThreadPullRequestKey(command.linkedPullRequest),
-                          )
-                        ),
-                    ),
-                    ...(command.linkedPullRequest
-                      ? [legacyPullRequestLink(thread, command.linkedPullRequest, now)]
-                      : []),
-                  ],
-                }),
+                            legacyThreadPullRequestKey(linkedPullRequest),
+                          ),
+                      ),
+                      legacyPullRequestLink(thread, linkedPullRequest, now),
+                    ],
+                  }),
             ...(command.regenerateTitle === true
               ? { titleRegeneration: { requestId: command.commandId, startedAt: now } }
               : command.regenerateTitle === false || command.title !== undefined
@@ -5772,8 +5849,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.pull-request.unlink": {
+          const patch = unlinkThreadPullRequest(thread, normalizeThreadPullRequestKey(command));
+          return patch ? { ...thread, ...patch, updatedAt: now } : thread;
+        }
         case "thread.pull-request.link":
-        case "thread.pull-request.unlink":
         case "thread.pull-request-link.sync": {
           // A sync's url is the host's address for the link it names, not part of that key.
           const key = normalizeThreadPullRequestKey(
@@ -5783,13 +5863,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
           const links = threadPullRequestsOf(thread);
           const existing = links.find((link) => threadPullRequestKeysEqual(link, key));
+          const dismissed = thread.dismissedPullRequests ?? [];
+          const wasDismissed = dismissed.some((entry) => threadPullRequestKeysEqual(entry, key));
+          let dismissedPullRequests = dismissed;
           let pullRequests = links;
           if (command.type === "thread.pull-request.link") {
+            if (command.discovered && (wasDismissed || existing?.source === "stack-dismissed")) {
+              return thread;
+            }
             const undismisses =
               existing?.source === "stack-dismissed" &&
               command.source !== "stack" &&
               command.source !== "stack-dismissed";
-            if (existing && !undismisses) return thread;
+            const relinked = clearPullRequestDismissal(thread, key);
+            if (existing && !undismisses) return relinked;
+            dismissedPullRequests = relinked.dismissedPullRequests ?? dismissed;
             // A synced link carries the host's URL, whose path can give another key for the
             // same pull request (a forge served under a subpath).
             const url = canonicalizeGitCafePullRequestUrl(command.url);
@@ -5833,6 +5921,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               branch &&
               branchKey &&
               visibleThreadPullRequests(links).length === 0 &&
+              !dismissedPullRequests.some((entry) =>
+                threadPullRequestKeysEqual(entry, branchKey),
+              ) &&
               !threadPullRequestKeysEqual(branchKey, key) &&
               !links.some((entry) => threadPullRequestKeysEqual(entry, branchKey))
                 ? [
@@ -5849,40 +5940,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...links.filter((entry) => !threadPullRequestKeysEqual(entry, key)),
               link,
             ];
-          } else if (command.type === "thread.pull-request.unlink") {
-            if (!existing) return thread;
-            // Clients show the branch's pull request when nothing is linked, so it needs a
-            // tombstone too, or unlinking it brings it straight back.
-            const isBranchPullRequest =
-              thread.branchPullRequest != null &&
-              threadPullRequestKeysEqual(legacyThreadPullRequestKey(thread.branchPullRequest), key);
-            const keepsTombstone =
-              isBranchPullRequest ||
-              existing.source === "stack" ||
-              existing.stack !== null ||
-              links.some(
-                (link) =>
-                  link.source === "stack-dismissed" && threadPullRequestKeysEqual(link, key),
-              ) ||
-              links.some(
-                (link) =>
-                  normalizeThreadPullRequestKey(link).host === key.host &&
-                  normalizeThreadPullRequestKey(link).repository === key.repository &&
-                  link.stack?.layers.some((layer) => layer.number === key.number),
-              );
-            const folded = foldDuplicatesInto(existing, links);
-            pullRequests = folded.links.flatMap((link) =>
-              link !== folded.existing
-                ? [link]
-                : keepsTombstone
-                  ? [
-                      {
-                        ...withPullRequestWatch(link, undefined),
-                        source: "stack-dismissed" as const,
-                      },
-                    ]
-                  : [],
-            );
           } else {
             if (!existing) return thread;
             const folded = foldDuplicatesInto(existing, links);
@@ -5905,6 +5962,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             pullRequests,
+            ...(dismissedPullRequests !== dismissed && { dismissedPullRequests }),
             linkedPullRequest:
               thread.linkedPullRequest &&
               pullRequests.some(
@@ -6058,13 +6116,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     },
                     command.until,
                   );
-          if (watch === existing.watch && links === linked) return thread;
+          const relinked =
+            command.type === "thread.pull-request.watch" && command.watching
+              ? clearPullRequestDismissal(thread, key)
+              : thread;
+          if (watch === existing.watch && links === linked && relinked === thread) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
               ? command.endedWatch
               : undefined;
           return {
-            ...thread,
+            ...relinked,
             pullRequests: links.map((link) =>
               link === existing
                 ? withPullRequestWatch(final ? { ...link, watch: final } : link, watch)
@@ -6073,14 +6135,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: command.type === "thread.pull-request.watch" ? now : thread.updatedAt,
           };
         }
-        case "thread.pull-request.sync":
+        case "thread.pull-request.sync": {
+          const branchPullRequest =
+            command.branchPullRequest &&
+            thread.dismissedPullRequests?.some((entry) =>
+              threadPullRequestKeysEqual(
+                entry,
+                legacyThreadPullRequestKey(command.branchPullRequest!),
+              ),
+            )
+              ? null
+              : command.branchPullRequest;
+          const linkedPullRequest =
+            command.linkedPullRequest &&
+            isDismissedPullRequest(thread, legacyThreadPullRequestKey(command.linkedPullRequest))
+              ? undefined
+              : command.linkedPullRequest;
           return {
             ...thread,
-            branchPullRequest: command.branchPullRequest,
-            ...(command.linkedPullRequest === undefined
+            branchPullRequest,
+            ...(linkedPullRequest === undefined
               ? {}
               : {
-                  linkedPullRequest: command.linkedPullRequest,
+                  linkedPullRequest,
                   pullRequests: [
                     ...threadPullRequestsOf(thread).filter(
                       (link) =>
@@ -6092,20 +6169,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           )
                         ) &&
                         !(
-                          command.linkedPullRequest &&
+                          linkedPullRequest &&
                           threadPullRequestKeysEqual(
                             link,
-                            legacyThreadPullRequestKey(command.linkedPullRequest),
+                            legacyThreadPullRequestKey(linkedPullRequest),
                           )
                         ),
                     ),
-                    ...(command.linkedPullRequest
-                      ? [legacyPullRequestLink(thread, command.linkedPullRequest, now)]
+                    ...(linkedPullRequest
+                      ? [legacyPullRequestLink(thread, linkedPullRequest, now)]
                       : []),
                   ],
                 }),
             updatedAt: thread.updatedAt,
           };
+        }
         case "thread.title.regeneration.complete":
           return thread.titleRegeneration?.requestId === command.requestId
             ? {

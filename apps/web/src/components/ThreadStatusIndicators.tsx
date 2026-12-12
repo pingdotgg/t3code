@@ -132,7 +132,7 @@ export function useLinkedThreadPullRequestWithSupport(
   return currentStatus ?? (detail === null ? null : summaryStatus(detail));
 }
 
-export function useLinkedThreadPullRequest(
+function useLinkedThreadPullRequest(
   environmentId: EnvironmentId | null,
   linkedPullRequest: ThreadLinkedPullRequest | null | undefined,
   enabled = true,

@@ -2430,17 +2430,12 @@ export default function ChatView(props: ChatViewProps) {
     linked: linkedThreadPullRequest,
     linkedKey: linkedThreadPullRequestKey,
     hasDetail: hasLinkedPullRequestDetail,
-  } = useThreadLinkedPullRequest({
-    serverThreadRef: isServerThread ? activeThreadRef : null,
-    environmentId: activeThreadRef?.environmentId ?? null,
-    persisted: isServerThread
-      ? (activeThreadShell?.linkedPullRequest ?? activeThread?.linkedPullRequest ?? null)
+  } = useThreadLinkedPullRequest(
+    isServerThread ? activeThreadRef : null,
+    isServerThread && activeThreadShell
+      ? (activeThreadShell.linkedPullRequest ?? null)
       : (activeThread?.linkedPullRequest ?? null),
-    projectId: activeProject?.id ?? null,
-    projectRepository: activeProjectRepository,
-    threadBranch: activeThread?.branch ?? null,
-    gitStatus: gitStatusQuery.data ?? null,
-  });
+  );
   const proactivePullRequestsKey = pullRequestsSurfaceAvailable
     ? JSON.stringify(
         visiblePullRequests.map((link) => [link.host, link.repository, link.number]).sort(),

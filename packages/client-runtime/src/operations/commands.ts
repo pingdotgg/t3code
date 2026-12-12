@@ -803,7 +803,10 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
         ...(input.linkedPullRequest === undefined
           ? {}
-          : { linkedPullRequest: input.linkedPullRequest }),
+          : {
+              linkedPullRequest: input.linkedPullRequest,
+              ...(input.linkedPullRequest && { restoreDismissedPullRequest: true as const }),
+            }),
       });
     }
     if (input.modelSelection !== undefined) {
