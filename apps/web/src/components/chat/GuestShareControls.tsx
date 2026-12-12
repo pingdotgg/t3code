@@ -11,6 +11,7 @@ import {
   type GuestMessageId,
   type GuestShareAccess,
   guestShareAccess,
+  type ProjectId,
   type ScopedThreadRef,
   type ThreadGuestShare,
   type ThreadId,
@@ -52,8 +53,9 @@ import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
-import { canShareWithGuestAtom } from "./guestShareAvailability";
+import { canIssueGuestLink, guestLinkDestinations } from "./guestShareAvailability";
 import { guestShareDialog } from "./guestShareDialogState";
+import { useHandoffProject } from "./useHandoffProject";
 
 function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShare | null {
   return useQuietThreadProjection(threadRef)?.projection.thread.guestShare ?? null;
@@ -115,6 +117,12 @@ function GuestShareDialog({
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [access, setAccess] = useState<GuestShareAccess>("view");
   const [machine, setMachine] = useState<string>(HERE);
+  // Where the thread went once a move succeeded, so trying again only makes the link there.
+  const [moved, setMoved] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly label: string;
+  } | null>(null);
   // Asked only when this client can move the thread; each read asks every linked machine.
   const targets = useEnvironmentQuery(
     canMove
@@ -124,12 +132,31 @@ function GuestShareDialog({
         })
       : null,
   );
-  const machines = (targets.data?.options ?? []).filter(
-    (option) => option.reason === null && !option.projectSelectionRequired,
+  const movable = (targets.data?.options ?? []).filter(
+    (option) => option.reason === null || option.projectSelectionRequired === true,
   );
+  const destinations = useAtomValue(
+    guestLinkDestinations(
+      movable.map((option) => option.environmentId),
+      access,
+    ),
+  );
+  const machines = movable.filter((option) => destinations.has(option.environmentId));
   const target =
     machine === HERE ? undefined : machines.find((option) => option.environmentId === machine);
+  // Still named when it stops qualifying (a dropped connection, or Full access it cannot grant).
+  const picked =
+    target ??
+    (machine === HERE ? undefined : movable.find((option) => option.environmentId === machine));
+  const needsProject = moved === null && target?.projectSelectionRequired === true;
   const busy = state.status === "moving" || state.status === "creating";
+  const project = useHandoffProject(
+    threadRef,
+    target?.environmentId,
+    needsProject,
+    busy,
+    target?.projectChoices,
+  );
 
   /** What a failed command reports, or null when it was interrupted and nothing is shown. */
   const failureText = (result: AtomCommandResult<unknown, unknown>, fallback: string) => {
@@ -152,24 +179,35 @@ function GuestShareDialog({
     return null;
   };
 
+  const issueMovedLink = async (destination: NonNullable<typeof moved>) => {
+    const failure = await issueLink(destination.environmentId, destination.threadId);
+    if (failure === null) return;
+    const reason = failureText(failure, gt`Could not create a guest link.`);
+    showFailure(
+      reason === null
+        ? null
+        : gt`The thread moved to ${{ machine: destination.label }}, but no link was made there: ${{ reason }}`,
+    );
+  };
+
   // A link is made only where the thread ends up: after a move that succeeded, on that machine.
   // A move that fails or is still under way makes no link, here or there.
-  const create = async () => {
+  const create = async (projectId?: ProjectId) => {
     const couldNotCreate = gt`Could not create a guest link.`;
+    if (moved !== null) {
+      await issueMovedLink(moved);
+      return;
+    }
     if (machine === HERE) {
       const failure = await issueLink(threadRef.environmentId, threadRef.threadId);
       if (failure !== null) showFailure(failureText(failure, couldNotCreate));
       return;
     }
+    // Checked again now: the move comes first, so a machine that would refuse the link must not
+    // get the thread.
     if (
       target === undefined ||
-      !appAtomRegistry.get(canShareWithGuestAtom(target.environmentId)) ||
-      !appAtomRegistry.get(
-        serverEnvironment.createGuestShare.permissionAtom(target.environmentId, {
-          threadId: threadRef.threadId,
-          access,
-        }),
-      )
+      !appAtomRegistry.get(canIssueGuestLink(target.environmentId, access))
     ) {
       showFailure(couldNotCreate);
       return;
@@ -190,6 +228,7 @@ function GuestShareDialog({
       input: {
         threadId: threadRef.threadId,
         environmentId: target.environmentId,
+        ...(projectId === undefined ? {} : { projectId }),
       },
     });
     if (handoff._tag !== "Success") {
@@ -204,14 +243,13 @@ function GuestShareDialog({
       );
       return;
     }
-    const failure = await issueLink(handoff.value.environmentId, handoff.value.threadId);
-    if (failure === null) return;
-    const reason = failureText(failure, couldNotCreate);
-    showFailure(
-      reason === null
-        ? null
-        : gt`The thread moved to ${{ machine: machineLabel }}, but no link was made there: ${{ reason }}`,
-    );
+    const destination = {
+      environmentId: handoff.value.environmentId,
+      threadId: handoff.value.threadId,
+      label: machineLabel,
+    };
+    setMoved(destination);
+    await issueMovedLink(destination);
   };
 
   return (
@@ -310,7 +348,7 @@ function GuestShareDialog({
                     </span>
                     <Select
                       value={machine}
-                      disabled={busy}
+                      disabled={busy || moved !== null}
                       onValueChange={(value) => {
                         if (value) setMachine(value);
                       }}
@@ -320,7 +358,7 @@ function GuestShareDialog({
                           {machine === HERE ? (
                             gt`This machine`
                           ) : (
-                            <Var>{target?.label ?? machine}</Var>
+                            <Var>{moved?.label ?? picked?.label ?? machine}</Var>
                           )}
                         </SelectValue>
                       </SelectTrigger>
@@ -333,7 +371,7 @@ function GuestShareDialog({
                         ))}
                       </SelectPopup>
                     </Select>
-                    {target !== undefined ? (
+                    {target !== undefined && moved === null ? (
                       <p className="text-muted-foreground text-xs">
                         <T>
                           The thread moves there first, with its code, and this copy becomes
@@ -341,6 +379,7 @@ function GuestShareDialog({
                         </T>
                       </p>
                     ) : null}
+                    {moved === null ? project.picker : null}
                   </div>
                 ) : null}
                 <p className="text-muted-foreground text-sm">
@@ -369,14 +408,23 @@ function GuestShareDialog({
               </Button>
               <Button
                 size="sm"
-                onClick={() => void create()}
-                disabled={!canCreate || busy || (machine !== HERE && !target)}
+                onClick={() => {
+                  if (target !== undefined && moved === null && project.clone) {
+                    project.clone((projectId) => void create(projectId));
+                  } else void create(project.projectId);
+                }}
+                disabled={
+                  !canCreate ||
+                  busy ||
+                  (machine !== HERE && moved === null && !target) ||
+                  (needsProject && !project.projectId && !project.clone)
+                }
               >
                 {state.status === "moving"
                   ? gt`Moving to ${{ machine: state.machine }}...`
                   : state.status === "creating"
                     ? gt`Creating...`
-                    : machine === HERE
+                    : machine === HERE || moved !== null
                       ? gt`Create link`
                       : gt`Move and create link`}
               </Button>
