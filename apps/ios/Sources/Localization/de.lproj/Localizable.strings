@@ -85,9 +85,11 @@
 "Off in your organization’s settings" = "In den Einstellungen der Organisation deaktiviert";
 "On the other machine, turn on Linked environments in Settings → Labs." = "Aktiviere auf dem anderen Rechner unter Einstellungen → Labs die verknüpften Umgebungen.";
 "One line" = "Eine Zeile";
+"Only Git has these edits. They stayed staged." = "Nur im Git-Index gibt es diese Änderungen. Sie bleiben dort erhalten.";
 "Open working file" = "Arbeitsdatei öffnen";
 "Originally queued, then promoted to steer the active turn" = "Zuerst eingereiht, dann zum Umlenken der aktiven Runde vorgezogen";
 "Partial diff" = "Unvollständiger Diff";
+"Partial diff. Review the full change in Terminal." = "Unvollständiger Diff. Prüfe die gesamte Änderung im Terminal.";
 "Partial diff. This commits all selected changes." = "Unvollständiger Diff. Der Commit enthält alle ausgewählten Änderungen.";
 "Partial diff. This replaces unseen staged changes." = "Unvollständiger Diff. Auch nicht angezeigte Änderungen im Index werden ersetzt.";
 "Partial table. Choose Show Source to see more." = "Unvollständige Tabelle. Wähle „Quelltext anzeigen“, um mehr zu sehen.";
@@ -97,6 +99,7 @@
 "Playback speed" = "Wiedergabegeschwindigkeit";
 "Project icon" = "Projektsymbol";
 "Pull request routing" = "Pull-Request-Routing";
+"Pushed to %@" = "An %@ gepusht";
 "Read aloud" = "Vorlesen";
 "Read and act" = "Lesen und handeln";
 "Read code blocks in this reply?" = "Codeblöcke in dieser Antwort vorlesen?";
@@ -118,6 +121,10 @@
 "Skip compaction and send" = "Kompaktierung überspringen und senden";
 "Spacer" = "Abstand";
 "Speed" = "Geschwindigkeit";
+"Stage file" = "Datei zum Index hinzufügen";
+"Staged %@" = "%@ zum Index hinzugefügt";
+"Stage…" = "In Index…";
+"Staging…" = "Index…";
 "Steer waiting for the agent to read it after the running command finishes" = "Umlenkung wartet darauf, dass der Agent sie nach Ende des laufenden Befehls liest";
 "Steer · waiting to be read" = "Umlenkung · wartet darauf, gelesen zu werden";
 "Steer" = "Umlenkung";
@@ -133,7 +140,10 @@
 "Nothing was committed. Your message and selection are saved." = "Es wurde kein Commit erstellt. Deine Nachricht und deine Auswahl sind gespeichert.";
 "Review updated files" = "Geänderte Dateien prüfen";
 "The checkout changed. Reopen Changes to check the branch." = "Der Checkout hat sich geändert. Öffne „Änderungen“ erneut, um den Branch zu prüfen.";
+"The file on disk stays unchanged." = "Die Datei auf dem Datenträger bleibt unverändert.";
+"The file, staging or checkout changed. Review it again." = "Datei, Index oder Checkout hat sich geändert. Erneut prüfen.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "Die ausgewählten Dateien haben sich geändert. Es wurde kein Commit erstellt. Prüfe die Änderungen und versuche es erneut.";
+"The staged copy differs from disk. Both copies were kept." = "Die Version im Index weicht von der Datei auf dem Datenträger ab. Beide blieben erhalten.";
 "The tool settings changed. Review them and try again." = "Die Werkzeugeinstellungen wurden geändert. Prüfe sie und versuche es erneut.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "In diesem Chat kannst du den Anbieter nicht wechseln. Wähle ein Modell des aktuellen Anbieters.";
 "This host commits the latest file contents, even if they change after review." = "Dieser Host committet die aktuellen Dateiinhalte, auch wenn sie sich nach der Prüfung ändern.";
@@ -146,6 +156,10 @@
 "Staged and unstaged" = "Im Index und im Arbeitsverzeichnis";
 "This host pulls into the current branch even if it changes after confirmation." = "Dieser Host führt Pull für den gerade aktiven Branch aus, auch wenn du nach der Bestätigung den Branch wechselst.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Das ersetzt die Änderungen im Index. Um diese zu committen, wähle „Index committen“.";
+"Unstage file" = "Datei aus dem Index nehmen";
+"Unstaged %@" = "%@ aus dem Index genommen";
+"Unstage…" = "Aus Index…";
+"Upstream %@" = "Upstream %@";
 "Vibrate while replies stream in." = "Vibrieren, während Antworten gestreamt werden.";
 "Working files" = "Arbeitsdateien";
 "Add machine" = "Rechner hinzufügen";

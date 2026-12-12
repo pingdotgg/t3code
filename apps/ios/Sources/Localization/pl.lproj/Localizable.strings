@@ -85,9 +85,11 @@
 "Off in your organization’s settings" = "Wyłączone w ustawieniach organizacji";
 "On the other machine, turn on Linked environments in Settings → Labs." = "Na drugim komputerze włącz opcję Połączone środowiska w Ustawienia → Labs.";
 "One line" = "Jedna linia";
+"Only Git has these edits. They stayed staged." = "Te zmiany są tylko w indeksie Git. Pozostawiono je w indeksie.";
 "Open working file" = "Otwórz plik roboczy";
 "Originally queued, then promoted to steer the active turn" = "Początkowo w kolejce, potem podniesione do sterowania bieżącą wymianą";
 "Partial diff" = "Niepełny widok zmian";
+"Partial diff. Review the full change in Terminal." = "Widoczna jest tylko część zmian. Sprawdź całość w terminalu.";
 "Partial diff. This commits all selected changes." = "Widok jest niepełny. Commit obejmie wszystkie wybrane zmiany.";
 "Partial diff. This replaces unseen staged changes." = "Widok jest niepełny. Niewidoczne zmiany w indeksie zostaną zastąpione.";
 "Partial table. Choose Show Source to see more." = "Widoczna jest część tabeli. Wybierz opcję „Pokaż źródło”, aby zobaczyć więcej.";
@@ -97,6 +99,7 @@
 "Playback speed" = "Szybkość odtwarzania";
 "Project icon" = "Ikona projektu";
 "Pull request routing" = "Routing pull requestów";
+"Pushed to %@" = "Wysłano do %@";
 "Read aloud" = "Czytaj na głos";
 "Read and act" = "Czytaj i działaj";
 "Read code blocks in this reply?" = "Odczytać bloki kodu w tej odpowiedzi?";
@@ -118,6 +121,10 @@
 "Skip compaction and send" = "Pomiń kompresję i wyślij";
 "Spacer" = "Odstęp";
 "Speed" = "Szybkość";
+"Stage file" = "Dodaj plik do indeksu";
+"Staged %@" = "Dodano %@ do indeksu";
+"Stage…" = "Dodaj…";
+"Staging…" = "Indeks…";
 "Steer waiting for the agent to read it after the running command finishes" = "Sterowanie czeka, aż agent je odczyta po zakończeniu działającego polecenia";
 "Steer · waiting to be read" = "Sterowanie · czeka na odczytanie";
 "Steer" = "Steruj";
@@ -133,7 +140,10 @@
 "Nothing was committed. Your message and selection are saved." = "Nie utworzono commitu. Wiadomość i wybór plików zostały zapisane.";
 "Review updated files" = "Sprawdź zmienione pliki";
 "The checkout changed. Reopen Changes to check the branch." = "Kopia robocza uległa zmianie. Otwórz ponownie Zmiany, aby sprawdzić gałąź.";
+"The file on disk stays unchanged." = "Plik na dysku pozostanie bez zmian.";
+"The file, staging or checkout changed. Review it again." = "Zmieniono plik, indeks lub kopię roboczą. Sprawdź zmiany ponownie.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "Wybrane pliki się zmieniły. Nic nie zatwierdzono. Sprawdź zmiany i spróbuj ponownie.";
+"The staged copy differs from disk. Both copies were kept." = "Wersja w indeksie różni się od wersji na dysku. Zachowano obie.";
 "The tool settings changed. Review them and try again." = "Ustawienia narzędzi uległy zmianie. Sprawdź je i spróbuj ponownie.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "W tej rozmowie nie można zmienić dostawcy. Wybierz model obecnego dostawcy.";
 "This host commits the latest file contents, even if they change after review." = "Ten host zapisuje w commicie najnowszą zawartość plików, nawet jeśli zmieni się po sprawdzeniu.";
@@ -146,6 +156,10 @@
 "Staged and unstaged" = "Zmiany w indeksie i poza nim";
 "This host pulls into the current branch even if it changes after confirmation." = "Ten host pobiera zmiany do bieżącej gałęzi, nawet jeśli gałąź zmieni się po potwierdzeniu.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Zmiany w indeksie zostaną zastąpione. Aby je zatwierdzić, wybierz „Zatwierdź zmiany z indeksu”.";
+"Unstage file" = "Wycofaj plik z indeksu";
+"Unstaged %@" = "Wycofano %@ z indeksu";
+"Unstage…" = "Wycofaj…";
+"Upstream %@" = "Gałąź śledzona %@";
 "Vibrate while replies stream in." = "Wibruj podczas strumieniowania odpowiedzi.";
 "Working files" = "Pliki robocze";
 "Add machine" = "Dodaj komputer";

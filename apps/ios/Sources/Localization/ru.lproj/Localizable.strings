@@ -85,9 +85,11 @@
 "Off in your organization’s settings" = "Отключено в настройках организации";
 "On the other machine, turn on Linked environments in Settings → Labs." = "На другом компьютере включите «Связанные окружения» в разделе «Настройки → Labs».";
 "One line" = "Одна строка";
+"Only Git has these edits. They stayed staged." = "Эти изменения есть только в индексе Git. Они остались в нём.";
 "Open working file" = "Открыть рабочий файл";
 "Originally queued, then promoted to steer the active turn" = "Сначала было в очереди, затем стало корректировкой активного хода";
 "Partial diff" = "Показана часть изменений";
+"Partial diff. Review the full change in Terminal." = "Показана часть изменений. Проверьте их полностью в терминале.";
 "Partial diff. This commits all selected changes." = "Видна только часть изменений. В коммит попадут все выбранные изменения.";
 "Partial diff. This replaces unseen staged changes." = "Видна только часть изменений. Скрытые изменения в индексе будут заменены.";
 "Partial table. Choose Show Source to see more." = "Часть таблицы скрыта. Выберите «Показать исходный код», чтобы увидеть больше.";
@@ -97,6 +99,7 @@
 "Playback speed" = "Скорость воспроизведения";
 "Project icon" = "Значок проекта";
 "Pull request routing" = "Маршрутизация пул-реквестов";
+"Pushed to %@" = "Отправлено в %@";
 "Read aloud" = "Чтение вслух";
 "Read and act" = "Чтение и действия";
 "Read code blocks in this reply?" = "Прочитать блоки кода в этом ответе?";
@@ -118,6 +121,10 @@
 "Skip compaction and send" = "Пропустить сжатие и отправить";
 "Spacer" = "Разделитель";
 "Speed" = "Скорость";
+"Stage file" = "Добавить файл в индекс";
+"Staged %@" = "В индекс добавлен файл %@";
+"Stage…" = "В индекс…";
+"Staging…" = "Индекс…";
 "Steer waiting for the agent to read it after the running command finishes" = "Корректировка ждёт, пока агент прочитает её после завершения текущей команды";
 "Steer · waiting to be read" = "Корректировка · ждёт прочтения";
 "Steer" = "Корректировка";
@@ -133,7 +140,10 @@
 "Nothing was committed. Your message and selection are saved." = "Коммит не создан. Сообщение и выбор файлов сохранены.";
 "Review updated files" = "Проверить обновлённые файлы";
 "The checkout changed. Reopen Changes to check the branch." = "Рабочая копия изменилась. Снова откройте «Изменения», чтобы проверить ветку.";
+"The file on disk stays unchanged." = "Файл на диске останется без изменений.";
+"The file, staging or checkout changed. Review it again." = "Файл, индекс или рабочая копия изменились. Проверьте ещё раз.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "Выбранные файлы изменились. Коммит не создан. Проверьте изменения и повторите попытку.";
+"The staged copy differs from disk. Both copies were kept." = "Версия в индексе отличается от файла на диске. Обе версии сохранены.";
 "The tool settings changed. Review them and try again." = "Настройки инструментов изменились. Проверьте их и повторите попытку.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "В этом чате нельзя сменить провайдера. Выберите модель текущего провайдера.";
 "This host commits the latest file contents, even if they change after review." = "Хост включит в коммит последнюю версию файлов, даже если их изменят после проверки.";
@@ -146,6 +156,10 @@
 "Staged and unstaged" = "В индексе и вне индекса";
 "This host pulls into the current branch even if it changes after confirmation." = "Этот хост выполняет pull в текущую ветку, даже если она изменилась после подтверждения.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Изменения в индексе будут заменены. Чтобы сохранить их в коммите, выберите «Закоммитить изменения из индекса».";
+"Unstage file" = "Убрать файл из индекса";
+"Unstaged %@" = "Из индекса убран файл %@";
+"Unstage…" = "Из индекса…";
+"Upstream %@" = "Отслеживаемая ветка %@";
 "Vibrate while replies stream in." = "Вибрировать во время потоковой передачи ответов.";
 "Working files" = "Рабочие файлы";
 "Add machine" = "Добавить компьютер";

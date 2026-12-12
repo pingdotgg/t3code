@@ -24,6 +24,7 @@ final class GitViewController: UITableViewController {
     private var statusError: String?
     private var activity: String?
     private var result: String?
+    private var success: Row?
     private var savedCommit: (sha: String, stopped: Bool)?
     private var failedCommit: (target: JSON, draft: GitCommitDraft)?
     private var summary: [Row] = []
@@ -84,6 +85,7 @@ final class GitViewController: UITableViewController {
         remote = .null
         statusError = nil
         result = nil
+        success = nil
         savedCommit = nil
         failedCommit = nil
         if isViewLoaded {
@@ -133,6 +135,7 @@ final class GitViewController: UITableViewController {
         subscription?.cancel()
         subscription = nil
         folderRequest?.cancel()
+        success = nil
     }
 
     private func observe() {
@@ -148,7 +151,12 @@ final class GitViewController: UITableViewController {
                     case "snapshot":
                         local = event["local"]
                         remote = event["remote"]
-                    case "localUpdated": local = event["local"]
+                    case "localUpdated":
+                        let next = event["local"]
+                        if local["refName"] != next["refName"] || local["workingTree"]["stagedDigest"] != next["workingTree"]["stagedDigest"] {
+                            success = nil
+                        }
+                        local = next
                     case "remoteUpdated": remote = event["remote"]
                     default: continue
                     }
@@ -282,6 +290,7 @@ final class GitViewController: UITableViewController {
                     style: stopped ? .warning : .standard,
                     action: canRead ? { [weak self] in self?.openReview(.commit(localCommit), review) } : nil))
             }
+            if let success { summary.append(success) }
             if canRead { addWorkingTree() }
             var branchRow = Row(title: branch ?? String(localized: "Detached HEAD"),
                                 detail: detachedAt.map { String($0.prefix(8)) } ?? trackingStatus, symbol: "t3-git-branch")
@@ -428,7 +437,7 @@ final class GitViewController: UITableViewController {
         let behind = remote["behindCount"].int ?? 0
         let counts = ahead == 0 && behind == 0
             ? String(localized: "Up to date") : String(localized: "\(ahead) ahead, \(behind) behind")
-        return upstream.map { visibleApprovalText($0) + " · " + counts } ?? counts
+        return upstream.map { String(localized: "Upstream \(visibleApprovalText($0))") + " · " + counts } ?? counts
     }
 
     private func review(_ page: GitReviewViewController.Page, _ title: String, _ symbol: String, _ detail: String? = nil)
@@ -617,6 +626,126 @@ final class GitViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         row(at: indexPath).action?()
         tableView.deselectRow(at: indexPath, animated: true)
+    }
+}
+
+extension GitViewController {
+    func stagingSocket(for target: GitDiffBookmark, from diff: GitDiffViewController) -> Int? {
+        guard canWrite, permissions.contains("filesystem:read"), cwd.utf8.elementsEqual(target.directory.utf8),
+              diff.liveBranch?.utf8.elementsEqual(target.branch.utf8) == true,
+              let workspace = enclosingWorkspace, workspace.rpc === rpc, workspace.catalogReady,
+              workspace.catalog?.supportsCheckedStaging == true else { return nil }
+        return workspace.socketID
+    }
+
+    private static let stagingChanged = String(localized: "The file, staging or checkout changed. Review it again.")
+
+    func reviewStaging(_ target: GitDiffBookmark, from diff: GitDiffViewController, sender: UIButton? = nil) {
+        guard activity == nil, let socket = stagingSocket(for: target, from: diff) else {
+            diff.reportFailure(RPCSubscription.changed)
+            return
+        }
+        sender?.isEnabled = false
+        sender?.configuration?.showsActivityIndicator = true
+        activity = String(localized: "Reading repository…")
+        Task { [weak self, weak diff, weak sender, rpc] in
+            let review: Result<GitStagingReview, Error>
+            do { review = .success(try await GitStagingReview.load(target, rpc: rpc, socket: socket)) }
+            catch { review = .failure(error) }
+            sender?.configuration?.showsActivityIndicator = false
+            sender?.isEnabled = true
+            guard let self else { return }
+            activity = nil
+            if visible { render() }
+            guard let diff, navigationController?.topViewController === diff,
+                  diff.viewIfLoaded?.window != nil, diff.presentedViewController == nil else { return }
+            guard stagingSocket(for: target, from: diff) == socket else {
+                diff.reportFailure(RPCSubscription.changed)
+                return
+            }
+            switch review {
+            case .success(let change): showStaging(change, target: target, from: diff, socket: socket)
+            case .failure(let error):
+                if error is GitCommitFile.Changed { diff.reportFailure(RPCError(Self.stagingChanged)) }
+                else { diff.reportFailure(error) }
+            }
+        }
+    }
+
+    private func showStaging(_ review: GitStagingReview, target: GitDiffBookmark, from diff: GitDiffViewController, socket: Int) {
+        let page = GitCommitReview()
+        page.title = visibleApprovalText(target.branch)
+        if #available(iOS 26, *) { page.navigationItem.subtitle = destination }
+        else { page.navigationItem.prompt = destination }
+        page.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak page] _ in
+            page?.dismiss(animated: true)
+        })
+        let patch = GitDiffViewController(title: target.path) { [review] in review.patches }
+        page.patch = patch
+        guard let change = review.change else {
+            patch.comparesStaging = true
+            let notice = review.patches.count > 1 ? String(localized: "The staged copy differs from disk. Both copies were kept.")
+                : String(localized: "Only Git has these edits. They stayed staged.")
+            page.setAction(String(localized: "Done"), enabled: true, notice: notice) { [weak page] in
+                page?.dismiss(animated: true)
+            }
+            diff.presentWorkspaceSheet(page)
+            return
+        }
+        patch.revisionLabel = change.stage ? String(localized: "Working files") : String(localized: "Staged changes")
+        let label = change.stage ? String(localized: "Stage file") : String(localized: "Unstage file")
+        let partial = review.patches.contains(where: \.isPartial)
+        let notice = partial ? String(localized: "Partial diff. Review the full change in Terminal.")
+            : String(localized: "The file on disk stays unchanged.")
+        page.setAction(label, notice: notice, informational: !partial) { [weak page, weak self, weak diff] in
+            guard let page, let self, let diff else { return }
+            guard stagingSocket(for: target, from: diff) == socket, navigationController?.topViewController === diff,
+                  activity == nil else {
+                page.setAction(label, notice: Self.stagingChanged)
+                return
+            }
+            page.setAction(String(localized: "Working…"))
+            page.navigationItem.leftBarButtonItem?.isEnabled = false
+            page.navigationController?.isModalInPresentation = true
+            Task { [rpc] in
+                do { _ = try await rpc.call("git.setFileStaged", change.input, on: socket) }
+                catch {
+                    let info = (error as? RPCError)?.detail
+                    if info?["reason"] == "selection_changed" {
+                        page.setAction(String(localized: "Review again"), enabled: true, notice: Self.stagingChanged) { [weak page = page] in
+                            page?.dismiss(animated: true) { self.reviewStaging(target, from: diff) }
+                        }
+                    } else {
+                        page.setAction(label, notice: info?["detail"].string ?? error.localizedDescription)
+                    }
+                    page.navigationItem.leftBarButtonItem?.isEnabled = true
+                    page.navigationController?.isModalInPresentation = false
+                    return
+                }
+                page.dismiss(animated: true) {
+                    self.finishStaging(change.stage, target: target, from: diff)
+                }
+            }
+        }
+        patch.onPartialChange = { [weak page] partial in page?.button.isEnabled = !partial }
+        diff.presentWorkspaceSheet(page)
+    }
+
+    private func finishStaging(_ staged: Bool, target: GitDiffBookmark, from diff: GitDiffViewController) {
+        guard let nav = navigationController, nav.topViewController === diff,
+              cwd.utf8.elementsEqual(target.directory.utf8) else { return }
+        let path = visibleApprovalText(target.path)
+        let title = staged ? String(localized: "Staged \(path)") : String(localized: "Unstaged \(path)")
+        result = nil
+        success = Row(title: title, symbol: "checkmark.circle")
+        render()
+        nav.popToViewController(self, animated: true)
+        focusResult()
+    }
+
+    private func focusResult() {
+        guard !summary.isEmpty, !pendingWorkingTree else { return }
+        tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
     }
 }
 
@@ -992,7 +1121,7 @@ extension GitViewController {
                         outcome = event["message"].string ?? String(localized: "Git action failed")
                         localCommit = event["createdCommit"].string
                         stoppedBeforePush = action != "commit" && event["phase"].string == "commit"
-                        if self.cwd == cwd, let name = event["createdBranch"].string, var draft {
+                        if self.cwd.utf8.elementsEqual(cwd.utf8), let name = event["createdBranch"].string, var draft {
                             draft.newBranch = false
                             picker?.createdBranch(name)
                             self.failedCommit = (.string(name), draft)
@@ -1001,9 +1130,23 @@ extension GitViewController {
                     case "action_finished":
                         let toast = event["result"]["toast"]
                         outcome = [toast["title"].string, toast["description"].string].compactMap { $0 }.joined(separator: "\n")
+                        guard self.cwd.utf8.elementsEqual(cwd.utf8) else { continue }
                         if draft != nil { self.failedCommit = nil }
-                        if self.cwd == cwd, let name = event["result"]["branch"]["name"].string {
-                            outcome = [outcome, await self.recordBranch(name, threadID: threadID)].compactMap { $0 }.joined(separator: "\n")
+                        var branchNote: String?
+                        if let name = event["result"]["branch"]["name"].string {
+                            branchNote = await self.recordBranch(name, threadID: threadID)
+                            outcome = [outcome, branchNote].compactMap { $0 }.joined(separator: "\n")
+                        }
+                        let push = event["result"]["push"]
+                        if push["status"] == "pushed", let target = push["upstreamBranch"].string,
+                           self.cwd.utf8.elementsEqual(cwd.utf8) {
+                            let commit = event["result"]["commit"]
+                            let sha = commit["commitSha"].string.map { String($0.prefix(8)) }
+                            let subject = [sha, commit["subject"].string].compactMap { $0 }.joined(separator: " · ")
+                            let detail = event["result"]["pr"]["number"].int != nil ? outcome
+                                : [subject.isEmpty ? nil : subject, branchNote].compactMap { $0 }.joined(separator: "\n")
+                            self.success = Row(title: String(localized: "Pushed to \(visibleApprovalText(target))"),
+                                               detail: detail, symbol: "checkmark.circle")
                         }
                     default: break
                     }
@@ -1025,25 +1168,31 @@ extension GitViewController {
         guard canWrite, activity == nil else { return }
         activity = label
         result = nil
+        success = nil
         savedCommit = nil
         render()
-        Task { [weak picker] in
+        Task { [weak picker, cwd] in
+            let message: String
             var stale = false
             var pushChanged = false
-            do { result = try await operation() }
+            do { message = try await operation() }
             catch let error as RPCError where error.detail["reason"] == "push_changed" {
                 stale = true
                 pushChanged = true
-                result = error.detail["detail"].string ?? error.localizedDescription
+                message = error.detail["detail"].string ?? error.localizedDescription
             } catch let error as RPCError where error.detail["reason"] == "selection_changed" {
                 stale = true
-                result = String(localized: "The selected files changed. Nothing was committed. Review the changes and try again.")
-            } catch { result = (error as? RPCError)?.detail["detail"].string ?? error.localizedDescription }
+                message = String(localized: "The selected files changed. Nothing was committed. Review the changes and try again.")
+            } catch { message = (error as? RPCError)?.detail["detail"].string ?? error.localizedDescription }
             activity = nil
-            render()
-            if savedCommit != nil, !summary.isEmpty, !pendingWorkingTree {
-                tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+            guard self.cwd.utf8.elementsEqual(cwd.utf8) else {
+                render()
+                picker?.dismiss(animated: true)
+                return
             }
+            result = success == nil ? message : nil
+            render()
+            if savedCommit != nil || success != nil { focusResult() }
             refresh()
             if stale { picker?.selectionChanged(pushChanged: pushChanged) }
             else { picker?.dismiss(animated: true) }

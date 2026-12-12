@@ -85,9 +85,11 @@
 "Off in your organization’s settings" = "Desactivado por tu organización";
 "On the other machine, turn on Linked environments in Settings → Labs." = "En el otro equipo, activa Entornos vinculados en Ajustes → Labs.";
 "One line" = "Una línea";
+"Only Git has these edits. They stayed staged." = "Estos cambios solo están en el índice de Git. Siguen preparados.";
 "Open working file" = "Abrir archivo de trabajo";
 "Originally queued, then promoted to steer the active turn" = "Se puso en cola y luego se promovió para redirigir el turno activo";
 "Partial diff" = "Diferencias parciales";
+"Partial diff. Review the full change in Terminal." = "Diferencias parciales. Revisa todo el cambio en la terminal.";
 "Partial diff. This commits all selected changes." = "Vista parcial. Se confirmarán todos los cambios seleccionados.";
 "Partial diff. This replaces unseen staged changes." = "Vista parcial. Se reemplazarán cambios preparados que no se muestran.";
 "Partial table. Choose Show Source to see more." = "Tabla parcial. Elige Mostrar el código fuente para ver más.";
@@ -97,6 +99,7 @@
 "Playback speed" = "Velocidad de reproducción";
 "Project icon" = "Icono del proyecto";
 "Pull request routing" = "Enrutamiento de pull requests";
+"Pushed to %@" = "Enviado a %@";
 "Read aloud" = "Leer en voz alta";
 "Read and act" = "Leer y actuar";
 "Read code blocks in this reply?" = "¿Leer los bloques de código de esta respuesta?";
@@ -118,6 +121,10 @@
 "Skip compaction and send" = "Omitir la compactación y enviar";
 "Spacer" = "Espaciador";
 "Speed" = "Velocidad";
+"Stage file" = "Preparar archivo";
+"Staged %@" = "%@ preparado";
+"Stage…" = "Preparar…";
+"Staging…" = "Índice…";
 "Steer waiting for the agent to read it after the running command finishes" = "Redirección esperando a que el agente la lea cuando termine el comando en ejecución";
 "Steer · waiting to be read" = "Redirección · esperando a que se lea";
 "Steer" = "Redirigido";
@@ -133,7 +140,10 @@
 "Nothing was committed. Your message and selection are saved." = "No se creó ningún commit. Se guardaron tu mensaje y tu selección.";
 "Review updated files" = "Revisar archivos actualizados";
 "The checkout changed. Reopen Changes to check the branch." = "Cambió la copia de trabajo. Vuelve a abrir Cambios para comprobar la rama.";
+"The file on disk stays unchanged." = "El archivo en disco no cambia.";
+"The file, staging or checkout changed. Review it again." = "El archivo, el índice o la copia de trabajo cambió. Revisa los cambios.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "Los archivos seleccionados cambiaron. No se hizo ningún commit. Revisa los cambios e inténtalo de nuevo.";
+"The staged copy differs from disk. Both copies were kept." = "La versión preparada difiere de la del disco. Se conservaron ambas.";
 "The tool settings changed. Review them and try again." = "La configuración de las herramientas ha cambiado. Revísala y vuelve a intentarlo.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "No puedes cambiar de proveedor en esta conversación. Elige un modelo del proveedor actual.";
 "This host commits the latest file contents, even if they change after review." = "Este servidor incluye en el commit el contenido más reciente de los archivos aunque cambie tras la revisión.";
@@ -146,6 +156,10 @@
 "Staged and unstaged" = "Con y sin preparar";
 "This host pulls into the current branch even if it changes after confirmation." = "Este servidor ejecuta el pull en la rama activa, aunque cambie después de confirmar.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Esto sustituye los cambios preparados. Para confirmarlos, elige «Confirmar cambios preparados».";
+"Unstage file" = "Retirar archivo del índice";
+"Unstaged %@" = "%@ retirado del índice";
+"Unstage…" = "Retirar…";
+"Upstream %@" = "Rama de seguimiento %@";
 "Vibrate while replies stream in." = "Vibrar mientras llegan las respuestas.";
 "Working files" = "Archivos de trabajo";
 "Add machine" = "Añadir máquina";

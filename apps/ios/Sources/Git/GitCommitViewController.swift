@@ -80,6 +80,44 @@ struct GitCommitFile: Sendable {
     }
 }
 
+struct GitStagingReview: Sendable {
+    let patches: [GitPatch]
+    let change: (stage: Bool, input: JSON)?
+
+    static func load(_ target: GitDiffBookmark, rpc: RPCClient, socket: Int) async throws -> Self {
+        let path = target.path
+        let cwd = target.directory
+        func preview(_ action: GitCommitAction) async throws -> JSON {
+            try await rpc.call("git.getCommitFiles", [
+                "cwd": .string(cwd), "filePaths": action.paths([path]), "includePatch": true, "expandPatch": true,
+            ], on: socket)
+        }
+        var response = try await preview(.commit)
+        // A file restored to HEAD on disk can still have a unique copy in the index.
+        let onlyStaged = response["files"].array?.isEmpty == true
+        if onlyStaged { response = try await preview(.staged) }
+        let files = try GitCommitFile.checked(response)
+        guard files.count == 1, let file = files.first, file.path.utf8.elementsEqual(path.utf8),
+              let version = file.version, let text = response["patch"].string else { throw GitCommitFile.Changed() }
+        let patches = GitPatch.parse(text, fallback: path, partial: response["truncated"] == true)
+        guard patches.count == 1, let patch = patches.first, patch.previousPath == nil,
+              patch.path.utf8.elementsEqual(path.utf8) else { throw GitCommitFile.Changed() }
+        if onlyStaged { return Self(patches: [patch], change: nil) }
+        if file.replacesStaged == true {
+            let staged = try await file.patch(.staged, action: .commit, rpc: rpc, cwd: cwd, socket: socket, expanded: true)
+            guard staged.count == 1, staged[0].path.utf8.elementsEqual(path.utf8) else { throw GitCommitFile.Changed() }
+            return Self(patches: staged + [patch], change: nil)
+        }
+        let action = response["files"].array?.first?["stagingAction"].string
+        guard action == "unstage" || (action == "stage" && target.page != .staged) else { throw GitCommitFile.Changed() }
+        let stage = action == "stage"
+        return Self(patches: [patch], change: (stage, [
+            "cwd": .string(cwd), "path": .string(path), "version": .string(version),
+            "expectedBranch": .string(target.branch), "staged": .bool(stage),
+        ]))
+    }
+}
+
 struct GitCommitDraft {
     let message: String
     let files: [GitCommitFile]
@@ -201,6 +239,7 @@ final class GitCommitReview: UIViewController {
 
     static let olderHost = String(localized: "This host can push later commits or hook changes. Update the host to verify the destination and contents.")
     let list = List(style: .grouped)
+    var patch: GitDiffViewController?
     let button = UIButton(configuration: .filled())
     private let warning = promptLabel("", style: .footnote, color: .warningInk)
     private var performAction: (() -> Void)?
@@ -209,11 +248,12 @@ final class GitCommitReview: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .appBackground
         navigationItem.largeTitleDisplayMode = .never
-        addChild(list)
-        view.addSubview(list.view)
-        list.tableView.sectionHeaderTopPadding = 0
-        list.view.translatesAutoresizingMaskIntoConstraints = false
-        list.didMove(toParent: self)
+        let content: UIViewController = patch ?? list
+        addChild(content)
+        view.addSubview(content.view)
+        if patch == nil { list.tableView.sectionHeaderTopPadding = 0 }
+        content.view.translatesAutoresizingMaskIntoConstraints = false
+        content.didMove(toParent: self)
         // The floating toolbar can cover the replacement switch when Duo unfolds.
         button.configuration?.buttonSize = .large
         button.configuration?.baseBackgroundColor = .appAccent
@@ -228,10 +268,10 @@ final class GitCommitReview: UIViewController {
         view.addSubview(actions)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            list.view.topAnchor.constraint(equalTo: safe.topAnchor),
-            list.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            list.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            list.view.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
+            content.view.topAnchor.constraint(equalTo: safe.topAnchor),
+            content.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            content.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            content.view.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
             actions.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
             actions.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
             actions.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
@@ -239,7 +279,9 @@ final class GitCommitReview: UIViewController {
         ])
     }
 
-    func setAction(_ title: String, enabled: Bool = false, notice: String? = nil, perform: (() -> Void)? = nil) {
+    func setAction(_ title: String, enabled: Bool = false, notice: String? = nil,
+                   informational: Bool = false, perform: (() -> Void)? = nil) {
+        warning.textColor = informational ? .secondaryLabel : .warningInk
         warning.text = notice
         warning.isHidden = notice == nil
         button.accessibilityHint = notice

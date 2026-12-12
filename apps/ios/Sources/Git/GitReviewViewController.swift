@@ -80,7 +80,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         guard let workspace else { refresh(); return }
         if allRows.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
         subscription?.cancel()
-        subscription = workspace.observeWorkingTree(in: cwd) { [weak self] staged in
+        subscription = workspace.observeWorkingTree(in: cwd) { [weak self] staged, _ in
             self?.hasStagedChanges = staged
             self?.needsRefresh = true
             self?.refreshIfNeeded()
@@ -478,9 +478,9 @@ extension WorkspaceFiles {
 
     // Start the preview after the snapshot so a commit cannot slip between reading and subscribing.
     // Reconnect sends another snapshot, even if the line counts are unchanged.
-    @MainActor func observeWorkingTree(in directory: String, refresh: @escaping @MainActor (Bool) -> Void) -> Task<Void, Never> {
+    @MainActor func observeWorkingTree(in directory: String, refresh: @escaping @MainActor (Bool, String?) -> Void) -> Task<Void, Never> {
         Task { [rpc] in
-            if await rpc.connectedSocketID == nil, !Task.isCancelled { refresh(false) }
+            if await rpc.connectedSocketID == nil, !Task.isCancelled { refresh(false, nil) }
             do {
                 let input: JSON = ["cwd": .string(directory), "includeRemote": false, "omitWorkingTreeFiles": true]
                 let updates = try await rpc.stream("subscribeVcsStatus", input)
@@ -493,11 +493,11 @@ extension WorkspaceFiles {
                     let state: JSON = [local["isRepo"], local["refName"], local["workingTree"]]
                     guard snapshot || previous != state else { continue }
                     previous = state
-                    refresh(local["workingTree"]["stagedDigest"].string != nil)
+                    refresh(local["workingTree"]["stagedDigest"].string != nil, local["refName"].string)
                 }
             } catch {
                 // Older hosts and restricted connections can still serve a one-shot preview.
-                if !Task.isCancelled { refresh(false) }
+                if !Task.isCancelled { refresh(false, nil) }
             }
         }
     }

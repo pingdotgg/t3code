@@ -85,9 +85,11 @@
 "Off in your organization’s settings" = "Avstängt av din organisation";
 "On the other machine, turn on Linked environments in Settings → Labs." = "På den andra datorn aktiverar du Länkade miljöer i Inställningar → Labs.";
 "One line" = "En rad";
+"Only Git has these edits. They stayed staged." = "Ändringarna finns bara i Git-indexet. De ligger kvar där.";
 "Open working file" = "Öppna arbetsfil";
 "Originally queued, then promoted to steer the active turn" = "Köades först och flyttades sedan upp för att styra om den aktiva omgången";
 "Partial diff" = "Ofullständig diff";
+"Partial diff. Review the full change in Terminal." = "Bara delar av ändringen visas. Granska hela ändringen i terminalen.";
 "Partial diff. This commits all selected changes." = "Ofullständig diff. Alla valda ändringar ingår i committen.";
 "Partial diff. This replaces unseen staged changes." = "Ofullständig diff. Även dolda ändringar i indexet ersätts.";
 "Partial table. Choose Show Source to see more." = "En del av tabellen visas. Välj Visa källa för att se mer.";
@@ -97,6 +99,7 @@
 "Playback speed" = "Uppspelningshastighet";
 "Project icon" = "Projektikon";
 "Pull request routing" = "Routning av pull requests";
+"Pushed to %@" = "Skickade till %@";
 "Read aloud" = "Läs upp";
 "Read and act" = "Läs och agera";
 "Read code blocks in this reply?" = "Läs upp kodblocken i det här svaret?";
@@ -118,6 +121,10 @@
 "Skip compaction and send" = "Hoppa över komprimering och skicka";
 "Spacer" = "Mellanrum";
 "Speed" = "Hastighet";
+"Stage file" = "Lägg till fil i index";
+"Staged %@" = "Lade till %@ i index";
+"Stage…" = "Till index…";
+"Staging…" = "Index…";
 "Steer waiting for the agent to read it after the running command finishes" = "Styr om väntar på att agenten läser den när det pågående kommandot är klart";
 "Steer · waiting to be read" = "Omstyrning · väntar på att läsas";
 "Steer" = "Styr om";
@@ -133,7 +140,10 @@
 "Nothing was committed. Your message and selection are saved." = "Ingen commit skapades. Ditt meddelande och ditt urval har sparats.";
 "Review updated files" = "Granska uppdaterade filer";
 "The checkout changed. Reopen Changes to check the branch." = "Arbetskopian har ändrats. Öppna Ändringar igen för att kontrollera grenen.";
+"The file on disk stays unchanged." = "Filen på disk ändras inte.";
+"The file, staging or checkout changed. Review it again." = "Filen, indexet eller arbetskopian har ändrats. Granska igen.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "De valda filerna har ändrats. Ingen commit gjordes. Granska ändringarna och försök igen.";
+"The staged copy differs from disk. Both copies were kept." = "Versionen i index skiljer sig från den på disk. Båda finns kvar.";
 "The tool settings changed. Review them and try again." = "Verktygsinställningarna har ändrats. Granska dem och försök igen.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "Du kan inte byta leverantör i den här chatten. Välj en modell från den nuvarande leverantören.";
 "This host commits the latest file contents, even if they change after review." = "Värden använder det senaste filinnehållet i committen, även om det ändras efter granskningen.";
@@ -146,6 +156,10 @@
 "Staged and unstaged" = "I och utanför indexet";
 "This host pulls into the current branch even if it changes after confirmation." = "Värden gör en pull till den aktuella grenen även om grenen byts efter bekräftelsen.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Det här ersätter ändringarna i indexet. Välj ”Committa ändringar i indexet” för att committa dem i stället.";
+"Unstage file" = "Ta bort fil från index";
+"Unstaged %@" = "Tog bort %@ från index";
+"Unstage…" = "Ur index…";
+"Upstream %@" = "Uppströmsgren %@";
 "Vibrate while replies stream in." = "Vibrera medan svar strömmas in.";
 "Working files" = "Arbetsfiler";
 "Add machine" = "Lägg till dator";

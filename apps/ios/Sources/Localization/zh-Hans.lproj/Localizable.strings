@@ -85,9 +85,11 @@
 "Off in your organization’s settings" = "已在组织设置中关闭";
 "On the other machine, turn on Linked environments in Settings → Labs." = "在另一台机器上，前往“设置 → Labs”并启用“关联环境”。";
 "One line" = "一行";
+"Only Git has these edits. They stayed staged." = "只有 Git 暂存区中有这些修改。已保留暂存状态。";
 "Open working file" = "打开工作区文件";
 "Originally queued, then promoted to steer the active turn" = "原本在排队，随后改为引导当前这一轮";
 "Partial diff" = "仅显示部分差异";
+"Partial diff. Review the full change in Terminal." = "仅显示部分差异。请在终端中查看完整更改。";
 "Partial diff. This commits all selected changes." = "仅显示部分差异。将提交所有选中的更改。";
 "Partial diff. This replaces unseen staged changes." = "仅显示部分差异。未显示的暂存更改也会被替换。";
 "Partial table. Choose Show Source to see more." = "仅显示部分表格。请选择“显示源代码”查看更多内容。";
@@ -97,6 +99,7 @@
 "Playback speed" = "播放速度";
 "Project icon" = "项目图标";
 "Pull request routing" = "PR 路由";
+"Pushed to %@" = "已推送到 %@";
 "Read aloud" = "朗读";
 "Read and act" = "读取并操作";
 "Read code blocks in this reply?" = "要朗读此回复中的代码块吗？";
@@ -118,6 +121,10 @@
 "Skip compaction and send" = "跳过压缩并发送";
 "Spacer" = "间隔";
 "Speed" = "语速";
+"Stage file" = "暂存文件";
+"Staged %@" = "已暂存 %@";
+"Stage…" = "暂存…";
+"Staging…" = "暂存区…";
 "Steer waiting for the agent to read it after the running command finishes" = "引导消息将在正在运行的命令结束后由智能体读取";
 "Steer · waiting to be read" = "引导 · 等待读取";
 "Steer" = "引导当前执行";
@@ -133,7 +140,10 @@
 "Nothing was committed. Your message and selection are saved." = "未创建提交。提交消息和所选文件已保存。";
 "Review updated files" = "检查已更新的文件";
 "The checkout changed. Reopen Changes to check the branch." = "工作副本已更改。请重新打开“更改”以检查分支。";
+"The file on disk stays unchanged." = "磁盘上的文件保持不变。";
+"The file, staging or checkout changed. Review it again." = "文件、暂存区或检出内容已更改。请重新检查。";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "所选文件已更改，未提交任何内容。请检查更改并重试。";
+"The staged copy differs from disk. Both copies were kept." = "暂存版本与磁盘版本不同。两个版本均已保留。";
 "The tool settings changed. Review them and try again." = "工具设置已更改。请检查后重试。";
 "This conversation cannot switch providers. Choose a model from the current provider." = "此对话无法切换提供商。请从当前提供商中选择模型。";
 "This host commits the latest file contents, even if they change after review." = "此主机会提交文件的最新内容，即使文件在检查后发生了更改。";
@@ -146,6 +156,10 @@
 "Staged and unstaged" = "已暂存和未暂存的更改";
 "This host pulls into the current branch even if it changes after confirmation." = "即使确认后切换了分支，此主机也会将更改拉取到执行时的当前分支。";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "这将覆盖已暂存的更改。要提交这些更改，请选择“提交已暂存的更改”。";
+"Unstage file" = "取消暂存文件";
+"Unstaged %@" = "已取消暂存 %@";
+"Unstage…" = "取消暂存…";
+"Upstream %@" = "上游分支 %@";
 "Vibrate while replies stream in." = "回复流式输出时振动。";
 "Working files" = "工作区文件";
 "Add machine" = "添加机器";

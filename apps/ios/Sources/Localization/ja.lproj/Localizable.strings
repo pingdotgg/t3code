@@ -85,9 +85,11 @@
 "Off in your organization’s settings" = "組織の設定で無効";
 "On the other machine, turn on Linked environments in Settings → Labs." = "接続先のマシンで「設定」→「Labs」の「リンクされた環境」をオンにしてください。";
 "One line" = "1行";
+"Only Git has these edits. They stayed staged." = "変更は Git のステージにしかありません。ステージ状態を維持しました。";
 "Open working file" = "作業中のファイルを開く";
 "Originally queued, then promoted to steer the active turn" = "最初はキューに追加され、その後アクティブなターンの軌道修正に昇格しました";
 "Partial diff" = "差分の一部のみ表示";
+"Partial diff. Review the full change in Terminal." = "差分は一部のみです。ターミナルで変更全体を確認してください。";
 "Partial diff. This commits all selected changes." = "差分の一部のみを表示しています。選択した変更はすべてコミットされます。";
 "Partial diff. This replaces unseen staged changes." = "差分の一部のみを表示しています。表示されていないステージ済みの変更も置き換えます。";
 "Partial table. Choose Show Source to see more." = "表の一部を表示しています。「ソースを表示」で続きを確認できます。";
@@ -97,6 +99,7 @@
 "Playback speed" = "再生速度";
 "Project icon" = "プロジェクトのアイコン";
 "Pull request routing" = "プルリクエストのルーティング";
+"Pushed to %@" = "%@ にプッシュしました";
 "Read aloud" = "読み上げ";
 "Read and act" = "読み取りと操作";
 "Read code blocks in this reply?" = "この返信のコードブロックを読み上げますか？";
@@ -118,6 +121,10 @@
 "Skip compaction and send" = "圧縮をスキップして送信";
 "Spacer" = "スペーサー";
 "Speed" = "速度";
+"Stage file" = "ファイルをステージ";
+"Staged %@" = "%@ をステージしました";
+"Stage…" = "ステージ…";
+"Staging…" = "ステージ…";
 "Steer waiting for the agent to read it after the running command finishes" = "実行中のコマンドが終わった後にエージェントが読むまで、軌道修正は待機中です";
 "Steer · waiting to be read" = "軌道修正 · 読み取り待ち";
 "Steer" = "軌道修正";
@@ -133,7 +140,10 @@
 "Nothing was committed. Your message and selection are saved." = "コミットは作成されませんでした。メッセージと選択内容は保存されています。";
 "Review updated files" = "更新されたファイルを確認";
 "The checkout changed. Reopen Changes to check the branch." = "チェックアウトが変更されました。「変更」を開き直してブランチを確認してください。";
+"The file on disk stays unchanged." = "ディスク上のファイルは変更されません。";
+"The file, staging or checkout changed. Review it again." = "ファイル、ステージ内容、またはチェックアウト先が変わりました。再確認してください。";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "選択したファイルが変更されたため、コミットしませんでした。変更を確認してもう一度お試しください。";
+"The staged copy differs from disk. Both copies were kept." = "ステージ内容がディスク上のファイルと異なります。どちらも保持しました。";
 "The tool settings changed. Review them and try again." = "ツールの設定が変更されました。設定を確認してから、もう一度お試しください。";
 "This conversation cannot switch providers. Choose a model from the current provider." = "この会話ではプロバイダーを変更できません。現在のプロバイダーのモデルを選んでください。";
 "This host commits the latest file contents, even if they change after review." = "このホストは、確認後にファイルが変更されても最新の内容をコミットします。";
@@ -146,6 +156,10 @@
 "Staged and unstaged" = "ステージ済みと未ステージの変更";
 "This host pulls into the current branch even if it changes after confirmation." = "このホストは、確認後にブランチが切り替わっても、実行時のブランチにプルします。";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "ステージ済みの変更が置き換わります。その変更をコミットするには「ステージ済みの変更をコミット」を選択してください。";
+"Unstage file" = "ファイルのステージを解除";
+"Unstaged %@" = "%@ のステージを解除しました";
+"Unstage…" = "ステージ解除…";
+"Upstream %@" = "上流ブランチ %@";
 "Vibrate while replies stream in." = "返信のストリーミング中に振動します。";
 "Working files" = "作業ファイル";
 "Add machine" = "マシンを追加";

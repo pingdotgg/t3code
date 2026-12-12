@@ -85,9 +85,11 @@
 "Off in your organization’s settings" = "조직 설정에서 꺼짐";
 "On the other machine, turn on Linked environments in Settings → Labs." = "다른 기기의 설정 → Labs에서 연결된 환경을 켜세요.";
 "One line" = "한 줄";
+"Only Git has these edits. They stayed staged." = "이 변경 사항은 Git에만 있습니다. 스테이징 상태로 유지했습니다.";
 "Open working file" = "작업 파일 열기";
 "Originally queued, then promoted to steer the active turn" = "원래 대기열에 있었지만 활성 턴의 방향 조정으로 승격됨";
 "Partial diff" = "일부 변경 사항만 표시됨";
+"Partial diff. Review the full change in Terminal." = "일부 차이만 표시됩니다. 터미널에서 전체 변경 사항을 확인하세요.";
 "Partial diff. This commits all selected changes." = "일부만 표시됩니다. 선택한 변경 사항이 모두 커밋됩니다.";
 "Partial diff. This replaces unseen staged changes." = "일부만 표시됩니다. 보이지 않는 스테이징된 변경 사항도 덮어씁니다.";
 "Partial table. Choose Show Source to see more." = "표의 일부만 표시됩니다. 더 보려면 소스 보기를 선택하세요.";
@@ -97,6 +99,7 @@
 "Playback speed" = "재생 속도";
 "Project icon" = "프로젝트 아이콘";
 "Pull request routing" = "풀 리퀘스트 라우팅";
+"Pushed to %@" = "%@에 푸시 완료";
 "Read aloud" = "소리 내어 읽기";
 "Read and act" = "읽기 및 작업";
 "Read code blocks in this reply?" = "이 응답의 코드 블록을 소리 내어 읽을까요?";
@@ -118,6 +121,10 @@
 "Skip compaction and send" = "압축을 건너뛰고 보내기";
 "Spacer" = "간격";
 "Speed" = "속도";
+"Stage file" = "파일 스테이징";
+"Staged %@" = "%@ 스테이징 완료";
+"Stage…" = "스테이징…";
+"Staging…" = "스테이징…";
 "Steer waiting for the agent to read it after the running command finishes" = "실행 중인 명령이 끝난 뒤 에이전트가 읽기를 기다리는 방향 조정 메시지";
 "Steer · waiting to be read" = "방향 조정 · 읽기 대기 중";
 "Steer" = "방향 조정";
@@ -133,7 +140,10 @@
 "Nothing was committed. Your message and selection are saved." = "커밋을 만들지 않았습니다. 메시지와 선택 내용은 저장되었습니다.";
 "Review updated files" = "업데이트된 파일 검토";
 "The checkout changed. Reopen Changes to check the branch." = "체크아웃이 변경되었습니다. 변경 사항을 다시 열어 브랜치를 확인하세요.";
+"The file on disk stays unchanged." = "디스크의 파일은 변경되지 않습니다.";
+"The file, staging or checkout changed. Review it again." = "파일, 스테이징 내용 또는 체크아웃이 변경되었습니다. 다시 검토하세요.";
 "The selected files changed. Nothing was committed. Review the changes and try again." = "선택한 파일이 변경되어 커밋하지 않았습니다. 변경 사항을 검토하고 다시 시도하세요.";
+"The staged copy differs from disk. Both copies were kept." = "스테이징한 내용이 디스크의 파일과 다릅니다. 두 버전 모두 유지했습니다.";
 "The tool settings changed. Review them and try again." = "도구 설정이 변경되었습니다. 설정을 확인한 후 다시 시도하세요.";
 "This conversation cannot switch providers. Choose a model from the current provider." = "이 대화에서는 제공업체를 바꿀 수 없습니다. 현재 제공업체의 모델을 선택하세요.";
 "This host commits the latest file contents, even if they change after review." = "이 호스트는 검토 후에 파일이 변경되어도 최신 내용을 커밋합니다.";
@@ -146,6 +156,10 @@
 "Staged and unstaged" = "스테이징된 변경 및 스테이징되지 않은 변경";
 "This host pulls into the current branch even if it changes after confirmation." = "이 호스트는 확인 후 브랜치가 바뀌어도 실행 시점의 브랜치로 pull합니다.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "스테이징한 변경 사항을 덮어씁니다. 해당 변경 사항을 커밋하려면 ‘스테이징한 변경 사항 커밋’을 선택하세요.";
+"Unstage file" = "파일 스테이징 해제";
+"Unstaged %@" = "%@ 스테이징 해제 완료";
+"Unstage…" = "스테이징 해제…";
+"Upstream %@" = "업스트림 %@";
 "Vibrate while replies stream in." = "답변이 스트리밍되는 동안 진동합니다.";
 "Working files" = "작업 파일";
 "Add machine" = "머신 추가";
