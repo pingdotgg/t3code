@@ -15,7 +15,7 @@ import {
   PlayIcon,
 } from "lucide-react";
 import { msg, Select, T, useGT } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
 import { m } from "~/i18n/messages";
@@ -500,6 +500,7 @@ export function PullRequestApproveAction({
 }) {
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
+  const approvalNoteId = useId();
   const [pending, setPending] = useState(false);
   // Holds the approved state until a subsequent activity read lands or the head moves;
   // `readAt` latches on the first render after completion so mid-flight refreshes do not clear it.
@@ -628,6 +629,7 @@ export function PullRequestApproveAction({
             disabled={pending}
             {...inlineConfirm.props("approve-review", () => void approve())}
             aria-label={label}
+            aria-describedby={approvalAdvisory ? approvalNoteId : undefined}
           >
             <CheckIcon aria-hidden className="size-3.5" />
             <AnimatedWidth className={cn(!armed && !pending && "@max-[30rem]/pr-header:hidden")}>
@@ -639,6 +641,12 @@ export function PullRequestApproveAction({
               </span>
             </AnimatedWidth>
           </Button>
+          {/* The tooltip anchors to the wrapper for disabled hover, so the button needs its own. */}
+          {approvalAdvisory ? (
+            <span id={approvalNoteId} hidden>
+              <ApprovalNote />
+            </span>
+          ) : null}
         </span>
       }
       label={tooltip(label)}
