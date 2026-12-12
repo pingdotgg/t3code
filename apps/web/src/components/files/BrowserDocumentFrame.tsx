@@ -9,6 +9,7 @@ import {
 import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
+  type HtmlRenderBox,
   isFilePreviewScrollRestored,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
@@ -21,6 +22,7 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderSelection,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
@@ -75,6 +77,22 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
   ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 ]);
+
+/**
+ * Bubbles from an HTML render's frame with the page's selection, in the frame's
+ * viewport coordinates, or null once the page clears it.
+ */
+export const HTML_RENDER_SELECTION_EVENT = "t3:html-render-selection";
+
+function clampBoxToFrame(box: HtmlRenderBox, frame: HTMLIFrameElement): HtmlRenderBox {
+  const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max);
+  return {
+    left: clamp(box.left, frame.clientWidth),
+    top: clamp(box.top, frame.clientHeight),
+    right: clamp(box.right, frame.clientWidth),
+    bottom: clamp(box.bottom, frame.clientHeight),
+  };
+}
 
 export const isPdfPreviewFile = (path: string): boolean => /\.pdf$/i.test(path);
 
@@ -422,6 +440,22 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);
+      return;
+    }
+    // A selection only shows Cite, and nothing reaches the composer until the reader clicks it,
+    // so it skips the activation check: long drags and touch selection outlast that activation.
+    const selection = readHtmlRenderSelection(event.data);
+    if (selection !== undefined) {
+      if (selection !== null && frame.ownerDocument.activeElement !== frame) return;
+      const detail =
+        selection === null
+          ? null
+          : {
+              text: selection.text,
+              rect: clampBoxToFrame(selection.rect, frame),
+              bounds: clampBoxToFrame(selection.bounds, frame),
+            };
+      frame.dispatchEvent(new CustomEvent(HTML_RENDER_SELECTION_EVENT, { bubbles: true, detail }));
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
