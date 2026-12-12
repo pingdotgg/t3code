@@ -24,6 +24,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildThreadFeed,
   createWorkRowCopyCoordinator,
+  deriveAssistantMetaMessageIds,
   formatItemCopyText,
   resolveWorkRowCopyText,
   workEntryRowLabel,
@@ -1817,6 +1818,9 @@ describe("buildThreadFeed", () => {
       expect(rows([user, partial, steer, final], "zen").includes("answer")).toBe(
         phase === "final_answer",
       );
+      const metaIds = deriveAssistantMetaMessageIds(interrupted);
+      expect(metaIds.has(answer.messageId)).toBe(phase === "final_answer");
+      expect(metaIds.has(final.messageId)).toBe(true);
     }
     const confirmed = { ...answer, phase: "final_answer" as const };
     const continued = buildThreadFeed(
