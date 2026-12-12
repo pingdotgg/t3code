@@ -484,6 +484,7 @@ export function PullRequestApproveAction({
   viewerReview,
   reviewsReadAt,
   emphasized,
+  approvalAdvisory,
   onFinishReview,
   onApproved,
 }: {
@@ -495,6 +496,8 @@ export function PullRequestApproveAction({
   viewerReview: "approve" | "approved";
   reviewsReadAt: number;
   emphasized: boolean;
+  /** The host shows the viewer's approval but does not count it toward required reviews. */
+  approvalAdvisory: boolean;
   onFinishReview: () => void;
   onApproved: () => void;
 }) {
@@ -525,6 +528,20 @@ export function PullRequestApproveAction({
     reportFailure: false,
   });
   const variant = emphasized ? "default" : "outline";
+  const withAdvisory = (label: string) =>
+    approvalAdvisory ? (
+      <>
+        <span className="block">{label}</span>
+        <span className="mt-0.5 block text-muted-foreground">
+          <T>
+            Without write access, your approval is visible but doesn't count toward required
+            reviews.
+          </T>
+        </span>
+      </>
+    ) : (
+      label
+    );
 
   // A started draft is finished in the composer so one-click approve never leaves it behind.
   if (pendingComments.length > 0 || summaryStarted) {
@@ -554,12 +571,18 @@ export function PullRequestApproveAction({
     return (
       <SharedTooltipTrigger
         render={
-          <Badge size="control" variant="outline" role="img" aria-label={approvedLabel}>
+          <Badge
+            size="control"
+            variant="outline"
+            role="img"
+            aria-label={approvedLabel}
+            tabIndex={approvalAdvisory ? 0 : undefined}
+          >
             <CheckIcon aria-hidden className="size-3.5" />
             <span className="@max-[30rem]/pr-header:hidden">{approvedLabel}</span>
           </Badge>
         }
-        label={approvedLabel}
+        label={withAdvisory(approvedLabel)}
       />
     );
   }
@@ -632,7 +655,7 @@ export function PullRequestApproveAction({
           </Button>
         </span>
       }
-      label={label}
+      label={withAdvisory(label)}
     />
   );
 }

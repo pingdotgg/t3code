@@ -35,7 +35,6 @@ import {
   CircleDotIcon,
   FileDiffIcon,
   GitCommitHorizontalIcon,
-  InfoIcon,
   MessageSquareIcon,
   PanelRightIcon,
   TriangleAlertIcon,
@@ -1864,6 +1863,7 @@ export function PullRequestDetailPanel({
                     primaryAction !== "merge" &&
                     primaryAction !== "enable-auto-merge"
                   }
+                  approvalAdvisory={approvalAdvisory}
                   onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
                   onApproved={refreshDetail}
                 />
@@ -2197,19 +2197,6 @@ export function PullRequestDetailPanel({
                   {gt`Load new commits`}
                 </Button>
               </AlertAction>
-            </Alert>
-          </div>
-        ) : null}
-        {viewerReview !== null && approvalAdvisory ? (
-          <div className="col-span-2 px-4 pb-2">
-            <Alert size="compact">
-              <InfoIcon />
-              <AlertDescription>
-                <T>
-                  Without write access, your approval is visible but doesn't count toward required
-                  reviews.
-                </T>
-              </AlertDescription>
             </Alert>
           </div>
         ) : null}
