@@ -217,6 +217,7 @@ export const ProjectionStoreV2Error = Schema.Union([
 export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
 
 export type ProjectionRecoveryKind =
+  | "restart-holds"
   | "queued-runs"
   | "runtime"
   | "restart-continuations"
@@ -4571,6 +4572,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE message.message_id = ${keep.keepMessageId}
           AND message.thread_id = ${threadId} AND message.run_id IS NOT NULL`
         }
+        -- A continuation cancelled before its prompt has no startedAt. It can
+        -- still own a pending restart even when a newer message is queued.
+        UNION
+        SELECT substr(effect_id, length('effect:restart-continuation:') + 1)
+        FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${threadId}
+          AND status IN ('pending', 'running')
+          AND effect_type = 'provider-runtime.continue'
+          AND effect_id GLOB 'effect:restart-continuation:*'
         ${
           forStop
             ? sql`
@@ -4580,14 +4590,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE thread_id = ${threadId}
           AND CASE WHEN json_valid(payload_json)
             THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object'
-            ELSE 0 END
-        UNION
-        SELECT substr(effect_id, length('effect:restart-continuation:') + 1)
-        FROM orchestration_v2_effect_outbox
-        WHERE thread_id = ${threadId}
-          AND status IN ('pending', 'running')
-          AND effect_type = 'provider-runtime.continue'
-          AND effect_id GLOB 'effect:restart-continuation:*'`
+            ELSE 0 END`
             : sql``
         }
       `;
@@ -6285,6 +6288,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) {
         const candidates = (() => {
           switch (kind) {
+            case "restart-holds":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                WHERE status = 'queued'
+                  AND CASE WHEN json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.queueHoldOwner.reason') = 'restart'
+                    ELSE 0 END
+              `;
             case "queued-runs":
               return sql`
                 SELECT thread_id FROM orchestration_v2_projection_runs
@@ -8116,7 +8127,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread.thread_id = ${threadId} AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status = 'queued'
-                AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
+                AND (json_extract(payload_json, '$.queueHeld') IS NOT 1
+                  OR json_extract(payload_json, '$.queueHoldOwner') IS NOT NULL))
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
                 AND status IN ('preparing', 'starting', 'running', 'waiting'))`;

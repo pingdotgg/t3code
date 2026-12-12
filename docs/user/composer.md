@@ -161,7 +161,9 @@ Queued messages appear at the end of the thread (web/desktop) or above the compo
 - **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
 - **Remove**: Cancels the queued message.
 
-If you stop the agent or the server restarts, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
+If the server restarts during a turn, queued messages pause. When T3 Code automatically continues that turn and it finishes successfully, the messages run in order. Messages you paused before the restart stay paused.
+
+If you stop the agent or the turn does not resume successfully, click **Resume** in an empty composer or send a new message to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
 
 ## Commands and skills
 

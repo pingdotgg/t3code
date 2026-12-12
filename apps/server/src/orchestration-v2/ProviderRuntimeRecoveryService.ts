@@ -25,6 +25,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  latestRestartCandidate,
   restartContinuationBlocked,
   restartContinuationRun,
   restartStopRequested,
@@ -580,6 +581,61 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const continuationRun =
+        continueAfterRestart && trigger === "startup"
+          ? restartContinuationRun(
+              { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
+              now,
+            )
+          : undefined;
+      // On an orderly shutdown the session is already closed. Its continuation was
+      // committed before teardown, when we could still check provider liveness.
+      let restartHoldOfRunId = continuationRun?.id ?? resentRuns[0]?.id;
+      if (trigger === "shutdown" && queuedRuns.some((run) => !run.queueHeld)) {
+        const candidate = latestRestartCandidate(projection.runs);
+        if (candidate !== undefined) {
+          const prepared = yield* outbox.get(`effect:restart-continuation:${candidate.id}`).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+          if (
+            Option.exists(
+              prepared,
+              (effect) => effect.status === "pending" || effect.status === "running",
+            )
+          )
+            restartHoldOfRunId = candidate.id;
+        }
+      }
+      // A restart between two deliveries must not pause an already released queue.
+      // The recovery projection can omit the last completion when a later send is queued.
+      const draining = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
+        run.queueHeld === false && run.queueHoldOwner?.reason === "restart";
+      const keepDraining =
+        restartHoldOfRunId === undefined &&
+        retryableRuns.length === 0 &&
+        queuedRuns.some(draining) &&
+        (yield* projections
+          .getThreadRecords(projection.thread.id, ["runs"], {
+            runStatuses: [],
+            includeLatestExecutedRun: true,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          )).runs[0]?.status === "completed";
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -590,6 +646,7 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
+        if (keepDraining && draining(run)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -601,6 +658,11 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            queueHoldOwner: run.queueHeld
+              ? run.queueHoldOwner
+              : restartHoldOfRunId !== undefined && retryableRuns.length === 0
+                ? { reason: "restart", runId: restartHoldOfRunId }
+                : undefined,
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
@@ -1007,13 +1069,6 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
-        continueAfterRestart && trigger === "startup"
-          ? restartContinuationRun(
-              { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
-              now,
-            )
-          : undefined;
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
