@@ -260,6 +260,9 @@ export class WebsiteAccessService extends Context.Service<
     readonly saveRecipe: (
       input: SaveWebsiteRecipeInput,
     ) => Effect.Effect<WebsiteRecipe, WebsiteAccessError>;
+    readonly listAllRecipes: (
+      grantId?: WebsiteGrantId,
+    ) => Effect.Effect<ReadonlyArray<WebsiteRecipe>, WebsiteAccessError>;
     readonly listRecipes: (input: {
       readonly caller: WebsiteCallerContext;
       readonly grantId?: WebsiteGrantId | undefined;
@@ -839,6 +842,13 @@ const make = Effect.gen(function* () {
     return yield* store.upsertRecipe(recipe).pipe(Effect.mapError(mapStoreError));
   });
 
+  const listAllRecipes: WebsiteAccessService["Service"]["listAllRecipes"] = Effect.fn(
+    "WebsiteAccessService.listAllRecipes",
+  )(function* (grantId) {
+    const recipes = yield* store.listRecipes.pipe(Effect.mapError(mapStoreError));
+    return grantId === undefined ? recipes : recipes.filter((recipe) => recipe.grantId === grantId);
+  });
+
   const listRecipes: WebsiteAccessService["Service"]["listRecipes"] = Effect.fn(
     "WebsiteAccessService.listRecipes",
   )(function* ({ caller, grantId, origin }) {
@@ -934,6 +944,7 @@ const make = Effect.gen(function* () {
     approveAction,
     act,
     saveRecipe,
+    listAllRecipes,
     listRecipes,
     getRecipe,
     deleteRecipe,

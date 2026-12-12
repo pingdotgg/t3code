@@ -3985,6 +3985,8 @@
     " ou posterior."
   ],
   "71c5c59d780cc21a": "A transcrição de voz falhou.",
+  "63f6e4e0e59a71e5": "Decision Queue",
+  "b3b64259d6648e1d": "Decline",
   "d5c3087874b4aaba": "Não foi possível enviar a resposta",
   "a39bd5adbd093b60": "Precisam de você",
   "d468c34ed4d4c170": ["perguntou ", ["time"]],
@@ -13178,6 +13180,8 @@
   "6cd19936ba9f9f89": "Tentar o ditado novamente",
   "136e886dfbe5951a": "O gravador de voz não está pronto. Tente novamente.",
   "8aa3e3ac3bbc5255": "Atualize o T3 Code para transcrever em um ambiente.",
+  "b7b5e743cb1b9c18": ["Decision Queue · ", ["label"], " · ", ["count"]],
+  "03f4a885957151b3": ["Decision Queue · ", ["count"]],
   "60fbd9ca94b40a70": ["Motivo para ", ["title"]],
   "5609160185fd6322": [
     "perguntou",

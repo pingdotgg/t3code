@@ -3932,6 +3932,8 @@
     " or later."
   ],
   "71c5c59d780cc21a": "Voice transcription failed.",
+  "63f6e4e0e59a71e5": "Decision Queue",
+  "b3b64259d6648e1d": "Decline",
   "d5c3087874b4aaba": "Could not send the answer",
   "a39bd5adbd093b60": "Needs you",
   "d468c34ed4d4c170": ["asked ", ["time"]],
@@ -12975,6 +12977,8 @@
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
+  "b7b5e743cb1b9c18": ["Decision Queue · ", ["label"], " · ", ["count"]],
+  "03f4a885957151b3": ["Decision Queue · ", ["count"]],
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "5609160185fd6322": [
     "asked",

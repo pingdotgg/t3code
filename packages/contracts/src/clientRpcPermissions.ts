@@ -128,6 +128,18 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.connectorsGoogleSignInStart]: AuthSettingsWriteScope,
   [WS_METHODS.connectorsOAuthSignInStart]: AuthSettingsWriteScope,
   [WS_METHODS.connectorsSignInWait]: AuthSettingsWriteScope,
+  // Decision resolutions and boundary policies govern cross-company & external-action trust.
+  [WS_METHODS.decisionQueueResolve]: AuthSettingsWriteScope,
+  [WS_METHODS.decisionQueueSetPolicy]: AuthSettingsWriteScope,
+  [WS_METHODS.decisionQueueRevokePolicy]: AuthSettingsWriteScope,
+  // Website grants govern which agents may act inside signed-in browser sessions.
+  [WS_METHODS.websiteAccessAddGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessUpdateGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessPauseGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessResumeGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessEnterHumanSignIn]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessExitHumanSignIn]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessRevokeGrant]: AuthSettingsWriteScope,
   // Muse acts as its owner, so talking to it is as privileged as driving an agent.
   [WS_METHODS.museCreateThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.museSend]: AuthOrchestrationOperateScope,

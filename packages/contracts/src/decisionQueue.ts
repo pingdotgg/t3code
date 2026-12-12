@@ -187,3 +187,54 @@ export const PolicyEvaluateResult = Schema.Struct({
   requiresOwnerReview: Schema.Boolean,
 });
 export type PolicyEvaluateResult = typeof PolicyEvaluateResult.Type;
+
+export const DecisionQueueFailure = Schema.Literals([
+  "validation",
+  "not_found",
+  "conflict",
+  "blocked",
+  "storage",
+]);
+export type DecisionQueueFailure = typeof DecisionQueueFailure.Type;
+
+export class DecisionQueueError extends Schema.TaggedError<DecisionQueueError>()(
+  "DecisionQueueError",
+  {
+    reason: DecisionQueueFailure,
+    message: Schema.String,
+  },
+) {}
+
+export const DecisionQueueRpcListInput = Schema.Struct({
+  companyId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  actorAgent: Schema.optionalKey(TrimmedNonEmptyString),
+  kind: Schema.optionalKey(DecisionKind),
+  status: Schema.optionalKey(DecisionStatus),
+  statuses: Schema.optionalKey(Schema.Array(DecisionStatus)),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+});
+export type DecisionQueueRpcListInput = typeof DecisionQueueRpcListInput.Type;
+
+export const DecisionQueueListResult = Schema.Struct({
+  decisions: Schema.Array(DecisionItem),
+});
+export type DecisionQueueListResult = typeof DecisionQueueListResult.Type;
+
+export const DecisionQueueRpcResolveInput = Schema.Struct({
+  decisionId: DecisionItemId,
+  resolution: DecisionResolution,
+  decisionNote: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expectedPayloadHash: Schema.optionalKey(Sha256Hex),
+});
+export type DecisionQueueRpcResolveInput = typeof DecisionQueueRpcResolveInput.Type;
+
+export const BoundaryPolicyListResult = Schema.Struct({
+  policies: Schema.Array(BoundaryPolicyRule),
+});
+export type BoundaryPolicyListResult = typeof BoundaryPolicyListResult.Type;
+
+export const BoundaryPolicyRevokeResult = Schema.Struct({
+  rule: BoundaryPolicyRule,
+  quarantinedCount: Schema.Int,
+});
+export type BoundaryPolicyRevokeResult = typeof BoundaryPolicyRevokeResult.Type;

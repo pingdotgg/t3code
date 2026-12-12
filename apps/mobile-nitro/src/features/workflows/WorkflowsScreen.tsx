@@ -40,6 +40,7 @@ import {
   workflowToneColor,
 } from "./WorkflowStepCard.tsx";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject.tsx";
+import { NitroDecisionQueueSection } from "./NitroDecisionQueueSection.tsx";
 
 const TABS = [
   {
@@ -324,6 +325,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {navBar}
+      <NitroDecisionQueueSection environments={environments} />
       {withRuns.length === 0 && settled ? (
         <ListMessage
           icon="point.3.connected.trianglepath.dotted"

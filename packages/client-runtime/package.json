@@ -23,6 +23,14 @@
       "types": "./src/state/connectors.ts",
       "default": "./src/state/connectors.ts"
     },
+    "./state/decisionQueue": {
+      "types": "./src/state/decisionQueue.ts",
+      "default": "./src/state/decisionQueue.ts"
+    },
+    "./state/websiteAccess": {
+      "types": "./src/state/websiteAccess.ts",
+      "default": "./src/state/websiteAccess.ts"
+    },
     "./state/companyMembers": {
       "types": "./src/state/companyMembers.ts",
       "default": "./src/state/companyMembers.ts"

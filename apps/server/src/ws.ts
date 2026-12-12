@@ -21,6 +21,8 @@ import * as CompanyBrain from "./companyBrain/CompanyBrain.ts";
 import * as CompanyBrainSource from "./companyBrain/CompanyBrainSource.ts";
 import * as CompanyChannels from "./companyChannels/CompanyChannels.ts";
 import * as Connectors from "./connectors/Connectors.ts";
+import * as PolicyKernelService from "./t4/policy/PolicyKernelService.ts";
+import * as WebsiteAccessService from "./t4/websiteAccess/WebsiteAccessService.ts";
 import * as MuseBridge from "./muse/MuseBridge.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -124,7 +126,9 @@ import {
   AuthAccessWriteScope,
   companyFieldsOf,
   companyMemberIdFromSubject,
+  DecisionQueueError,
   MuseBridgeError,
+  WebsiteAccessRpcError,
 } from "@t3tools/contracts";
 import {
   HttpRouter,
@@ -327,6 +331,29 @@ const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const toMuseBridgeError = (error: MuseBridge.MuseQueueError) =>
   new MuseBridgeError({ message: error.message });
+
+const toDecisionQueueError = (error: PolicyKernelService.PolicyKernelError) => {
+  switch (error._tag) {
+    case "PolicyValidationError":
+    case "DecisionPayloadHashMismatchError":
+      return new DecisionQueueError({ reason: "validation", message: error.message });
+    case "PolicyNotFoundError":
+    case "DecisionNotFoundError":
+      return new DecisionQueueError({ reason: "not_found", message: error.message });
+    case "DecisionNotPendingError":
+    case "DecisionNotApprovedError":
+    case "DecisionAlreadyExecutedError":
+      return new DecisionQueueError({ reason: "conflict", message: error.message });
+    case "PolicyBlockedError":
+      return new DecisionQueueError({ reason: "blocked", message: error.message });
+    case "DecisionQueueStorageError":
+    case "DecisionQueueDecodeError":
+      return new DecisionQueueError({ reason: "storage", message: error.message });
+  }
+};
+
+const toWebsiteAccessRpcError = (error: WebsiteAccessService.WebsiteAccessError) =>
+  new WebsiteAccessRpcError({ reason: error.reason, message: error.message });
 
 const resolveDiscoveryForConfig = <A, E, R>(
   discovery: Effect.Effect<A, E, R>,
@@ -1667,6 +1694,8 @@ export const layerWsRpc = (
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const companyChannels = yield* CompanyChannels.CompanyChannels;
       const connectors = yield* Connectors.Connectors;
+      const policyKernel = yield* PolicyKernelService.PolicyKernelService;
+      const websiteAccess = yield* WebsiteAccessService.WebsiteAccessService;
       const museBridge = yield* MuseBridge.MuseBridge;
       const companyBrain = yield* CompanyBrain.CompanyBrain;
       const companyBrainSource = yield* CompanyBrainSource.CompanyBrainSource;
@@ -3058,6 +3087,48 @@ export const layerWsRpc = (
         [WS_METHODS.companyBrainSync]: ({ projectId }) => companyBrainSource.sync(projectId),
         [WS_METHODS.companyBrainDisconnect]: ({ projectId }) =>
           companyBrainSource.disconnect(projectId),
+        [WS_METHODS.decisionQueueList]: (input) =>
+          policyKernel.listDecisions({ ...input, viewerRole: "owner" }).pipe(
+            Effect.map((decisions) => ({ decisions })),
+            Effect.mapError(toDecisionQueueError),
+          ),
+        [WS_METHODS.decisionQueueResolve]: (input) =>
+          policyKernel
+            .resolveDecision({ ...input, decidedBy: "owner" })
+            .pipe(Effect.mapError(toDecisionQueueError)),
+        [WS_METHODS.decisionQueueListPolicies]: () =>
+          policyKernel.listPolicies().pipe(
+            Effect.map((policies) => ({ policies })),
+            Effect.mapError(toDecisionQueueError),
+          ),
+        [WS_METHODS.decisionQueueSetPolicy]: (input) =>
+          policyKernel.setPolicy(input).pipe(Effect.mapError(toDecisionQueueError)),
+        [WS_METHODS.decisionQueueRevokePolicy]: (input) =>
+          policyKernel.revokePolicy(input).pipe(Effect.mapError(toDecisionQueueError)),
+        [WS_METHODS.websiteAccessListGrants]: () =>
+          websiteAccess.listAllGrants.pipe(
+            Effect.map((grants) => ({ grants })),
+            Effect.mapError(toWebsiteAccessRpcError),
+          ),
+        [WS_METHODS.websiteAccessAddGrant]: (input) =>
+          websiteAccess.addGrant(input).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessUpdateGrant]: (input) =>
+          websiteAccess.updateGrant(input).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessPauseGrant]: ({ grantId }) =>
+          websiteAccess.pauseGrant(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessResumeGrant]: ({ grantId }) =>
+          websiteAccess.resumeGrant(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessEnterHumanSignIn]: ({ grantId }) =>
+          websiteAccess.enterHumanSignIn(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessExitHumanSignIn]: ({ grantId }) =>
+          websiteAccess.exitHumanSignIn(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessRevokeGrant]: ({ grantId }) =>
+          websiteAccess.revokeGrant(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessListRecipes]: ({ grantId }) =>
+          websiteAccess.listAllRecipes(grantId).pipe(
+            Effect.map((recipes) => ({ recipes })),
+            Effect.mapError(toWebsiteAccessRpcError),
+          ),
         [WS_METHODS.peerLinksAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
@@ -4158,6 +4229,8 @@ export const layer = Layer.unwrap(
     const browserCredentials = yield* BrowserCredentials.BrowserCredentials;
     const companyChannels = yield* CompanyChannels.CompanyChannels;
     const connectors = yield* Connectors.Connectors;
+    const policyKernel = yield* PolicyKernelService.PolicyKernelService;
+    const websiteAccess = yield* WebsiteAccessService.WebsiteAccessService;
     const museBridge = yield* MuseBridge.MuseBridge;
     const companyBrain = yield* CompanyBrain.CompanyBrain;
     const companyBrainSource = yield* CompanyBrainSource.CompanyBrainSource;
@@ -4281,6 +4354,10 @@ export const layer = Layer.unwrap(
               )
               .pipe(
                 Layer.provide(Layer.succeed(Connectors.Connectors, connectors)),
+                Layer.provide(Layer.succeed(PolicyKernelService.PolicyKernelService, policyKernel)),
+                Layer.provide(
+                  Layer.succeed(WebsiteAccessService.WebsiteAccessService, websiteAccess),
+                ),
                 Layer.provide(Layer.succeed(MuseBridge.MuseBridge, museBridge)),
                 Layer.provide(Layer.succeed(CompanyBrain.CompanyBrain, companyBrain)),
                 Layer.provide(

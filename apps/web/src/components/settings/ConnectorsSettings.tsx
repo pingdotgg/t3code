@@ -30,6 +30,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { MuseTokenSettings } from "../muse/MuseTokenSettings";
+import { WebsiteAccessSettingsSection } from "../t4/WebsiteAccessSettingsSection";
 import { SecretInput } from "./SecretInput";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
@@ -163,6 +164,7 @@ function EnvironmentConnectors({ environmentId }: { readonly environmentId: Envi
           ))
         )}
       </SettingsSection>
+      <WebsiteAccessSettingsSection environmentId={environmentId} />
       {canManage ? (
         <ConnectorDialog
           key={dialog.session}

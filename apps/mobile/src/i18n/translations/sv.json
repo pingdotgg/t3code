@@ -3959,6 +3959,8 @@
     " eller senare."
   ],
   "71c5c59d780cc21a": "Rösttranskriberingen misslyckades.",
+  "63f6e4e0e59a71e5": "Decision Queue",
+  "b3b64259d6648e1d": "Decline",
   "d5c3087874b4aaba": "Kunde inte skicka svaret",
   "a39bd5adbd093b60": "Behöver dig",
   "d468c34ed4d4c170": ["frågade ", ["time"]],
@@ -13048,6 +13050,8 @@
   "6cd19936ba9f9f89": "Försök diktera igen",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
+  "b7b5e743cb1b9c18": ["Decision Queue · ", ["label"], " · ", ["count"]],
+  "03f4a885957151b3": ["Decision Queue · ", ["count"]],
   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
   "5609160185fd6322": [
     "frågade",

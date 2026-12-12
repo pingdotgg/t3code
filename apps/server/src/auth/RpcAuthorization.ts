@@ -138,6 +138,12 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.companyBrainListRecords]: AuthFilesystemReadScope,
   [WS_METHODS.companyBrainReadRecord]: AuthFilesystemReadScope,
   [WS_METHODS.companyBrainSourceStatus]: AuthFilesystemReadScope,
+  // Decision queue items can hold private owner-review replies; require owner settings-write or file-read parity.
+  [WS_METHODS.decisionQueueList]: AuthSettingsWriteScope,
+  [WS_METHODS.decisionQueueListPolicies]: AuthSettingsWriteScope,
+  // Website grants name signed-in sites and browser profiles on this host.
+  [WS_METHODS.websiteAccessListGrants]: AuthFilesystemReadScope,
+  [WS_METHODS.websiteAccessListRecipes]: AuthFilesystemReadScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,
   [WS_METHODS.serverPrepareAcpRegistryAgent]: AuthProvidersManageScope,

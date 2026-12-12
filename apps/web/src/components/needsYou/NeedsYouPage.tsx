@@ -23,6 +23,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { LiveDecisionQueueSection } from "../t4/LiveDecisionQueueSection";
 import { groupNeedsYou } from "./needsYou.logic";
 
 export function NeedsYouPage() {
@@ -62,6 +63,7 @@ export function NeedsYouPage() {
       </WorkspacePageHeader>
       <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
         <WorkspacePageContainer width="expanded">
+          <LiveDecisionQueueSection />
           {sections.length === 0 ? (
             <Empty>
               <EmptyHeader>

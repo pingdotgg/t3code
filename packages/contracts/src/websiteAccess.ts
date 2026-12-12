@@ -231,3 +231,65 @@ export const WebsiteCallerContext = Schema.Struct({
   threadId: Schema.optional(TrimmedNonEmptyString),
 });
 export type WebsiteCallerContext = typeof WebsiteCallerContext.Type;
+
+export const WebsiteAccessFailure = Schema.Literals([
+  "invalid_url",
+  "invalid_origin",
+  "grant_not_found",
+  "recipe_not_found",
+  "invalid_state",
+  "unauthorized",
+  "storage_error",
+  "execution_error",
+]);
+export type WebsiteAccessFailure = typeof WebsiteAccessFailure.Type;
+
+export class WebsiteAccessRpcError extends Schema.TaggedError<WebsiteAccessRpcError>()(
+  "WebsiteAccessRpcError",
+  {
+    reason: WebsiteAccessFailure,
+    message: Schema.String,
+  },
+) {}
+
+export const WebsiteGrantAddInput = Schema.Struct({
+  id: Schema.optionalKey(WebsiteGrantId),
+  url: WebsiteUrl,
+  allowedOrigins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  ownerScope: WebsiteOwnerScope,
+  browserProfileId: Schema.optionalKey(BrowserProfileId),
+  permission: WebsitePermission,
+  authorizedAgents: WebsiteAuthorizedAgents,
+});
+export type WebsiteGrantAddInput = typeof WebsiteGrantAddInput.Type;
+
+export const WebsiteGrantUpdateInput = Schema.Struct({
+  grantId: WebsiteGrantId,
+  label: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+  allowedOrigins: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  permission: Schema.optionalKey(WebsitePermission),
+  authorizedAgents: Schema.optionalKey(WebsiteAuthorizedAgents),
+  browserProfileId: Schema.optionalKey(BrowserProfileId),
+});
+export type WebsiteGrantUpdateInput = typeof WebsiteGrantUpdateInput.Type;
+
+export const WebsiteGrantIdInput = Schema.Struct({
+  grantId: WebsiteGrantId,
+});
+export type WebsiteGrantIdInput = typeof WebsiteGrantIdInput.Type;
+
+export const WebsiteGrantsListResult = Schema.Struct({
+  grants: Schema.Array(WebsiteGrant),
+});
+export type WebsiteGrantsListResult = typeof WebsiteGrantsListResult.Type;
+
+export const WebsiteRecipesListInput = Schema.Struct({
+  grantId: Schema.optionalKey(WebsiteGrantId),
+});
+export type WebsiteRecipesListInput = typeof WebsiteRecipesListInput.Type;
+
+export const WebsiteRecipesListResult = Schema.Struct({
+  recipes: Schema.Array(WebsiteRecipe),
+});
+export type WebsiteRecipesListResult = typeof WebsiteRecipesListResult.Type;

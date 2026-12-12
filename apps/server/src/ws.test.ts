@@ -119,6 +119,8 @@ import * as CompanyBrainSource from "./companyBrain/CompanyBrainSource.ts";
 import * as CompanyChannels from "./companyChannels/CompanyChannels.ts";
 import * as MuseBridge from "./muse/MuseBridge.ts";
 import * as Connectors from "./connectors/Connectors.ts";
+import * as PolicyKernelService from "./t4/policy/PolicyKernelService.ts";
+import * as WebsiteAccessService from "./t4/websiteAccess/WebsiteAccessService.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -1025,6 +1027,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(BrowserCredentials.BrowserCredentials)({}),
   Layer.mock(CompanyChannels.CompanyChannels)({}),
   Layer.mock(Connectors.Connectors)({}),
+  Layer.mock(PolicyKernelService.PolicyKernelService)({}),
+  Layer.mock(WebsiteAccessService.WebsiteAccessService)({}),
   Layer.mock(MuseBridge.MuseBridge)({}),
   Layer.mock(CompanyBrain.CompanyBrain)({}),
   Layer.mock(CompanyBrainSource.CompanyBrainSource)({}),

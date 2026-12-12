@@ -57,6 +57,28 @@ import {
   CompanyOutbox,
 } from "./companyChannels.ts";
 import {
+  BoundaryPolicyListResult,
+  BoundaryPolicyRevokeInput,
+  BoundaryPolicyRevokeResult,
+  BoundaryPolicyRule,
+  BoundaryPolicySetInput,
+  DecisionItem,
+  DecisionQueueError,
+  DecisionQueueListResult,
+  DecisionQueueRpcListInput,
+  DecisionQueueRpcResolveInput,
+} from "./decisionQueue.ts";
+import {
+  WebsiteAccessRpcError,
+  WebsiteGrant,
+  WebsiteGrantAddInput,
+  WebsiteGrantIdInput,
+  WebsiteGrantsListResult,
+  WebsiteGrantUpdateInput,
+  WebsiteRecipesListInput,
+  WebsiteRecipesListResult,
+} from "./websiteAccess.ts";
+import {
   Connector,
   ConnectorError,
   ConnectorGoogleSignInStartInput,
@@ -739,6 +761,20 @@ export const WS_METHODS = {
   companyBrainConnect: "companyBrain.connect",
   companyBrainSync: "companyBrain.sync",
   companyBrainDisconnect: "companyBrain.disconnect",
+  decisionQueueList: "decisionQueue.list",
+  decisionQueueResolve: "decisionQueue.resolve",
+  decisionQueueListPolicies: "decisionQueue.listPolicies",
+  decisionQueueSetPolicy: "decisionQueue.setPolicy",
+  decisionQueueRevokePolicy: "decisionQueue.revokePolicy",
+  websiteAccessListGrants: "websiteAccess.listGrants",
+  websiteAccessAddGrant: "websiteAccess.addGrant",
+  websiteAccessUpdateGrant: "websiteAccess.updateGrant",
+  websiteAccessPauseGrant: "websiteAccess.pauseGrant",
+  websiteAccessResumeGrant: "websiteAccess.resumeGrant",
+  websiteAccessEnterHumanSignIn: "websiteAccess.enterHumanSignIn",
+  websiteAccessExitHumanSignIn: "websiteAccess.exitHumanSignIn",
+  websiteAccessRevokeGrant: "websiteAccess.revokeGrant",
+  websiteAccessListRecipes: "websiteAccess.listRecipes",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
@@ -1356,6 +1392,94 @@ const WsConnectorsSignInWaitRpc = Rpc.make(WS_METHODS.connectorsSignInWait, {
   payload: ConnectorSignInWaitInput,
   success: Connector,
   error: connectorErrors,
+});
+
+const decisionQueueErrors = Schema.Union([DecisionQueueError, EnvironmentAuthorizationError]);
+
+const WsDecisionQueueListRpc = Rpc.make(WS_METHODS.decisionQueueList, {
+  payload: DecisionQueueRpcListInput,
+  success: DecisionQueueListResult,
+  error: decisionQueueErrors,
+});
+
+const WsDecisionQueueResolveRpc = Rpc.make(WS_METHODS.decisionQueueResolve, {
+  payload: DecisionQueueRpcResolveInput,
+  success: DecisionItem,
+  error: decisionQueueErrors,
+});
+
+const WsDecisionQueueListPoliciesRpc = Rpc.make(WS_METHODS.decisionQueueListPolicies, {
+  payload: Schema.Struct({}),
+  success: BoundaryPolicyListResult,
+  error: decisionQueueErrors,
+});
+
+const WsDecisionQueueSetPolicyRpc = Rpc.make(WS_METHODS.decisionQueueSetPolicy, {
+  payload: BoundaryPolicySetInput,
+  success: BoundaryPolicyRule,
+  error: decisionQueueErrors,
+});
+
+const WsDecisionQueueRevokePolicyRpc = Rpc.make(WS_METHODS.decisionQueueRevokePolicy, {
+  payload: BoundaryPolicyRevokeInput,
+  success: BoundaryPolicyRevokeResult,
+  error: decisionQueueErrors,
+});
+
+const websiteAccessErrors = Schema.Union([WebsiteAccessRpcError, EnvironmentAuthorizationError]);
+
+const WsWebsiteAccessListGrantsRpc = Rpc.make(WS_METHODS.websiteAccessListGrants, {
+  payload: Schema.Struct({}),
+  success: WebsiteGrantsListResult,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessAddGrantRpc = Rpc.make(WS_METHODS.websiteAccessAddGrant, {
+  payload: WebsiteGrantAddInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessUpdateGrantRpc = Rpc.make(WS_METHODS.websiteAccessUpdateGrant, {
+  payload: WebsiteGrantUpdateInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessPauseGrantRpc = Rpc.make(WS_METHODS.websiteAccessPauseGrant, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessResumeGrantRpc = Rpc.make(WS_METHODS.websiteAccessResumeGrant, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessEnterHumanSignInRpc = Rpc.make(WS_METHODS.websiteAccessEnterHumanSignIn, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessExitHumanSignInRpc = Rpc.make(WS_METHODS.websiteAccessExitHumanSignIn, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessRevokeGrantRpc = Rpc.make(WS_METHODS.websiteAccessRevokeGrant, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessListRecipesRpc = Rpc.make(WS_METHODS.websiteAccessListRecipes, {
+  payload: WebsiteRecipesListInput,
+  success: WebsiteRecipesListResult,
+  error: websiteAccessErrors,
 });
 
 const museErrors = Schema.Union([MuseBridgeError, EnvironmentAuthorizationError]);
@@ -3094,6 +3218,20 @@ export const WsRpcGroup = RpcGroup.make(
   WsCompanyBrainConnectRpc,
   WsCompanyBrainSyncRpc,
   WsCompanyBrainDisconnectRpc,
+  WsDecisionQueueListRpc,
+  WsDecisionQueueResolveRpc,
+  WsDecisionQueueListPoliciesRpc,
+  WsDecisionQueueSetPolicyRpc,
+  WsDecisionQueueRevokePolicyRpc,
+  WsWebsiteAccessListGrantsRpc,
+  WsWebsiteAccessAddGrantRpc,
+  WsWebsiteAccessUpdateGrantRpc,
+  WsWebsiteAccessPauseGrantRpc,
+  WsWebsiteAccessResumeGrantRpc,
+  WsWebsiteAccessEnterHumanSignInRpc,
+  WsWebsiteAccessExitHumanSignInRpc,
+  WsWebsiteAccessRevokeGrantRpc,
+  WsWebsiteAccessListRecipesRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
