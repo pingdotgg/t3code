@@ -31,7 +31,6 @@ import {
   type PullRequestRefreshEvent,
   type PullRequestRefreshRepository,
   type PullRequestRefreshScope,
-  type PullRequestRefreshSignal,
   type PullRequestState,
   type PullRequestSubscribeRefreshesInput,
   PullRequestOperationError,
@@ -55,17 +54,15 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
-  createEnvironmentSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
   queryPersistenceKey,
   type QueryAnswerHandler,
 } from "./runtime.ts";
-import { subscribeDynamicWithSession } from "../rpc/client.ts";
-import type { RpcSession } from "../rpc/session.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
+import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
@@ -79,6 +76,14 @@ export {
   PullRequestDiffCredentialRejectedError,
 } from "./pullRequestDiffHttp.ts";
 export * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
+export {
+  appendPullRequestRefreshLog,
+  EMPTY_PULL_REQUEST_REFRESH_LOG,
+  type LinkedThreadRefreshError,
+  type PullRequestRefreshError,
+  type PullRequestRefreshLog,
+} from "./pullRequestRefreshes.ts";
+export * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 
 /** @public Required to name the error in consumers' inferred pull request results. */
 export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<EnvironmentHttpConnectionNotReadyError>()(
@@ -788,133 +793,14 @@ function actionPatchedQuery<Input, A, E>(
   };
 }
 
-const PULL_REQUEST_REFRESH_LOG_LIMIT = 64;
-
-export interface PullRequestRefreshLog {
-  readonly latestRevision: number;
-  readonly evictedRevision: number;
-  readonly lastSignal: PullRequestRefreshEvent | undefined;
-  readonly events: ReadonlyArray<PullRequestRefreshEvent>;
-}
-
-export const EMPTY_PULL_REQUEST_REFRESH_LOG: PullRequestRefreshLog = {
-  latestRevision: 0,
-  evictedRevision: 0,
-  lastSignal: undefined,
-  events: [],
-};
+type PullRequestRefreshRuntime<R, E> = Atom.AtomRuntime<
+  EnvironmentRegistry | PullRequestRefreshes.PullRequestRefreshes | R,
+  E
+>;
 
 export interface ScopedPullRequestRefreshState {
   readonly scannedRevision: number;
   readonly matchingRevision: number;
-}
-
-function normalizePullRequestRefreshSignal(
-  signal: PullRequestRefreshSignal,
-): PullRequestRefreshEvent {
-  return typeof signal === "number" ? { revision: signal } : signal;
-}
-
-function samePullRequestRefreshScope(
-  left: PullRequestRefreshScope | undefined,
-  right: PullRequestRefreshScope | undefined,
-): boolean {
-  if (left === right) return true;
-  if (left === undefined || right === undefined) return false;
-  if (left.projectId !== right.projectId) return false;
-  const leftProjectIds = left.projectIds;
-  const rightProjectIds = right.projectIds;
-  if (leftProjectIds !== rightProjectIds) {
-    if (
-      leftProjectIds === undefined ||
-      rightProjectIds === undefined ||
-      leftProjectIds.length !== rightProjectIds.length ||
-      leftProjectIds.some((id, index) => id !== rightProjectIds[index])
-    ) {
-      return false;
-    }
-  }
-  const leftRepos = left.repositories;
-  const rightRepos = right.repositories;
-  if (leftRepos !== rightRepos) {
-    if (
-      leftRepos === undefined ||
-      rightRepos === undefined ||
-      leftRepos.length !== rightRepos.length ||
-      leftRepos.some(
-        (repo, index) =>
-          repo.host !== rightRepos[index]?.host ||
-          repo.repository !== rightRepos[index]?.repository,
-      )
-    ) {
-      return false;
-    }
-  }
-  const leftRef = left.reference;
-  const rightRef = right.reference;
-  if (leftRef === rightRef) return true;
-  if (leftRef === undefined || rightRef === undefined) return false;
-  return (
-    leftRef.projectId === rightRef.projectId &&
-    leftRef.host === rightRef.host &&
-    leftRef.repository === rightRef.repository &&
-    leftRef.number === rightRef.number
-  );
-}
-
-export function appendPullRequestRefreshLog(
-  log: PullRequestRefreshLog,
-  signal: PullRequestRefreshSignal,
-): PullRequestRefreshLog {
-  const raw = normalizePullRequestRefreshSignal(signal);
-  // Some streams seed revision 0 before the first real refresh; preserve baseline 0 without fabricating revision 1.
-  if (raw.revision === 0 && log.lastSignal === undefined && log.latestRevision === 0) {
-    return log;
-  }
-  const previousSignal = log.lastSignal;
-  // Quiet reconnect replays the same raw server signal; ignore it so mounted queries do not refetch.
-  if (
-    previousSignal !== undefined &&
-    raw.revision === previousSignal.revision &&
-    raw.streamId === previousSignal.streamId &&
-    raw.reason === previousSignal.reason &&
-    samePullRequestRefreshScope(raw.scope, previousSignal.scope)
-  ) {
-    return log;
-  }
-  // An initial signal past revision 1, stream generation change, revision gap, or reset means
-  // earlier scopes may have been missed.
-  const missedIntermediate =
-    previousSignal === undefined
-      ? raw.revision > 1
-      : raw.streamId !== previousSignal.streamId ||
-        raw.revision <= previousSignal.revision ||
-        raw.revision > previousSignal.revision + 1;
-  const nextRevision = raw.revision > log.latestRevision ? raw.revision : log.latestRevision + 1;
-  const recorded: PullRequestRefreshEvent = missedIntermediate
-    ? { revision: nextRevision }
-    : nextRevision === raw.revision
-      ? raw
-      : { ...raw, revision: nextRevision };
-  if (log.events.length >= PULL_REQUEST_REFRESH_LOG_LIMIT) {
-    const dropCount = log.events.length - PULL_REQUEST_REFRESH_LOG_LIMIT + 1;
-    const dropped = log.events[dropCount - 1];
-    return {
-      latestRevision: nextRevision,
-      evictedRevision:
-        dropped === undefined
-          ? log.evictedRevision
-          : Math.max(log.evictedRevision, dropped.revision),
-      lastSignal: raw,
-      events: [...log.events.slice(dropCount), recorded],
-    };
-  }
-  return {
-    latestRevision: nextRevision,
-    evictedRevision: log.evictedRevision,
-    lastSignal: raw,
-    events: [...log.events, recorded],
-  };
 }
 
 export function advanceScopedPullRequestRefreshState(
@@ -1321,29 +1207,32 @@ function listStatsRefreshTriggerFor(refreshes: PullRequestRefreshRevisionFamily)
   );
 }
 
-function makePullRequestRefreshAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
-) {
-  const refreshLog = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-    label: "environment-data:pull-requests:turn-refreshes",
-    tag: WS_METHODS.pullRequestsSubscribeRefreshes,
-    transform: (stream) => {
-      let log = EMPTY_PULL_REQUEST_REFRESH_LOG;
-      return stream.pipe(
-        Stream.map((signal) => {
-          log = appendPullRequestRefreshLog(log, signal);
-          return log;
-        }),
-      );
-    },
-  });
+const PULL_REQUEST_REFRESH_IDLE_TTL_MS = 5 * 60_000;
+
+function makePullRequestRefreshAtomFamily<R, E>(runtime: PullRequestRefreshRuntime<R, E>) {
+  const logsByEnvironment = Atom.family((environmentId: EnvironmentId) =>
+    runtime
+      .atom(
+        Stream.unwrap(
+          Effect.map(PullRequestRefreshes.PullRequestRefreshes, (refreshes) =>
+            refreshes.logs(environmentId),
+          ),
+        ),
+      )
+      .pipe(
+        // A query rebuilt on a fresh signal result reads it as a change, so the signal outlives them.
+        Atom.setIdleTTL(PULL_REQUEST_REFRESH_IDLE_TTL_MS),
+        Atom.withLabel(
+          `environment-data:pull-requests:turn-refreshes:${JSON.stringify([environmentId, {}])}`,
+        ),
+      ),
+  );
+  const refreshLog: PullRequestRefreshLogFamily = ({ environmentId }) =>
+    logsByEnvironment(environmentId);
   const revisionsByEnvironment = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
-      AsyncResult.map(
-        get(refreshLog({ environmentId, input: { scoped: true } })),
-        (log) => log.latestRevision,
-      ),
-    ).pipe(Atom.setIdleTTL(5 * 60_000)),
+      AsyncResult.map(get(logsByEnvironment(environmentId)), (log) => log.latestRevision),
+    ).pipe(Atom.setIdleTTL(PULL_REQUEST_REFRESH_IDLE_TTL_MS)),
   );
   const refreshes = (target: {
     readonly environmentId: EnvironmentId;
@@ -1359,7 +1248,7 @@ const refreshFamiliesByRuntime = new WeakMap<
 >();
 
 function createPullRequestRefreshAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: PullRequestRefreshRuntime<R, E>,
 ): ReturnType<typeof makePullRequestRefreshAtomFamily<R, E>> {
   const existing = refreshFamiliesByRuntime.get(runtime);
   if (existing) return existing as ReturnType<typeof makePullRequestRefreshAtomFamily<R, E>>;
@@ -1368,32 +1257,25 @@ function createPullRequestRefreshAtomFamily<R, E>(
   return refreshes;
 }
 
-function makeLinkedThreadRefreshesAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
-) {
-  const sessionIds = new WeakMap<RpcSession, number>();
-  let nextSessionId = 0;
-  const stream = createEnvironmentSubscriptionAtomFamily(runtime, {
-    label: "environment-data:linked-thread-refreshes",
-    subscribe: (_input: Record<string, never>) =>
-      subscribeDynamicWithSession(WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes, () =>
-        Effect.succeed({}),
-      ).pipe(
-        Stream.map(([session, revision]) => {
-          let sessionId = sessionIds.get(session);
-          if (sessionId === undefined) {
-            sessionId = nextSessionId += 1;
-            sessionIds.set(session, sessionId);
-          }
-          return `${sessionId}:${revision}`;
-        }),
-        Stream.changes,
+function makeLinkedThreadRefreshesAtomFamily<R, E>(runtime: PullRequestRefreshRuntime<R, E>) {
+  const changes = Atom.family((environmentId: EnvironmentId) =>
+    runtime
+      .atom(
+        Stream.unwrap(
+          Effect.map(PullRequestRefreshes.PullRequestRefreshes, (refreshes) =>
+            refreshes.linkedThreadChanges(environmentId),
+          ),
+        ),
+      )
+      .pipe(
+        Atom.setIdleTTL(PULL_REQUEST_REFRESH_IDLE_TTL_MS),
+        Atom.withLabel(`environment-data:linked-thread-refreshes:${environmentId}`),
       ),
-  });
+  );
   const revision = Atom.family((environmentId: EnvironmentId) =>
-    Atom.map(stream({ environmentId, input: {} }), (result) =>
-      AsyncResult.getOrElse(result, () => null),
-    ).pipe(Atom.withLabel(`environment-data:linked-thread-refreshes:revision:${environmentId}`)),
+    Atom.map(changes(environmentId), (result) => AsyncResult.getOrElse(result, () => null)).pipe(
+      Atom.withLabel(`environment-data:linked-thread-refreshes:revision:${environmentId}`),
+    ),
   );
   return (environmentId: EnvironmentId) => revision(environmentId);
 }
@@ -1404,7 +1286,7 @@ const linkedThreadRefreshFamiliesByRuntime = new WeakMap<
 >();
 
 export function createLinkedThreadRefreshesAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: PullRequestRefreshRuntime<R, E>,
 ): ReturnType<typeof makeLinkedThreadRefreshesAtomFamily<R, E>> {
   const existing = linkedThreadRefreshFamiliesByRuntime.get(runtime);
   if (existing) {
@@ -1416,7 +1298,7 @@ export function createLinkedThreadRefreshesAtomFamily<R, E>(
 }
 
 export function createLinkedPullRequestSummaryAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: PullRequestRefreshRuntime<R, E>,
   refreshes = createPullRequestRefreshAtomFamily(runtime),
   onAnswer?: QueryAnswerHandler<PullRequestRef, PullRequestSummary>,
 ) {
@@ -1482,7 +1364,7 @@ export interface PullRequestAnswerHandlers {
 }
 
 export function createPullRequestStackAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: PullRequestRefreshRuntime<R, E>,
   refreshes = createPullRequestRefreshAtomFamily(runtime),
 ) {
   const routedRequest = createPullRequestRouter();
@@ -1530,10 +1412,7 @@ export function pullRequestDetailToVcsStatus(
 }
 
 export function createPullRequestEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<
-    EnvironmentRegistry | PullRequestDiffLoader.PullRequestDiffLoader | R,
-    E
-  >,
+  runtime: PullRequestRefreshRuntime<PullRequestDiffLoader.PullRequestDiffLoader | R, E>,
   onAnswer: PullRequestAnswerHandlers = {},
 ) {
   const refreshes = createPullRequestRefreshAtomFamily(runtime);

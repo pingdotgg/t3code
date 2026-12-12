@@ -23,6 +23,7 @@ const TEST_CONFIG_PACKAGES = [
   "apps/mobile-nitro",
   "apps/server",
   "apps/web",
+  "apps/web-effect",
   "packages/client-runtime",
 ];
 
@@ -550,7 +551,13 @@ export default defineConfig({
       },
       {
         // The clients have no Effect platform layer to supply these.
-        files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**"],
+        files: [
+          "apps/web/**",
+          "apps/web-effect/**",
+          "apps/mobile/**",
+          "apps/mobile-nitro/**",
+          "packages/terminal-ghostty/**",
+        ],
         rules: {
           "effecttsgo/global-console": "off",
           "effecttsgo/global-date": "off",
@@ -666,6 +673,26 @@ export default defineConfig({
             {
               paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
               patterns: RESTRICTED_UI_VARIANT_PATTERNS,
+            },
+          ],
+        },
+      },
+      {
+        // apps/web-effect: only src/ui wraps the headless kit; features use its styled primitives.
+        files: ["apps/web-effect/src/**"],
+        excludeFiles: ["apps/web-effect/src/ui/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "effect/ui/kit",
+                  message: "Use the styled primitive from src/ui; only src/ui imports the kit.",
+                },
+              ],
             },
           ],
         },
@@ -844,6 +871,7 @@ export default defineConfig({
       {
         files: [
           "apps/web/src/**",
+          "apps/web-effect/src/**",
           "apps/mobile/src/**",
           "apps/mobile-nitro/src/**",
           "packages/client-runtime/src/**",

@@ -1,0 +1,229 @@
+import { ComposerContextId, type ComposerContextKind, ThreadId } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+
+import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
+
+// One finished turn (a user message, two commands and the answer) and one queued message.
+export const { at } = Projection;
+export const threadId = ThreadId.make("thread-1");
+
+export const item = (ordinal: number, fields: Projection.TurnItemFields) =>
+  Projection.item(threadId, ordinal, fields);
+export const run = (
+  id: string,
+  ordinal: number,
+  status: Parameters<typeof Projection.run>[3],
+  userMessageId: string,
+  fields?: Parameters<typeof Projection.run>[5],
+) => Projection.run(threadId, id, ordinal, status, userMessageId, fields);
+export const message = (id: string, runId: string, text: string) =>
+  Projection.userMessage(threadId, id, runId, text);
+
+export const projection = Projection.projection(threadId, {
+  runs: [run("run-1", 1, "completed", "msg-user"), run("run-2", 2, "queued", "msg-queued")],
+  messages: [
+    message("msg-user", "run-1", "Add a clamp helper"),
+    message("msg-queued", "run-2", "Then write the tests"),
+  ],
+  checkpointScopes: [Projection.checkpointScope(threadId, "scope-root")],
+  checkpoints: [Projection.checkpoint(threadId, "cp-start", "scope-root")],
+  visibleTurnItems: [
+    item(0, {
+      id: "user-1",
+      type: "user_message",
+      messageId: "msg-user",
+      inputIntent: "turn_start",
+      text: "Add a clamp helper",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    }),
+    item(1, {
+      id: "cmd-1",
+      type: "command_execution",
+      input: "ls src",
+      output: "math.ts",
+      exitCode: 0,
+    }),
+    item(2, {
+      id: "cmd-2",
+      type: "command_execution",
+      input: "cat src/math.ts",
+      output: "",
+      exitCode: 0,
+    }),
+    item(3, {
+      id: "answer-1",
+      type: "assistant_message",
+      messageId: "msg-answer",
+      text: "Added clamp to src/math.ts.",
+      streaming: false,
+    }),
+  ],
+  updatedAt: at(12),
+});
+
+const image = (id: string, name: string) => ({
+  version: 1 as const,
+  kind: "image" as const,
+  contextId: `image_${id}`,
+  label: name,
+  attachmentId: id,
+  name,
+  mimeType: "image/png",
+  sizeBytes: 2048,
+});
+const notes = {
+  version: 1 as const,
+  kind: "file" as const,
+  contextId: "file_notes",
+  label: "notes.pdf",
+  attachmentId: "notes",
+  name: "notes.pdf",
+  mimeType: "application/pdf",
+  sizeBytes: 1_300_000,
+};
+const annotation = {
+  version: 1 as const,
+  kind: "preview-annotation" as const,
+  contextId: "preview-annotation_sidebar",
+  label: "Sidebar feedback",
+  annotationId: "sidebar",
+  pageUrl: "https://example.com/",
+  pageTitle: "Example",
+  comment: "Leave more space by the sidebar",
+  targetSummary: "1 marked region",
+  styleChanges: [],
+  regionCount: 1,
+  screenshotContextId: "image_shot",
+};
+const reference = (record: { kind: ComposerContextKind; contextId: string; label: string }) =>
+  formatComposerContextReference({
+    ...record,
+    contextId: ComposerContextId.make(record.contextId),
+  });
+
+/**
+ * A sent message with two images, a PDF and a browser annotation whose screenshot is the third
+ * image, each referenced inline as the composer writes them.
+ */
+export const attachmentMessage = (() => {
+  const a = image("a", "a.png");
+  const b = image("b", "b.png");
+  const shot = image("shot", "preview-annotation-sidebar.png");
+  return projectWith([
+    item(0, {
+      id: "user-attachments",
+      type: "user_message",
+      messageId: "msg-attachments",
+      inputIntent: "turn_start",
+      text: `Compare ${reference(a)} with ${reference(b)} and ${reference(notes)}\n${reference(annotation)}`,
+      attachments: [a, b, shot, notes].map((record) => ({
+        type: record.kind,
+        id: record.attachmentId,
+        name: record.name,
+        mimeType: record.mimeType,
+        sizeBytes: record.sizeBytes,
+      })),
+      context: { version: 1, records: [a, b, shot, notes, annotation] },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+  ]);
+})();
+
+/** A PDF sent alone, which draws as a file card rather than a chip in the message's markdown. */
+export const fileMessage = projectWith([
+  item(0, {
+    id: "user-file",
+    type: "user_message",
+    messageId: "msg-file",
+    inputIntent: "turn_start",
+    text: reference(notes),
+    attachments: [
+      {
+        type: notes.kind,
+        id: notes.attachmentId,
+        name: notes.name,
+        mimeType: notes.mimeType,
+        sizeBytes: notes.sizeBytes,
+      },
+    ],
+    context: { version: 1, records: [notes] },
+    createdBy: "user",
+    creationSource: "web",
+  }),
+]);
+
+/** Five files sent with words, which sit above the bubble as cards, the last two folded. */
+export const filesWithWordsMessage = (() => {
+  const files = ["a", "b", "c", "d", "e"].map((id) => ({
+    ...notes,
+    contextId: `file_${id}`,
+    label: `${id}.pdf`,
+    attachmentId: id,
+    name: `${id}.pdf`,
+  }));
+  return projectWith([
+    item(0, {
+      id: "user-files",
+      type: "user_message",
+      messageId: "msg-files",
+      inputIntent: "turn_start",
+      text: `Summarize ${reference(files[0]!)} and the rest`,
+      attachments: files.map((record) => ({
+        type: record.kind,
+        id: record.attachmentId,
+        name: record.name,
+        mimeType: record.mimeType,
+        sizeBytes: record.sizeBytes,
+      })),
+      context: { version: 1, records: files },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+  ]);
+})();
+
+/** A Snap Shot capture sent alone, which shows its app and window over the image. */
+export const snapShotMessage = (() => {
+  const capture = image("capture", "Finder window.png");
+  const source = {
+    kind: "snap-shot" as const,
+    capturedAt: "2026-11-01T12:00:00.000Z",
+    appName: "Finder",
+    windowTitle: "Downloads",
+    accessibleText: "Downloads folder, 3 items",
+  };
+  return projectWith([
+    item(0, {
+      id: "user-snap-shot",
+      type: "user_message",
+      messageId: "msg-snap-shot",
+      inputIntent: "turn_start",
+      text: reference(capture),
+      attachments: [
+        {
+          type: "image",
+          id: capture.attachmentId,
+          name: capture.name,
+          mimeType: capture.mimeType,
+          sizeBytes: capture.sizeBytes,
+          source,
+        },
+      ],
+      context: { version: 1, records: [{ ...capture, source }] },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+  ]);
+})();
+
+function projectWith(visibleTurnItems: ReadonlyArray<ReturnType<typeof item>>) {
+  return {
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-attachments")],
+    messages: [message("msg-attachments", "run-1", "")],
+    visibleTurnItems,
+  };
+}

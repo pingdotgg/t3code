@@ -1,0 +1,525 @@
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { pendingRequestOf } from "../sidebar/sidebarLogic.ts";
+import { ProjectId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import { sameThreadRef } from "../../model.ts";
+import { NotificationMode } from "@t3tools/contracts/settings";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
+import { CircleAlert, CircleCheck, MessageCircleQuestion, ShieldQuestion } from "lucide";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { isPopoutFocused } from "../../lib/ownerWindow.ts";
+import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { LucideIcon, Toast } from "../../ui/index.ts";
+import { AsyncResult } from "effect/reactivity";
+
+import { EnvironmentId } from "@t3tools/contracts";
+import { type ThreadItem, threadRefOf } from "../../model.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
+import { tagFilterOf, tagFilterShows } from "./appState.ts";
+import {
+  hasDesktopNotifications,
+  hasNotificationSound,
+  SystemNotifications,
+  threadNotificationTag,
+} from "./systemNotifications.ts";
+
+export const ThreadNotificationKind = Schema.Literals([
+  "completion",
+  "approval",
+  "input",
+  "failed",
+  "limited",
+  "request",
+]);
+export type ThreadNotificationKind = typeof ThreadNotificationKind.Type;
+
+/** One thread event worth a toast. */
+export const ThreadNotification = Schema.Struct({
+  thread: ScopedThreadRef,
+  projectId: ProjectId,
+  title: Schema.String,
+  kind: ThreadNotificationKind,
+});
+export type ThreadNotification = typeof ThreadNotification.Type;
+
+const KINDS = ThreadNotificationKind.literals;
+
+// Toast ids carry the kind so the provider's view can draw the leading icon from the id alone.
+const toastId = (kind: ThreadNotificationKind, thread: ScopedThreadRef) =>
+  `${kind}|${threadKey(thread)}`;
+
+/** The thread and kind of a thread notification's toast, or null for any other toast. */
+export const parseThreadToastId = (id: string) => {
+  const at = id.indexOf("|");
+  const kind = id.slice(0, at);
+  return at === -1 || !(KINDS as ReadonlyArray<string>).includes(kind)
+    ? null
+    : { kind: kind as ThreadNotificationKind, thread: parseThreadKey(id.slice(at + 1)) };
+};
+
+/** apps/web's ThreadNotificationCoordinator leading icons. */
+export const threadToastIcon = <M>(h: Html.H<M>, kind: ThreadNotificationKind) =>
+  kind === "completion"
+    ? LucideIcon(h, CircleCheck).attr("class", "size-4 text-success-foreground")
+    : kind === "approval"
+      ? LucideIcon(h, ShieldQuestion).attr("class", "size-4 text-warning-foreground")
+      : kind === "limited"
+        ? LucideIcon(h, CircleAlert).attr("class", "size-4 text-warning-foreground")
+        : kind === "failed"
+          ? LucideIcon(h, CircleAlert).attr("class", "size-4 text-destructive-foreground")
+          : LucideIcon(h, MessageCircleQuestion).attr("class", "size-4 text-info-foreground");
+
+export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
+  ReceivedShells: {},
+  CheckedPageInView: { notification: ThreadNotification, inView: Schema.Boolean },
+  OpenedThread: { thread: ScopedThreadRef },
+  ClickedSystemNotification: { thread: ScopedThreadRef },
+  FocusedWindow: {},
+  Interacted: {},
+  LeftProjectScope: { thread: ScopedThreadRef },
+  HidThreadByTag: { thread: ScopedThreadRef },
+});
+
+/** What a thread showed at the last push: what a new one is compared against. */
+const SeenThread = Schema.Struct({
+  approval: Schema.Boolean,
+  completedAt: Schema.NullOr(Schema.String),
+  failed: Schema.Boolean,
+  guestMessages: Schema.Number,
+  visitedAt: Schema.NullOr(Schema.String),
+});
+type SeenThread = typeof SeenThread.Type;
+
+const visitedAtMs = (visitedAt: string | null | undefined) =>
+  visitedAt ? Date.parse(visitedAt) : Number.NEGATIVE_INFINITY;
+
+/**
+ * Visits are only recorded while a window is focused, so a later visit means another client read
+ * the thread, and its notification here is stale.
+ */
+export const readSince = (thread: ThreadItem, prev: SeenThread): boolean =>
+  visitedAtMs(thread.lastVisitedAt) > visitedAtMs(prev.visitedAt);
+
+const threadFailed = (thread: ThreadItem) => thread.status === "failed" || !!thread.lastError;
+
+export const notificationKindOf = (
+  thread: ThreadItem,
+  prev: SeenThread,
+): ThreadNotificationKind | null => {
+  const request = pendingRequestOf(thread);
+  if (request !== null && !prev.approval) return request;
+  // apps/web's coordinator also announces a run that failed or hit a usage limit, and a guest's
+  // new message waiting for the host.
+  if (threadFailed(thread) && !prev.failed) {
+    return thread.lastErrorClass === "usage_limit" ? "limited" : "failed";
+  }
+  if ((thread.pendingGuestMessageCount ?? 0) > prev.guestMessages) return "request";
+  // A run that newly completed, as apps/web's coordinator hears it; marking unread is no news.
+  const completed =
+    thread.latestRunCompletedAt != null &&
+    thread.latestRunCompletedAt !== prev.completedAt &&
+    thread.status !== "interrupted" &&
+    thread.status !== "cancelled" &&
+    // A run parked on awaited background work is not done yet, as apps/web's coordinator hears it.
+    thread.status !== "waiting" &&
+    !thread.hasPendingApproval;
+  return completed ? "completion" : null;
+};
+
+type ThreadNotificationsMessage = typeof ThreadNotificationsMessage.Type;
+
+export const ThreadNotificationsEvents = UiSchema.TaggedEnum({
+  RequestedOpenThread: { thread: ScopedThreadRef },
+});
+
+const notificationTitle = (m: ReturnType<typeof messagesFor>, kind: ThreadNotificationKind) =>
+  kind === "completion"
+    ? m(msg("Thread completed"))
+    : kind === "approval"
+      ? m(msg("Approval needed"))
+      : kind === "limited"
+        ? m(msg("Usage limit reached"))
+        : kind === "failed"
+          ? m(msg("Thread failed"))
+          : kind === "request"
+            ? m(msg("Guest request"))
+            : m(msg("Input needed"));
+
+class ClearPending extends Command.Service<ClearPending>()("t3/ClearPendingNotifications", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) => () => notifications.clearPending.pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+class UnlockAudio extends Command.Service<UnlockAudio>()("t3/UnlockNotificationAudio", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) => () => notifications.unlockAudio.pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+class PlaySound extends Command.Service<PlaySound>()("t3/PlayNotificationSound", {
+  args: { kind: Schema.Literals(["completion", "input"]) },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ kind }) =>
+          notifications.playSound(kind).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+export class CloseThreadNotification extends Command.Service<CloseThreadNotification>()(
+  "t3/CloseThreadNotification",
+  { args: { thread: ScopedThreadRef }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ thread }) =>
+          notifications
+            .closeThread(threadNotificationTag(thread.environmentId, thread.threadId))
+            .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+// A toast only while the page is in view, where it would be seen.
+export class CheckPageInView extends Command.Service<CheckPageInView>()("t3/CheckPageInView", {
+  args: { notification: ThreadNotification },
+  success: Schema.Union([ThreadNotificationsMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ notification }) =>
+          // apps/web: a thread watched in its own focused window needs no toast or notification.
+          isPopoutFocused(threadKey(notification.thread))
+            ? Effect.succeed(Component.noop)
+            : Effect.map(notifications.inBackground, (background) =>
+                ThreadNotificationsMessage.CheckedPageInView({ notification, inView: !background }),
+              ),
+    ),
+  );
+}
+
+// Settles when the notification is clicked (open its thread) or closed (nothing).
+class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
+  "t3/ShowSystemNotification",
+  {
+    args: {
+      thread: ScopedThreadRef,
+      title: Schema.String,
+      body: Schema.String,
+      kind: ThreadNotificationKind,
+    },
+    success: Schema.Union([ThreadNotificationsMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ thread, title, body, kind }) =>
+          Effect.callback<ThreadNotificationsMessage | Component.Noop>((resume) => {
+            const shown = notifications.show({
+              title,
+              body,
+              tag: threadNotificationTag(thread.environmentId, thread.threadId),
+              // Windows drops clicks after a toast moves into Notification Center.
+              sticky: kind === "completion",
+              onClick: () =>
+                resume(
+                  Effect.succeed(ThreadNotificationsMessage.ClickedSystemNotification({ thread })),
+                ),
+              onClose: () => resume(Effect.succeed(Component.noop)),
+            });
+            if (!shown) resume(Effect.succeed(Component.noop));
+          }),
+    ),
+  );
+}
+
+/**
+ * apps/web's ThreadNotificationCoordinator: App's thread notifications become a sound, an
+ * in-app toast while the page is in view, or a browser notification (with a favicon badge)
+ * while it is not. A thread's toasts and notification close once that thread is open.
+ */
+const ThreadNotificationsDef = Html.component({
+  name: "ThreadNotifications",
+  props: Schema.Struct({
+    /** The environments whose threads it hears about. */
+    environments: Schema.Array(Schema.Struct({ environmentId: EnvironmentId })),
+    activeThread: Schema.NullOr(ScopedThreadRef),
+    /** Threads in their own window: the main window has only a placeholder for them. */
+    poppedOut: Schema.optional(Schema.Array(ScopedThreadRef)),
+    /** The sidebar filter's projects, as apps/web: other projects' threads stay quiet. */
+    scopedProjects: Schema.NullOr(Schema.Array(ScopedProjectRef)),
+    inAppNotifications: Schema.Boolean,
+    notificationMode: NotificationMode,
+  }),
+  model: Schema.Struct({
+    audioUnlocked: Schema.Boolean,
+    /** Each listed thread at the last push, by `threadKey`. */
+    seen: Schema.Record(Schema.String, SeenThread),
+    /** Threads with an open toast, closed when the filter leaves their project. */
+    toasted: Schema.Array(
+      Schema.Struct({
+        thread: ScopedThreadRef,
+        projectId: ProjectId,
+        /** A tag filter now hides its thread, so it closes. */
+        hidden: Schema.optional(Schema.Boolean),
+      }),
+    ),
+  }),
+  message: ThreadNotificationsMessage,
+  events: ThreadNotificationsEvents,
+  reads: { i18n: I18n },
+  // Back starts the comparison over rather than replay what was seen.
+  restore: (model) => ({ ...model, seen: {}, toasted: [] }),
+  queries: {
+    shells: {
+      queryMany: LiveShells,
+      args: ({ props }) => props.environments,
+      restore: false,
+      onChange: () => ThreadNotificationsMessage.ReceivedShells(),
+    },
+  },
+});
+
+const inScope = (
+  scopedProjects: ReadonlyArray<ScopedProjectRef> | null,
+  thread: Pick<ThreadItem, "environmentId" | "projectId">,
+) =>
+  scopedProjects === null ||
+  scopedProjects.some(
+    (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+  );
+
+/** Closes the thread's toasts and system notification. */
+const closeThreadToasts = (thread: ScopedThreadRef) =>
+  ThreadNotificationsDef.update(($) =>
+    $.evolve({
+      toasted: (toasted) => toasted.filter((entry) => !sameThreadRef(entry.thread, thread)),
+    })
+      .send(Toast.Owner, Toast.close(toastId("completion", thread)))
+      .send(Toast.Owner, Toast.close(toastId("approval", thread)))
+      .send(Toast.Owner, Toast.close(toastId("input", thread)))
+      .send(Toast.Owner, Toast.close(toastId("failed", thread)))
+      .send(Toast.Owner, Toast.close(toastId("limited", thread)))
+      .send(Toast.Owner, Toast.close(toastId("request", thread)))
+      .run(CloseThreadNotification.make({ thread })),
+  );
+
+export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
+  init: ($) => $.set({ audioUnlocked: false, seen: {}, toasted: [] }),
+  update: {
+    ReceivedShells: ($) => {
+      const shells = $.queries.shells.flatMap(({ args, result }) =>
+        AsyncResult.isSuccess(result) ? [[args.environmentId, result.value] as const] : [],
+      );
+      const filter = tagFilterOf(shells);
+      const threads = shells.flatMap(([, shell]) =>
+        filter === null
+          ? shell.threads
+          : shell.threads.filter((thread) => tagFilterShows(filter, thread)),
+      );
+      const seen: Record<string, SeenThread> = {};
+      for (const thread of threads) {
+        seen[threadKey(threadRefOf(thread))] = {
+          approval: pendingRequestOf(thread) !== null,
+          completedAt: thread.latestRunCompletedAt ?? null,
+          failed: threadFailed(thread),
+          guestMessages: thread.pendingGuestMessageCount ?? 0,
+          visitedAt: thread.lastVisitedAt ?? null,
+        };
+      }
+      const read = hasDesktopNotifications($.props.notificationMode)
+        ? threads.flatMap((thread) => {
+            const ref = threadRefOf(thread);
+            const prev = $.model.seen[threadKey(ref)];
+            return prev !== undefined && readSince(thread, prev)
+              ? [CloseThreadNotification.make({ thread: ref })]
+              : [];
+          })
+        : [];
+      // A toast shown before the tag filter hid its thread closes; while hiding, so does one
+      // whose thread left the live list (archived), which the filter cannot judge, as apps/web.
+      const hides = (thread: ScopedThreadRef) =>
+        filter !== null &&
+        (filter.hidden.has(threadKey(thread)) || !filter.live.has(threadKey(thread)));
+      const step = $.evolve({
+        seen,
+        toasted: (toasted) =>
+          filter === null || !toasted.some((entry) => hides(entry.thread))
+            ? toasted
+            : toasted.map((entry) => (hides(entry.thread) ? { ...entry, hidden: true } : entry)),
+      }).run(...read);
+      const enabled = $.props.inAppNotifications || $.props.notificationMode !== "off";
+      if (!enabled || Object.keys($.model.seen).length === 0) return step;
+      // Every thread, other than the open one, that newly finished or started waiting.
+      const notifications = threads.flatMap((thread) => {
+        const ref = threadRefOf(thread);
+        const shownHere =
+          sameThreadRef(ref, $.props.activeThread) &&
+          !($.props.poppedOut ?? []).some((popped) => sameThreadRef(popped, ref));
+        if (shownHere || !inScope($.props.scopedProjects, thread)) {
+          return [];
+        }
+        const prev = $.model.seen[threadKey(ref)];
+        const kind = prev === undefined ? null : notificationKindOf(thread, prev);
+        return kind === null
+          ? []
+          : [{ thread: ref, projectId: thread.projectId, title: thread.title, kind }];
+      });
+      const sound = hasNotificationSound($.props.notificationMode);
+      return step.run(
+        ...notifications.flatMap((notification) => [
+          CheckPageInView.make({ notification }),
+          ...(sound
+            ? [
+                PlaySound.make({
+                  kind: notification.kind === "completion" ? "completion" : "input",
+                }),
+              ]
+            : []),
+        ]),
+      );
+    },
+    CheckedPageInView: ($, { notification, inView }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      const title = notificationTitle(m, notification.kind);
+      if ($.props.inAppNotifications && inView) {
+        return $.evolve({
+          toasted: (toasted) =>
+            toasted.some((entry) => sameThreadRef(entry.thread, notification.thread))
+              ? toasted
+              : [...toasted, { thread: notification.thread, projectId: notification.projectId }],
+        }).send(
+          Toast.Owner,
+          Toast.add({
+            id: toastId(notification.kind, notification.thread),
+            variant:
+              notification.kind === "completion"
+                ? "success"
+                : notification.kind === "failed"
+                  ? "error"
+                  : "warning",
+            title,
+            description: notification.title,
+          }),
+        );
+      }
+      return hasDesktopNotifications($.props.notificationMode)
+        ? $.run(
+            ShowSystemNotification.make({
+              thread: notification.thread,
+              title,
+              body: notification.title,
+              kind: notification.kind,
+            }),
+          )
+        : $;
+    },
+    ClickedSystemNotification: ($, { thread }) =>
+      $.emit(ThreadNotificationsEvents.RequestedOpenThread({ thread })),
+    FocusedWindow: ($) => $.run(ClearPending.make({})),
+    Interacted: ($) => $.evolve({ audioUnlocked: true }).run(UnlockAudio.make({})),
+    OpenedThread: ($, { thread }) => $.combine(closeThreadToasts(thread)),
+    LeftProjectScope: ($, { thread }) => $.combine(closeThreadToasts(thread)),
+    HidThreadByTag: ($, { thread }) => $.combine(closeThreadToasts(thread)),
+  },
+  subscriptions: ({ props, model }) => [
+    // A toast whose project the sidebar filter leaves closes, as apps/web.
+    ...model.toasted
+      .filter(
+        ({ thread, projectId }) =>
+          !inScope(props.scopedProjects, { environmentId: thread.environmentId, projectId }),
+      )
+      .map(({ thread }) =>
+        Subscription.make(
+          `left-scope:${threadKey(thread)}`,
+          Stream.make(ThreadNotificationsMessage.LeftProjectScope({ thread })),
+        ),
+      ),
+    // So does one whose thread a tag filter now hides.
+    ...model.toasted
+      .filter(({ hidden }) => hidden === true)
+      .map(({ thread }) =>
+        Subscription.make(
+          `tag-hidden:${threadKey(thread)}`,
+          Stream.make(ThreadNotificationsMessage.HidThreadByTag({ thread })),
+        ),
+      ),
+    props.activeThread !== null &&
+      Subscription.make(
+        `active:${threadKey(props.activeThread)}`,
+        Stream.make(ThreadNotificationsMessage.OpenedThread({ thread: props.activeThread })),
+      ),
+    // Returning to the window reads what the notifications said, so they and the badge clear.
+    hasDesktopNotifications(props.notificationMode) &&
+      HtmlSubscription.onWindow("focus", () => ThreadNotificationsMessage.FocusedWindow()),
+    // So does macOS activating the app, which clears the dock badge itself.
+    hasDesktopNotifications(props.notificationMode) &&
+      Subscription.make(
+        "badge-cleared",
+        Stream.unwrap(
+          Effect.map(DesktopShell.DesktopShell, (shell) =>
+            shell.notificationBadgeCleared.pipe(
+              Stream.map(() => ThreadNotificationsMessage.FocusedWindow()),
+            ),
+          ),
+        ),
+      ),
+    // Electron's autoplay policy needs no gesture, so sound is ready from the start.
+    isElectron &&
+      hasNotificationSound(props.notificationMode) &&
+      !model.audioUnlocked &&
+      Subscription.make("desktop-audio", Stream.make(ThreadNotificationsMessage.Interacted())),
+    // Browsers play audio only after a gesture; the first one unlocks it for later alerts.
+    hasNotificationSound(props.notificationMode) &&
+      !model.audioUnlocked &&
+      HtmlSubscription.onDocument("pointerup", () => ThreadNotificationsMessage.Interacted()),
+    hasNotificationSound(props.notificationMode) &&
+      !model.audioUnlocked &&
+      HtmlSubscription.onDocument("keydown", () => ThreadNotificationsMessage.Interacted()),
+  ],
+  view: (h) => h.span.attr("hidden", "").class("hidden"),
+});
+
+export const ThreadNotifications = ThreadNotificationsNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(
+      ClearPending.layer,
+      UnlockAudio.layer,
+      PlaySound.layer,
+      CloseThreadNotification.layer,
+      CheckPageInView.layer,
+      ShowSystemNotification.layer,
+    ).pipe(Layer.provide(SystemNotifications.layer)),
+  ),
+);

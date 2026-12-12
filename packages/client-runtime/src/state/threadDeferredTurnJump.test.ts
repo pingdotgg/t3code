@@ -38,7 +38,7 @@ import type * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
-import { makeEnvironmentThreadState } from "./threads.ts";
+import { makeEnvironmentThreadState } from "./environmentThreads.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("env-deferred-turn"),

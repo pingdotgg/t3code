@@ -1,0 +1,224 @@
+import { assert, it } from "@effect/vitest";
+
+import { ProviderInstanceId } from "@t3tools/contracts";
+
+import {
+  activeTrigger,
+  buildMenuItems,
+  editForEnter,
+  leadingBoundary,
+  menuEmptyState,
+  triggerKey,
+  triggerStateAfterCaretMove,
+  triggerStateAfterEdit,
+} from "./composerLogic.ts";
+import { DEFAULT_COMPOSER_SETTINGS } from "./composerSchemas.ts";
+
+const open = (
+  text: string,
+  state: { dismissedTrigger: string | null; caretClosedTrigger: string | null },
+) => activeTrigger(text, text.length, state.dismissedTrigger, state.caretClosedTrigger);
+
+it("keeps an Escape-dismissed mention closed as its query grows, as apps/web", () => {
+  const dismissed = triggerKey(activeTrigger("see @", 5, null)!);
+  const state = triggerStateAfterEdit("see @src", 8, dismissed);
+  assert.isNull(open("see @src", state));
+  // A new trigger elsewhere opens again.
+  assert.isNotNull(open("see @src and @", triggerStateAfterEdit("see @src and @", 14, dismissed)));
+});
+
+it("never opens a menu on a caret move alone, but the next edit there does", () => {
+  const text = "see @src then";
+  const state = triggerStateAfterCaretMove(text, text.length, 8, {
+    dismissedTrigger: null,
+    caretClosedTrigger: null,
+  });
+  assert.isNull(activeTrigger(text, 8, state.dismissedTrigger, state.caretClosedTrigger));
+  const edited = "see @srcs then";
+  const after = triggerStateAfterEdit(edited, 9, state.dismissedTrigger);
+  assert.isNotNull(activeTrigger(edited, 9, after.dismissedTrigger, after.caretClosedTrigger));
+});
+
+it("says why the # list is empty when the project has no readable pull requests, as apps/web", () => {
+  const trigger = activeTrigger("see #", 5, null);
+  assert.strictEqual(
+    menuEmptyState(trigger, undefined, "unavailable"),
+    "Pull requests are not available for this project.",
+  );
+  assert.strictEqual(
+    menuEmptyState(trigger, undefined, "failed"),
+    "Pull requests could not be read for this project.",
+  );
+});
+
+it("matches slash command descriptions whose accents are decomposed, as apps/web", () => {
+  const text = "/Re\u0301sume\u0301";
+  const menu = buildMenuItems(activeTrigger(text, text.length, null), {
+    fileResults: [],
+    threadResults: [],
+    projectResults: [],
+    environmentResults: [],
+    pullRequestResults: [],
+    modelOptions: [],
+    currentThreadId: undefined,
+    sideChatAvailable: false,
+    sideChatDisabledReason: null,
+    provider: {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: "codex",
+      displayName: "Codex",
+      supportedRuntimeModes: [],
+      showInteractionModeToggle: false,
+      models: [],
+      skills: [],
+      slashCommands: [{ name: "recap", description: "R\u00e9sum\u00e9 de la session" }],
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
+    },
+    settings: DEFAULT_COMPOSER_SETTINGS,
+    freshContextAvailable: false,
+    compactAvailable: false,
+  });
+  assert.deepStrictEqual(
+    menu.map((item) => item.id),
+    ["provider-command:recap"],
+  );
+});
+
+it("matches skill names across decomposed and composed spellings, as apps/web (#51972)", () => {
+  const menuFor = (text: string) =>
+    buildMenuItems(activeTrigger(text, text.length, null), {
+      fileResults: [],
+      threadResults: [],
+      projectResults: [],
+      environmentResults: [],
+      pullRequestResults: [],
+      modelOptions: [],
+      currentThreadId: undefined,
+      sideChatAvailable: false,
+      sideChatDisabledReason: null,
+      provider: {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: "codex",
+        displayName: "Codex",
+        supportedRuntimeModes: [],
+        showInteractionModeToggle: false,
+        models: [],
+        skills: [
+          {
+            name: "hangul-review",
+            displayName: "\ud55c\uae00 \ub9ac\ubdf0".normalize("NFD"),
+            path: "/skills/hangul-review/SKILL.md",
+            enabled: true,
+          },
+          {
+            name: "notes",
+            description: "R\u00e9sum\u00e9 du caf\u00e9".normalize("NFD"),
+            path: "/skills/notes/SKILL.md",
+            enabled: true,
+          },
+        ],
+        slashCommands: [],
+        enabled: true,
+        pickerReady: true,
+        offersSetup: false,
+        statusMessage: "",
+      },
+      settings: DEFAULT_COMPOSER_SETTINGS,
+      freshContextAvailable: false,
+      compactAvailable: false,
+    }).map((item) => item.id);
+  assert.deepStrictEqual(menuFor("$\ud55c\uae00"), ["skill:hangul-review"]);
+  assert.deepStrictEqual(menuFor("$caf\u00e9"), ["skill:notes"]);
+  assert.deepStrictEqual(menuFor("$caf\u00e9".normalize("NFD")), ["skill:notes"]);
+});
+
+it("hides Claude's skill commands when skills are hidden from /, as apps/web", () => {
+  const menu = buildMenuItems(activeTrigger("/", 1, null), {
+    fileResults: [],
+    threadResults: [],
+    projectResults: [],
+    environmentResults: [],
+    pullRequestResults: [],
+    modelOptions: [],
+    currentThreadId: undefined,
+    sideChatAvailable: false,
+    sideChatDisabledReason: null,
+    provider: {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: "claudeAgent",
+      displayName: "Claude",
+      supportedRuntimeModes: [],
+      showInteractionModeToggle: false,
+      models: [],
+      skills: [{ name: "pstack:bro", path: "/plugins/pstack/skills/bro/SKILL.md", enabled: true }],
+      slashCommands: [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "recap" }],
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
+    },
+    settings: { ...DEFAULT_COMPOSER_SETTINGS, showSkillsInSlashMenu: false },
+    freshContextAvailable: false,
+    compactAvailable: false,
+  });
+  assert.deepStrictEqual(
+    menu.filter((item) => item.kind !== "builtin").map((item) => item.id),
+    ["provider-command:recap"],
+  );
+});
+
+it("keeps Antigravity's native command over a skill of the same name, as apps/web (#54145)", () => {
+  const menu = buildMenuItems(activeTrigger("/", 1, null), {
+    fileResults: [],
+    threadResults: [],
+    projectResults: [],
+    environmentResults: [],
+    pullRequestResults: [],
+    modelOptions: [],
+    currentThreadId: undefined,
+    sideChatAvailable: false,
+    sideChatDisabledReason: null,
+    provider: {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: "antigravity",
+      displayName: "Antigravity",
+      supportedRuntimeModes: [],
+      showInteractionModeToggle: false,
+      models: [],
+      skills: [{ name: "review", path: "/skills/review/SKILL.md", enabled: true }],
+      slashCommands: [{ name: "review" }],
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
+    },
+    settings: DEFAULT_COMPOSER_SETTINGS,
+    freshContextAvailable: false,
+    compactAvailable: false,
+  });
+  assert.deepStrictEqual(
+    menu.filter((item) => item.kind !== "builtin").map((item) => item.id),
+    ["provider-command:review"],
+  );
+});
+
+it("keeps a ten-digit number literal instead of continuing it as a list, as apps/web", () => {
+  assert.isNull(editForEnter("1234567890. foo", 15, 15));
+  assert.deepStrictEqual(editForEnter("123456789. foo", 14, 14), {
+    text: "123456789. foo\n123456790. ",
+    cursor: 26,
+  });
+});
+
+it("a reference after a closing code fence starts a new line, as apps/web", () => {
+  const fenced = "```ts\nconst a = 1;\n```";
+  assert.strictEqual(leadingBoundary(fenced, fenced.length), "\n");
+  // Inside the block the fence opens, a space is all it needs.
+  assert.strictEqual(leadingBoundary("```", 3), " ");
+  assert.strictEqual(leadingBoundary("see", 3), " ");
+  assert.strictEqual(leadingBoundary("see ", 4), "");
+  assert.strictEqual(leadingBoundary("", 0), "");
+});

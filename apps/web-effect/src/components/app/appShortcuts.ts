@@ -1,0 +1,113 @@
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { Html, HtmlSubscription } from "effect/ui/html";
+
+import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindings.ts";
+import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
+import { scriptRunCommands } from "../thread/lastInvokedScripts.ts";
+import { AppMessage } from "./appSchema.ts";
+import type { AppState } from "./appShells.ts";
+import { activeThreadOf, type PanelStores, rightPanelOpen, terminalOpenOf } from "./appState.ts";
+
+/**
+ * The page's shortcut table: the commands App handles, by the page it shows. The sidebar's
+ * thread commands are the sidebar's own; everything else keeps its browser default.
+ */
+const APP_COMMANDS = [...APP_SHORTCUT_COMMANDS];
+
+const WORKSPACE_FOCUS: ReadonlySet<string> = new Set([
+  "workspace.focusNext",
+  "workspace.focusPrevious",
+]);
+const HISTORY: ReadonlySet<string> = new Set(["navigation.back", "navigation.forward"]);
+
+const ALL = new Set(APP_COMMANDS);
+const WITHOUT_FIND = new Set(APP_COMMANDS.filter((command) => command !== "chat.find"));
+// Workflows shows its run in place, with no right panel, so the toggle does nothing there.
+const WORKFLOWS = new Set([...WITHOUT_FIND].filter((command) => command !== "rightPanel.toggle"));
+// The pull request and issue lists' right panel holds the picked row; the page owns its toggle.
+const LISTS = new Set([...ALL].filter((command) => command !== "rightPanel.toggle"));
+// A draft keeps its terminal and right panel under its own thread, so it owns their toggles.
+const DRAFTS = new Set(
+  [...WITHOUT_FIND].filter(
+    (command) => command !== "rightPanel.toggle" && command !== "terminal.toggle",
+  ),
+);
+
+/**
+ * Find belongs to a thread whose server searches threads (apps/web ChatView's threadFindEnabled)
+ * or the PR and issue lists; elsewhere the browser's own find runs.
+ */
+const handledOn = (model: AppState): ReadonlySet<string> => {
+  const thread = activeThreadOf(model);
+  return thread !== null
+    ? model.findEnvironments.has(thread.environmentId)
+      ? ALL
+      : WITHOUT_FIND
+    : model.route._tag === "PullRequests" || model.route._tag === "Issues"
+      ? LISTS
+      : model.route._tag === "Workflows"
+        ? WORKFLOWS
+        : model.route._tag === "Draft" || model.route._tag === "NewThread"
+          ? DRAFTS
+          : WITHOUT_FIND;
+};
+
+type Press = HtmlSubscription.GlobalPayload<Html.KeyPayload>;
+
+/**
+ * The message a document key press sends in `phase`, resolved against the primary server's keymap
+ * with the user's overrides: F6 moves between workspace areas, Escape leaves the pull requests
+ * page when nothing on it took the key, and each page command App handles.
+ */
+export function shortcutOf(
+  model: AppState,
+  keybindings: ResolvedKeybindingsConfig,
+  press: Press,
+  phase: "capture" | "bubble",
+  stores: PanelStores,
+): AppMessage | undefined {
+  if (press.composing) return undefined;
+  const options = {
+    keybindings,
+    context: {
+      terminalFocus: model.focus.terminalFocus,
+      previewFocus: model.focus.previewFocus,
+      terminalOpen: terminalOpenOf(model, stores),
+      usagePageOpen: model.route._tag === "Usage",
+      rightPanelOpen: rightPanelOpen(model, stores),
+      previewOpen: model.routeShortcuts["previewOpen"] === true,
+      draftThreadRoute: model.route._tag === "Draft" || model.route._tag === "NewThread",
+    },
+  };
+  // Capture, as apps/web: the terminal stops its keys from bubbling, and F6 must still leave it.
+  if (phase === "capture" && !model.focus.keybindingCapture) {
+    const focus = resolveHandledCommand(press, WORKSPACE_FOCUS, options);
+    if (focus !== null) {
+      return AppMessage.PressedWorkspaceFocusKey({
+        backward: focus === "workspace.focusPrevious",
+      });
+    }
+  }
+  if (press.defaultPrevented || press.repeat) return undefined;
+  // apps/web's phone sidebar is a sheet, which Escape closes unless something inside took the key.
+  if (phase === "bubble" && model.narrow === true && model.overlayOpen && press.key === "Escape") {
+    return AppMessage.RequestedToggleSidebar();
+  }
+  if (phase === "bubble" && model.route._tag === "PullRequests" && press.key === "Escape") {
+    return AppMessage.PressedEscapeOnPullRequests();
+  }
+  if (phase === "capture" && model.focus.keybindingCapture) return undefined;
+  const handled = handledOn(model);
+  // apps/web's chat route also runs the open project's script shortcuts.
+  const scripts = activeThreadOf(model) === null ? null : scriptRunCommands(keybindings);
+  const command = resolveHandledCommand(
+    press,
+    scripts === null || scripts.size === 0 ? handled : new Set([...handled, ...scripts]),
+    options,
+  );
+  return command === null ||
+    HISTORY.has(command) !== (phase === "capture") ||
+    isShortcutBlockedByOpenLayer(command)
+    ? undefined
+    : AppMessage.PressedShortcut({ command });
+}

@@ -7,6 +7,17 @@ export type RankedSearchResult<T> = {
 // A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
 export const PATH_QUERY_PREFIX_PATTERN = /^(?:[@/]|\.{1,2}(?=\/|$))+/;
 
+/** Accents dropped, lower case, spaces collapsed: for matching names as typed. */
+export function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/ς/g, "σ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function normalizeSearchQuery(
   input: string,
   options?: {

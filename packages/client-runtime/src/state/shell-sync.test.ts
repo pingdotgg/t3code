@@ -31,7 +31,7 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
+import { type EnvironmentShellState, makeEnvironmentShellState } from "./environmentShells.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
@@ -1128,10 +1128,7 @@ describe("environment shell cold start", () => {
           Effect.andThen(
             SubscriptionRef.changes(h.shellState).pipe(
               Stream.filter((state) =>
-                Option.exists(
-                  state.error,
-                  (error) => error === "Could not synchronize environment data.",
-                ),
+                Option.exists(state.error, (error) => error._tag === "ShellSyncError"),
               ),
               Stream.runHead,
             ),

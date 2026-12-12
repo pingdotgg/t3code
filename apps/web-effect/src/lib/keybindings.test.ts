@@ -1,0 +1,103 @@
+import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { assert, it } from "@effect/vitest";
+import { AsyncResult } from "effect/reactivity";
+
+import {
+  commentSendShortcut,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  keybindingsOf,
+  resolveHandledCommand,
+  shortcutLabelForCommand,
+} from "./keybindings.ts";
+
+const press = (key: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}) => ({
+  key,
+  meta: mods.meta ?? false,
+  ctrl: mods.ctrl ?? false,
+  shift: mods.shift ?? false,
+  alt: false,
+});
+
+it("resolves keys against the server's keymap once it loads, the defaults until then", () => {
+  const custom = compileResolvedKeybindingsConfig([
+    ...DEFAULT_KEYBINDINGS,
+    { key: "ctrl+shift+y", command: "sidebar.toggle" },
+  ]);
+  const handled = new Set(["sidebar.toggle"]);
+  const loading = keybindingsOf(AsyncResult.initial());
+  assert.strictEqual(loading, DEFAULT_RESOLVED_KEYBINDINGS);
+  assert.isNull(
+    resolveHandledCommand(press("y", { ctrl: true, shift: true }), handled, {
+      keybindings: loading,
+      platform: "Linux",
+    }),
+  );
+
+  const keybindings = keybindingsOf(AsyncResult.success({ keybindings: custom }));
+  assert.strictEqual(
+    resolveHandledCommand(press("y", { ctrl: true, shift: true }), handled, {
+      keybindings,
+      platform: "Linux",
+    }),
+    "sidebar.toggle",
+  );
+  assert.match(
+    shortcutLabelForCommand("sidebar.toggle", { keybindings, platform: "Linux" }) ?? "",
+    /Y/,
+  );
+});
+
+it("keeps a Shift+İ binding ahead of the dotted-I fallback to Shift+i", () => {
+  const input = press("İ", { shift: true });
+  const competing = { key: "shift+İ", command: "rightPanel.toggle" } as const;
+  const fallback = { key: "shift+i", command: "sidebar.toggle" } as const;
+  const handled = new Set(["rightPanel.toggle", "sidebar.toggle"]);
+  assert.strictEqual(
+    resolveHandledCommand(input, handled, {
+      keybindings: compileResolvedKeybindingsConfig([competing, fallback]),
+      platform: "Linux",
+    }),
+    "rightPanel.toggle",
+  );
+  assert.strictEqual(
+    resolveHandledCommand(input, handled, {
+      keybindings: compileResolvedKeybindingsConfig([fallback]),
+      platform: "Linux",
+    }),
+    "sidebar.toggle",
+  );
+});
+
+it("names the platform's own shortcut for sending an inline comment, as apps/web", () => {
+  assert.strictEqual(commentSendShortcut("MacIntel"), "⌘ + Enter");
+  assert.strictEqual(commentSendShortcut("Win32"), "Ctrl + Enter");
+});
+
+it("runs a US Mac Option+letter binding from the physical key, dead keys included", () => {
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+alt+e", command: "sidebar.toggle" },
+    { key: "alt+p", command: "rightPanel.toggle" },
+  ]);
+  const handled = new Set(["sidebar.toggle", "rightPanel.toggle"]);
+  const options = { keybindings, platform: "MacIntel" };
+  const optionPress = (key: string, code: string, meta = false) => ({
+    key,
+    code,
+    meta,
+    ctrl: false,
+    shift: false,
+    alt: true,
+  });
+  assert.strictEqual(
+    resolveHandledCommand(optionPress("Dead", "KeyE", true), handled, options),
+    "sidebar.toggle",
+  );
+  assert.strictEqual(
+    resolveHandledCommand(optionPress("´", "KeyE", true), handled, options),
+    "sidebar.toggle",
+  );
+  assert.strictEqual(
+    resolveHandledCommand(optionPress("π", "KeyP"), handled, options),
+    "rightPanel.toggle",
+  );
+});

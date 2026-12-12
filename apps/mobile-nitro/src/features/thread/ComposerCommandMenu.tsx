@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
@@ -798,6 +799,7 @@ function MenuPopover(props: {
                   environmentId,
                   linkedEnvironments,
                   excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+                  threadOpens: appThreadOpens,
                   query: trigger.query,
                   now,
                 },

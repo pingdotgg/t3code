@@ -1,0 +1,64 @@
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
+import { afterEach, expect, it } from "vite-plus/test";
+
+import { messagesFor } from "../../i18n/messages.ts";
+import { renderWordsHtml } from "../wordsMarkdown.ts";
+import { markdownImageSource, prepareImages } from "./images.ts";
+
+afterEach(() => document.body.replaceChildren());
+
+const paragraphOf = (markdown: string) => {
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml(markdown);
+  prepareImages(template.content, undefined, false, messagesFor("en"), "en");
+  const root = document.createElement("div");
+  root.append(template.content);
+  document.body.append(root);
+  const paragraph = root.querySelector("p");
+  if (paragraph === null) throw new Error("no paragraph");
+  return paragraph;
+};
+
+const copied = (paragraph: HTMLElement) => {
+  const range = document.createRange();
+  range.selectNodeContents(paragraph);
+  const selection = window.getSelection();
+  if (selection === null) throw new Error("no selection");
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return chatMarkdownClipboardPayload(selection)?.text ?? "";
+};
+
+it.each([
+  'See ![Q&amp;amp;A](missing.png "Use &amp;copy; here") now.',
+  "See ![a\\*b\\*c](missing.png) now.",
+  "See ![the \\`config\\` file](missing.png) now.",
+  "See ![x \\~\\~old\\~\\~ y](missing.png) now.",
+  "See ![\\_draft\\_ shot](missing.png) now.",
+  "See ![\\<https://example.com\\> and \\<dev@example.com\\>](missing.png) now.",
+  'See <img src="missing.png" alt="&amp;#10; one&#10;&#10;# two"> now.',
+  'See <img src="missing.png" alt="Shot" title="one&#13;&#10;&#13;&#10;two"> now.',
+  String.raw`See ![C:\Users\alice\shot_1.png](missing.png) now.`,
+  'See ![Shot](<> "my caption") now.',
+  "See ![costs \\$a\\$ or \\$b\\$](missing.png) now.",
+])("copies an image that pastes back as it read, as apps/web: %s", (source) => {
+  const paragraph = paragraphOf(source);
+  const pasted = paragraphOf(copied(paragraph));
+  expect(pasted.textContent).toBe(paragraph.textContent);
+});
+
+it("copies an image's literal character references as text, as apps/web", () => {
+  expect(copied(paragraphOf('See ![Q&amp;amp;A](missing.png "Use &amp;copy; here") now.'))).toBe(
+    'See ![Q\\&amp;A](missing.png "Use \\&copy; here") now.',
+  );
+});
+
+it.each([
+  ["Q&amp;A.png", "![Shot](Q&amp;amp;A.png)"],
+  ["https://example.com/a.png?a=1&b=2", "![Shot](https://example.com/a.png?a=1&b=2)"],
+  [String.raw`C:\My (Shots)\a.png`, String.raw`![Shot](<C:\My (Shots)\a.png>)`],
+  ["C:\\shots\\", "![Shot](C:\\shots&#92;)"],
+  [String.raw`dir\.t3\shot.png`, String.raw`![Shot](dir\\.t3\\shot.png)`],
+])("writes the destination %j as apps/web does", (src, markdown) => {
+  expect(markdownImageSource("Shot", src)).toBe(markdown);
+});

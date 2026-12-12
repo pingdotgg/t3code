@@ -1,0 +1,246 @@
+import { Component, Query, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
+import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import { msg, plural, part } from "gt-i18n";
+import { ChevronDown, GitBranch, RefreshCw } from "lucide";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import { Button, LucideIcon, Menu, Switch } from "../../ui/index.ts";
+import { Icons } from "../Icons.ts";
+
+// apps/web's WorktreeBaseBranchPicker: a searchable list of the checkout's branches, with the
+// "Start from remote" switch in the popup's footer.
+
+const Branch = Schema.Struct({
+  name: Schema.String,
+  isRemote: Schema.Boolean,
+  isDefault: Schema.Boolean,
+  current: Schema.Boolean,
+  worktreePath: Schema.NullOr(Schema.String),
+});
+
+class ListBranches extends Query.Service<ListBranches>()("settingsData/ListBranches", {
+  args: { cwd: Schema.String, query: Schema.String },
+  success: Schema.Struct({ refs: Schema.Array(Branch), totalCount: Schema.Number }),
+  error: Schema.String,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return (args) => api.listBranches(args).pipe(Effect.mapError(SettingsDataApi.dataErrorText));
+    }),
+  );
+}
+
+const DataBranchPickerProps = Schema.Struct({
+  label: Schema.String,
+  /** The checkout whose branches are offered; null leaves the picker disabled. */
+  cwd: Schema.NullOr(Schema.String),
+  value: Schema.String,
+  startFromOrigin: Schema.Boolean,
+  disabled: Schema.optional(Schema.Boolean),
+});
+
+const DataBranchPickerMessage = UiSchema.TaggedEnum({
+  RequestedOpenMenu: {},
+  RequestedCloseMenu: {},
+  UpdatedQuery: { query: Schema.String },
+  PickedBranch: { name: Schema.String },
+  ToggledStartFromOrigin: {},
+});
+
+export const DataBranchPickerEvents = UiSchema.TaggedEnum({
+  Picked: { name: Schema.String },
+  Toggled: { startFromOrigin: Schema.Boolean },
+});
+
+export const DataBranchPicker = Html.component({
+  name: "DataBranchPicker",
+  props: DataBranchPickerProps,
+  model: Schema.Struct({ open: Schema.Boolean, query: Schema.String }),
+  message: DataBranchPickerMessage,
+  events: DataBranchPickerEvents,
+  reads: { i18n: I18n },
+  queries: {
+    branches: {
+      query: ListBranches,
+      // Also read while closed: with no ref picked, the trigger names the default one.
+      args: ({ model, props }) =>
+        props.cwd !== null ? { cwd: props.cwd, query: model.query.trim() } : undefined,
+      debounce: "150 millis",
+    },
+  },
+  restore: (model) => ({ ...model, open: false, query: "" }),
+})
+  .make({
+    init: () => ({ open: false, query: "" }),
+    update: {
+      RequestedOpenMenu: ($) =>
+        $.props.disabled === true || $.props.cwd === null ? $.model : $.evolve({ open: true }),
+      RequestedCloseMenu: ($) => $.evolve({ open: false, query: "" }),
+      UpdatedQuery: ($, { query }) => $.evolve({ query }),
+      PickedBranch: ($, { name }) =>
+        $.evolve({ open: false, query: "" }).emit(DataBranchPickerEvents.Picked({ name })),
+      ToggledStartFromOrigin: ($) =>
+        $.emit(DataBranchPickerEvents.Toggled({ startFromOrigin: !$.props.startFromOrigin })),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const result = h.queries.branches;
+      const page = AsyncResult.isSuccess(result) ? result.value : null;
+      const branches = page?.refs ?? [];
+      const loading = h.props.value === "" && !AsyncResult.isSuccess(result);
+      const value = loading ? "" : scheduledTaskWorktreeBaseRef(h.props.value, branches);
+      const selected = branches.find((branch) => branch.name === value);
+      // apps/web's resolveBranchTriggerLabel for a new worktree.
+      const label =
+        value === ""
+          ? m(msg("Select ref"))
+          : h.props.startFromOrigin && selected?.isRemote === false
+            ? m(msg`From ${{ branch: value }} (remote)`)
+            : m(msg`From ${{ branch: value }}`);
+      const status = AsyncResult.isFailure(result)
+        ? m(msg("Could not load refs."))
+        : page === null
+          ? m(msg("Loading refs..."))
+          : page.totalCount > branches.length
+            ? m(
+                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: String(page.totalCount) }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: String(page.totalCount) }} refs` })}`,
+              )
+            : null;
+      // apps/web's BranchPickerRefItem badge.
+      const badge = (branch: (typeof branches)[number]) =>
+        branch.current
+          ? m(msg({ context: "git ref badge, the checked-out branch" })`current`)
+          : branch.worktreePath !== null && branch.worktreePath !== h.props.cwd
+            ? m(msg({ context: "git ref badge, checked out in another worktree" })`worktree`)
+            : branch.isRemote
+              ? m(msg({ context: "git ref badge, a remote branch" })`remote`)
+              : branch.isDefault
+                ? m(msg({ context: "git ref badge, the default branch" })`default`)
+                : null;
+      return Menu.Root(h, {
+        props: {
+          open: model.open,
+          items: branches.map((branch) => ({ value: branch.name, label: branch.name })),
+          side: "bottom",
+          align: "start",
+          query: model.query,
+          // The server filters by the query; the list shows what it returned.
+          filter: null,
+          autoHighlight: true,
+        },
+        onEmit: (event) =>
+          event._tag === "RequestedQuery"
+            ? DataBranchPickerMessage.UpdatedQuery({ query: event.query })
+            : Menu.events(h, {
+                onOpen: () => DataBranchPickerMessage.RequestedOpenMenu(),
+                onClose: () => DataBranchPickerMessage.RequestedCloseMenu(),
+                onPick: (name) => DataBranchPickerMessage.PickedBranch({ name }),
+              })(event),
+        view: (menu) =>
+          h.div.class("contents").children(
+            Button(h, {
+              variant: "outline",
+              size: "sm",
+              align: "between",
+              disabled: h.props.disabled === true || h.props.cwd === null,
+              element: menu.trigger({ element: h.button }),
+            })
+              // apps/web's ref picker is a combobox: a trigger that opens a searchable list.
+              .attr("role", "combobox")
+              .attr("aria-label", h.props.label)
+              .class("w-full")
+              .children(
+                LucideIcon(h, GitBranch, { size: 14 }).attr(
+                  "class",
+                  "size-3.5 shrink-0 text-muted-foreground",
+                ),
+                h.span.class("min-w-0 flex-1 truncate text-left").children(label),
+                LucideIcon(h, ChevronDown, { size: 14 }).attr(
+                  "class",
+                  "size-3.5 shrink-0 text-muted-foreground",
+                ),
+              ),
+            Menu.Popup(h, menu, { padding: "none" })
+              .attr("aria-label", h.props.label)
+              .class("flex w-(--anchor-width) flex-col")
+              .children(
+                h.div.class("px-3 pt-2").children(
+                  h.div.class("flex items-center gap-2 border-b border-border").children(
+                    h.span
+                      .class("flex shrink-0 text-muted-foreground")
+                      .children(Icons.search(h, 14)),
+                    menu
+                      .input(
+                        h.input
+                          .attr("aria-label", m(msg("Search refs...")))
+                          .attr("placeholder", m(msg("Search refs...")))
+                          .class(
+                            "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground",
+                          )
+                          .onMount(Menu.KeepEscapeInMenu({})),
+                      )
+                      .value(model.query),
+                  ),
+                ),
+                page !== null && branches.length === 0
+                  ? h.div
+                      .class("px-3 py-2 text-sm text-muted-foreground")
+                      .children(m(msg("No refs found.")))
+                  : null,
+                menu
+                  .list(
+                    h.div.class("scrollbar-gutter-stable max-h-56 overflow-y-auto py-2 ps-1 pe-0"),
+                  )
+                  .children(
+                    branches.map((branch) => {
+                      const tag = badge(branch);
+                      return Menu.Item(h, menu, { value: branch.name })
+                        .key(branch.name)
+                        .children(
+                          h.span.class("min-w-0 flex-1 truncate").children(branch.name),
+                          tag === null
+                            ? null
+                            : h.span
+                                .class("shrink-0 text-3xs text-muted-foreground/45")
+                                .children(tag),
+                        );
+                    }),
+                  ),
+                h.div
+                  .class(
+                    "flex items-center justify-between gap-3 border-t border-border/60 px-3 py-2 text-xs",
+                  )
+                  .children(
+                    h.span
+                      .class("flex min-w-0 items-center gap-1.5 font-medium text-muted-foreground")
+                      .children(
+                        LucideIcon(h, RefreshCw, { size: 12 }).attr("class", "size-3 shrink-0"),
+                        h.span.class("truncate").children(m(msg("Start from remote"))),
+                      ),
+                    Switch(h, {
+                      checked: h.props.startFromOrigin,
+                      size: "sm",
+                      label: m(msg("Start worktree from remote")),
+                      onToggle: DataBranchPickerMessage.ToggledStartFromOrigin(),
+                    }),
+                  ),
+                status === null
+                  ? null
+                  : h.div
+                      .attr("role", "status")
+                      .class("px-3 pb-2 text-xs text-muted-foreground")
+                      .children(status),
+              ),
+          ),
+      });
+    },
+  })
+  .pipe(Component.provide(ListBranches.layer));

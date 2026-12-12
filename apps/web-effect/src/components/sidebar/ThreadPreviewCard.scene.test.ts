@@ -1,0 +1,145 @@
+import {
+  GitRefName,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type VcsStatusResult,
+} from "@t3tools/contracts";
+import { Html } from "effect/ui/html";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { mFallback } from "gt-i18n";
+
+import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { I18n } from "../../i18n/I18n.ts";
+import { FitMiddleTruncateHead } from "../../ui/MiddleTruncate.ts";
+import { SidebarPreviewCheckout } from "./SidebarBranchMismatch.ts";
+import { ThreadPreviewCard } from "./SidebarOverlays.ts";
+import { sidebarThreadOf } from "./sidebarLogic.ts";
+import { SidebarMessage } from "./sidebarSchema.ts";
+
+const thread = sidebarThreadOf({
+  id: ThreadId.make("thread-1"),
+  environmentId: memoryEnvironmentId,
+  projectId: ProjectId.make("proj-1"),
+  title: "Port the hover card",
+  status: "idle",
+  provider: ProviderInstanceId.make("codex"),
+  providerInstanceHistory: [ProviderInstanceId.make("claude")],
+  model: "gpt-6",
+  interactionMode: "default",
+  runtimeMode: "full-access",
+  branch: "t3code/port-the-hover-card-to-the-effect-sidebar",
+  worktreePath: "/Users/julius/.t3/worktrees/codething-mvp/t3-port-hover-card",
+  updatedAt: "2026-11-26T03:00:00.000Z",
+  latestMessagePreview: null,
+  hasPendingApproval: false,
+  lastError: null,
+});
+
+const host = (card: { readonly title: string; readonly projectLabel: string }) =>
+  Html.component({
+    name: "PreviewCardHost",
+    model: Schema.Null,
+    message: SidebarMessage,
+  }).make({
+    init: () => null,
+    update: () => null,
+    view: (h) =>
+      ThreadPreviewCard(h, mFallback, {
+        thread: { ...thread, title: card.title },
+        project: undefined,
+        projectLabel: card.projectLabel,
+        environmentLabel: "Build box",
+        machineKind: "mac-mini",
+        brand: null,
+        modelLabel: "GPT 6",
+        previousProviders: ["Claude"],
+        runningTerminals: 2,
+        hostPressureNote: null,
+        checkout: { cwd: thread.worktreePath ?? null, tracksFolders: false, comparedBranch: null },
+        listsPullRequests: true,
+      }),
+  });
+
+const Host = host({ title: thread.title, projectLabel: "codething-mvp" });
+
+it.effect("the thread hover card draws what apps/web's does", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Host, {});
+    s.expect(Locator.text("Handed off from Claude"))
+      .toExist()
+      .expect(Locator.text("2 terminal processes running"))
+      .toExist()
+      .expect(Locator.text("Build box"))
+      .toExist();
+  }),
+);
+
+it.effect(
+  "the hover card lays right-to-left titles and project names out right to left, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        host({ title: "إصلاح Sidebar في الإصدار", projectLabel: "مشروع React الجديد" }),
+        {},
+      );
+      s.expect(Locator.text("إصلاح Sidebar في الإصدار"))
+        .toHaveAttribute("dir", "rtl")
+        .expect(Locator.text("مشروع React الجديد"))
+        .toHaveAttribute("dir", "rtl")
+        .expect(Locator.text("Build box"))
+        .toHaveAttribute("dir", false);
+    }),
+);
+
+const status = (isRepo: boolean): VcsStatusResult => ({
+  isRepo,
+  hasPrimaryRemote: true,
+  isDefaultRef: false,
+  refName: GitRefName.make("main"),
+  hasWorkingTreeChanges: false,
+  workingTree: { files: [], insertions: 0, deletions: 0 },
+  hasUpstream: true,
+  aheadCount: 0,
+  behindCount: 0,
+  pr: null,
+});
+
+const checkoutRows = (isRepo: boolean) =>
+  Effect.gen(function* () {
+    const cwd = thread.worktreePath ?? "";
+    const s = yield* HtmlScene.make(SidebarPreviewCheckout, {
+      environmentId: memoryEnvironmentId,
+      cwd,
+      branch: thread.branch,
+      worktreePath: thread.worktreePath ?? null,
+      tracksFolders: false,
+      comparedBranch: null,
+      hostPressureNote: null,
+    });
+    // The rows cut their middles to fit, measured once they mount.
+    return s
+      .shared(I18n, { locale: "en" })
+      .expectMount(FitMiddleTruncateHead({ head: "t3code/port-the-hover-card-to-the-effect-" }))
+      .expectMount(FitMiddleTruncateHead({ head: "t3-port-" }))
+      .loaded("status", status(isRepo));
+  });
+
+const branchRow = Locator.text("t3code/port-the-hover-card-to-the-effect-sidebar");
+const worktreeRow = Locator.text("t3-port-hover-card");
+
+it.effect("the hover card shows a live checkout's branch and worktree, as apps/web", () =>
+  Effect.gen(function* () {
+    (yield* checkoutRows(true)).expect(branchRow).toExist().expect(worktreeRow).toExist();
+  }),
+);
+
+it.effect("the hover card hides a checkout its live status says was removed, as apps/web", () =>
+  Effect.gen(function* () {
+    (yield* checkoutRows(false)).expect(branchRow).toBeAbsent().expect(worktreeRow).toBeAbsent();
+  }),
+);

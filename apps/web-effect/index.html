@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#000000" />
+    <script>
+      // Replays the root classes and variables lib/theme.ts last painted, before the first paint,
+      // so a reload never shows another theme first. Keep the key in step with
+      // PAINTED_THEME_STORAGE_KEY there.
+      (() => {
+        try {
+          const painted = JSON.parse(localStorage.getItem("t3code.effect.paintedTheme") ?? "null");
+          if (!painted || (painted.appearance !== "light" && painted.appearance !== "dark")) return;
+          const root = document.documentElement;
+          const system = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          const appearance = painted.followsSystem ? system : painted.appearance;
+          root.classList.toggle("dark", appearance === "dark");
+          root.classList.toggle("light", appearance === "light");
+          root.style.colorScheme = appearance;
+          // The system flipped while the app was closed: the app paints that half on load.
+          if (appearance !== painted.appearance) return;
+          if (typeof painted.themeId === "string") root.dataset.themeId = painted.themeId;
+          for (const [name, value] of Object.entries(painted.variables ?? {})) {
+            if (typeof value === "string") root.style.setProperty(name, value);
+          }
+        } catch {}
+      })();
+    </script>
+    <title>T3 Code (Effect UI)</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

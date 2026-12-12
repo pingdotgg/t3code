@@ -1,0 +1,43 @@
+import { expect, it } from "vite-plus/test";
+
+import { renderWordsHtml } from "../wordsMarkdown.ts";
+import { fileChipLabels, findFileChips } from "./fileLinks.ts";
+
+const rendered = (markdown: string) => {
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml(markdown, false, true);
+  return template.content;
+};
+
+it.each([
+  "file:///C:/work/[id]/page.tsx",
+  String.raw`file:///C:\work\app\page.tsx`,
+  "file:///home/me/[id]/page.tsx",
+  String.raw`file:///C:\work\a]b\page.tsx`,
+])("copies a file link's label as shown, as apps/web (#50660): %s", (url) => {
+  const [found] = findFileChips(rendered(`See <${url}> here`), undefined);
+  expect(found?.element.textContent).toBe(url);
+  expect(rendered(found?.copy ?? "").querySelector("a")?.textContent).toBe(url);
+});
+
+it.each([
+  "[`./a/shared.ts`](https://x.dev) `./b/shared.ts`",
+  "![[`./a/shared.ts`](y) `./c.ts`](i.png) `./b/shared.ts`",
+])(
+  "code in a link or image label is no chip and leaves other labels alone, as apps/web (#50882): %s",
+  (markdown) => {
+    const found = findFileChips(rendered(markdown), "/repo");
+    expect(found.map(({ chip }) => chip.filePath)).toEqual(["/repo/b/shared.ts"]);
+    expect(fileChipLabels(found.map(({ chip }) => chip))).toEqual(["shared.ts"]);
+  },
+);
+
+it("copies a destination with an unmatched parenthesis that parses back to the file, as apps/web (#52908)", () => {
+  const url = "file:///home/me/a(b/page.tsx";
+  const [found] = findFileChips(rendered(`See <${url}> here`), undefined);
+  expect(
+    rendered(found?.copy ?? "")
+      .querySelector("a")
+      ?.getAttribute("href"),
+  ).toBe(url);
+});

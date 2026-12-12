@@ -27,10 +27,108 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
-  ASSET_URL_MAX_IN_FLIGHT,
+  AssetUrlMinter,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
+  ProjectFaviconUrls,
+  createProjectFaviconUrlAtomFamily,
 } from "./assets.ts";
+
+describe("project favicon URLs", () => {
+  it.effect("mints one URL per environment, folder and icon path, shared by its readers", () =>
+    Effect.gen(function* () {
+      const mints: Array<string> = [];
+      const supervisor = (environmentId: EnvironmentId) =>
+        Effect.gen(function* () {
+          const session = {
+            client: {
+              [WS_METHODS.assetsCreateUrl]: ({ resource }: { resource: AssetResource }) =>
+                Effect.sync(() => {
+                  const name =
+                    resource._tag === "project-favicon"
+                      ? `${environmentId}${resource.cwd}/${resource.path ?? "icon"}`
+                      : "other";
+                  mints.push(name);
+                  return { relativeUrl: `/api/assets/${name}`, expiresAt: 4e12 };
+                }),
+            },
+          } as unknown as RpcSession.RpcSession;
+          return EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: new PrimaryConnectionTarget({
+              environmentId,
+              label: environmentId,
+              httpBaseUrl: "https://host.test",
+              wsBaseUrl: "wss://host.test",
+            }),
+            state: yield* SubscriptionRef.make<SupervisorConnectionState>(
+              AVAILABLE_CONNECTION_STATE,
+            ),
+            session: yield* SubscriptionRef.make(Option.some(session)),
+            prepared: yield* SubscriptionRef.make(
+              Option.some({ httpBaseUrl: "https://host.test" } as PreparedConnection),
+            ),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        });
+      const supervisors = new Map([
+        [EnvironmentId.make("remote"), yield* supervisor(EnvironmentId.make("remote"))],
+        [EnvironmentId.make("other"), yield* supervisor(EnvironmentId.make("other"))],
+      ]);
+      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+        followStream: (environmentId, stream) =>
+          Stream.provideService(
+            stream,
+            EnvironmentSupervisor.EnvironmentSupervisor,
+            supervisors.get(environmentId)!,
+          ),
+      } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const favicon = createProjectFaviconUrlAtomFamily({
+        runtime: Atom.runtime(
+          ProjectFaviconUrls.layer.pipe(
+            Layer.provideMerge(AssetUrlMinter.layer),
+            Layer.provideMerge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            ),
+          ),
+        ),
+      });
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+        Effect.sync(() => value.dispose()),
+      );
+      const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
+      const read = (value: Parameters<typeof favicon>[0]) =>
+        Stream.runHead(
+          AtomRegistry.toStream(registry, favicon(value)).pipe(
+            Stream.filter((url) => url !== null),
+          ),
+        );
+
+      expect(
+        yield* Effect.all([
+          read(target),
+          read({ ...target, faviconPath: null }),
+          read({ ...target, environmentId: EnvironmentId.make("other") }),
+          read({ ...target, cwd: "/other" }),
+          read({ ...target, faviconPath: "brand.svg" }),
+        ]),
+      ).toEqual([
+        Option.some("https://host.test/api/assets/remote/workspace/icon"),
+        Option.some("https://host.test/api/assets/remote/workspace/icon"),
+        Option.some("https://host.test/api/assets/other/workspace/icon"),
+        Option.some("https://host.test/api/assets/remote/other/icon"),
+        Option.some("https://host.test/api/assets/remote/workspace/brand.svg"),
+      ]);
+      expect(mints.toSorted()).toEqual([
+        "other/workspace/icon",
+        "remote/other/icon",
+        "remote/workspace/brand.svg",
+        "remote/workspace/icon",
+      ]);
+    }),
+  );
+});
 
 /**
  * Environments whose `assets.createUrl` never answers until the test releases a call.
@@ -123,7 +221,13 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const atoms = createAssetEnvironmentAtoms(
-    Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
+    Atom.runtime(
+      AssetUrlMinter.layer.pipe(
+        Layer.provideMerge(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        ),
+      ),
+    ),
   );
   return {
     started,
@@ -151,36 +255,37 @@ describe("asset URL requests", () => {
   it.effect("keeps a thread of images from flooding one environment with requests", () =>
     Effect.gen(function* () {
       const harness = yield* makeAssetUrlHarness([remote]);
-      const total = ASSET_URL_MAX_IN_FLIGHT * 3;
+      const total = AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT * 3;
       harness.mountImages(remote, total);
 
-      for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
+      for (let call = 0; call < AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
-      expect(harness.inFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
+      expect(harness.inFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
 
       // Each answer admits the next waiting request.
       for (let call = 0; call < total; call += 1) {
         yield* harness.release(remote);
-        if (call < total - ASSET_URL_MAX_IN_FLIGHT) yield* Queue.take(harness.started);
+        if (call < total - AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT)
+          yield* Queue.take(harness.started);
       }
-      expect(harness.maxInFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
+      expect(harness.maxInFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
     }),
   );
 
   it.effect("frees the limit when the session behind the requests is replaced", () =>
     Effect.gen(function* () {
       const harness = yield* makeAssetUrlHarness([remote]);
-      harness.mountImages(remote, ASSET_URL_MAX_IN_FLIGHT * 2);
-      for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
+      harness.mountImages(remote, AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT * 2);
+      for (let call = 0; call < AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
 
       yield* harness.replaceSession(remote);
-      for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
+      for (let call = 0; call < AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
-      expect(harness.maxInFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
+      expect(harness.maxInFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
     }),
   );
 });
@@ -252,7 +357,13 @@ describe("desktop-local media fallback", () => {
     const registry = AtomRegistry.make();
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
     const atoms = createAssetEnvironmentAtoms(
-      Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
+      Atom.runtime(
+        AssetUrlMinter.layer.pipe(
+          Layer.provideMerge(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          ),
+        ),
+      ),
       Atom.make({ environmentId: local, httpBaseUrl: "https://media-local.test" }),
     );
     const load = (source: string) => {

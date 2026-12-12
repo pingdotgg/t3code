@@ -1,0 +1,113 @@
+import {
+  compileResolvedKeybindingsConfig,
+  mergeWithDefaultKeybindings,
+  parseKeybindingShortcut,
+} from "@t3tools/shared/keybindings";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { loadLocale, messagesFor } from "../../i18n/messages.ts";
+import {
+  buildKeybindingRows,
+  commandMatchesQuery,
+  filterKeybindingRows,
+  groupKeybindingRows,
+  keybindingCommandShortcuts,
+  keybindingFromKeyPress,
+  shortcutKeyCaps,
+} from "./CoreKeybindingsLogic.ts";
+
+const MAC = "MacIntel";
+const rows = buildKeybindingRows(mergeWithDefaultKeybindings([]), MAC);
+
+const caps = (key: string, platform = MAC) => {
+  const shortcut = parseKeybindingShortcut(key);
+  assert.isNotNull(shortcut);
+  return shortcut === null ? [] : shortcutKeyCaps(shortcut, platform);
+};
+
+describe("keybinding rows match apps/web", () => {
+  it("draws key caps in the platform's modifier order with readable key names", () => {
+    assert.deepStrictEqual(caps("mod+shift+f"), ["⇧", "⌘", "F"]);
+    assert.deepStrictEqual(caps("mod+alt+arrowup"), ["⌥", "⌘", "Up"]);
+    assert.deepStrictEqual(caps("mod+shift+enter"), ["⇧", "⌘", "Enter"]);
+    assert.deepStrictEqual(caps("mod+shift+f", "Win32"), ["Ctrl", "Shift", "F"]);
+  });
+
+  it("files Navigation: Back and Forward under Navigation", () => {
+    const navigation = groupKeybindingRows(rows).find((group) => group.id === "navigation");
+    const commands = navigation?.rows.map((row) => row.command) ?? [];
+    assert.include(commands, "navigation.back");
+    assert.include(commands, "navigation.forward");
+  });
+
+  it("finds a row by the shortcut it shows, not only the stored key", () => {
+    const found = filterKeybindingRows(rows, "⌘K", undefined, MAC).map((row) => row.command);
+    assert.include(found, "commandPalette.toggle");
+  });
+
+  it.effect("matches French command labels and source badges typed with decomposed accents", () =>
+    Effect.gen(function* () {
+      assert.isTrue(yield* loadLocale("fr"));
+      const french = messagesFor("fr");
+      const custom = buildKeybindingRows(
+        compileResolvedKeybindingsConfig([
+          { command: "sidebar.toggle", key: "mod+b" },
+          { command: "chat.new", key: "mod+alt+n" },
+        ]),
+        MAC,
+      );
+      const search = (query: string) =>
+        filterKeybindingRows(custom, query, french, MAC).map((row) => row.command);
+      assert.deepStrictEqual(search("latérale"), ["sidebar.toggle"]);
+      // Typed without accents too.
+      assert.deepStrictEqual(search("laterale"), ["sidebar.toggle"]);
+      assert.deepStrictEqual(search("personnalisé"), ["chat.new"]);
+      assert.isTrue(commandMatchesQuery("sidebar.toggle", "latérale", french));
+    }).pipe(Effect.ensuring(loadLocale("en"))),
+  );
+
+  it("previews the opposite send with Shift when Mod+Enter sends", () => {
+    const keybindings = mergeWithDefaultKeybindings([]);
+    const labels = (sendShortcut: "enter" | "mod-enter") =>
+      (
+        keybindingCommandShortcuts(keybindings, MAC, sendShortcut).get("composer.sendAlternate") ??
+        []
+      ).map((shortcut) => shortcut.label);
+    assert.include(labels("enter"), "⌘Enter");
+    assert.include(labels("mod-enter"), "⇧⌘Enter");
+  });
+
+  it("records US Mac Option+E, I, N and U by their letter, and leaves bare and AltGr dead keys", () => {
+    const released = { meta: false, ctrl: false, alt: false, shift: false };
+    for (const options of [undefined, { layoutCharacter: true }]) {
+      assert.strictEqual(
+        keybindingFromKeyPress(
+          { ...released, key: "Dead", code: "KeyE", meta: true, alt: true },
+          MAC,
+          options,
+        ),
+        "mod+alt+e",
+      );
+      // With Cmd held, Safari reports the dead key's spacing accent instead of "Dead".
+      assert.strictEqual(
+        keybindingFromKeyPress(
+          { ...released, key: "´", code: "KeyE", meta: true, alt: true },
+          MAC,
+          options,
+        ),
+        "mod+alt+e",
+      );
+      assert.isNull(
+        keybindingFromKeyPress({ ...released, key: "Dead", code: "KeyE" }, MAC, options),
+      );
+      assert.isNull(
+        keybindingFromKeyPress(
+          { ...released, key: "Dead", code: "KeyE", ctrl: true, alt: true },
+          "Win32",
+          options,
+        ),
+      );
+    }
+  });
+});

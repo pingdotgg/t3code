@@ -1,0 +1,208 @@
+import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Story } from "effect/ui/testing";
+
+import { snapshotFromDetail, ThreadRow } from "../../domain/thread/timeline.ts";
+import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./ThreadTimeline.ts";
+import { TimelineRowEvents } from "./TimelineRow.ts";
+import { PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
+import { FollowReadAloudTimeline } from "./ReadAloud.ts";
+
+const threadId = ThreadId.make("thread-1");
+
+const rows = snapshotFromDetail({
+  threadId,
+  title: "Long thread",
+  status: "idle",
+  provider: ProviderInstanceId.make("devReplay"),
+  model: "showcase",
+  interactionMode: "default",
+  runtimeMode: "full-access",
+  branch: null,
+  items: ["m-1", "m-2", "m-3"].map((id) => ({
+    _tag: "UserMessage" as const,
+    id: TurnItemId.make(id),
+    text: `message ${id}`,
+    createdAt: "2026-11-01T12:00:00.000Z",
+  })),
+}).rows;
+
+const props = {
+  rows,
+  threadId,
+  theme: "dark" as const,
+  busy: false,
+  findQuery: "",
+  readOnly: false,
+  guestShareId: null,
+  hasEarlier: false,
+  loadingEarlier: false,
+  earlierError: null,
+  scrollRequest: { rowId: null, nonce: 4 },
+};
+
+const scrolled = (atEnd: boolean, scrolling: boolean) =>
+  ThreadTimelineMessage.ScrolledList({ first: 0, atEnd, scrolling });
+
+// A thread shown again builds its timeline anew, and the list takes a few frames to measure its
+// rows and reach its target: those frames must not paint, or the rows jump as they settle.
+describe("ThreadTimeline", () => {
+  it.effect("stays unpainted until the list reports reaching the end", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, props);
+      assert.strictEqual(s.model.placement, "waiting");
+
+      s.send(scrolled(false, true)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false }),
+      );
+      assert.strictEqual(s.model.placement, "scrolling");
+      s.send(scrolled(true, true)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: true }),
+      );
+      assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+
+  it.effect("shows a list that stops short of its end once its scroll settles", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, props);
+      s.send(scrolled(false, true)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false }),
+      );
+      s.send(scrolled(false, false)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false }),
+      );
+      assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+
+  it.effect("reopens where the reader was, until a newer request", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, { ...props, resume: "m-2" });
+      assert.deepStrictEqual(s.model.opening, { nonce: 4, rowId: "m-2" });
+
+      // Reaching a row is its placement: the end isn't the target.
+      s.send(scrolled(false, false)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false }),
+      );
+      assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+
+  it.effect("reports the reader moving away once, until the list reaches the end again", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, props);
+      s.send(ThreadTimelineMessage.NavigatedUp()).emitted(ThreadTimelineEvents.NavigatedAway());
+      // Further wheel ticks of the same gesture say nothing new.
+      s.send(ThreadTimelineMessage.NavigatedUp());
+      s.send(scrolled(true, false)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: true }),
+      );
+      s.send(ThreadTimelineMessage.NavigatedUp()).emitted(ThreadTimelineEvents.NavigatedAway());
+    }),
+  );
+
+  it.effect("has nothing to hide when it mounts without rows", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, { ...props, rows: [] });
+      assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+
+  it.effect("keeps a full-screen app's row until it leaves full screen", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, props);
+      const entered = TimelineRowEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: true });
+      s.send(ThreadTimelineMessage.EmittedRow({ event: entered })).emitted(
+        ThreadTimelineEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: true }),
+      );
+      assert.strictEqual(s.model.fullscreenRowId, "m-2");
+
+      const left = TimelineRowEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: false });
+      s.send(ThreadTimelineMessage.EmittedRow({ event: left })).emitted(
+        ThreadTimelineEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: false }),
+      );
+      assert.isNull(s.model.fullscreenRowId);
+    }),
+  );
+
+  it.effect("loads a superseded attempt's deferred work when its fold opens", () =>
+    Effect.gen(function* () {
+      const anchor = TurnItemId.make("old-cmd");
+      const s = yield* Story.make(ThreadTimeline, {
+        ...props,
+        rows: [
+          ...rows,
+          ThreadRow.AttemptFold({
+            id: "attempt-fold:attempt-1",
+            foldId: null,
+            createdAt: "",
+            deferredWork: [anchor],
+            workFailed: false,
+          }),
+        ],
+      });
+      s.send(
+        ThreadTimelineMessage.ToggledFold({ foldId: "attempt-fold:attempt-1", open: true }),
+      ).emitted(ThreadTimelineEvents.RequestedFoldWork({ anchorIds: [anchor] }));
+      assert.isTrue(s.model.expanded["attempt-fold:attempt-1"]);
+    }),
+  );
+
+  it.effect("loads the page above or the gap the reader scrolls toward, as apps/web (#49827)", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadTimeline, {
+        ...props,
+        hasEarlier: true,
+        historyGaps: [{ seamItemId: "seam-1", rowId: "m-2" }],
+      });
+      const edge = {
+        hasEarlier: true,
+        loading: false,
+        error: null,
+        leadingRowId: "m-1",
+        gaps: [{ seamItemId: "seam-1", atEnd: false }],
+      };
+      s.expectMount(TrackTimelineNavigation({ scrollContainer: null }));
+      s.expectMount(FollowReadAloudTimeline({ threadKey: ":thread-1" }));
+      // Held while the list places itself, so opening a thread loads nothing of its own.
+      s.expectMount(
+        PrefetchEarlierHistory({
+          threadId,
+          scrollContainer: null,
+          edge: { ...edge, suppressed: true },
+        }),
+      );
+      s.mounted(PrefetchEarlierHistory, null).emitted(ThreadTimelineEvents.RequestedLoadEarlier());
+      s.mounted(PrefetchEarlierHistory, "seam-1").emitted(
+        ThreadTimelineEvents.RequestedLoadGap({ seamItemId: "seam-1" }),
+      );
+    }),
+  );
+
+  it.effect("scrolls a reply read aloud back in when Jump to current asks for it", () =>
+    Effect.gen(function* () {
+      const reply = ThreadRow.AssistantMessage({
+        id: "row-reply",
+        messageId: "reply-1",
+        foldId: null,
+        runId: null,
+        text: "The answer.",
+        streaming: false,
+        createdAt: "",
+        updatedAt: "",
+        status: "completed",
+        embedsResult: false,
+        canFork: false,
+      });
+      const s = yield* Story.make(ThreadTimeline, { ...props, rows: [reply, ...rows] });
+      s.send(ThreadTimelineMessage.RequestedReadAloudReveal({ messageId: "reply-1" }));
+      assert.deepStrictEqual(s.model.readAloudReveal, { rowId: "row-reply", nonce: 1, request: 4 });
+      // A reply that is no longer in this thread's rows leaves the list where it is.
+      s.send(ThreadTimelineMessage.RequestedReadAloudReveal({ messageId: "gone" }));
+      assert.strictEqual(s.model.readAloudReveal?.nonce, 1);
+    }),
+  );
+});

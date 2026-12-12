@@ -409,7 +409,8 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
 });
 export { resendAfterSocketLoss };
 
-const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
+/** apps/web's message send: a 60-second answer timeout, resent after a lost socket as asked. */
+export const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
   resend: boolean,
   maxResends?: number,

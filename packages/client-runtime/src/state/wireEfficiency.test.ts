@@ -71,9 +71,12 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "./pullRequests.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
+import { makeThreadOpenLedger } from "./threadSearch.ts";
 import { createThreadVisitTracker } from "./threadVisits.ts";
 
 interface ClientWireEfficiencyMetric {
@@ -282,10 +285,19 @@ const makeRpcRuntime = Effect.fn("WireEfficiency.makeRpcRuntime")(function* (
     stateChanges: () => SubscriptionRef.changes(supervisorState),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
-    Layer.mergeAll(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-      Layer.succeed(Persistence.EnvironmentCacheStore, NOOP_CACHE_STORE),
-      Layer.succeed(EnvironmentQueryStore, null),
+    EnvironmentServers.layer({}).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          PullRequestRefreshes.layer.pipe(
+            Layer.provide(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            ),
+          ),
+          Layer.succeed(Persistence.EnvironmentCacheStore, NOOP_CACHE_STORE),
+          Layer.succeed(EnvironmentQueryStore, null),
+        ),
+      ),
     ),
   );
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (reg) =>
@@ -901,6 +913,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
   const dispatches: Array<VisitThreadInput> = [];
   const visitQueue = yield* Queue.unbounded<VisitThreadInput>();
   const tracker = createThreadVisitTracker({
+    threadOpens: makeThreadOpenLedger(),
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
     visit: {

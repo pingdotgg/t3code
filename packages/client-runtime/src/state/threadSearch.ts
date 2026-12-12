@@ -8,6 +8,8 @@ import {
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -24,43 +26,107 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
 
-// When this client last sent an open per thread, by its own clock: a server
-// timestamp would be off by any clock skew. Reopening the same active thread
-// within THREAD_OPEN_DEDUPE_MS is deduped, while switching to another thread
-// sends an open so the server persists the latest access order.
-const sentThreadOpens = new Map<string, number>();
-// When this client last opened each thread, sent or not, so recent threads
-// update immediately before the server echo arrives.
-const localThreadOpens = new Map<string, number>();
-let localThreadOpensVersion = 0;
-let lastOpenedThreadKey: string | null = null;
-
 /**
- * Records that this client opened a thread, and says whether to send the open
- * to the server now.
+ * This client's own thread opens. Recents and palette ranking read them before the server echo
+ * arrives, and they decide when an open is worth sending. One per client, shared by its palette and
+ * its visit tracker.
  */
-export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, now: number) {
-  const key = `${environmentId}:${threadId}`;
-  if (now > (localThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY)) {
-    localThreadOpens.set(key, now);
-    localThreadOpensVersion += 1;
-  }
-  if (
-    key === lastOpenedThreadKey &&
-    now - (sentThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY) < THREAD_OPEN_DEDUPE_MS
-  ) {
-    return false;
-  }
-  lastOpenedThreadKey = key;
-  sentThreadOpens.set(key, now);
-  return true;
+export interface ThreadOpenLedger {
+  /** Records that this client opened a thread, and says whether to send the open now. */
+  readonly claim: (environmentId: EnvironmentId, threadId: string, now: number) => boolean;
+  /** Clears the active-thread dedupe lock when leaving a thread so returning persists a new open. */
+  readonly release: (environmentId: EnvironmentId, threadId: string) => void;
+  /**
+   * What the web and mobile palettes rank a thread shell by. Pass the environment label only
+   * when there are two or more environments.
+   */
+  readonly subject: (
+    thread: ThreadSearchShell,
+    projectTitle: string | null | undefined,
+    environmentLabel?: string | null,
+  ) => ThreadSearchSubject;
 }
 
-/** Clears the active-thread dedupe lock when leaving a thread so returning persists a new open. */
-export function releaseThreadOpen(environmentId: EnvironmentId, threadId: string) {
-  if (lastOpenedThreadKey === `${environmentId}:${threadId}`) {
-    lastOpenedThreadKey = null;
-  }
+export function makeThreadOpenLedger(): ThreadOpenLedger {
+  // When this client last sent an open per thread, by its own clock: a server timestamp would be
+  // off by any clock skew. Reopening the same active thread within THREAD_OPEN_DEDUPE_MS is
+  // deduped, while switching to another thread sends an open so the server persists the latest
+  // access order.
+  const sentOpens = new Map<string, number>();
+  // When this client last opened each thread, sent or not.
+  const localOpens = new Map<string, number>();
+  let localOpensVersion = 0;
+  let lastOpenedKey: string | null = null;
+  // A keystroke ranks the same shells again, so a subject is built once per shell.
+  const subjects = new WeakMap<
+    ThreadSearchShell,
+    {
+      readonly projectTitle: string | null | undefined;
+      readonly environmentLabel: string | null | undefined;
+      readonly opensVersion: number;
+      readonly subject: ThreadSearchSubject;
+    }
+  >();
+  return {
+    claim: (environmentId, threadId, now) => {
+      const key = `${environmentId}:${threadId}`;
+      if (now > (localOpens.get(key) ?? Number.NEGATIVE_INFINITY)) {
+        localOpens.set(key, now);
+        localOpensVersion += 1;
+      }
+      if (
+        key === lastOpenedKey &&
+        now - (sentOpens.get(key) ?? Number.NEGATIVE_INFINITY) < THREAD_OPEN_DEDUPE_MS
+      ) {
+        return false;
+      }
+      lastOpenedKey = key;
+      sentOpens.set(key, now);
+      return true;
+    },
+    release: (environmentId, threadId) => {
+      if (lastOpenedKey === `${environmentId}:${threadId}`) lastOpenedKey = null;
+    },
+    subject: (thread, projectTitle, environmentLabel) => {
+      const cached = subjects.get(thread);
+      if (
+        cached !== undefined &&
+        cached.projectTitle === projectTitle &&
+        cached.environmentLabel === environmentLabel &&
+        cached.opensVersion === localOpensVersion
+      ) {
+        return cached.subject;
+      }
+      const subject = buildThreadSearchSubject(
+        thread,
+        projectTitle,
+        environmentLabel,
+        localOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0,
+      );
+      subjects.set(thread, {
+        projectTitle,
+        environmentLabel,
+        opensVersion: localOpensVersion,
+        subject,
+      });
+      return subject;
+    },
+  };
+}
+
+/**
+ * The ledger apps/web and mobile record opens in. Their palettes and client-runtime's thread lists
+ * rank by its subjects; web-effect provides its own through `ThreadOpens`.
+ */
+export const appThreadOpens = makeThreadOpenLedger();
+export const threadSearchSubject = appThreadOpens.subject;
+export const claimThreadOpen = appThreadOpens.claim;
+
+/** The client's open ledger, for clients that read client-runtime without atoms. */
+export class ThreadOpens extends Context.Service<ThreadOpens, ThreadOpenLedger>()(
+  "@t3tools/client-runtime/state/threadSearch/ThreadOpens",
+) {
+  static readonly layer = Layer.sync(ThreadOpens, makeThreadOpenLedger);
 }
 
 export interface EnvironmentThreadSearchMatch extends OrchestrationThreadSearchMatch {
@@ -307,52 +373,13 @@ export type ThreadSearchShell = Pick<
     >
   >;
 
-/**
- * What the web and mobile palettes rank a thread shell by. Pass the
- * environment label only when there are two or more environments.
- */
-export function threadSearchSubject(
-  thread: ThreadSearchShell,
-  projectTitle: string | null | undefined,
-  environmentLabel?: string | null,
-): ThreadSearchSubject {
-  // A keystroke ranks the same shells again, so a subject is built once per shell.
-  const cached = subjectCache.get(thread);
-  if (
-    cached !== undefined &&
-    cached.projectTitle === projectTitle &&
-    cached.environmentLabel === environmentLabel &&
-    cached.opensVersion === localThreadOpensVersion
-  ) {
-    return cached.subject;
-  }
-  const subject = buildThreadSearchSubject(thread, projectTitle, environmentLabel);
-  subjectCache.set(thread, {
-    projectTitle,
-    environmentLabel,
-    opensVersion: localThreadOpensVersion,
-    subject,
-  });
-  return subject;
-}
-
-const subjectCache = new WeakMap<
-  ThreadSearchShell,
-  {
-    readonly projectTitle: string | null | undefined;
-    readonly environmentLabel: string | null | undefined;
-    readonly opensVersion: number;
-    readonly subject: ThreadSearchSubject;
-  }
->();
-
 function buildThreadSearchSubject(
   thread: ThreadSearchShell,
   projectTitle: string | null | undefined,
   environmentLabel: string | null | undefined,
+  localOpenedAt: number,
 ): ThreadSearchSubject {
   const activityAt = getThreadSortTimestamp(thread, "updated_at");
-  const localOpenedAt = localThreadOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0;
   // This client's own latest open counts too: the server merged it, or has
   // no record yet (an older server ignores opens).
   const opens =

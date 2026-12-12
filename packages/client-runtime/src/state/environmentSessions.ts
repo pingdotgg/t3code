@@ -1,0 +1,332 @@
+import {
+  type AuthSessionState,
+  clientRpcRequiredScopes,
+  type EnvironmentAuthorizationError,
+  type EnvironmentId,
+  type ServerConfig,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as RcMap from "effect/RcMap";
+import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { HttpClient } from "effect/http";
+
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import type { PreparedConnection, SupervisorConnectionState } from "../connection/model.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { safeErrorLogAttributes } from "../errors/safeLog.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
+import { scopeRequiredError } from "../rpc/client.ts";
+import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
+import { followStreamInEnvironment } from "./environmentStreams.ts";
+
+/** @public Required to name the error in consumers' inferred session results. */
+export class SessionHttpClientUnavailable extends Schema.TaggedError<SessionHttpClientUnavailable>()(
+  "SessionHttpClientUnavailable",
+  {},
+) {}
+
+const DEFAULT_SESSION_STATE_TIMEOUT_MS = 6_000;
+const MAX_SESSION_STATE_TIMEOUT_MS = 60_000;
+
+export const fetchEnvironmentSessionState = Effect.fn(
+  "clientRuntime.state.fetchEnvironmentSessionState",
+)(function* (input: {
+  readonly prepared: PreparedConnection;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly timeoutMs?: number;
+}) {
+  const request = (
+    timeoutMs: number,
+  ): Effect.Effect<AuthSessionState, RemoteEnvironmentRequestError, HttpClient.HttpClient> =>
+    executeAuthenticatedEnvironmentHttpRequest({
+      ...input,
+      group: "auth",
+      method: "GET",
+      url: (urls) => urls.session(),
+      timeoutMs,
+      request: ({ client, headers }) => client.session({ headers }),
+      // This endpoint returns 200 with authenticated:false for expired credentials.
+      isUnauthorizedResponse: (response) => !response.authenticated,
+    }).pipe(
+      // A timeout says nothing about grants; failing would show a busy host as read-only.
+      Effect.catchTags({
+        RemoteEnvironmentAuthTimeoutError: (error) => {
+          const nextTimeoutMs = Math.min(timeoutMs * 2, MAX_SESSION_STATE_TIMEOUT_MS);
+          return nextTimeoutMs > timeoutMs ? request(nextTimeoutMs) : Effect.fail(error);
+        },
+      }),
+    );
+  return yield* request(input.timeoutMs ?? DEFAULT_SESSION_STATE_TIMEOUT_MS);
+});
+
+interface SessionStateServices {
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly httpClient: Option.Option<HttpClient.HttpClient>;
+}
+
+const sessionStateServices: Effect.Effect<SessionStateServices> = Effect.all({
+  signer: Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner),
+  remoteAuthorization: Effect.serviceOption(
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+  ),
+  httpClient: Effect.serviceOption(HttpClient.HttpClient),
+});
+
+const fetchSessionStateWith = Effect.fnUntraced(function* (
+  prepared: PreparedConnection,
+  services: SessionStateServices,
+) {
+  if (Option.isNone(services.httpClient)) return yield* new SessionHttpClientUnavailable();
+  return yield* fetchEnvironmentSessionState({
+    prepared,
+    signer: services.signer,
+    remoteAuthorization: services.remoteAuthorization,
+  }).pipe(Effect.provideService(HttpClient.HttpClient, services.httpClient.value));
+});
+
+/** The host's session state over the platform's optional signer, authorization and HTTP client. */
+export const loadEnvironmentSessionState = (prepared: PreparedConnection) =>
+  Effect.flatMap(sessionStateServices, (services) => fetchSessionStateWith(prepared, services));
+
+function initialConfigOption<E>(
+  initialConfig: Effect.Effect<ServerConfig, E>,
+): Effect.Effect<Option.Option<ServerConfig>> {
+  return initialConfig.pipe(
+    Effect.asSome,
+    Effect.catch((error) =>
+      Effect.logWarning("Could not load the initial environment configuration.").pipe(
+        Effect.annotateLogs({ ...safeErrorLogAttributes(error) }),
+        Effect.as(Option.none<ServerConfig>()),
+      ),
+    ),
+  );
+}
+
+const supervisorChanges = <A>(
+  environmentId: EnvironmentId,
+  select: (supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"]) => Stream.Stream<A>,
+) =>
+  followStreamInEnvironment(
+    environmentId,
+    Stream.unwrap(EnvironmentSupervisor.EnvironmentSupervisor.pipe(Effect.map(select))),
+  );
+
+/**
+ * The bootstrap config each transport session captured. Current provider and settings state is
+ * the server config, not this.
+ */
+export const initialConfigChanges = (environmentId: EnvironmentId) =>
+  supervisorChanges(environmentId, (supervisor) =>
+    SubscriptionRef.changes(supervisor.session).pipe(
+      Stream.mapEffect(
+        Option.match({
+          onNone: () => Effect.succeed(Option.none<ServerConfig>()),
+          onSome: (session) => initialConfigOption(session.initialConfig),
+        }),
+      ),
+    ),
+  );
+
+export const preparedConnectionChanges = (environmentId: EnvironmentId) =>
+  supervisorChanges(environmentId, (supervisor) => SubscriptionRef.changes(supervisor.prepared));
+
+export const transportSessionChanges = (environmentId: EnvironmentId) =>
+  supervisorChanges(environmentId, (supervisor) => SubscriptionRef.changes(supervisor.session));
+
+export type EnvironmentConnection = readonly [SupervisorConnectionState, Option.Option<RpcSession>];
+
+export const connectionChanges = (environmentId: EnvironmentId) =>
+  supervisorChanges(environmentId, (supervisor) =>
+    SubscriptionRef.changes(supervisor.state).pipe(
+      Stream.zipLatest(SubscriptionRef.changes(supervisor.session)),
+    ),
+  );
+
+export interface SessionGeneration {
+  readonly session: RpcSession | null;
+  readonly count: number;
+}
+
+export const INITIAL_SESSION_GENERATION: SessionGeneration = { session: null, count: 0 };
+
+/**
+ * Counts established sessions; it changes only when a new one comes up. Keyed on the session
+ * object because the supervisor's `generation` restarts when the registry installs a new
+ * supervisor (re-pairing, route edits).
+ */
+export function nextSessionGeneration(
+  previous: SessionGeneration,
+  connection: EnvironmentConnection | null,
+): SessionGeneration {
+  if (connection === null || connection[0].phase !== "connected") return previous;
+  const session = Option.getOrNull(connection[1]);
+  return session === null || session === previous.session
+    ? previous
+    : { session, count: previous.count + 1 };
+}
+
+const AUTHORIZE_TIMEOUT = "6 seconds";
+// Matches the session state atom's stale time.
+const SESSION_STATE_STALE_MS = 30_000;
+
+/**
+ * Every environment's transport session, synced once per environment and shared by everyone
+ * reading it, and the scope check commands make (`runEnvironmentCommand` in runtime.ts).
+ */
+export class EnvironmentSessions extends Context.Service<
+  EnvironmentSessions,
+  {
+    readonly initialConfig: (
+      environmentId: EnvironmentId,
+    ) => Stream.Stream<Option.Option<ServerConfig>>;
+    readonly preparedConnection: (
+      environmentId: EnvironmentId,
+    ) => Stream.Stream<Option.Option<PreparedConnection>>;
+    readonly transportSession: (
+      environmentId: EnvironmentId,
+    ) => Stream.Stream<Option.Option<RpcSession>>;
+    /** Established sessions so far; a failed one-shot read can watch it to run again. */
+    readonly sessionGeneration: (environmentId: EnvironmentId) => Stream.Stream<number>;
+    /** Fails unless the host's session grants every scope `method` needs for `input`. */
+    readonly authorize: (
+      environmentId: EnvironmentId,
+      method: string,
+      input?: unknown,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+  }
+>()("@t3tools/client-runtime/state/environmentSessions") {}
+
+const IDLE_TIME_TO_LIVE = "30 seconds";
+
+interface CachedSessionState {
+  readonly session: RpcSession;
+  readonly at: number;
+  readonly state: AuthSessionState;
+}
+
+interface SessionEntry {
+  readonly initialConfig: SubscriptionRef.SubscriptionRef<Option.Option<ServerConfig>>;
+  readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
+  readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession>>;
+  readonly generation: SubscriptionRef.SubscriptionRef<number>;
+  readonly sessionState: Ref.Ref<Option.Option<CachedSessionState>>;
+}
+
+const make = Effect.gen(function* () {
+  const services = yield* sessionStateServices;
+  const follow = Effect.fnUntraced(function* <A, R>(
+    stream: Stream.Stream<A, never, R>,
+    initial: A,
+  ) {
+    const ref = yield* SubscriptionRef.make(initial);
+    yield* stream.pipe(
+      Stream.runForEach((next) => SubscriptionRef.set(ref, next)),
+      Effect.forkScoped,
+    );
+    return ref;
+  });
+  const entries = yield* RcMap.make({
+    lookup: Effect.fn("EnvironmentSessions.sync")(function* (environmentId: EnvironmentId) {
+      const entry: SessionEntry = {
+        initialConfig: yield* follow(
+          initialConfigChanges(environmentId),
+          Option.none<ServerConfig>(),
+        ),
+        prepared: yield* follow(
+          preparedConnectionChanges(environmentId),
+          Option.none<PreparedConnection>(),
+        ),
+        session: yield* follow(transportSessionChanges(environmentId), Option.none<RpcSession>()),
+        generation: yield* follow(
+          connectionChanges(environmentId).pipe(
+            Stream.scan(() => INITIAL_SESSION_GENERATION, nextSessionGeneration),
+            Stream.map((generation) => generation.count),
+            Stream.changes,
+          ),
+          0,
+        ),
+        sessionState: yield* Ref.make(Option.none<CachedSessionState>()),
+      };
+      return entry;
+    }),
+    idleTimeToLive: IDLE_TIME_TO_LIVE,
+  });
+  const changes =
+    <A>(select: (entry: SessionEntry) => SubscriptionRef.SubscriptionRef<A>) =>
+    (environmentId: EnvironmentId) =>
+      Stream.unwrap(
+        Effect.map(RcMap.get(entries, environmentId), (entry) =>
+          SubscriptionRef.changes(select(entry)),
+        ),
+      );
+
+  // Each established connection reads anew, and a recent read on it is reused.
+  const sessionState = (environmentId: EnvironmentId) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const entry = yield* RcMap.get(entries, environmentId);
+        const [prepared, session] = yield* SubscriptionRef.changes(entry.prepared).pipe(
+          Stream.zipLatest(SubscriptionRef.changes(entry.session)),
+          Stream.filterMap(([prepared, session]) =>
+            Option.isSome(prepared) && Option.isSome(session)
+              ? Result.succeed([prepared.value, session.value] as const)
+              : Result.failVoid,
+          ),
+          Stream.runHead,
+          Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
+        );
+        const now = yield* Clock.currentTimeMillis;
+        const cached = Option.getOrUndefined(yield* Ref.get(entry.sessionState));
+        if (cached?.session === session && now - cached.at < SESSION_STATE_STALE_MS) {
+          return cached.state;
+        }
+        const state = yield* fetchSessionStateWith(prepared, services);
+        yield* Ref.set(entry.sessionState, Option.some({ session, at: now, state }));
+        return state;
+      }),
+    );
+
+  const authorize = Effect.fn("EnvironmentSessions.authorize")(function* (
+    environmentId: EnvironmentId,
+    method: string,
+    input?: unknown,
+  ) {
+    const scopes = clientRpcRequiredScopes(method, input);
+    if (scopes.length === 0) return;
+    const state = yield* sessionState(environmentId).pipe(
+      Effect.timeoutOption(AUTHORIZE_TIMEOUT),
+      Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
+    );
+    const missing = scopes.find(
+      (scope) => Option.isNone(state) || !sessionGrantsScope(state.value, scope),
+    );
+    if (missing !== undefined) return yield* scopeRequiredError(missing);
+  });
+
+  return EnvironmentSessions.of({
+    initialConfig: changes((entry) => entry.initialConfig),
+    preparedConnection: changes((entry) => entry.prepared),
+    transportSession: changes((entry) => entry.session),
+    sessionGeneration: changes((entry) => entry.generation),
+    authorize,
+  });
+});
+
+export const layer = Layer.effect(EnvironmentSessions, make);

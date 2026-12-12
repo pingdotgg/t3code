@@ -1,0 +1,1511 @@
+import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
+import { msg } from "gt-i18n";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  AssistantCitation,
+  ReadAloudSettings,
+  EnvironmentId,
+  MessageId,
+  ResolvedKeybindingsConfig,
+  ThreadId,
+} from "@t3tools/contracts";
+import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import {
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  transitionThreadHistoryAutoLoad,
+} from "@t3tools/client-runtime/state/threads";
+import { MessagesSquare, Quote, Volume2 } from "lucide";
+import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
+
+import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
+import { focusedSelection } from "../../lib/ownerWindow.ts";
+import {
+  captureAssistantTextSelection,
+  resolveAssistantCitationRange,
+} from "../../lib/assistantTextSelection.ts";
+import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions.ts";
+import { PlaceSelectionToolbar, SelectionPlacement } from "../../lib/selectionToolbar.ts";
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { Button, LucideIcon, Toast } from "../../ui/index.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import {
+  type KeyPressLike,
+  type ShortcutContext,
+  keybindingsOf,
+  resolveShortcutCommand,
+} from "../../lib/keybindings.ts";
+import { ShortcutValues, chatShortcutContext } from "../threadShortcutContext.ts";
+import { ReadAloud } from "../../services/ReadAloud.ts";
+import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
+import { AsyncResult } from "effect/reactivity";
+
+const FIND_HIGHLIGHT = "t3-thread-find";
+/** On the timeline while it shows find matches; the find `::highlight` rules match only under it. */
+const FIND_HIGHLIGHT_MARKER = "data-thread-find-highlights";
+const FIND_ACTIVE_HIGHLIGHT = "t3-thread-find-active";
+const FIND_MATCH_VIEW_MARGIN = 96;
+
+interface HighlightRegistry {
+  set(name: string, highlight: unknown): void;
+  delete(name: string): void;
+}
+
+function highlightApi(): {
+  readonly registry: HighlightRegistry;
+  readonly make: (ranges: ReadonlyArray<Range>) => unknown;
+} | null {
+  const css = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS;
+  const HighlightCtor = (globalThis as { Highlight?: new (...ranges: Array<Range>) => unknown })
+    .Highlight;
+  if (!css?.highlights || !HighlightCtor) return null;
+  return { registry: css.highlights, make: (ranges) => new HighlightCtor(...ranges) };
+}
+
+/**
+ * The query's ranges in one row's searchable text, as apps/web collectThreadFindRanges: text
+ * runs join across inline elements and break at blocks, so a match may span formatting.
+ */
+function rowRanges(row: Element, query: string): Array<Range> {
+  const ranges: Array<Range> = [];
+  for (const scope of row.querySelectorAll("[data-thread-find-text]")) {
+    if (scope.parentElement?.closest("[data-thread-find-text]")) continue;
+    ranges.push(...findRangesIn(scope, query));
+  }
+  return ranges;
+}
+
+/**
+ * Paints find matches in the rows the timeline has rendered with the CSS Custom Highlight API,
+ * so markdown is never rewritten, and brings the active one into view once its row renders.
+ * Counting happens on the row model; this only sees the DOM.
+ */
+export const HighlightFindMatches = Mount.make(
+  "HighlightFindMatches",
+  {
+    args: {
+      /**
+       * The page has one set of find highlights: only the shown thread's mount writes them, and a
+       * hidden one leaves them to it.
+       */
+      active: Schema.Boolean,
+      query: Schema.String,
+      activeRowId: Schema.NullOr(Schema.String),
+      activeOccurrence: Schema.Number,
+      /** Changes with each navigation, so stepping back to one match reveals it again. */
+      navigation: Schema.String,
+    },
+  },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      const api = highlightApi();
+      if (api === null) return Component.noop;
+      let args = initial;
+      let frame = 0;
+      let revealFrame = 0;
+      let revealed = "";
+      const cache = new Map<Element, ReadonlyArray<Range>>();
+      const clear = () => {
+        api.registry.delete(FIND_HIGHLIGHT);
+        api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
+        node.removeAttribute(FIND_HIGHLIGHT_MARKER);
+      };
+      const reveal = (range: Range) => {
+        const viewport = node.closest<HTMLElement>("[data-thread-timeline]");
+        const rect = range.getBoundingClientRect();
+        if (!viewport || rect.height === 0) return false;
+        const box = viewport.getBoundingClientRect();
+        const margin = Math.min(
+          FIND_MATCH_VIEW_MARGIN,
+          Math.max(0, (box.height - rect.height) / 2),
+        );
+        // A match taller than the space keeps its top in view rather than its bottom.
+        const delta =
+          rect.top < box.top + margin
+            ? rect.top - box.top - margin
+            : rect.bottom > box.bottom - margin
+              ? Math.min(rect.bottom - box.bottom + margin, rect.top - box.top - margin)
+              : 0;
+        if (Math.abs(delta) >= 1) viewport.scrollTop += delta;
+        return true;
+      };
+      const apply = () => {
+        frame = 0;
+        if (!args.active) return;
+        const query = args.query.trim();
+        if (query.length === 0) {
+          cache.clear();
+          clear();
+          return;
+        }
+        const ranges: Array<Range> = [];
+        let active: Range | null = null;
+        const rows = new Set(node.querySelectorAll("[data-timeline-row-id]"));
+        for (const row of cache.keys()) if (!rows.has(row)) cache.delete(row);
+        for (const row of rows) {
+          let found = cache.get(row);
+          if (found === undefined || found.some((range) => !row.contains(range.startContainer))) {
+            found = rowRanges(row, query);
+            cache.set(row, found);
+          }
+          ranges.push(...found);
+          if (row.getAttribute("data-timeline-row-id") === args.activeRowId && found.length > 0) {
+            active = found[Math.min(args.activeOccurrence, found.length - 1)]!;
+          }
+        }
+        if (ranges.length === 0) {
+          clear();
+          return;
+        }
+        api.registry.set(FIND_HIGHLIGHT, api.make(ranges));
+        node.setAttribute(FIND_HIGHLIGHT_MARKER, "");
+        if (active === null) api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
+        else api.registry.set(FIND_ACTIVE_HIGHLIGHT, api.make([active]));
+        // The list's own jump to the row lands first; the match is placed a frame later.
+        if (active !== null && revealed !== args.navigation) {
+          // A fold that hides the match opens for it; its growth re-applies, and then reveals.
+          revealFolded(active, node);
+          const target = active;
+          const navigation = args.navigation;
+          cancelAnimationFrame(revealFrame);
+          revealFrame = requestAnimationFrame(() => {
+            revealFrame = 0;
+            if (
+              args.navigation === navigation &&
+              target.startContainer.isConnected &&
+              reveal(target)
+            )
+              revealed = navigation;
+          });
+        }
+      };
+      const schedule = () => {
+        if (frame === 0 && args.active && args.query.trim().length > 0) {
+          frame = requestAnimationFrame(apply);
+        }
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const observer = new MutationObserver((records) => {
+            for (const record of records) {
+              const target =
+                record.target.nodeType === 1
+                  ? (record.target as Element)
+                  : record.target.parentElement;
+              const row = target?.closest("[data-timeline-row-id]");
+              if (row) cache.delete(row);
+            }
+            schedule();
+          });
+          observer.observe(node, { subtree: true, childList: true, characterData: true });
+          apply();
+          return observer;
+        }),
+        (observer) =>
+          Effect.sync(() => {
+            observer.disconnect();
+            if (frame !== 0) cancelAnimationFrame(frame);
+            if (revealFrame !== 0) cancelAnimationFrame(revealFrame);
+            if (args.active) clear();
+          }),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          if (next.query !== args.query) cache.clear();
+          args = next;
+          if (frame !== 0) cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(apply);
+        }),
+      );
+      return Component.noop;
+    }),
+);
+
+/** What the selection watcher reports: a citable selection and where its toolbar goes, or none. */
+export const CiteSelectionReport = UiSchema.TaggedEnum({
+  Selected: { citation: AssistantCitation, placement: SelectionPlacement },
+  Cleared: {},
+  /** Tab from the selection moves to the toolbar, as apps/web's does. */
+  RequestedFocus: {},
+  /** The Cite Selection shortcut (`chat.citeSelection`), which presses Cite. */
+  PressedCiteShortcut: {},
+});
+type CiteSelectionReport = typeof CiteSelectionReport.Type;
+
+const EDITABLE_SELECTOR = [
+  "input",
+  "textarea",
+  "select",
+  '[contenteditable=""]',
+  '[contenteditable="true"]',
+  '[contenteditable="plaintext-only"]',
+  '[role="textbox"]',
+].join(",");
+
+const isEditableTarget = (target: EventTarget | null) => {
+  let element = target instanceof Element ? target : null;
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+  return element !== null && element.closest(EDITABLE_SELECTOR) !== null;
+};
+
+/**
+ * apps/web's Cite Selection shortcut: whether a press runs `chat.citeSelection` for a selection,
+ * with `when` clauses reading the chat's shortcut context.
+ * In an editable field it does only while that field's chat still holds the selection, as when a
+ * screen reader selects reply text with focus left in the composer.
+ */
+export const pressesCiteShortcut = (
+  press: KeyPressLike,
+  keybindings: ResolvedKeybindingsConfig,
+  context: ShortcutContext,
+  selectionInTimeline: () => boolean,
+): boolean => {
+  const editableFocus = press.editable === true;
+  return (
+    resolveShortcutCommand(press, { keybindings, context: { ...context, editableFocus } }) ===
+      "chat.citeSelection" &&
+    (!editableFocus || selectionInTimeline())
+  );
+};
+
+/**
+ * Watches the selections in the timeline's scroller (the host's parent) and reports each citable
+ * one with where its button goes. The button is the host's own child, drawn by the view.
+ */
+export const WatchCiteSelection = Mount.makeStream(
+  "WatchCiteSelection",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      keybindings: ResolvedKeybindingsConfig,
+      shortcutValues: ShortcutValues,
+      sideChat: Schema.NullOr(Schema.String),
+    },
+  },
+  (node: HTMLElement, initial, changes) =>
+    Stream.callback<CiteSelectionReport>((queue) =>
+      Effect.gen(function* () {
+        const viewport = node.parentElement;
+        if (viewport === null) return;
+        let args = initial;
+        const button = () => node.querySelector<HTMLElement>("[data-cite-selection]");
+        const report = (next: CiteSelectionReport) => Queue.offerUnsafe(queue, next);
+        // A selection can cross blocks with different clipping ancestors.
+        const document = node.ownerDocument;
+        const getComputedStyle = (element: Element) =>
+          (document.defaultView ?? window).getComputedStyle(element);
+        const selectionVisible = (range: Range) => {
+          const viewportRect = viewport.getBoundingClientRect();
+          const common = range.commonAncestorContainer;
+          const walker = document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
+          for (
+            let text = common.nodeType === Node.TEXT_NODE ? common : walker.nextNode();
+            text;
+            text = walker.nextNode()
+          ) {
+            if (!range.intersectsNode(text)) continue;
+            if (text.parentElement && getComputedStyle(text.parentElement).userSelect === "none")
+              continue;
+            const fragment = document.createRange();
+            fragment.selectNodeContents(text);
+            if (text === range.startContainer) fragment.setStart(text, range.startOffset);
+            if (text === range.endContainer) fragment.setEnd(text, range.endOffset);
+            if (!fragment.toString().trim()) continue;
+            const lines = Array.from(fragment.getClientRects());
+            if (!lines.some((line) => isSelectionRectVisible(line, [viewportRect]))) continue;
+            const clips: Array<Pick<DOMRect, "left" | "right" | "top" | "bottom">> = [viewportRect];
+            for (
+              let element = text.parentElement;
+              element && element !== viewport;
+              element = element.parentElement
+            ) {
+              const style = getComputedStyle(element);
+              const clipX = style.overflowX !== "visible";
+              const clipY = style.overflowY !== "visible";
+              if (!clipX && !clipY) continue;
+              const bounds = element.getBoundingClientRect();
+              const left = bounds.left + element.clientLeft;
+              const top = bounds.top + element.clientTop;
+              clips.push({
+                left: clipX ? left : -Infinity,
+                right: clipX ? left + element.clientWidth : Infinity,
+                top: clipY ? top : -Infinity,
+                bottom: clipY ? top + element.clientHeight : Infinity,
+              });
+            }
+            if (lines.some((line) => isSelectionRectVisible(line, clips))) return true;
+          }
+          return false;
+        };
+        const update = () => {
+          const captured = captureAssistantTextSelection(viewport, document.getSelection());
+          const messageId = captured?.source.dataset.assistantCitationSource;
+          if (!captured || !messageId) return report(CiteSelectionReport.Cleared());
+          const rect = captured.range.getBoundingClientRect();
+          const viewportRect = viewport.getBoundingClientRect();
+          if (!isSelectionRectVisible(rect, [viewportRect]) || !selectionVisible(captured.range)) {
+            return report(CiteSelectionReport.Cleared());
+          }
+          report(
+            CiteSelectionReport.Selected({
+              citation: {
+                version: 1,
+                environmentId: args.environmentId,
+                threadId: args.threadId,
+                messageId: MessageId.make(messageId),
+                ...captured.selector,
+              },
+              placement: {
+                bounds: {
+                  left: viewportRect.left,
+                  top: viewportRect.top,
+                  right: viewportRect.right,
+                  bottom: viewportRect.bottom,
+                },
+                selectionTop: rect.top,
+                selectionBottom: rect.bottom,
+                anchorLeft: captured.source.getBoundingClientRect().left,
+              },
+            }),
+          );
+        };
+        const actions = observeSelectionActions({
+          element: viewport,
+          getActionElement: button,
+          restoreAfterScroll: true,
+          immediateMultiClick: true,
+          onSelection: update,
+          onDismiss: () => report(CiteSelectionReport.Cleared()),
+        });
+        // Keeps the selection: a pointerdown on the button would collapse it before the click.
+        const keepSelection = (event: Event) => {
+          if (event.target instanceof Node && button()?.contains(event.target)) {
+            event.preventDefault();
+          }
+        };
+        const focusActions = (event: KeyboardEvent) => {
+          const target = button();
+          if (event.isComposing || event.defaultPrevented || target === null) return;
+          // Cite belongs to whichever visible timeline owns the selection, toolbar focus included.
+          if (
+            target.querySelector('[data-assistant-cite-action="enabled"]') !== null &&
+            pressesCiteShortcut(
+              {
+                key: event.key,
+                code: event.code,
+                meta: event.metaKey,
+                ctrl: event.ctrlKey,
+                shift: event.shiftKey,
+                alt: event.altKey,
+                editable: isEditableTarget(event.target),
+              },
+              args.keybindings,
+              chatShortcutContext(args.shortcutValues, args.sideChat, {}),
+              () => captureAssistantTextSelection(viewport, document.getSelection()) !== null,
+            )
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            report(CiteSelectionReport.PressedCiteShortcut());
+            return;
+          }
+          if (
+            event.key !== "Tab" ||
+            event.shiftKey ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            target.querySelector("button:enabled") === null ||
+            (event.target instanceof Node && target.contains(event.target))
+          ) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          report(CiteSelectionReport.RequestedFocus());
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            node.addEventListener("pointerdown", keepSelection);
+            document.addEventListener("keydown", focusActions, true);
+            document.addEventListener("selectionchange", actions.selectionChanged);
+          }),
+          () =>
+            Effect.sync(() => {
+              node.removeEventListener("pointerdown", keepSelection);
+              document.removeEventListener("keydown", focusActions, true);
+              document.removeEventListener("selectionchange", actions.selectionChanged);
+              actions.dispose();
+            }),
+        );
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            args = next;
+          }),
+        ).pipe(Effect.forkScoped);
+      }),
+    ),
+);
+
+/**
+ * apps/web AssistantSelectionToolbar's layout effect: places the toolbar above the selection at the
+ * message's edge, measured with the actions it shows, which wrap in a narrow timeline.
+ */
+export const CiteSelectionMessage = UiSchema.TaggedEnum({
+  Reported: { report: CiteSelectionReport },
+  PressedCite: {},
+  PressedAskInSideChat: {},
+  PressedReadFromHere: {},
+  FinishedReadFromHere: { id: Schema.String, error: Schema.NullOr(Schema.String) },
+  PressedEscape: {},
+});
+
+export const CiteSelectionEvents = UiSchema.TaggedEnum({
+  Cited: { citation: AssistantCitation },
+  /** apps/web's onAskInSideChat: a side chat starts with the selection cited in its unsent draft. */
+  AskedInSideChat: { citation: AssistantCitation },
+});
+
+const CiteButton = Html.ref("CiteSelectionButton", "button");
+const ReadButton = Html.ref("ReadFromHereButton", "button");
+
+/**
+ * apps/web's "Read from here": reads a reply aloud from the start of the page's selection, then
+ * clears the selection, which also dismisses the toolbar.
+ */
+class ReadFromSelection extends Command.Service<ReadFromSelection>()(
+  "t3/thread/ReadFromSelection",
+  {
+    args: { id: Schema.String, markdown: Schema.String, settings: ReadAloudSettings },
+    success: CiteSelectionMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const { controller, highlight } = yield* ReadAloud;
+      return ({ id, markdown, settings }) =>
+        Effect.gen(function* () {
+          const selection = typeof document === "undefined" ? null : focusedSelection();
+          const range =
+            selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+          const from =
+            range === null
+              ? null
+              : highlight.sourceAt(id, markdown, range.startContainer, range.startOffset);
+          selection?.removeAllRanges();
+          yield* Effect.promise(() =>
+            from === null
+              ? controller.start(id, markdown, settings)
+              : controller.start(id, markdown, settings, from, true),
+          );
+          const state = controller.getSnapshot();
+          return CiteSelectionMessage.FinishedReadFromHere({
+            id,
+            error: state.id === id && state.status === "error" ? (state.error ?? null) : null,
+          });
+        });
+    }),
+  );
+}
+
+/** Clears the page's selection once it was cited, which also dismisses the button. */
+const ClearSelection = Command.make("t3/thread/ClearSelection", { args: {} }, () =>
+  Effect.sync(() => {
+    if (typeof document !== "undefined") focusedSelection()?.removeAllRanges();
+    return Component.noop;
+  }),
+);
+
+/**
+ * apps/web AssistantSelectionToolbar: text selected in a response gets a floating "Cite" button;
+ * pressing it hands on the citation. Place it as a direct child of the timeline's scroller.
+ */
+export const CiteSelectionToolbar = Html.component({
+  name: "CiteSelectionToolbar",
+  props: Schema.Struct({
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    /** The thread's finished replies by message id, which read aloud can read from here. */
+    readable: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    /** Offers "Ask in side chat", which emits `AskedInSideChat`. */
+    asksInSideChat: Schema.optional(Schema.Boolean),
+    /** Another side chat is still starting: "Ask in side chat" keeps the selection for later. */
+    sideChatStarting: Schema.optional(Schema.Boolean),
+    /** What the chat publishes of apps/web's getShortcutContext, which the shortcut's `when` reads. */
+    shortcutValues: ShortcutValues,
+    /** The side chat this toolbar is in, or null for the main chat. */
+    sideChat: Schema.NullOr(Schema.String),
+  }),
+  model: Schema.Struct({
+    shown: Schema.NullOr(
+      Schema.Struct({ citation: AssistantCitation, placement: SelectionPlacement }),
+    ),
+  }),
+  message: CiteSelectionMessage,
+  events: CiteSelectionEvents,
+  reads: { i18n: I18n },
+  queries: {
+    settings: { query: LiveClientSettings, args: () => ({}) },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+  },
+  // A selection belongs to the page it was made on.
+  restore: false,
+})
+  .make({
+    init: () => ({ shown: null }),
+    update: {
+      Reported: ($, { report }) =>
+        CiteSelectionReport.match(report, {
+          Selected: (shown) => $.set({ shown }),
+          Cleared: () => ($.model.shown === null ? $ : $.set({ shown: null })),
+          RequestedFocus: () => {
+            const shown = $.model.shown;
+            const citable =
+              shown !== null && shown.citation.text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+            return $.run(
+              HtmlCommand.focus(citable ? CiteButton : ReadButton, () => Component.noop, {
+                preventScroll: true,
+              }),
+            );
+          },
+          PressedCiteShortcut: () => {
+            const shown = $.model.shown;
+            if (shown === null || shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+              return $;
+            }
+            return $.set({ shown: null })
+              .emit(CiteSelectionEvents.Cited({ citation: shown.citation }))
+              .run(ClearSelection.make());
+          },
+        }),
+      PressedCite: ($) => {
+        const shown = $.model.shown;
+        if (shown === null || shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+          return $;
+        }
+        return $.set({ shown: null })
+          .emit(CiteSelectionEvents.Cited({ citation: shown.citation }))
+          .run(ClearSelection.make());
+      },
+      PressedAskInSideChat: ($) => {
+        const shown = $.model.shown;
+        if (
+          shown === null ||
+          $.props.asksInSideChat !== true ||
+          $.props.sideChatStarting === true ||
+          shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH
+        ) {
+          return $;
+        }
+        return $.set({ shown: null })
+          .emit(CiteSelectionEvents.AskedInSideChat({ citation: shown.citation }))
+          .run(ClearSelection.make());
+      },
+      PressedReadFromHere: ($) => {
+        const shown = $.model.shown;
+        const settings = readAloudSettingsOf($.queries.settings);
+        const markdown = shown === null ? undefined : $.props.readable?.[shown.citation.messageId];
+        if (shown === null || settings === null || markdown === undefined) return $;
+        return $.set({ shown: null }).run(
+          ReadFromSelection.make({
+            id: readAloudId(
+              `${$.props.environmentId}:${$.props.threadId}`,
+              shown.citation.messageId,
+            ),
+            markdown,
+            settings,
+          }),
+        );
+      },
+      FinishedReadFromHere: ($, { id, error }) =>
+        error === null
+          ? $
+          : $.send(Toast.Owner, readAloudJumpFailed(messagesFor($.reads.i18n.locale), id, error)),
+      PressedEscape: ($) => $.set({ shown: null }),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const shown = model.shown;
+      const tooLong =
+        shown !== null && shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+      const settings = readAloudSettingsOf(h.queries.settings);
+      // Read aloud reads only finished replies, as the reply's own button does.
+      const readable =
+        shown !== null &&
+        settings !== null &&
+        settings.provider !== "off" &&
+        h.props.readable?.[shown.citation.messageId] !== undefined;
+      const asks = h.props.asksInSideChat === true;
+      return h.div
+        .class("contents")
+        .onMount(
+          WatchCiteSelection({
+            environmentId: h.props.environmentId,
+            threadId: h.props.threadId,
+            keybindings: keybindingsOf(h.queries.config),
+            shortcutValues: h.props.shortcutValues,
+            sideChat: h.props.sideChat,
+          }).pipe(Mount.map((report) => CiteSelectionMessage.Reported({ report }))),
+        )
+        .children(
+          shown !== null &&
+            h.div
+              .attr("role", "toolbar")
+              .attr("aria-label", m(msg("Selection actions")))
+              .attr("data-cite-selection", "")
+              .class(
+                "fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg",
+              )
+              .onMount(
+                PlaceSelectionToolbar({
+                  placement: shown.placement,
+                  actions: `${tooLong}:${asks}:${readable}`,
+                }),
+              )
+              .on(
+                "keydown",
+                ({ key }) => (key === "Escape" ? CiteSelectionMessage.PressedEscape() : undefined),
+                { preventDefault: true },
+              )
+              .children(
+                Button(h, {
+                  size: "sm",
+                  variant: "ghost",
+                  disabled: tooLong,
+                  onPress: CiteSelectionMessage.PressedCite(),
+                })
+                  .ref(CiteButton)
+                  .attr("data-assistant-cite-action", tooLong ? "disabled" : "enabled")
+                  .attr(
+                    "aria-label",
+                    tooLong
+                      ? m(msg("Selection is too long to cite"))
+                      : m(msg("Cite selection in composer")),
+                  )
+                  .children(
+                    LucideIcon(h, Quote).attr("aria-hidden", "true"),
+                    h.span.children(
+                      tooLong
+                        ? m(msg("Shorten selection"))
+                        : m(msg({ context: "verb, button that quotes the selected text" })`Cite`),
+                    ),
+                  ),
+                asks &&
+                  Button(h, {
+                    size: "sm",
+                    variant: "ghost",
+                    disabled: tooLong,
+                    onPress: CiteSelectionMessage.PressedAskInSideChat(),
+                  }).children(
+                    LucideIcon(h, MessagesSquare).attr("aria-hidden", "true"),
+                    h.span.children(m(msg("Ask in side chat"))),
+                  ),
+                readable &&
+                  Button(h, {
+                    size: "sm",
+                    variant: "ghost",
+                    onPress: CiteSelectionMessage.PressedReadFromHere(),
+                  })
+                    .ref(ReadButton)
+                    .children(
+                      LucideIcon(h, Volume2).attr("aria-hidden", "true"),
+                      h.span.children(m(msg("Read from here"))),
+                    ),
+              ),
+        );
+    },
+  })
+  .pipe(Component.provide([LiveClientSettings.layer, ReadFromSelection.layer]));
+
+const readAloudSettingsOf = (
+  settings: AsyncResult.AsyncResult<{ readonly readAloud: ReadAloudSettings }, unknown>,
+) => (AsyncResult.isSuccess(settings) ? settings.value.readAloud : null);
+
+const CITATION_HIGHLIGHT = "t3-assistant-citation";
+/** On the root while a cited quote is painted; its `::highlight` rule matches only under it. */
+const CITATION_HIGHLIGHT_MARKER = "data-citation-highlights";
+const CITATION_HIGHLIGHT_MS = 3000;
+
+/**
+ * apps/web AssistantCitationSource: once the cited response renders, scrolls its quoted passage
+ * into view and highlights it for a moment, then reports `Revealed`, so the view stops placing it
+ * and a remount never reveals the quote again. Mounted on a hidden child of the timeline's
+ * scroller.
+ */
+export const RevealCitation = Mount.makeStream(
+  "RevealCitation",
+  { args: { href: Schema.String } },
+  (node: HTMLElement, initial) =>
+    Stream.callback<"Revealed">((events) =>
+      Effect.gen(function* () {
+        const viewport = node.parentElement;
+        const api = highlightApi();
+        if (viewport === null) return;
+        let observer: MutationObserver | null = null;
+        const stop = () => {
+          observer?.disconnect();
+          observer = null;
+        };
+        const reveal = (href: string) => {
+          const citation = parseAssistantCitationHref(href);
+          if (citation === null) return true;
+          const source = [
+            ...viewport.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
+          ].find((element) => element.dataset.assistantCitationSource === citation.messageId);
+          if (source === undefined) return false;
+          const range = resolveAssistantCitationRange(source, citation);
+          const rect = (range ?? source).getBoundingClientRect();
+          if (rect.height <= 0) return false;
+          const box = viewport.getBoundingClientRect();
+          viewport.scrollTop += rect.top - box.top - Math.min(120, viewport.clientHeight / 3);
+          // The highlight outlives this mount, which ends as soon as it reports.
+          if (range !== null && api !== null) {
+            api.registry.set(CITATION_HIGHLIGHT, api.make([range]));
+            node.ownerDocument.documentElement.setAttribute(CITATION_HIGHLIGHT_MARKER, "");
+            window.setTimeout(() => {
+              api.registry.delete(CITATION_HIGHLIGHT);
+              node.ownerDocument.documentElement.removeAttribute(CITATION_HIGHLIGHT_MARKER);
+            }, CITATION_HIGHLIGHT_MS);
+          }
+          Queue.offerUnsafe(events, "Revealed");
+          return true;
+        };
+        // The list renders the cited row after its jump lands, so wait for it to appear.
+        const start = (href: string) => {
+          stop();
+          if (href === "" || reveal(href)) return;
+          observer = new MutationObserver(() => {
+            if (reveal(href)) {
+              observer?.disconnect();
+              observer = null;
+            }
+          });
+          observer.observe(viewport, { subtree: true, childList: true, characterData: true });
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => requestAnimationFrame(() => start(initial.href))),
+          (frame) =>
+            Effect.sync(() => {
+              cancelAnimationFrame(frame);
+              stop();
+            }),
+        );
+      }),
+    ),
+);
+
+/** apps/web forwardWheelToTimeline: a wheel over the minimap scrolls the timeline beside it. */
+export const ForwardMinimapWheel = Mount.make(
+  "ForwardMinimapWheel",
+  { args: {} },
+  (node: HTMLElement) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const onWheel = (event: WheelEvent) => {
+          // Shift-wheel scrolls sideways; trackpads can add vertical noise to a horizontal swipe.
+          const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
+          if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || horizontal) return;
+          const timeline = node.parentElement?.querySelector<HTMLElement>("[data-thread-timeline]");
+          if (!timeline) return;
+          event.preventDefault();
+          const unit =
+            event.deltaMode === WheelEvent.DOM_DELTA_LINE
+              ? 16
+              : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                ? timeline.clientHeight
+                : 1;
+          timeline.scrollBy({ top: event.deltaY * unit });
+        };
+        node.addEventListener("wheel", onWheel, { passive: false });
+        return onWheel;
+      }),
+      (onWheel) => Effect.sync(() => node.removeEventListener("wheel", onWheel)),
+    ).pipe(Effect.as(Component.noop)),
+);
+
+// apps/web CommandOutputPanel FOLLOW_SLACK_PX: this close to the bottom still counts as following.
+const FOLLOW_SLACK_PX = 8;
+
+/**
+ * apps/web CommandOutputPanel's follow: the output scroller stays pinned to its end as output
+ * arrives, until the reader scrolls up; scrolling back to the end follows again.
+ */
+export const FollowOutputEnd = Mount.make("FollowOutputEnd", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      if (typeof MutationObserver === "undefined") return null;
+      let follow = true;
+      const pin = () => {
+        if (follow) node.scrollTop = node.scrollHeight;
+      };
+      const onScroll = () => {
+        follow = node.scrollHeight - node.scrollTop - node.clientHeight <= FOLLOW_SLACK_PX;
+      };
+      const observer = new MutationObserver(pin);
+      observer.observe(node, { childList: true, subtree: true, characterData: true });
+      node.addEventListener("scroll", onScroll, { passive: true });
+      pin();
+      return { observer, onScroll };
+    }),
+    (follow) =>
+      Effect.sync(() => {
+        if (follow === null) return;
+        follow.observer.disconnect();
+        node.removeEventListener("scroll", follow.onScroll);
+      }),
+  ).pipe(Effect.as(Component.noop)),
+);
+
+/**
+ * apps/web ThreadNowLine's measure: marks the line `data-text-cut-off` while its text does not
+ * fit, so actions that only repeat the text show then. New text can overflow without a resize.
+ */
+export const MarkTextCutOff = Mount.make("MarkTextCutOff", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const measure = () =>
+        node.parentElement?.toggleAttribute(
+          "data-text-cut-off",
+          node.scrollWidth > node.clientWidth,
+        );
+      measure();
+      if (typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") {
+        return null;
+      }
+      const resize = new ResizeObserver(measure);
+      resize.observe(node);
+      const mutation = new MutationObserver(measure);
+      mutation.observe(node, { childList: true, subtree: true, characterData: true });
+      return { resize, mutation };
+    }),
+    (observers) =>
+      Effect.sync(() => {
+        observers?.resize.disconnect();
+        observers?.mutation.disconnect();
+      }),
+  ).pipe(Effect.as(Component.noop)),
+);
+
+/**
+ * apps/web's focus on entering a thread: the composer or terminal last focused in it, else the
+ * open drawer's terminal, else the composer. A coarse pointer, a sidebar row being renamed, or
+ * focus already inside the thread keeps focus where it is, as does a phone-width window, where
+ * apps/web's resting composer hides its prompt. Runs each time the thread shows.
+ */
+export const FocusOnEnter = Mount.make(
+  "FocusOnEnter",
+  { args: { onScreen: Schema.Boolean, terminalOpen: Schema.Boolean } },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      if (typeof window === "undefined" || !("addEventListener" in node)) return Component.noop;
+      let args = initial;
+      let frame = 0;
+      let last: "composer" | HTMLElement | null = null;
+      const remember = (event: FocusEvent) => {
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (target?.closest('[data-workspace-area="composer"]')) last = "composer";
+        else if (target?.matches(".t3-ghostty-input")) last = target;
+      };
+      const composer = () =>
+        node.querySelector<HTMLElement>('[data-workspace-area="composer"] [data-composer-prompt]');
+      const target = () => {
+        if (last instanceof HTMLElement && last.isConnected && node.contains(last)) return last;
+        if (last === "composer") return composer();
+        const terminal = args.terminalOpen
+          ? node.querySelector<HTMLElement>('[data-terminal-owner="drawer"] .t3-ghostty-input')
+          : null;
+        return terminal ?? composer();
+      };
+      const enter = () => {
+        cancelAnimationFrame(frame);
+        const from = node.ownerDocument.activeElement;
+        // A frame later, once the thread shows and a click on its sidebar row has landed. A thread
+        // still loading has no composer yet: try again each frame, for about a second, while focus
+        // stays where the switch left it.
+        const attempt = (left: number) => {
+          frame = 0;
+          const view = node.ownerDocument.defaultView ?? window;
+          if (!args.onScreen || view.matchMedia("(pointer: coarse)").matches) return;
+          const active = node.ownerDocument.activeElement;
+          if (active !== from || active?.matches("[data-sidebar-row] input")) return;
+          if (active !== null && node.contains(active)) return;
+          const next = target();
+          if (next?.matches("[data-composer-prompt]") && view.matchMedia("(width < 40rem)").matches)
+            return;
+          if (next !== null) next.focus({ preventScroll: true });
+          else if (left > 0) frame = requestAnimationFrame(() => attempt(left - 1));
+        };
+        frame = requestAnimationFrame(() => attempt(60));
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          node.addEventListener("focusin", remember);
+          if (args.onScreen) enter();
+        }),
+        () =>
+          Effect.sync(() => {
+            node.removeEventListener("focusin", remember);
+            cancelAnimationFrame(frame);
+          }),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          const entered = next.onScreen && !args.onScreen;
+          args = next;
+          if (entered) enter();
+        }),
+      );
+      return Component.noop;
+    }),
+);
+
+const remPx = (view: Window, value: string) => {
+  const amount = Number.parseFloat(value);
+  if (!Number.isFinite(amount)) return 0;
+  return value.trim().endsWith("rem")
+    ? amount * Number.parseFloat(view.getComputedStyle(view.document.documentElement).fontSize)
+    : amount;
+};
+
+/**
+ * apps/web's ChatCanvas measurement: writes the canvas width the lane CSS works from, and reports
+ * whether the inline details card fits beside a 40rem chat column (apps/web's
+ * resolveThreadDetailsCardLayout); when it doesn't, the card opens as a popover instead.
+ */
+export const TrackChatCanvas = Mount.makeStream(
+  "TrackChatCanvas",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<{ readonly fits: boolean; readonly tall: boolean }>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const view = node.ownerDocument.defaultView ?? window;
+          let reported = "";
+          const measure = () => {
+            const width = node.clientWidth;
+            // A kept-alive thread in the background measures 0; its last layout stands.
+            if (width === 0) return;
+            const timeline = node.querySelector<HTMLElement>("[data-thread-timeline]");
+            const gutter = timeline ? (timeline.offsetWidth - timeline.clientWidth) / 2 : 0;
+            const styles = view.getComputedStyle(node);
+            const card = remPx(view, styles.getPropertyValue("--thread-details-panel-width"));
+            const pad = remPx(
+              view,
+              view.matchMedia("(min-width: 640px)").matches ? "3rem" : "0.75rem",
+            );
+            const fits = width - card - 12 - 32 - pad >= remPx(view, "40rem");
+            // apps/web resolveThreadDetailsCardLayout: below 160px of height, above a floating
+            // preview that overlaps it (--details-card-pip-top) or in a short window, the card
+            // opens as a popover instead.
+            const header = node.querySelector<HTMLElement>(":scope > [data-chat-header]");
+            const top = (header ? header.offsetTop + header.offsetHeight : 0) + 12;
+            const preview = Number.parseFloat(
+              node.style.getPropertyValue("--details-card-pip-top"),
+            );
+            const below = node.clientHeight - top - 12;
+            const tall =
+              (Number.isFinite(preview) ? Math.min(below, preview - top - 12) : below) >= 160;
+            // Batch all writes after reads so measuring doesn't force extra layouts.
+            const write = (name: string, value: string) => {
+              if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+            };
+            write("--chat-canvas-width", `${width}px`);
+            write("--chat-timeline-gutter", `${gutter}px`);
+            const key = `${fits}:${tall}`;
+            if (key !== reported) {
+              reported = key;
+              Queue.offerUnsafe(queue, { fits, tall });
+            }
+          };
+          // The observer's first report comes after layout, before paint, so the mount doesn't force
+          // a layout of the view it is still building.
+          const observer = new view.ResizeObserver(measure);
+          observer.observe(node);
+          const preview = new MutationObserver(measure);
+          preview.observe(node, { attributes: true, attributeFilter: ["style"] });
+          return { observer, preview };
+        }),
+        ({ observer, preview }) =>
+          Effect.sync(() => {
+            observer.disconnect();
+            preview.disconnect();
+          }),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
+const UP_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
+// Controls where Space / Shift+Space activates the widget instead of scrolling the viewport.
+const SPACE_ACTIVATED_SELECTOR = [
+  "button",
+  "summary",
+  "audio[controls]",
+  "video[controls]",
+  '[role="application"]',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="radio"]',
+  '[role="switch"]',
+  '[role="tab"]',
+].join(",");
+
+/** A key that scrolls up: an up key alone, or Shift+Space outside a control Space presses. */
+export function scrollsUp(event: {
+  readonly key: string;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly target: EventTarget | null;
+}): boolean {
+  if (event.altKey || event.ctrlKey || event.metaKey) return false;
+  if (event.key === " ") {
+    return (
+      event.shiftKey &&
+      !(
+        event.target !== null &&
+        event.target instanceof Element &&
+        event.target.closest(SPACE_ACTIVATED_SELECTOR) !== null
+      )
+    );
+  }
+  return UP_KEYS.has(event.key) && !event.shiftKey;
+}
+// Wide enough for an overlay scrollbar, which takes no layout space.
+const SCROLLBAR_HIT_PX = 16;
+
+/** The element that scrolls `node`: the closest match of `selector`, else the nearest scroller. */
+const scrollerOf = (node: HTMLElement, selector: string | null): HTMLElement | null => {
+  if (selector !== null) return node.closest<HTMLElement>(selector);
+  for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return null;
+};
+
+/**
+ * apps/web's timeline navigation: the reader moving the timeline up, by wheel, touch, the
+ * scrollbar, a scroll key or a text selection dragged past its top, which lets go of the live
+ * end. Growth below and the list's own scrolling are not the reader's, so they never let go.
+ */
+export const TrackTimelineNavigation = Mount.makeStream(
+  "TrackTimelineNavigation",
+  { args: { scrollContainer: Schema.NullOr(Schema.String) } },
+  (node: HTMLElement, initial) =>
+    Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const scroller =
+            typeof window === "undefined" || !("closest" in node)
+              ? null
+              : scrollerOf(node, initial.scrollContainer);
+          if (scroller === null) return () => {};
+          const navigated = () => {
+            if (scroller.scrollHeight > scroller.clientHeight + 1)
+              Queue.offerUnsafe(queue, undefined);
+          };
+          const wheel = (event: WheelEvent) => {
+            if (!event.ctrlKey && event.deltaY < 0) navigated();
+          };
+          const touch = () => navigated();
+          // A selection dragged past the top scrolls with no wheel, key or touch event, so that
+          // scroll counts while the mouse button that started the selection is held.
+          let mouseHeld = false;
+          let lastTop = 0;
+          const release = () => {
+            mouseHeld = false;
+          };
+          const selectingText = () => {
+            const selection = scroller.ownerDocument.getSelection();
+            return (
+              mouseHeld &&
+              selection !== null &&
+              !selection.isCollapsed &&
+              scroller.contains(selection.anchorNode)
+            );
+          };
+          const scrolled = () => {
+            if (!mouseHeld) return;
+            const top = scroller.scrollTop;
+            if (top < lastTop && selectingText()) navigated();
+            lastTop = top;
+          };
+          const pointer = (event: PointerEvent) => {
+            mouseHeld = event.button === 0 && event.pointerType === "mouse";
+            if (mouseHeld) lastTop = scroller.scrollTop;
+            const onScrollbar =
+              event.target === scroller &&
+              scroller.getBoundingClientRect().right - event.clientX <=
+                Math.max(SCROLLBAR_HIT_PX, scroller.offsetWidth - scroller.clientWidth);
+            if (onScrollbar) navigated();
+          };
+          // Clicking message text can leave focus on body, so scroll keys count from there too.
+          const key = (event: KeyboardEvent) => {
+            if (!scrollsUp(event) || event.defaultPrevented) return;
+            const target = event.target;
+            if (
+              target !== scroller.ownerDocument.body &&
+              !(target instanceof Node && scroller.contains(target))
+            ) {
+              return;
+            }
+            if (target instanceof Element && target.closest("input, textarea, [contenteditable]"))
+              return;
+            navigated();
+          };
+          // apps/web's composer page keys: PageUp/PageDown in this view's composer page the
+          // timeline once the prompt itself can't scroll that way.
+          const viewRoot = (element: Element) =>
+            element.closest("[data-side-chat-pane], [data-thread-view]");
+          const ownRoot = viewRoot(scroller);
+          const composerTarget = (target: EventTarget | null) =>
+            ownRoot !== null &&
+            target instanceof Element &&
+            target.closest("[data-chat-composer-surface]") !== null &&
+            viewRoot(target) === ownRoot
+              ? target
+              : null;
+          const composerOverlap = () => {
+            const surface = ownRoot?.querySelector("[data-chat-composer-surface]");
+            if (!surface) return 0;
+            const overlap =
+              scroller.getBoundingClientRect().bottom - surface.getBoundingClientRect().top;
+            return Math.max(0, overlap);
+          };
+          const pages = createPageScrollController({
+            getContainer: () => scroller,
+            getScrollPaddingBottomPx: composerOverlap,
+            onScrollStart: (pageKey) => {
+              const atEnd = scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+              if (pageKey === "PageUp" || !atEnd) navigated();
+            },
+          });
+          const promptScroller = (element: Element) => {
+            for (
+              let current: Element | null = element;
+              current !== null && current.closest("[data-chat-composer-surface]") !== null;
+              current = current.parentElement
+            ) {
+              if (
+                current instanceof HTMLElement &&
+                current.scrollHeight > current.clientHeight + 1 &&
+                /(auto|scroll)/.test(getComputedStyle(current).overflowY)
+              ) {
+                return current;
+              }
+            }
+            return null;
+          };
+          const pageKeyDown = (event: KeyboardEvent) => {
+            const target = composerTarget(event.target);
+            if (target === null) return;
+            if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) pages.releaseActiveKey();
+            if (event.key !== "PageUp" && event.key !== "PageDown") return;
+            const prompt = promptScroller(target);
+            const pageKey = getTimelinePageScrollKey({
+              altKey: event.altKey,
+              clientHeight: prompt?.clientHeight ?? 0,
+              ctrlKey: event.ctrlKey,
+              defaultPrevented: event.defaultPrevented,
+              isComposing: event.isComposing,
+              key: event.key,
+              keyCode: event.keyCode,
+              metaKey: event.metaKey,
+              scrollHeight: prompt?.scrollHeight ?? 0,
+              scrollTop: prompt?.scrollTop ?? 0,
+              shiftKey: event.shiftKey,
+            });
+            if (pageKey === null) {
+              pages.releaseActiveKey();
+              return;
+            }
+            event.preventDefault();
+            pages.handleKeyDown(pageKey);
+          };
+          const pageKeyUp = (event: KeyboardEvent) => pages.handleKeyUp(event.key);
+          const pageBlur = (event: FocusEvent) => {
+            if (composerTarget(event.target) !== null) pages.releaseActiveKey();
+          };
+          scroller.ownerDocument.addEventListener("keydown", pageKeyDown);
+          scroller.ownerDocument.addEventListener("keyup", pageKeyUp);
+          scroller.ownerDocument.addEventListener("focusout", pageBlur);
+          scroller.addEventListener("wheel", wheel, { passive: true });
+          scroller.addEventListener("touchmove", touch, { passive: true });
+          scroller.addEventListener("pointerdown", pointer, { passive: true });
+          scroller.addEventListener("scroll", scrolled, { passive: true });
+          const view = scroller.ownerDocument.defaultView;
+          view?.addEventListener("pointerup", release, true);
+          view?.addEventListener("pointercancel", release, true);
+          scroller.ownerDocument.addEventListener("keydown", key);
+          return () => {
+            scroller.removeEventListener("wheel", wheel);
+            scroller.removeEventListener("touchmove", touch);
+            scroller.removeEventListener("pointerdown", pointer);
+            scroller.removeEventListener("scroll", scrolled);
+            view?.removeEventListener("pointerup", release, true);
+            view?.removeEventListener("pointercancel", release, true);
+            scroller.ownerDocument.removeEventListener("keydown", key);
+            scroller.ownerDocument.removeEventListener("keydown", pageKeyDown);
+            scroller.ownerDocument.removeEventListener("keyup", pageKeyUp);
+            scroller.ownerDocument.removeEventListener("focusout", pageBlur);
+            pages.dispose();
+          };
+        }),
+        (release) => Effect.sync(release),
+      ),
+    ),
+);
+
+/** Where the timeline's history ends: what `PrefetchEarlierHistory` loads toward. */
+export const HistoryEdge = Schema.Struct({
+  hasEarlier: Schema.Boolean,
+  loading: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  /** The oldest loaded row, which changes when a page lands above it and not on live appends. */
+  leadingRowId: Schema.NullOr(Schema.String),
+  /** Gaps a jump left, each drawn as an element marked `data-history-gap` with its seam. */
+  gaps: Schema.Array(Schema.Struct({ seamItemId: Schema.String, atEnd: Schema.Boolean })),
+  /** The list is placing itself, holding a turn, or a find or citation is moving it. */
+  suppressed: Schema.Boolean,
+});
+
+/**
+ * apps/web's scroll history prefetch: as the reader nears the top, or a gap a jump left, the
+ * next page loads ahead of them, by the shared rules of `transitionThreadHistoryAutoLoad`.
+ * Reports the page to load: null for the one above the top, else the gap's seam.
+ */
+export const PrefetchEarlierHistory = Mount.makeStream(
+  "PrefetchEarlierHistory",
+  {
+    args: {
+      threadId: ThreadId,
+      scrollContainer: Schema.NullOr(Schema.String),
+      edge: HistoryEdge,
+    },
+  },
+  (node: HTMLElement, initial, changes) =>
+    Stream.callback<string | null>(
+      Effect.fnUntraced(function* (queue) {
+        if (typeof window === "undefined" || !("closest" in node)) return;
+        const scroller = scrollerOf(node, initial.scrollContainer);
+        if (scroller === null) return;
+        let args = initial;
+        let state = INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE;
+        let frame: number | null = null;
+        let pendingType: "scroll" | "sync" | null = null;
+        const canSkipIdleRead = () =>
+          !args.edge.hasEarlier && args.edge.gaps.length === 0 && state.phase === "idle";
+        const gapOffset = (seamItemId: string, atEnd: boolean) => {
+          const gap = [...scroller.querySelectorAll<HTMLElement>("[data-history-gap]")].find(
+            (element) => element.dataset["historyGap"] === seamItemId,
+          );
+          if (gap === undefined) return atEnd ? scroller.scrollHeight : Number.NaN;
+          return (
+            gap.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top +
+            scroller.scrollTop
+          );
+        };
+        const dispatch = (type: "scroll" | "intent-up" | "sync" | "layout-settled") => {
+          const { edge } = args;
+          if ((type === "scroll" || type === "sync") && canSkipIdleRead()) return;
+          const next = transitionThreadHistoryAutoLoad(state, {
+            type,
+            viewport: {
+              scrollOffset: scroller.scrollTop,
+              viewportSize: scroller.clientHeight,
+              contentSize: scroller.scrollHeight,
+              timestampMs: performance.now(),
+              suppressed: edge.suppressed,
+            },
+            boundary: {
+              hasMoreHistory: edge.hasEarlier,
+              loading: edge.loading,
+              error: edge.error,
+              leadingItemId: edge.leadingRowId,
+              gaps: edge.gaps.map(({ seamItemId, atEnd }) => ({
+                seamItemId,
+                offset: gapOffset(seamItemId, atEnd),
+              })),
+            },
+          });
+          state = next.state;
+          if (next.effect?.type === "load") {
+            const target = next.effect.target;
+            Queue.offerUnsafe(queue, target.kind === "top" ? null : target.seamItemId);
+          }
+        };
+        const cancelFrame = () => {
+          if (frame !== null) cancelAnimationFrame(frame);
+          frame = null;
+          pendingType = null;
+        };
+        // A landed page settles once the list has laid it out, the frame after.
+        const settleLater = () => {
+          if (state.phase !== "settling") return;
+          if (frame !== null) cancelAnimationFrame(frame);
+          pendingType = null;
+          frame = requestAnimationFrame(() => {
+            frame = null;
+            if (state.phase === "settling") dispatch("layout-settled");
+          });
+        };
+        // Reads run in rAF so scroll and prop updates never force layout mid-patch.
+        const scheduleDispatch = (type: "scroll" | "sync") => {
+          if (canSkipIdleRead()) return;
+          if (pendingType === "scroll" && type === "sync") {
+            // Keep scroll priority if both arrive before the next frame.
+          } else {
+            pendingType = type;
+          }
+          if (frame !== null) return;
+          frame = requestAnimationFrame(() => {
+            const nextType = pendingType ?? "sync";
+            frame = null;
+            pendingType = null;
+            dispatch(nextType);
+            settleLater();
+          });
+        };
+        const atTop = () => scroller.scrollTop <= 1;
+        const onScroll = () => scheduleDispatch("scroll");
+        const onWheel = (event: WheelEvent) => {
+          if (canSkipIdleRead()) return;
+          if (!event.ctrlKey && event.deltaY < 0 && atTop()) dispatch("intent-up");
+        };
+        const onKey = (event: KeyboardEvent) => {
+          if (canSkipIdleRead()) return;
+          if (scrollsUp(event) && !event.defaultPrevented && atTop()) dispatch("intent-up");
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            scroller.addEventListener("scroll", onScroll, { passive: true });
+            scroller.addEventListener("wheel", onWheel, { passive: true });
+            scroller.ownerDocument.addEventListener("keydown", onKey);
+          }),
+          () =>
+            Effect.sync(() => {
+              cancelFrame();
+              scroller.removeEventListener("scroll", onScroll);
+              scroller.removeEventListener("wheel", onWheel);
+              scroller.ownerDocument.removeEventListener("keydown", onKey);
+            }),
+        );
+        // A frame later, once the new view is laid out, so the mount doesn't force that layout.
+        scheduleDispatch("sync");
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            if (next.threadId !== args.threadId) {
+              cancelFrame();
+              state = transitionThreadHistoryAutoLoad(state, { type: "reset" }).state;
+            }
+            args = next;
+            scheduleDispatch("sync");
+          }),
+        ).pipe(Effect.forkScoped);
+      }),
+    ),
+);
+
+/**
+ * Closes the details card's popover on a press outside it or Escape, as apps/web's Base UI
+ * popover does. Its own menus portal out, and the toggle handles itself.
+ */
+export const DismissDetailsPopover = Mount.makeStream(
+  "DismissDetailsPopover",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const document = node.ownerDocument;
+          const outside = (target: EventTarget | null) =>
+            target instanceof Element &&
+            !node.contains(target) &&
+            target.closest(
+              "[data-panel-layout-controls], [data-slot=popup-positioner], [role=dialog]",
+            ) === null;
+          const onPointerDown = (event: PointerEvent) => {
+            if (outside(event.target)) Queue.offerUnsafe(queue, undefined);
+          };
+          const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape" && !event.defaultPrevented)
+              Queue.offerUnsafe(queue, undefined);
+          };
+          document.addEventListener("pointerdown", onPointerDown, true);
+          document.addEventListener("keydown", onKeyDown);
+          return { onPointerDown, onKeyDown };
+        }),
+        ({ onPointerDown, onKeyDown }) =>
+          Effect.sync(() => {
+            node.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
+            node.ownerDocument.removeEventListener("keydown", onKeyDown);
+          }),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
+/**
+ * The room below the end that lets the anchored message reach the top of the timeline, as
+ * apps/web's anchored end space: the viewport's height less what already follows the message,
+ * so it shrinks to nothing as the reply fills the view. A timeline that fits its view gets none,
+ * as apps/web's moves nothing there.
+ */
+export const AnchorEndSpace = Mount.make(
+  "AnchorEndSpace",
+  { args: { anchorKey: Schema.String, scrollContainer: Schema.NullOr(Schema.String) } },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      if (typeof window === "undefined" || !("closest" in node)) return Component.noop;
+      let args = initial;
+      const list = node.closest<HTMLElement>('[data-slot="virtual-list"]');
+      const scroller = scrollerOf(node, args.scrollContainer);
+      if (list === null || scroller === null) return Component.noop;
+      let overflowed: boolean | null = null;
+      const fit = () => {
+        const anchor = list.querySelector<HTMLElement>(
+          `[data-key="${CSS.escape(args.anchorKey)}"]`,
+        );
+        if (anchor === null) return;
+        const current = node.offsetHeight;
+        overflowed ??= scroller.scrollHeight - current > scroller.clientHeight + 1;
+        if (!overflowed) return;
+        const box = scroller.getBoundingClientRect();
+        const anchorTop = anchor.getBoundingClientRect().top - box.top + scroller.scrollTop;
+        const reach = scroller.scrollHeight - current - scroller.clientHeight;
+        const next = Math.max(0, Math.ceil(anchorTop - reach));
+        if (Math.abs(next - current) >= 1) node.style.height = `${next}px`;
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const observer = new ResizeObserver(fit);
+          observer.observe(list);
+          observer.observe(scroller);
+          fit();
+          return observer;
+        }),
+        (observer) => Effect.sync(() => observer.disconnect()),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          if (next.anchorKey !== args.anchorKey) overflowed = null;
+          args = next;
+          fit();
+        }),
+      );
+      return Component.noop;
+    }),
+);

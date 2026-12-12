@@ -1,0 +1,240 @@
+import { isWindowsPlatform } from "@t3tools/client-runtime/state/projects";
+import type { NotificationMode } from "@t3tools/contracts/settings";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { desktopBridge } from "../../lib/desktop.ts";
+import completionUrl from "./assets/notification-completion.mp3";
+import inputUrl from "./assets/notification-input.mp3";
+
+// apps/web's threadNotifications.ts: browser notifications, their favicon badge and the alert
+// sounds. They are page-wide browser state, held by one `SystemNotifications` service.
+
+export const hasNotificationSound = (mode: NotificationMode) =>
+  mode === "sound" || mode === "notifications-and-sound";
+
+export const hasDesktopNotifications = (mode: NotificationMode) =>
+  mode === "notifications" || mode === "notifications-and-sound";
+
+const TAG_HASH_OFFSET_BASIS = 0xcbf29ce484222325n;
+const TAG_HASH_PRIME = 0x100000001b3n;
+const TAG_HASH_MASK = 0xffffffffffffffffn;
+
+/** Windows drops toast notifications with the 73-character environment/thread tag. */
+export function threadNotificationTag(environmentId: string, threadId: string): string {
+  const key = `${environmentId}:${threadId}`;
+  let hash = TAG_HASH_OFFSET_BASIS;
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= BigInt(key.charCodeAt(index));
+    hash = (hash * TAG_HASH_PRIME) & TAG_HASH_MASK;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+export function makeSystemNotifications() {
+  let originalFavicon: HTMLLinkElement | undefined;
+  let badgeFavicon: HTMLLinkElement | undefined;
+
+  function badgeImage(count: number): string | null {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.fillStyle = "#e5484d";
+    context.beginPath();
+    context.arc(32, 32, 28, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = "white";
+    context.font = `600 ${count > 9 ? 30 : 40}px "Segoe UI", sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(count > 9 ? "9+" : String(count), 32, 34);
+    return canvas.toDataURL("image/png");
+  }
+
+  /**
+   * The unread count on the tab's favicon; 0 puts the page's own icon back. The desktop app
+   * shows it on the dock or taskbar instead, where only Windows needs the drawn image.
+   */
+  function setNotificationBadge(count: number) {
+    if (desktopBridge !== undefined) {
+      const image =
+        count > 0 && desktopBridge.getClientPlatform() === "win32" ? badgeImage(count) : null;
+      void desktopBridge.setNotificationBadge({ count, image }).catch(() => undefined);
+      return;
+    }
+    if (count > 0) {
+      const image = badgeImage(count);
+      if (image === null) return;
+      if (!badgeFavicon) {
+        originalFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? undefined;
+        badgeFavicon = document.createElement("link");
+        badgeFavicon.rel = "icon";
+        badgeFavicon.type = "image/png";
+        badgeFavicon.sizes.value = "64x64";
+        originalFavicon?.remove();
+        document.head.append(badgeFavicon);
+      }
+      badgeFavicon.href = image;
+    } else if (badgeFavicon) {
+      badgeFavicon.remove();
+      badgeFavicon = undefined;
+      if (originalFavicon) document.head.append(originalFavicon);
+      originalFavicon = undefined;
+    }
+  }
+
+  const pending = new Map<string, Notification>();
+  let notificationSequence = 0;
+
+  /** Closes every shown notification and clears the badge, as returning to the window does. */
+  function clearPendingNotifications() {
+    for (const notification of pending.values()) notification.close();
+    pending.clear();
+    setNotificationBadge(0);
+  }
+
+  /** Closes a thread's notification once that thread is open. */
+  function closeThreadNotification(tag: string) {
+    const notification = pending.get(tag);
+    if (notification === undefined) return;
+    notification.close();
+    pending.delete(tag);
+    setNotificationBadge(pending.size);
+  }
+
+  /** Whether the page is out of view, where a toast would go unseen. */
+  const pageInBackground = () => document.visibilityState !== "visible" || !document.hasFocus();
+
+  /**
+   * Shows a browser notification while the page is in the background and permission is granted;
+   * `onClick` runs when the user clicks it. Returns false when nothing was shown. A new one for
+   * the same `tag` replaces the last.
+   */
+  function showSystemNotification(input: {
+    readonly title: string;
+    readonly body: string;
+    readonly tag: string;
+    /** Keeps the toast up until clicked, where Windows would move it unclickable into its center. */
+    readonly sticky: boolean;
+    readonly onClick: () => void;
+    readonly onClose: () => void;
+  }): boolean {
+    if (
+      !pageInBackground() ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    )
+      return false;
+    const windows = isWindowsPlatform(navigator.platform);
+    try {
+      const notification = new Notification(input.title, {
+        body: input.body,
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+        // the previous one is closed below instead.
+        tag: windows ? `${input.tag}-${(notificationSequence += 1)}` : input.tag,
+        silent: true,
+        requireInteraction: input.sticky && windows,
+      });
+      pending.get(input.tag)?.close();
+      pending.set(input.tag, notification);
+      setNotificationBadge(pending.size);
+      notification.addEventListener("click", () => {
+        notification.close();
+        window.focus();
+        // Renderer focus cannot raise an Electron window; the desktop spends the click's activation.
+        void desktopBridge?.revealWindow().catch(() => undefined);
+        input.onClick();
+      });
+      notification.addEventListener("close", () => {
+        if (pending.get(input.tag) === notification) {
+          pending.delete(input.tag);
+          setNotificationBadge(pending.size);
+        }
+        input.onClose();
+      });
+      return true;
+    } catch {
+      // Some browsers throw outside a service worker; the toast and sound still run.
+      return false;
+    }
+  }
+
+  let audioContext: AudioContext | undefined;
+  const buffers = new Map<string, Promise<AudioBuffer>>();
+  /** When each sound's current playback ends, on the audio context's clock. */
+  const playingUntil = new Map<string, number>();
+
+  function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
+    let buffer = buffers.get(url);
+    if (!buffer) {
+      buffer = fetch(url)
+        .then((response) => response.arrayBuffer())
+        .then((data) => context.decodeAudioData(data))
+        .catch((error: unknown) => {
+          buffers.delete(url);
+          throw error;
+        });
+      buffers.set(url, buffer);
+    }
+    return buffer;
+  }
+
+  /** Called from a gesture so browsers allow later background playback. */
+  function unlockNotificationAudio() {
+    // Firefox's dom.webaudio.enabled=false removes AudioContext; the setting change that called
+    // this must still save (apps/web).
+    if (typeof AudioContext === "undefined") return;
+    const firstUnlock = audioContext === undefined;
+    audioContext ??= new AudioContext();
+    void audioContext.resume().catch(() => undefined);
+    if (!firstUnlock) return;
+    // Fetch and decode during interaction so the first alert is ready when the thread finishes.
+    for (const url of [completionUrl, inputUrl]) {
+      void loadNotificationBuffer(audioContext, url).catch(() => undefined);
+    }
+  }
+
+  async function playNotificationSound(kind: "completion" | "input") {
+    if (!audioContext || audioContext.state !== "running") return;
+    const context = audioContext;
+    const url = kind === "completion" ? completionUrl : inputUrl;
+    try {
+      const decoded = await loadNotificationBuffer(context, url);
+      if (context.state !== "running") return;
+      // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
+      if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
+      const source = context.createBufferSource();
+      source.buffer = decoded;
+      source.connect(context.destination);
+      source.start();
+      playingUntil.set(url, context.currentTime + decoded.duration);
+    } catch {
+      // A failed load is retried on the next alert.
+    }
+  }
+
+  return {
+    clearPending: Effect.sync(clearPendingNotifications),
+    closeThread: (tag: string) => Effect.sync(() => closeThreadNotification(tag)),
+    /** Whether the page is out of view, where a toast would go unseen. */
+    inBackground: Effect.sync(pageInBackground),
+    /** Shows a notification; its callbacks run on click and close. False when none showed. */
+    show: showSystemNotification,
+    unlockAudio: Effect.sync(unlockNotificationAudio),
+    playSound: (kind: "completion" | "input") =>
+      Effect.sync(() => void playNotificationSound(kind)),
+  };
+}
+
+/** The page's notifications, badge and alert sounds; closed and cleared when released. */
+export class SystemNotifications extends Context.Service<
+  SystemNotifications,
+  ReturnType<typeof makeSystemNotifications>
+>()("@t3tools/web-effect/components/app/systemNotifications") {
+  static readonly layer = Layer.effect(
+    SystemNotifications,
+    Effect.acquireRelease(Effect.sync(makeSystemNotifications), (service) => service.clearPending),
+  );
+}

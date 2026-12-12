@@ -8,6 +8,9 @@ import {
   type WordPart,
 } from "unbash";
 import { isPowerShellValueOption, powerShellParameter } from "./commandLabel.ts";
+import type { SyntaxToken } from "./syntaxTokens.ts";
+
+export { keyedLines, wordsOf, type SyntaxToken } from "./syntaxTokens.ts";
 
 /** starts[i]..ends[i] spans the original spelling of text[i], including escapes. */
 export interface EmbeddedScript {
@@ -15,13 +18,6 @@ export interface EmbeddedScript {
   readonly text: string;
   readonly starts: ReadonlyArray<number>;
   readonly ends: ReadonlyArray<number>;
-}
-
-export interface SyntaxToken {
-  readonly content: string;
-  readonly offset: number;
-  readonly color?: string;
-  readonly fontStyle?: number;
 }
 
 type TokenLines = ReadonlyArray<ReadonlyArray<SyntaxToken>>;

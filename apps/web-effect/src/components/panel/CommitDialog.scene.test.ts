@@ -1,0 +1,98 @@
+import { GitRefName } from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { commitDialogStatus } from "../../queries/LiveVcsStatus.ts";
+import { RpcUnavailableError } from "../../services/Environments.ts";
+import { CommitDialog, CommitDialogEvents } from "./CommitDialog.ts";
+
+const props = {
+  folderName: "api",
+  branch: "t3/feature",
+  isDefaultBranch: false,
+  files: null,
+  filesError: null,
+  initialMessage: "",
+  canCommit: true,
+  canCreateBranch: true,
+  canOpenFiles: true,
+} as const;
+
+it.effect("the dialog shows its branch while the files load, then offers Retry if they fail", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(CommitDialog, props);
+    s.shared(I18n, { locale: "en" })
+      .expect(Locator.text("t3/feature"))
+      .toExist()
+      .expect(Locator.text("none"))
+      .toBeAbsent()
+      .expect(HtmlLocator.role("button", { name: "Commit" }))
+      .toBeDisabled();
+    const failed = yield* HtmlScene.make(CommitDialog, { ...props, filesError: "Git failed" });
+    failed
+      .shared(I18n, { locale: "en" })
+      .expect(HtmlLocator.role("alert"))
+      .toHaveText(/Git failed/)
+      .click(HtmlLocator.role("button", { name: "Retry" }))
+      .emitted(CommitDialogEvents.RequestedRetryFiles());
+  }),
+);
+
+it.effect("screen readers hear the selected files' counts as additions and deletions", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(CommitDialog, {
+      ...props,
+      files: [
+        { path: "src/index.ts", insertions: 3, deletions: 1 },
+        { path: "src/util.ts", insertions: 2, deletions: 4 },
+      ],
+    });
+    s.shared(I18n, { locale: "en" })
+      .expect(HtmlLocator.role("group", { name: "5 additions, 5 deletions" }))
+      .toExist()
+      .expect(HtmlLocator.role("button", { name: "Open src/util.ts in editor" }))
+      .toHaveAttribute("aria-description", "2 additions, 4 deletions");
+  }),
+);
+
+const status = (refName: string, filesOmitted: boolean) => ({
+  isRepo: true,
+  hasPrimaryRemote: true,
+  isDefaultRef: false,
+  refName: GitRefName.make(refName),
+  hasWorkingTreeChanges: true,
+  workingTree: {
+    files: [{ path: "src/index.ts", insertions: 1, deletions: 0 }],
+    insertions: 1,
+    deletions: 0,
+    ...(filesOmitted ? { filesOmitted } : {}),
+  },
+  hasUpstream: true,
+  aheadCount: 0,
+  behindCount: 0,
+  pr: null,
+});
+
+it("the commit dialog's files wait for a listing of the current branch", () => {
+  const current = status("t3/feature", true);
+  assert.deepStrictEqual(commitDialogStatus([], current), {
+    status: current,
+    files: null,
+    error: null,
+  });
+  const stale = status("main", false);
+  assert.isNull(commitDialogStatus([{ result: AsyncResult.success(stale) }], current).files);
+  const full = status("t3/feature", false);
+  assert.deepStrictEqual(
+    commitDialogStatus([{ result: AsyncResult.success(full) }], current).files,
+    full.workingTree.files,
+  );
+  assert.strictEqual(
+    commitDialogStatus([{ result: AsyncResult.fail(new RpcUnavailableError()) }], current).error,
+    "RPC is unavailable in memory mode",
+  );
+});

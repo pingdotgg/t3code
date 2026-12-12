@@ -1,0 +1,306 @@
+import { Component, UiSchema } from "effect/ui";
+import { BrowserHost, Html } from "effect/ui/html";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { expect as expectElement, vi } from "vite-plus/test";
+import { cdp, page } from "vite-plus/test/browser";
+
+import { I18n } from "../i18n/I18n.ts";
+import { ImageLightbox } from "../ui/ImageLightbox.ts";
+import { MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
+import { markdownPlainText, WordsMarkdown } from "./wordsMarkdown.ts";
+
+const Host = Html.component({
+  name: "WordsMarkdownHost",
+  props: Schema.Struct({ markdown: Schema.String, serverOrigin: Schema.optional(Schema.String) }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          MarkdownServerOrigin(h, {
+            props: { origin: h.props.serverOrigin ?? null },
+            view: () =>
+              WordsMarkdown(h, {
+                props: { markdown: h.props.markdown, theme: "light", className: "" },
+              }),
+          }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+const mount = Effect.fnUntraced(function* (markdown: string, serverOrigin?: string) {
+  const container = yield* Effect.acquireRelease(
+    Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+    (container) => Effect.sync(() => container.remove()),
+  );
+  yield* Layer.build(
+    BrowserHost.mount(
+      Host,
+      serverOrigin === undefined ? { markdown } : { markdown, serverOrigin },
+      container,
+    ),
+  );
+  return container;
+});
+
+it.live("labels a gitignore fence as gitignore while it highlights as ini, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("```gitignore\n# deps\nnode_modules/\n```");
+    // Plain-text fallback paints every token one colour; ini colours the comment apart.
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(
+          () =>
+            new Set(
+              Array.from(
+                container.querySelectorAll<HTMLElement>("pre span[style]"),
+                (span) => span.style.color,
+              ).filter(Boolean),
+            ).size,
+          { timeout: 20_000 },
+        )
+        .toBeGreaterThan(1),
+    );
+    expect(container.querySelector("[data-language]")?.getAttribute("data-language")).toBe(
+      "gitignore",
+    );
+    expect(container.querySelector("[aria-label='Language: ini']")).toBeNull();
+  }),
+);
+
+it.live("keeps the punctuation after a file chip on the chip's line, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("Open /Users/me/b.ts:3. Then `/Users/me/c.ts`, done");
+    yield* Effect.promise(() =>
+      expectElement.poll(() => container.querySelectorAll(".t3-chat-file-link").length).toBe(2),
+    );
+    expect(
+      Array.from(container.querySelectorAll(".t3-chat-file-link"), (chip) => {
+        const group = chip.parentElement;
+        return group !== null && getComputedStyle(group).whiteSpace === "nowrap"
+          ? group.textContent?.slice(-1)
+          : null;
+      }),
+    ).toEqual([".", ","]);
+  }),
+);
+
+it("reads inline HTML text run together and a Codex template as its card, as apps/web's minimap", () => {
+  expect(
+    markdownPlainText(
+      "Press <kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>, then <b>`vp test`.</b>",
+      false,
+    ),
+  ).toBe("Press Ctrl+C, then vp test.");
+  expect(
+    markdownPlainText(
+      "<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>",
+      false,
+    ),
+  ).toBe("Note: run vp test. See docs.");
+  expect(
+    markdownPlainText(
+      'See :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} and :codex-followup[**run** `vp test`]{prompt="Run the tests"}.\n\n::artifact-template{skill_name="artifact-template-hello-world" skill_directory="/skills/hello" display_name="Hello World" artifact_kind="document"}',
+      false,
+    ),
+  ).toBe("See app.ts and run vp test. Hello World (Document template)");
+});
+
+it("runs summary and definition list text together, paragraphs inside a dd apart, as apps/web's minimap (#53750)", () => {
+  expect(
+    markdownPlainText(
+      "<details>\n<summary>Test output (<code>vp test</code>)</summary>\n\nAll 12 tests passed.\n\n</details>",
+      false,
+    ),
+  ).toBe("Test output (vp test) All 12 tests passed.");
+  expect(
+    markdownPlainText(
+      "<dl>\n<dt><code>--force</code>:</dt>\n<dd>Skips the <b>check</b>.</dd>\n</dl>",
+      false,
+    ),
+  ).toBe("--force: Skips the check.");
+  expect(markdownPlainText("<dl><dt>Term</dt><dd><p>One.</p><p>Two.</p></dd></dl>", false)).toBe(
+    "Term One. Two.",
+  );
+});
+
+it.live(
+  "treats a thread link on the app's own origin as a thread, not a web page, as apps/web (#53431)",
+  () =>
+    Effect.gen(function* () {
+      const origin = window.location.origin;
+      const otherPort = new URL(origin);
+      otherPort.port = String(Number(otherPort.port || 80) + 1);
+      const container = yield* mount(
+        [
+          "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
+          `- [Short](${origin}/env-1/thread-1)`,
+          `- [Canonical](${origin}/threads/env-1/thread-1)`,
+          `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
+        ].join("\n"),
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelectorAll("li a").length).toBe(4),
+      );
+      expect(
+        Array.from(container.querySelectorAll("a[target=_blank]"), (anchor) => anchor.textContent),
+      ).toEqual(["Elsewhere"]);
+      expect(
+        Array.from(container.querySelectorAll(".t3-chat-thread-link"), (anchor) =>
+          anchor.getAttribute("href"),
+        ),
+      ).toEqual(Array.from({ length: 3 }, () => "/linked/here/env-1/thread-1"));
+    }),
+);
+
+it.live(
+  "treats a thread link on the message server's own origin as a thread, as apps/web (#53431)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount(
+        [
+          "- [On the server](https://box.example:3773/threads/env-1/thread-1)",
+          "- [Elsewhere](https://other.example:3773/threads/env-1/thread-1)",
+        ].join("\n"),
+        "https://box.example:3773",
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelectorAll("li a").length).toBe(2),
+      );
+      expect(
+        Array.from(container.querySelectorAll("a[target=_blank]"), (anchor) => anchor.textContent),
+      ).toEqual(["Elsewhere"]);
+      expect(container.querySelector(".t3-chat-thread-link")?.textContent).toBe("On the server");
+    }),
+);
+
+it.live(
+  "shows a file link's descriptive label as the link, with no file chip after it, as apps/web (#53085)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount("See [State](/repo/src/state.ts) and [](/repo/src/view.ts)");
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelectorAll(".t3-chat-file-link").length).toBe(1),
+      );
+      expect(container.querySelector(".t3-chat-file-link")?.textContent).toBe("view.ts");
+      expect(container.textContent).toContain("See State and view.ts");
+    }),
+);
+
+it.live(
+  "shows a file image inside a descriptive link as its alt text, not a link inside the link, as apps/web (#53085)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* mount(
+        "[Get ![the manifest](/repo/manifest.json)](/repo/cases.zip) and [![](/repo/notes.json)](/repo/a.zip)",
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.textContent).toContain("Get the manifest"),
+      );
+      expect(container.querySelector("a a")).toBeNull();
+      expect(container.textContent).toContain("notes.json");
+    }),
+);
+
+const HideMessage = UiSchema.TaggedEnum({ PressedHide: {} });
+
+const HidingHost = Html.component({
+  name: "WordsMarkdownHidingHost",
+  props: Schema.Struct({ markdown: Schema.String }),
+  model: Schema.Boolean,
+  message: HideMessage,
+})
+  .make({
+    init: () => true,
+    update: { PressedHide: () => false },
+    view: (h, shown) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          h.div.children(
+            h.button.attr("type", "button").on("click", HideMessage.PressedHide()).children("Hide"),
+            shown &&
+              WordsMarkdown(h, {
+                props: { markdown: h.props.markdown, theme: "light", className: "" },
+              }),
+          ),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+it.live("cancels an unfinished image download when its markdown closes, as apps/web (#54118)", () =>
+  Effect.gen(function* () {
+    const session = cdp();
+    const paused = vi.fn<(event: { networkId?: string }) => void>();
+    const failed = vi.fn();
+    yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        session.on("Fetch.requestPaused", paused);
+        session.on("Network.loadingFailed", failed);
+        await session.send("Network.enable");
+        await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-image.png" }] });
+      }),
+      () =>
+        Effect.promise(async () => {
+          session.off("Fetch.requestPaused", paused);
+          session.off("Network.loadingFailed", failed);
+          await session.send("Fetch.disable");
+          await session.send("Network.disable");
+        }),
+    );
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(
+      BrowserHost.mount(
+        HidingHost,
+        { markdown: `![pending](${location.origin}/pending-image.png)` },
+        container,
+      ),
+    );
+    yield* Effect.promise(() =>
+      vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1), { timeout: 20_000 }),
+    );
+    const requestId = paused.mock.calls[0]?.[0].networkId;
+    expect(requestId).toBeDefined();
+    const image = container.querySelector("img");
+    expect(image?.complete).toBe(false);
+    yield* Effect.promise(() => page.getByRole("button", { name: "Hide" }).click());
+    yield* Effect.promise(() =>
+      vi.waitFor(
+        () =>
+          expect(failed).toHaveBeenCalledWith(
+            expect.objectContaining({ requestId, canceled: true }),
+          ),
+        { timeout: 20_000 },
+      ),
+    );
+    expect(image?.isConnected).toBe(false);
+  }),
+);
+
+it.live("keeps a relative workflow run link in the app, as apps/web (#54101)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("[Open workflow run](/workflows?env=env-1&run=run-1)");
+    const link = page.getByRole("link", { name: "Open workflow run" });
+    yield* Effect.promise(() => expectElement.element(link).toBeVisible());
+    expect(container.querySelectorAll("a[target=_blank]")).toHaveLength(0);
+    const before = location.href;
+    yield* Effect.addFinalizer(() => Effect.sync(() => history.replaceState(null, "", before)));
+    yield* Effect.promise(() => link.click());
+    expect(location.pathname).toBe("/workflows");
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+      env: "env-1",
+      run: "run-1",
+    });
+  }),
+);

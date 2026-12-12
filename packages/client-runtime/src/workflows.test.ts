@@ -1,5 +1,7 @@
 import {
   applyWorkflowRunsUpdate,
+  IssueTrackerKind,
+  ProjectId,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowStep,
@@ -27,6 +29,8 @@ import {
   workflowOneLine,
   workflowSaidStart,
   workflowTriggerLine,
+  workflowRunsAboutIssue,
+  workflowRunsAboutPullRequest,
 } from "./workflows.ts";
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -474,5 +478,41 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
       'Split on "." and "?" only.',
     );
+  });
+});
+
+describe("workflowRunsAboutPullRequest", () => {
+  const ref = { projectId: ProjectId.make("p1"), repository: "acme/app", number: 7 };
+  it("names the host the pull request's address has when its reference names none", () => {
+    expect(
+      workflowRunsAboutPullRequest({ ...ref, host: "" }, "https://git.acme.dev/acme/app/pull/7"),
+    ).toEqual({
+      subject: "https://git.acme.dev/acme/app/pull/7",
+      pullRequest: { ...ref, host: "git.acme.dev" },
+    });
+    expect(
+      workflowRunsAboutPullRequest({ ...ref, host: "github.com" }, "not a url").pullRequest,
+    ).toEqual({ ...ref, host: "github.com" });
+    expect(workflowRunsAboutPullRequest(ref, "not a url").pullRequest).toEqual(ref);
+  });
+});
+
+describe("workflowRunsAboutIssue", () => {
+  it("names the host the issue was read from when its reference names none", () => {
+    const ref = {
+      projectId: ProjectId.make("p1"),
+      tracker: IssueTrackerKind.make("github"),
+      scope: "acme/app",
+      key: "7",
+    };
+    const detail = { url: "https://github.com/acme/app/issues/7", host: "github.com" };
+    expect(workflowRunsAboutIssue({ ...ref, host: "" }, detail)).toEqual({
+      subject: detail.url,
+      issue: { ...ref, host: "github.com" },
+    });
+    expect(workflowRunsAboutIssue({ ...ref, host: "ghe.acme.dev" }, detail).issue).toEqual({
+      ...ref,
+      host: "ghe.acme.dev",
+    });
   });
 });

@@ -64,6 +64,7 @@ import {
   pullRequestRefreshMatchesStack,
 } from "./pullRequests.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import { executeAtomQuery, queryPersistenceKey } from "./runtime.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
@@ -413,13 +414,17 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
   } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
-    Layer.mergeAll(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-      Layer.succeed(PullRequestDiffLoader.PullRequestDiffLoader, diffLoader),
-      Layer.succeed(EnvironmentQueryStore, queryStore),
-      ...(routingPermissions === undefined
-        ? []
-        : [Layer.succeed(PullRequestRoutingPermissions, routingPermissions)]),
+    PullRequestRefreshes.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          Layer.succeed(PullRequestDiffLoader.PullRequestDiffLoader, diffLoader),
+          Layer.succeed(EnvironmentQueryStore, queryStore),
+          ...(routingPermissions === undefined
+            ? []
+            : [Layer.succeed(PullRequestRoutingPermissions, routingPermissions)]),
+        ),
+      ),
     ),
   );
   const atoms = createPullRequestEnvironmentAtoms(runtime, onAnswer);

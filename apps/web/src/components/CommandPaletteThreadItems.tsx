@@ -1,7 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
-  claimThreadOpen,
   nextShownOrder,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -46,6 +45,7 @@ import {
   ThreadRowTrailingStatus,
   ThreadSearchPullRequestNumber,
 } from "./ThreadStatusIndicators";
+import { threadOpens } from "~/state/threadOpens";
 
 function useProviderEntryByEnvironmentAndInstanceId() {
   const { environments } = useEnvironments();
@@ -208,7 +208,7 @@ export function useCommandPaletteThreadItems(input: {
     const isOpen =
       activeThread?.environmentId === thread.environmentId && activeThread.id === thread.id;
     if (threadSearchQuery.trim().length > 0 && !threadSearchQuery.startsWith(">") && !isOpen) {
-      claimThreadOpen(thread.environmentId, thread.id, Date.now());
+      threadOpens.claim(thread.environmentId, thread.id, Date.now());
     }
     if (
       threadSearchQuery.trim().length > 0 &&

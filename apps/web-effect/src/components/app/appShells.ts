@@ -1,0 +1,400 @@
+import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  resolveEnvironmentMachineKind,
+  type ServerConfig,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import type { Component } from "effect/ui";
+
+import { expectsPrimaryEnvironment } from "../../cloud/hostedApp.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { DEFAULT_PROJECT_GROUPING, groupProjects } from "../../lib/projectGroups.ts";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  extractModelOptions,
+  extractServerSummary,
+  type OlderSettledCut,
+  type ProjectItem,
+  type ProviderModelOption,
+  type ServerSummary,
+  type ShellState,
+  type TagFilter,
+  type ThreadItem,
+} from "../../model.ts";
+import type { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import type { LiveShells } from "../../queries/LiveShells.ts";
+import type { EnvironmentEntry } from "../../services/Environments.ts";
+import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
+import type { AppModel } from "./appSchema.ts";
+import { mergeShells } from "./appState.ts";
+
+/** Every environment's shell as one value; see `mergeShells`. */
+export interface Shells {
+  readonly projects: ReadonlyArray<ProjectItem>;
+  readonly threads: ReadonlyArray<ThreadItem>;
+  readonly archivedThreads: ReadonlyArray<ThreadItem>;
+  /** The primary shell's older settled threads, which message search reaches. */
+  readonly olderSettled: OlderSettledCut | null;
+  /** Every shell's older settled threads, which the Settled shelf pages in. */
+  readonly olderSettledCuts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly cut: OlderSettledCut;
+  }>;
+  /** `live` once the primary environment's shell has arrived. */
+  readonly connectionStatus: "live" | "connecting";
+  /** What the environments' tag filters hide; null while none hides tags. */
+  readonly tagFilter: TagFilter | null;
+}
+
+/** The Model with the shells the `shells` query holds: what App's view and update read. */
+/** The client settings App reads, from the `clientSettings` query; defaults until it loads. */
+export interface AppSettings {
+  readonly projectGrouping: ProjectGroupingSettings;
+  /** The `sidebarProjectSortOrder` client setting, which the palette's project rows follow. */
+  readonly projectSortOrder: ClientSettings["sidebarProjectSortOrder"];
+  /** The `inAppNotificationsEnabled` client setting, as apps/web's coordinator reads it. */
+  readonly inAppNotifications: boolean;
+  /** The `notificationMode` client setting: sounds and browser notifications. */
+  readonly notificationMode: ClientSettings["notificationMode"];
+  /** The `screenReaderWindowTitle` client setting: the title leads with the thread's status. */
+  readonly screenReaderWindowTitle: boolean;
+  /** The Labs folder sidebar, whose New always opens the picker. */
+  readonly folderSidebar: boolean;
+  /** Labs thread pop-out windows, on in a desktop app, where the windows can open. */
+  readonly threadPopoutsEnabled: boolean;
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  projectGrouping: DEFAULT_PROJECT_GROUPING,
+  projectSortOrder: DEFAULT_CLIENT_SETTINGS.sidebarProjectSortOrder,
+  inAppNotifications: false,
+  notificationMode: "off",
+  screenReaderWindowTitle: false,
+  folderSidebar: false,
+  threadPopoutsEnabled: false,
+};
+
+const settingsCache = new WeakMap<ClientSettings, AppSettings>();
+
+/** App's settings from the loaded client settings, the same object while they are unchanged. */
+export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unknown>): AppSettings {
+  if (!AsyncResult.isSuccess(result)) return DEFAULT_SETTINGS;
+  const settings = result.value;
+  const cached = settingsCache.get(settings);
+  if (cached !== undefined) return cached;
+  const value: AppSettings = {
+    projectGrouping: {
+      sidebarProjectGroupingMode: settings.sidebarProjectGroupingMode,
+      sidebarProjectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
+    },
+    projectSortOrder: settings.sidebarProjectSortOrder,
+    inAppNotifications: settings.inAppNotificationsEnabled,
+    notificationMode: settings.notificationMode,
+    screenReaderWindowTitle: settings.screenReaderWindowTitle,
+    folderSidebar: settings.boringSidebarEnabled,
+    threadPopoutsEnabled: isElectron && settings.threadPopoutWindowsEnabled,
+  };
+  settingsCache.set(settings, value);
+  return value;
+}
+
+/** What App reads of the servers' configs, from the `config` and `environmentConfigs` queries. */
+export interface ServerConfigs {
+  /** The primary's model options. */
+  readonly modelOptions: ReadonlyArray<ProviderModelOption>;
+  readonly serverSummary: ServerSummary | null;
+  /** Each other environment's model options. */
+  readonly environmentModels: ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderModelOption>>;
+  /** Each loaded environment's machine icon, as apps/web's resolveEnvironmentMachineKind. */
+  readonly environmentMachines: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
+  /** The loaded environments whose server searches threads (`threadFind`), as apps/web's gate. */
+  readonly findEnvironments: ReadonlySet<EnvironmentId>;
+  /**
+   * apps/web's useScratchProject `scratchEnvironmentId`: the primary when it has a scratch root,
+   * else the only environment that has one.
+   */
+  readonly scratchEnvironmentId: EnvironmentId | null;
+  /** Each loaded environment's scratch folder, whose project reads as "No project". */
+  readonly scratchRoots: ReadonlyMap<EnvironmentId, string>;
+  /** The loaded environments with a folder new projects (and clones) go in. */
+  readonly newProjectEnvironments: ReadonlySet<EnvironmentId>;
+}
+
+const projected = new WeakMap<
+  ServerConfig["providers"],
+  {
+    readonly config: ServerConfig;
+    readonly models: ReadonlyArray<ProviderModelOption>;
+    readonly summary: ServerSummary;
+  }
+>();
+
+// Keyed on the providers, so a config push that changes neither them nor the summary's other
+// fields keeps the same lists for the pages that take them.
+const projectConfig = (config: ServerConfig) => {
+  const cached = projected.get(config.providers);
+  if (
+    cached !== undefined &&
+    cached.config.cwd === config.cwd &&
+    cached.config.environment.environmentId === config.environment.environmentId &&
+    cached.config.environment.label === config.environment.label &&
+    cached.config.settings.providerModelPreferences === config.settings.providerModelPreferences
+  ) {
+    return cached;
+  }
+  const value = {
+    config,
+    models: extractModelOptions(config),
+    summary: extractServerSummary(config),
+  };
+  projected.set(config.providers, value);
+  return value;
+};
+
+const NO_MODELS: ReadonlyArray<ProviderModelOption> = [];
+
+/** The servers' configs as App reads them; empty until each loads. */
+export function serverConfigsOf(
+  primary: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  others: Component.KeyedResults<typeof LiveServerConfig>,
+): ServerConfigs {
+  const own = AsyncResult.isSuccess(primary) ? projectConfig(primary.value) : null;
+  const offering = others.flatMap((entry) =>
+    AsyncResult.isSuccess(entry.result) && entry.result.value.scratchWorkspaceRoot != null
+      ? [entry.args.environmentId]
+      : [],
+  );
+  return {
+    scratchEnvironmentId:
+      AsyncResult.isSuccess(primary) && primary.value.scratchWorkspaceRoot != null
+        ? primary.value.environment.environmentId
+        : offering.length === 1
+          ? (offering[0] ?? null)
+          : null,
+    scratchRoots: new Map(
+      [primary, ...others.map((entry) => entry.result)].flatMap(
+        (result): ReadonlyArray<readonly [EnvironmentId, string]> =>
+          AsyncResult.isSuccess(result) && result.value.scratchWorkspaceRoot != null
+            ? [[result.value.environment.environmentId, result.value.scratchWorkspaceRoot]]
+            : [],
+      ),
+    ),
+    newProjectEnvironments: new Set(
+      [primary, ...others.map((entry) => entry.result)].flatMap((result) =>
+        AsyncResult.isSuccess(result) && result.value.newProjectsRoot != null
+          ? [result.value.environment.environmentId]
+          : [],
+      ),
+    ),
+    modelOptions: own?.models ?? NO_MODELS,
+    serverSummary: own?.summary ?? null,
+    environmentMachines: new Map(
+      [primary, ...others.map((entry) => entry.result)].flatMap(
+        (result): ReadonlyArray<readonly [EnvironmentId, EnvironmentMachineKind]> =>
+          AsyncResult.isSuccess(result)
+            ? [
+                [
+                  result.value.environment.environmentId,
+                  resolveEnvironmentMachineKind(result.value),
+                ],
+              ]
+            : [],
+      ),
+    ),
+    findEnvironments: new Set(
+      [primary, ...others.map((entry) => entry.result)].flatMap((result) =>
+        AsyncResult.isSuccess(result) && result.value.threadFind === true
+          ? [result.value.environment.environmentId]
+          : [],
+      ),
+    ),
+    environmentModels: new Map(
+      others.flatMap(
+        (entry): ReadonlyArray<readonly [EnvironmentId, ReadonlyArray<ProviderModelOption>]> =>
+          AsyncResult.isSuccess(entry.result)
+            ? [[entry.args.environmentId, projectConfig(entry.result.value).models]]
+            : [],
+      ),
+    ),
+  };
+}
+
+/** Whether the app shell runs: signed in to the page's server, or with no server to sign in to. */
+export const appSignedIn = (authState: AppModel["authState"]) =>
+  authState === "authenticated" || authState === "hosted-static";
+
+/** The `environmentConfigs` query's args: every environment but the primary, once signed in. */
+export const otherConfigArgs = (model: Pick<AppModel, "authState" | "environments">) =>
+  appSignedIn(model.authState)
+    ? model.environments.flatMap((env) =>
+        env.primary ? [] : [{ environmentId: env.environmentId }],
+      )
+    : [];
+
+export type AppState = AppModel &
+  Shells &
+  AppSettings &
+  ServerConfigs & {
+    readonly shells: Shells;
+    /** apps/web's allEnvironmentShellsBootstrapped: an empty workspace may say so. */
+    readonly shellsBootstrapped: boolean;
+  };
+
+/** The `shells` query's args: one entry per environment, once signed in. */
+export const shellArgs = (model: Pick<AppModel, "authState" | "environments">) =>
+  appSignedIn(model.authState)
+    ? model.environments.map((env) => ({ environmentId: env.environmentId }))
+    : [];
+
+// Fixed for the page's life: the desktop's local-environment switch applies on relaunch.
+const EXPECTS_PRIMARY = expectsPrimaryEnvironment();
+
+const EMPTY: Shells = {
+  projects: [],
+  threads: [],
+  archivedThreads: [],
+  olderSettled: null,
+  olderSettledCuts: [],
+  connectionStatus: "connecting",
+  tagFilter: null,
+};
+
+interface Input {
+  readonly env: EnvironmentEntry;
+  readonly shell: ShellState;
+}
+
+// Projections keyed on the pushed shells, so renders that change neither reuse the same lists
+// and the sidebar's lazy rows stay equal.
+const merged = new WeakMap<ShellState, { inputs: ReadonlyArray<Input>; value: Shells }>();
+
+const sameInputs = (a: ReadonlyArray<Input>, b: ReadonlyArray<Input>) =>
+  a.length === b.length &&
+  a.every(
+    (input, index) =>
+      input.shell === b[index]?.shell &&
+      input.env.environmentId === b[index]?.env.environmentId &&
+      input.env.label === b[index]?.env.label &&
+      input.env.primary === b[index]?.env.primary,
+  );
+
+/** Merges the `shells` query's results in the environments' order, the primary's first. */
+export function shellsOf(
+  results: Component.KeyedResults<typeof LiveShells>,
+  environments: ReadonlyArray<EnvironmentEntry>,
+): Shells {
+  const inputs = environments.flatMap((env): ReadonlyArray<Input> => {
+    const entry = results.find((candidate) => candidate.args.environmentId === env.environmentId);
+    return entry !== undefined && AsyncResult.isSuccess(entry.result)
+      ? [{ env, shell: entry.result.value }]
+      : [];
+  });
+  const first = inputs[0];
+  if (first === undefined) return EMPTY;
+  const cached = merged.get(first.shell);
+  if (cached !== undefined && sameInputs(cached.inputs, inputs)) return cached.value;
+  const primary = inputs.find((input) => input.env.primary);
+  const value: Shells = {
+    ...mergeShells(
+      new Map(inputs.map((input) => [input.env.environmentId, input.shell])),
+      environments,
+    ),
+    olderSettled: primary?.shell.olderSettled ?? null,
+    olderSettledCuts: inputs.flatMap(({ env, shell }) =>
+      shell.olderSettled == null
+        ? []
+        : [{ environmentId: env.environmentId, cut: shell.olderSettled }],
+    ),
+    // Without a primary, the shells this client reached are all there is to wait for.
+    connectionStatus: primary !== undefined || !EXPECTS_PRIMARY ? "live" : "connecting",
+  };
+  merged.set(first.shell, { inputs, value });
+  return value;
+}
+
+/**
+ * apps/web's allEnvironmentShellsBootstrapped: the saved environments are known, the primary among
+ * them when one is expected, and each switched-on one has its shell or has stopped trying (an
+ * environment reads as available until its supervisor publishes, and the first retries still count).
+ */
+export function shellsBootstrapped(
+  results: Component.KeyedResults<typeof LiveShells>,
+  model: Pick<AppModel, "environments" | "environmentsReady">,
+): boolean {
+  if (!model.environmentsReady) return false;
+  if (EXPECTS_PRIMARY && !model.environments.some((env) => env.primary)) return false;
+  return model.environments.every(
+    (env) =>
+      env.enabled === false ||
+      results.some(
+        (entry) =>
+          entry.args.environmentId === env.environmentId && AsyncResult.isSuccess(entry.result),
+      ) ||
+      env.phase === "offline" ||
+      env.phase === "blocked" ||
+      (env.phase === "backoff" && (env.attempt ?? 0) > 2),
+  );
+}
+
+/** App's state for `update` and the view: the Model and the merged shells. */
+export const stateOf = (
+  model: AppModel,
+  queries: {
+    readonly shells: Component.KeyedResults<typeof LiveShells>;
+    readonly clientSettings: AsyncResult.AsyncResult<ClientSettings, unknown>;
+    readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+    readonly environmentConfigs: Component.KeyedResults<typeof LiveServerConfig>;
+  },
+): AppState => {
+  const shells = shellsOf(queries.shells, model.environments);
+  return {
+    ...model,
+    ...shells,
+    ...settingsOf(queries.clientSettings),
+    ...serverConfigsOf(queries.config, queries.environmentConfigs),
+    shells,
+    shellsBootstrapped: shellsBootstrapped(queries.shells, model),
+  };
+};
+
+const grouped = new WeakMap<
+  Shells,
+  {
+    readonly settings: ProjectGroupingSettings;
+    readonly primaryId: EnvironmentId | null;
+    readonly value: ReturnType<typeof computeGrouped>;
+  }
+>();
+
+const computeGrouped = (
+  shells: Shells,
+  settings: ProjectGroupingSettings,
+  primaryId: EnvironmentId | null,
+) => {
+  const groups = groupProjects(shells.projects, shells.threads, settings, primaryId);
+  return {
+    groups,
+    rows: {
+      projects: groups.projects.map(sidebarProjectOf),
+      threads: groups.threads.map(sidebarThreadOf),
+      archivedThreads: shells.archivedThreads.map(sidebarThreadOf),
+    },
+  };
+};
+
+/** The sidebar's and palette's project groups and rows; a repository on two machines is one. */
+export function groupedShells(
+  shells: Shells,
+  settings: ProjectGroupingSettings,
+  primaryId: EnvironmentId | null,
+) {
+  const cached = grouped.get(shells);
+  if (cached !== undefined && cached.settings === settings && cached.primaryId === primaryId) {
+    return cached.value;
+  }
+  const value = computeGrouped(shells, settings, primaryId);
+  grouped.set(shells, { settings, primaryId, value });
+  return value;
+}

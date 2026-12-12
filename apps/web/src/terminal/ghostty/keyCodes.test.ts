@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import ghosttyKeyHeader from "../../../../../native/libghostty-vt/include/ghostty/vt/key/event.h?raw";
 
-import { ghosttyConsumedMods, ghosttyKeyForCode, ghosttyUnshiftedCodepoint } from "./keyCodes";
+import {
+  ghosttyConsumedMods,
+  ghosttyKeyForCode,
+  ghosttyUnshiftedCodepoint,
+} from "@t3tools/terminal-ghostty/keyCodes";
 
 describe("ghosttyKeyForCode", () => {
   it("matches the pinned native key enum after the function keys", () => {

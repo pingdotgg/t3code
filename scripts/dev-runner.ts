@@ -87,8 +87,17 @@ const MODE_ARGS = {
     "--parallel",
     "dev",
   ],
+  "dev:effect": [
+    "run",
+    "--filter=@t3tools/contracts",
+    "--filter=@t3tools/web-effect",
+    "--filter=t3",
+    "--parallel",
+    "dev",
+  ],
   "dev:server": ["run", "--filter=t3", "dev"],
   "dev:web": ["run", "--filter=@t3tools/web", "dev"],
+  "dev:web-effect": ["run", "--filter=@t3tools/web-effect", "dev"],
   "dev:desktop": ["run", "--filter=@t3tools/desktop", "--filter=@t3tools/web", "dev"],
 } as const satisfies Record<string, ReadonlyArray<string>>;
 
@@ -160,7 +169,14 @@ export class DevRunnerProcessError extends Schema.TaggedError<DevRunnerProcessEr
   "DevRunnerProcessError",
   {
     operation: Schema.Literals(["spawn", "wait-for-exit"]),
-    mode: Schema.Literals(["dev", "dev:server", "dev:web", "dev:desktop"]),
+    mode: Schema.Literals([
+      "dev",
+      "dev:effect",
+      "dev:server",
+      "dev:web",
+      "dev:web-effect",
+      "dev:desktop",
+    ]),
     executable: Schema.Literal("vp"),
     argumentCount: Schema.Number,
     shell: Schema.Boolean,
@@ -175,7 +191,14 @@ export class DevRunnerProcessError extends Schema.TaggedError<DevRunnerProcessEr
 export class DevRunnerProcessExitError extends Schema.TaggedError<DevRunnerProcessExitError>()(
   "DevRunnerProcessExitError",
   {
-    mode: Schema.Literals(["dev", "dev:server", "dev:web", "dev:desktop"]),
+    mode: Schema.Literals([
+      "dev",
+      "dev:effect",
+      "dev:server",
+      "dev:web",
+      "dev:web-effect",
+      "dev:desktop",
+    ]),
     executable: Schema.Literal("vp"),
     argumentCount: Schema.Number,
     shell: Schema.Boolean,
@@ -190,7 +213,7 @@ export class DevRunnerProcessExitError extends Schema.TaggedError<DevRunnerProce
 export class DevRunnerHostNotProxiableError extends Schema.TaggedError<DevRunnerHostNotProxiableError>()(
   "DevRunnerHostNotProxiableError",
   {
-    mode: Schema.Literals(["dev", "dev:web"]),
+    mode: Schema.Literals(["dev", "dev:effect", "dev:web", "dev:web-effect"]),
     host: Schema.String,
   },
 ) {
@@ -202,7 +225,14 @@ export class DevRunnerHostNotProxiableError extends Schema.TaggedError<DevRunner
 export class DevRunnerBuiltNeedsShareError extends Schema.TaggedError<DevRunnerBuiltNeedsShareError>()(
   "DevRunnerBuiltNeedsShareError",
   {
-    mode: Schema.Literals(["dev", "dev:server", "dev:web", "dev:desktop"]),
+    mode: Schema.Literals([
+      "dev",
+      "dev:effect",
+      "dev:server",
+      "dev:web",
+      "dev:web-effect",
+      "dev:desktop",
+    ]),
   },
 ) {
   override get message(): string {
@@ -361,7 +391,12 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     // An inherited HOST pins Vite's HMR socket via explicitHost in apps/web/vite.config.ts.
     // Only desktop mode should set it.
     delete output.HOST;
-    if (mode === "dev" || mode === "dev:web") {
+    if (
+      mode === "dev" ||
+      mode === "dev:effect" ||
+      mode === "dev:web" ||
+      mode === "dev:web-effect"
+    ) {
       // Browser dev is single-origin: everything (including /ws) is proxied
       // through Vite, so the client must resolve its backend from
       // window.location.origin rather than a baked-in localhost URL.
@@ -413,12 +448,12 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     delete output.T3CODE_LOG_WS_EVENTS;
   }
 
-  if (mode === "dev") {
+  if (mode === "dev" || mode === "dev:effect") {
     output.T3CODE_MODE = "web";
     delete output.T3CODE_DESKTOP_WS_URL;
   }
 
-  if (mode === "dev:server" || mode === "dev:web") {
+  if (mode === "dev:server" || mode === "dev:web" || mode === "dev:web-effect") {
     output.T3CODE_MODE = "web";
     delete output.T3CODE_DESKTOP_WS_URL;
   }
@@ -588,7 +623,7 @@ export const resolveModePortOffsets = Effect.fn("dev-runner.resolveModePortOffse
   const checkPort = (checkPortAvailability ??
     defaultCheckPortAvailability) as PortAvailabilityCheck<R>;
 
-  if (mode === "dev:web") {
+  if (mode === "dev:web" || mode === "dev:web-effect") {
     if (hasExplicitDevUrl) {
       return { serverOffset: startOffset, webOffset: startOffset };
     }
@@ -663,7 +698,11 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
   const path = yield* Path.Path;
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
 
-  if (input.worktreeHome !== undefined && input.mode !== "dev:web") {
+  if (
+    input.worktreeHome !== undefined &&
+    input.mode !== "dev:web" &&
+    input.mode !== "dev:web-effect"
+  ) {
     const stateDir = path.join(input.worktreeHome, "userdata");
     for (const name of ["statev2.sqlite", "state.sqlite"]) {
       const file = path.join(stateDir, name);
@@ -705,7 +744,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
   const repoRoot = path.dirname(import.meta.dirname);
   // Dev backends load the monitor from its Cargo output, which a fresh
   // checkout or worktree does not have yet.
-  if (input.mode !== "dev:web") {
+  if (input.mode !== "dev:web" && input.mode !== "dev:web-effect") {
     const crate = path.join(repoRoot, "native/resource-monitor");
     const binary =
       (yield* HostProcess.Platform) === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
@@ -740,6 +779,8 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
 
   if (
     input.mode !== "dev:server" &&
+    input.mode !== "dev:effect" &&
+    input.mode !== "dev:web-effect" &&
     !(yield* exists(path.join(repoRoot, "apps/web/node_modules/.vite/deps/_metadata.json")))
   ) {
     yield* runRepoScript("apps/web/scripts/warm-dep-cache.ts", [], input.env);
@@ -777,7 +818,10 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   );
 
   if (
-    (input.mode === "dev" || input.mode === "dev:web") &&
+    (input.mode === "dev" ||
+      input.mode === "dev:effect" ||
+      input.mode === "dev:web" ||
+      input.mode === "dev:web-effect") &&
     input.host !== undefined &&
     !isProxiableBindHost(input.host)
   ) {

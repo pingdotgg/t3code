@@ -1,0 +1,140 @@
+import { Locator } from "effect/ui/testing";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { Component } from "effect/ui";
+
+import {
+  AskBinary,
+  BinaryPreviewMessage,
+  BinaryPreviewNoDeps,
+  CloseBinaryEntry,
+  OpenBinary,
+} from "./BinaryPreview.ts";
+import { ShowDownloadSize } from "./previewShared.ts";
+
+it.effect("SQLite paging keeps keyboard focus while the next page loads", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
+      url: "/files/app.sqlite?token=t",
+      name: "app.sqlite",
+      kind: "sqlite",
+      theme: "dark",
+    });
+    const rows = (page: number) =>
+      BinaryPreviewMessage.ReceivedRows({
+        rows: { table: "users", page, columns: ["id"], rows: [[String(page * 50 + 1)]] },
+      });
+    s.next(OpenBinary, BinaryPreviewMessage.LoadedFile({ sizeBytes: 12 }))
+      .next(
+        OpenBinary,
+        BinaryPreviewMessage.ReceivedDatabase({ tables: [{ name: "users", count: 120 }] }),
+      )
+      .end(OpenBinary)
+      .resolve(AskBinary, rows(0))
+      .click(HtmlLocator.role("button", { name: "Next rows" }))
+      // Disabled while the page loads, but still focusable, so focus stays on it.
+      .expect(
+        Locator.and(
+          HtmlLocator.role("button", { name: "Next rows" }),
+          Locator.attr("aria-disabled", "true"),
+          Locator.not(Locator.attr("disabled")),
+        ),
+      )
+      .toExist()
+      .resolve(AskBinary, rows(1));
+  }),
+);
+
+it.effect(
+  "Space scrolls a focused SQLite table instead of typing into the composer, as apps/web (#50526)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
+        url: "/files/app.sqlite?token=t",
+        name: "app.sqlite",
+        kind: "sqlite",
+        theme: "dark",
+      });
+      s.next(OpenBinary, BinaryPreviewMessage.LoadedFile({ sizeBytes: 12 }))
+        .next(
+          OpenBinary,
+          BinaryPreviewMessage.ReceivedDatabase({ tables: [{ name: "users", count: 1 }] }),
+        )
+        .end(OpenBinary)
+        .resolve(
+          AskBinary,
+          BinaryPreviewMessage.ReceivedRows({
+            rows: { table: "users", page: 0, columns: ["id"], rows: [["1"]] },
+          }),
+        )
+        .expect(
+          Locator.and(
+            Locator.attr("tabindex", "0"),
+            Locator.attr("aria-keyshortcuts", "Space Shift+Space"),
+          ),
+        )
+        .toExist();
+    }),
+);
+
+it.effect("an archive past the download limit shows its size and loads anyway when asked", () =>
+  Effect.gen(function* () {
+    const props = {
+      url: "/files/big.zip?token=t",
+      name: "big.zip",
+      kind: "archive",
+      theme: "dark",
+    } as const;
+    const s = yield* HtmlScene.make(BinaryPreviewNoDeps, props);
+    s.next(
+      OpenBinary,
+      BinaryPreviewMessage.FailedPreview({
+        failure: {
+          code: "document-too-large",
+          message: "document-too-large",
+          sizeBytes: 80 * 1024 * 1024,
+        },
+      }),
+    )
+      .end(OpenBinary)
+      .expect(HtmlLocator.role("alert"))
+      .toHaveText(/This file is too large to preview\.80(\.0)? MB/)
+      .click(HtmlLocator.role("button", { name: "Load anyway" }))
+      .expectHas(
+        OpenBinary.make({
+          url: props.url,
+          name: props.name,
+          kind: props.kind,
+          allowLargeFile: true,
+        }),
+      )
+      .resolve(CloseBinaryEntry, Component.noop)
+      .end(OpenBinary);
+  }),
+);
+
+it.effect(
+  "a download past the limit that reported no size asks the server for it, as apps/web (#49470)",
+  () =>
+    Effect.gen(function* () {
+      const url = "/files/big.zip?token=t";
+      const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
+        url,
+        name: "big.zip",
+        kind: "archive",
+        theme: "dark",
+      });
+      s.next(
+        OpenBinary,
+        BinaryPreviewMessage.FailedPreview({
+          failure: { code: "document-too-large", message: "document-too-large" },
+        }),
+      )
+        .end(OpenBinary)
+        .expect(HtmlLocator.role("button", { name: "Load anyway" }))
+        .toExist()
+        .expectMount(ShowDownloadSize({ src: url, locale: "en" }));
+    }),
+);

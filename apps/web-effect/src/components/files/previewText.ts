@@ -1,0 +1,108 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { MarkedText } from "@t3tools/client-runtime/errors";
+import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
+import { msg } from "gt-i18n";
+import * as Effect from "effect/Effect";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { Query } from "effect/ui";
+
+import { environmentRouter } from "../../queries/environment.ts";
+import { FilesApi } from "../../services/FilesApi.ts";
+import { workspaceHostPath } from "./fileActions.ts";
+
+export const PreviewText = Schema.Struct({ text: Schema.String, truncated: Schema.Boolean });
+export type PreviewText = typeof PreviewText.Type;
+
+/**
+ * apps/web's readFilePreviewResponse: the first 1 MB of a file's text, even when the host
+ * ignores the range, decoded as UTF-8 or GB18030.
+ */
+export const readPreviewText = Effect.fn("readPreviewText")(function* (
+  url: string,
+  sizeBytes: number,
+) {
+  const client = yield* HttpClient.HttpClient;
+  let length = 0;
+  const chunks = yield* client
+    .get(url, {
+      headers: sizeBytes > 0 ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {},
+    })
+    .pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) =>
+        response.stream.pipe(
+          Stream.takeUntil((chunk) => (length += chunk.length) > FILE_TEXT_PREVIEW_MAX_BYTES),
+          Stream.runCollect,
+        ),
+      ),
+      Effect.mapError((): MarkedText => [
+        msg("The file could not be loaded. Reconnect and try again."),
+      ]),
+    );
+  return yield* Effect.try({
+    try: (): PreviewText => {
+      const bytes = new Uint8Array(length);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk.subarray(0, bytes.length - offset), offset);
+        offset += Math.min(chunk.length, bytes.length - offset);
+      }
+      return decodeFilePreviewText(bytes);
+    },
+    catch: (cause): MarkedText =>
+      cause instanceof Error ? [cause.message] : [msg("Could not load this file.")],
+  });
+});
+
+export class PreviewTextError extends Schema.TaggedError<PreviewTextError>()("PreviewTextError", {
+  message: MarkedText,
+}) {}
+
+/**
+ * apps/web's document preview of a workspace file the server would not read as text (say a CSV
+ * that is not UTF-8): its text read again from a download URL.
+ */
+export class ReadUndecodedFileText extends Query.Service<ReadUndecodedFileText>()(
+  "files/ReadUndecodedFileText",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      cwd: Schema.String,
+      relativePath: Schema.String,
+      threadId: Schema.NullOr(ThreadId),
+    },
+    success: PreviewText,
+    error: PreviewTextError,
+    staleTime: "30 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<FilesApi>();
+      const client = yield* HttpClient.HttpClient;
+      return ({ environmentId, cwd, relativePath, threadId }) =>
+        route
+          .effect(
+            environmentId,
+            Effect.flatMap(FilesApi, (files) =>
+              // apps/web asks by host path: a draft's thread doesn't exist on the server yet.
+              files.createFileUrl({
+                threadId,
+                cwd,
+                relativePath: workspaceHostPath(cwd, relativePath),
+                download: true,
+              }),
+            ),
+          )
+          .pipe(
+            Effect.mapError((): MarkedText => [msg("Reconnect to the environment and try again.")]),
+            Effect.flatMap((url) => readPreviewText(url, 0)),
+            Effect.provideService(HttpClient.HttpClient, client),
+            Effect.mapError((message) => new PreviewTextError({ message })),
+          );
+    }),
+  ).pipe(Layer.provide(FetchHttpClient.layer));
+}

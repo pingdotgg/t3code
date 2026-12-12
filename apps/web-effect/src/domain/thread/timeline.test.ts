@@ -1,0 +1,1395 @@
+import { assert, it } from "@effect/vitest";
+import {
+  ContextHandoffId,
+  EnvironmentId,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2RuntimeRequest,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
+import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
+import { mFallback } from "gt-i18n";
+import { messagesFor } from "../../i18n/messages.ts";
+
+import {
+  dividerModelText,
+  liveWorkEntryLabel,
+  projectThreadSnapshot,
+  snapshotFromDetail,
+  ThreadRow,
+  workEntryLabel,
+  workEntryThreadRead,
+} from "./timeline.ts";
+import { at, attachmentMessage, item, message, projection, run } from "./timeline.test-fixtures.ts";
+
+const decodeRuntimeRequest = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2RuntimeRequest),
+);
+const decodeAttempt = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2RunAttempt));
+const decodeProviderTurn = Schema.decodeUnknownSync(OrchestrationV2ProviderTurn);
+
+const attempt = (id: string, attemptOrdinal: number, status: "superseded" | "running") =>
+  decodeAttempt({
+    id,
+    runId: "run-1",
+    attemptOrdinal,
+    rootNodeId: `node-${id}`,
+    providerInstanceId: "devReplay",
+    providerThreadId: "provider-thread-1",
+    providerTurnId: null,
+    reason: attemptOrdinal === 1 ? "initial" : "steering_restart",
+    status,
+    startedAt: null,
+    completedAt: null,
+  });
+
+const userItem = (
+  ordinal: number,
+  id: string,
+  text: string,
+  inputIntent: "turn_start" | "steer" = "turn_start",
+) =>
+  item(ordinal, {
+    id,
+    type: "user_message",
+    messageId: `msg-${id}`,
+    inputIntent,
+    text,
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+  });
+
+it("offers Edit from here on the first run only once the thread's start is loaded, as apps/web (#54176)", () => {
+  const forkMarker = (targetThreadId: string) => ({
+    ...item(0, {
+      id: `fork-${targetThreadId}`,
+      type: "fork",
+      runId: null,
+      providerThreadId: undefined,
+      source: { type: "run", threadId: "parent", runId: "parent-run" },
+      targetThreadId,
+    }),
+    visibility: "synthetic" as const,
+  });
+  const page = (marker: ReadonlyArray<ReturnType<typeof forkMarker>>) => ({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-first")],
+    messages: [message("msg-first", "run-1", "First")],
+    checkpointScopes: [Projection.checkpointScope("thread-1", "scope-root")],
+    checkpoints: [Projection.checkpoint("thread-1", "checkpoint-start", "scope-root")],
+    visibleTurnItems: [...marker, userItem(1, "first", "First")],
+  });
+  const rewindOf = (snapshotProjection: ReturnType<typeof page>, hasEarlier: boolean) => {
+    const row = projectThreadSnapshot(snapshotProjection, {
+      hasEarlier,
+      loadingEarlier: false,
+      earlierError: null,
+    }).rows.find((candidate) => candidate._tag === "UserMessage");
+    assert.strictEqual(row?._tag, "UserMessage");
+    return row?._tag === "UserMessage" ? row.rewind : undefined;
+  };
+  assert.isNotNull(rewindOf(page([]), false));
+  assert.isNotNull(rewindOf(page([forkMarker("thread-1")]), true));
+  // Without this thread's marker, or with only a parent's, older local runs may be paged out.
+  assert.isNull(rewindOf(page([]), true));
+  assert.isNull(rewindOf(page([forkMarker("parent")]), true));
+});
+
+it("leaves a turn of workspace setup, a system notice and its answer unfolded", () => {
+  // A Codex turn as the server records it: setup, an MCP notice, the answer and a checkpoint.
+  const turn = {
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    messages: [message("msg-user", "run-1", "Reply with pong")],
+    visibleTurnItems: [
+      item(0, {
+        id: "user-1",
+        type: "user_message",
+        messageId: "msg-user",
+        inputIntent: "turn_start",
+        text: "Reply with pong",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      item(1, {
+        id: "setup-1",
+        type: "command_execution",
+        title: "Workspace ready",
+        input: "Preparing workspace",
+        output: "Workspace preparation completed.",
+        exitCode: 0,
+      }),
+      item(2, {
+        id: "notice-1",
+        type: "system_notice",
+        level: "warning",
+        message: "The planetscale MCP server is not logged in.",
+        providerThreadId: "provider-thread-1",
+        mcpSignIn: { server: "planetscale" },
+      }),
+      item(3, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "pong",
+        streaming: false,
+      }),
+      item(4, {
+        id: "checkpoint-1",
+        type: "checkpoint",
+        checkpointId: "cp-1",
+        scopeId: "scope-root",
+        files: [],
+      }),
+    ],
+  };
+  const rows = projectThreadSnapshot(turn).rows;
+  assert.isFalse(rows.some((row) => row._tag === "TurnFold"));
+  const notice = rows.find((row) => row._tag === "Notice");
+  assert.strictEqual(notice?._tag === "Notice" ? notice.foldId : "missing", null);
+
+  // Older turns paged in without their run record still fold, as apps/web's do.
+  const paged = { ...projection, runs: [] };
+  assert.isTrue(projectThreadSnapshot(paged).rows.some((row) => row._tag === "TurnFold"));
+});
+
+it("finds matches in rows the virtual list has not rendered", () => {
+  const rows = [
+    ThreadRow.UserMessage({
+      id: "u1",
+      messageId: "u1",
+      runId: null,
+      text: "Add clamp",
+      createdAt: "",
+      attachments: [],
+      images: [],
+      context: [],
+      guest: null,
+      attribution: null,
+      sender: null,
+      intent: "",
+      unread: false,
+      rewind: null,
+    }),
+    ThreadRow.AssistantMessage({
+      id: "a1",
+      messageId: "a1",
+      foldId: null,
+      runId: null,
+      text: "clamp(1); Clamp(2)",
+      streaming: false,
+      createdAt: "",
+      updatedAt: "",
+      status: "completed",
+      embedsResult: false,
+      canFork: false,
+    }),
+  ];
+  const result = findInRows(rows, " CLAMP ");
+  assert.strictEqual(result.total, 3);
+  assert.deepStrictEqual(findMatchAt(result, 2), { rowId: "a1", occurrence: 1 });
+  assert.deepStrictEqual(findMatchAt(result, 0), { rowId: "u1", occurrence: 0 });
+});
+
+it("find matches a file link's label across its line break, and not its hidden path", () => {
+  const rows = [
+    ThreadRow.AssistantMessage({
+      id: "a1",
+      messageId: "a1",
+      foldId: null,
+      runId: null,
+      text: "See [important\ndescription](/tmp/actual.ts)",
+      streaming: false,
+      createdAt: "",
+      updatedAt: "",
+      status: "completed",
+      embedsResult: false,
+      canFork: false,
+    }),
+  ];
+  assert.strictEqual(findInRows(rows, "important description").total, 1);
+  assert.strictEqual(findInRows(rows, "/tmp").total, 0);
+});
+
+it("keeps unchanged rows by identity while a response streams", () => {
+  const streaming = (text: string) =>
+    item(3, {
+      id: "answer-1",
+      type: "assistant_message",
+      messageId: "msg-answer",
+      text,
+      streaming: true,
+    });
+  const withAnswer = (text: string) => ({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user", { completedAt: null })],
+    visibleTurnItems: [...projection.visibleTurnItems.slice(0, 3), streaming(text)],
+  });
+  // The stream replaces only the item that changed; the others keep their identity.
+  const first = withAnswer("Add");
+  const before = projectThreadSnapshot(first);
+  const after = projectThreadSnapshot({
+    ...first,
+    visibleTurnItems: [...first.visibleTurnItems.slice(0, 3), streaming("Added")],
+  });
+  const changed = after.rows.filter((row, index) => row !== before.rows[index]);
+  // The working row heads the running turn, as apps/web's, so it sits before the answer.
+  assert.deepStrictEqual(
+    changed.map((row) => row._tag),
+    ["Working", "AssistantMessage"],
+  );
+});
+
+it("times a notification-started turn from the notification and hides interrupt signals", () => {
+  const notified = (ordinal: number, fields: Projection.TurnItemFields) =>
+    item(ordinal, { ...fields, runId: "run-2" });
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    runs: [
+      run("run-1", 1, "completed", "msg-user", { workStartedAt: at(0) }),
+      // A notification turn keeps its run's first workStartedAt, minutes before it began.
+      run("run-2", 2, "completed", "msg-user", { workStartedAt: at(0) }),
+      run("run-3", 3, "completed", "msg-user"),
+    ],
+    visibleTurnItems: [
+      ...projection.visibleTurnItems,
+      notified(40, {
+        id: "note-1",
+        type: "notification",
+        source: { kind: "monitor" },
+        outcome: "completed",
+        summary: "#1: checks passed",
+      }),
+      notified(45, { id: "cmd-3", type: "command_execution", input: "gh pr checks", exitCode: 0 }),
+      notified(51, {
+        id: "answer-2",
+        type: "assistant_message",
+        messageId: "msg-answer-2",
+        text: "Merged.",
+        streaming: false,
+      }),
+      item(52, {
+        id: "stop-1",
+        type: "run_interrupt_request",
+        message: "Stopped by user",
+        runId: "run-3",
+      }),
+    ],
+  });
+  const tags = snapshot.rows.map((row) => row._tag);
+  assert.include(tags, "Notification");
+  assert.notInclude(
+    snapshot.rows.flatMap((row) => (row._tag === "Notice" ? [row.message] : [])),
+    "Stopped by user",
+  );
+  const folds = snapshot.rows.filter((row) => row._tag === "TurnFold");
+  // As apps/web: each turn runs from its prompt or notification to its answer.
+  assert.deepStrictEqual(
+    folds.map((row) => row.durationMs),
+    [3000, 11000],
+  );
+});
+
+it("shows an annotation's screenshot in its chip, not again beside the message", () => {
+  const row = projectThreadSnapshot(attachmentMessage).rows.find(
+    (candidate) => candidate._tag === "UserMessage",
+  );
+  assert(row?._tag === "UserMessage");
+  assert.deepStrictEqual(
+    row.images.map((image) => image.name),
+    ["a.png", "b.png"],
+  );
+  assert.deepStrictEqual(
+    row.context.find((chip) => chip.kind === "preview-annotation")?.screenshot?.name,
+    "preview-annotation-sidebar.png",
+  );
+});
+
+it("names a read file from the workspace's folder, as apps/web does", () => {
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      item(0, {
+        id: "read-1",
+        type: "dynamic_tool",
+        toolName: "Read",
+        input: { file_path: "/repos/acme-widgets/package.json" },
+      }),
+    ],
+  });
+  const group = snapshot.rows.find((row) => row._tag === "WorkGroup");
+  assert(group?._tag === "WorkGroup");
+  const [entry] = group.entries;
+  assert(entry !== undefined);
+  assert.strictEqual(
+    workEntryLabel(entry, mFallback, "/repos/acme-widgets"),
+    "Read acme-widgets/package.json",
+  );
+});
+
+it("asks an open question in the composer and notes it in the timeline", () => {
+  const asked = item(4, {
+    id: "question-1",
+    type: "user_input_request",
+    requestId: "req-1",
+    questions: [
+      {
+        id: "db",
+        header: "Database",
+        question: "Which database?",
+        options: [{ label: "SQLite", description: "Embedded" }],
+      },
+    ],
+  });
+  const request = decodeRuntimeRequest({
+    id: "req-1",
+    nodeId: "node-1",
+    providerTurnId: null,
+    nativeRequestRef: null,
+    kind: "user_input",
+    status: "pending",
+    responseCapability: { type: "message" },
+    createdAt: "2026-01-01T00:00:00.000Z",
+    resolvedAt: null,
+  });
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    runtimeRequests: [request],
+    turnItems: [asked.item],
+    visibleTurnItems: [...projection.visibleTurnItems, asked],
+  });
+  assert.deepStrictEqual(
+    snapshot.meta.pendingQuestions.map(({ requestId, dismissible, canRespond, questions }) => ({
+      requestId,
+      dismissible,
+      canRespond,
+      options: questions[0]?.options.map((option) => option.value),
+    })),
+    [
+      {
+        requestId: RuntimeRequestId.make("req-1"),
+        dismissible: true,
+        canRespond: true,
+        options: ["SQLite"],
+      },
+    ],
+  );
+  const labels = snapshot.rows.flatMap((row) =>
+    row._tag === "WorkGroup" ? row.entries.map((entry) => mFallback(entry.label)) : [],
+  );
+  assert.include(labels, "Input requested");
+});
+
+it("a running turn's last group stays live after its step succeeds, as apps/web", () => {
+  const running = (status: "running" | "completed" | "interrupted" | "failed") => ({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user")],
+    messages: [message("msg-user", "run-1", "List the files")],
+    visibleTurnItems: [
+      item(0, {
+        id: "user-1",
+        type: "user_message",
+        messageId: "msg-user",
+        inputIntent: "turn_start",
+        text: "List the files",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls src", status }),
+    ],
+  });
+
+  const live = projectThreadSnapshot(running("running")).rows;
+  const group = live.find((row) => row._tag === "WorkGroup");
+  assert.isTrue(group?._tag === "WorkGroup" && group.live);
+  assert.strictEqual(
+    group?._tag === "WorkGroup" ? liveWorkEntryLabel(group.entries[0]!, mFallback, "", true) : "",
+    "Running ls",
+  );
+  assert.isFalse(live.some((row) => row._tag === "Thinking"));
+
+  // On a Windows host a bare relative path names its program, as apps/web's.
+  const venv = projectThreadSnapshot({
+    ...running("running"),
+    visibleTurnItems: [
+      running("running").visibleTurnItems[0]!,
+      item(1, {
+        id: "cmd-venv",
+        type: "command_execution",
+        input: String.raw`.venv\Scripts\python.exe -m pytest`,
+        status: "running",
+      }),
+    ],
+  }).rows.find((row) => row._tag === "WorkGroup");
+  assert.strictEqual(
+    venv?._tag === "WorkGroup"
+      ? liveWorkEntryLabel(venv.entries[0]!, mFallback, "", true, true)
+      : "",
+    "Running python.exe",
+  );
+
+  // apps/web latestToolKeepsActivityLive: a step that succeeded keeps the row live, no Thinking.
+  const done = projectThreadSnapshot(running("completed")).rows.at(-1);
+  assert.isTrue(done?._tag === "WorkGroup" && done.live && done.idle !== true);
+
+  // A stopped step idles the live row and Thinking follows it; a failed one ends it.
+  const stopped = projectThreadSnapshot(running("interrupted")).rows;
+  assert.isTrue(stopped.some((row) => row._tag === "WorkGroup" && row.idle === true));
+  assert.strictEqual(stopped.at(-1)?._tag, "Thinking");
+  const failed = projectThreadSnapshot(running("failed")).rows;
+  assert.isFalse(failed.some((row) => row._tag === "WorkGroup" && row.live));
+  assert.strictEqual(failed.at(-1)?._tag, "Thinking");
+});
+
+it("a queued request that asks for a result waits for its own turn instead of steering, as apps/web (#50776)", () => {
+  const queued = (fields: Parameters<typeof run>[4]) =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [
+        run("run-1", 1, "preparing", "msg-user"),
+        run("run-2", 2, "queued", "msg-queued", fields),
+      ],
+    }).meta.queued[0]?.send;
+  assert.strictEqual(queued({}), "steer");
+  assert.strictEqual(queued({ outputSchema: { type: "object" } }), null);
+  assert.strictEqual(queued({ freshContext: true }), null);
+});
+
+it("a message that starts a fresh session is headed by a New session divider", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    messages: [message("msg-user", "run-1", "Start over")],
+    visibleTurnItems: [
+      item(0, {
+        id: "user-1",
+        type: "user_message",
+        messageId: "msg-user",
+        inputIntent: "turn_start",
+        text: "Start over",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        freshContext: true,
+      }),
+    ],
+  }).rows;
+  const at = rows.findIndex((row) => row._tag === "UserMessage");
+  const divider = rows[at - 1];
+  assert.strictEqual(divider?._tag === "Divider" ? mFallback(divider.label) : "", "New session");
+});
+
+it("a context handoff names the models it moved from and to, as apps/web's", () => {
+  const handoff = (status: "completed" | "failed") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [],
+      messages: [],
+      visibleTurnItems: [
+        item(0, {
+          id: "handoff-1",
+          type: "handoff",
+          status,
+          contextHandoffId: ContextHandoffId.make("handoff-1"),
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread-1")],
+          toProviderThreadId: ProviderThreadId.make("provider-thread-2"),
+          fromProviderInstanceIds: [ProviderInstanceId.make("codex")],
+          toProviderInstanceId: ProviderInstanceId.make("claude"),
+          fromModelSelections: [{ instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" }],
+          toModel: "opus",
+          strategy: "full_thread_summary",
+        }),
+      ],
+    }).rows.find((row) => row._tag === "Divider");
+  const done = handoff("completed");
+  assert.deepStrictEqual(
+    done?._tag === "Divider" ? [mFallback(done.label), done.detail, done.failed] : [],
+    ["Context handoff", "gpt-5 → opus", undefined],
+  );
+  const failed = handoff("failed");
+  assert.isTrue(failed?._tag === "Divider" && failed.failed === true);
+});
+
+it("gives the meta row only to a run's last reply, and none while the run still answers", () => {
+  const replies = (status: "completed" | "running") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, status, "msg-user")],
+      visibleTurnItems: [
+        item(0, {
+          id: "early-1",
+          type: "assistant_message",
+          messageId: "msg-early",
+          text: "Looking at the module.",
+          streaming: false,
+        }),
+        item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+        item(2, {
+          id: "answer-1",
+          type: "assistant_message",
+          messageId: "msg-answer",
+          text: "Done.",
+          streaming: false,
+        }),
+      ],
+    }).rows.flatMap((row) => (row._tag === "AssistantMessage" ? [[row.text, row.showMeta]] : []));
+  assert.deepStrictEqual(replies("completed"), [
+    ["Looking at the module.", false],
+    ["Done.", true],
+  ]);
+  assert.deepStrictEqual(replies("running"), [
+    ["Looking at the module.", false],
+    ["Done.", false],
+  ]);
+});
+
+it("moves a reply's footer below the tool work that followed it in its run, as apps/web (#9384)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Running the tests now.",
+        streaming: false,
+      }),
+      item(2, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+    ],
+  }).rows;
+  assert.deepStrictEqual(
+    rows.flatMap((row) =>
+      row._tag === "AssistantMessage"
+        ? [`reply:${String(row.showMeta)}`]
+        : row._tag === "WorkGroup"
+          ? ["work"]
+          : row._tag === "AssistantMeta"
+            ? [`meta:${row.reply.id}`]
+            : [],
+    ),
+    ["reply:false", "work", "meta:answer-1"],
+  );
+});
+
+it("puts a stopped reply's footer below the interrupt line, with no second badge (#53138)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "interrupted", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, {
+        id: "answer-1",
+        type: "assistant_message",
+        status: "interrupted",
+        messageId: "msg-answer",
+        text: "Starting on it.",
+        streaming: false,
+      }),
+      item(2, { id: "stop-1", type: "run_interrupt_result", message: "Stopped by the user" }),
+    ],
+  }).rows;
+  assert.deepStrictEqual(
+    rows.flatMap((row) =>
+      row._tag === "AssistantMessage"
+        ? [`reply:${String(row.showMeta)}:${String(row.metaBelow)}`]
+        : row._tag === "Divider"
+          ? ["stop"]
+          : row._tag === "AssistantMeta"
+            ? [`meta:${row.reply.status}`]
+            : [],
+    ),
+    ["reply:false:true", "stop", "meta:interrupted"],
+  );
+});
+
+it("an async notification after the answer neither ends the turn nor takes its meta row (#48522)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Done.",
+        streaming: false,
+      }),
+      item(3, {
+        id: "async-1",
+        type: "assistant_message",
+        messageId: "msg-async",
+        text: "A background task finished.",
+        streaming: false,
+        delivery: "async",
+      }),
+    ],
+  }).rows;
+  assert.deepStrictEqual(
+    rows.flatMap((row) =>
+      row._tag === "AssistantMessage" ? [[row.text, row.showMeta, row.foldId === null]] : [],
+    ),
+    [
+      ["Done.", true, true],
+      ["A background task finished.", false, true],
+    ],
+  );
+});
+
+it("folds a failed turn's tool calls and keeps its failure in view, as apps/web (#49837)", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "failed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Listed the files.",
+        streaming: false,
+      }),
+      item(3, {
+        id: "error-1",
+        type: "error",
+        status: "failed",
+        failure: { class: "provider_error", message: "Stream ended", code: null, retryable: null },
+      }),
+    ],
+  }).rows;
+  const fold = rows.find((row) => row._tag === "TurnFold");
+  assert.isDefined(fold);
+  const group = rows.find((row) => row._tag === "WorkGroup");
+  assert.strictEqual(group?._tag === "WorkGroup" ? group.foldId : null, fold?.id);
+  const failure = rows.find((row) => row._tag === "ProviderError");
+  assert.isTrue(failure !== undefined && !("foldId" in failure && failure.foldId !== null));
+});
+
+it("keeps the real answer in view when a short sign-off and an empty reply follow it (#47146)", () => {
+  const answer = `## Summary\n\n${"The clamp helper now bounds every input. ".repeat(8)}`;
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: answer,
+        streaming: false,
+      }),
+      item(3, {
+        id: "watch-1",
+        type: "dynamic_tool",
+        toolName: "watch_pull_request",
+        input: {},
+        output: null,
+      }),
+      item(4, {
+        id: "signoff-1",
+        type: "assistant_message",
+        messageId: "msg-signoff",
+        text: "Watching the PR.",
+        streaming: false,
+      }),
+      item(5, {
+        id: "blank-1",
+        type: "assistant_message",
+        messageId: "msg-blank",
+        text: "",
+        streaming: false,
+      }),
+    ],
+  }).rows;
+  const replies = rows.flatMap((row) =>
+    row._tag === "AssistantMessage" ? [[row.id, row.foldId]] : [],
+  );
+  assert.deepStrictEqual(replies, [
+    ["answer-1", null],
+    ["signoff-1", null],
+  ]);
+  assert.isTrue(rows.some((row) => row._tag === "TurnFold"));
+});
+
+it("folds a steered-away attempt's output under one Superseded attempt row", () => {
+  // apps/web deriveSupersededAttemptFolds: a steer restarted the run in a new attempt.
+  const steered = (phase?: "final_answer") => ({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+    attempts: [attempt("attempt-1", 1, "superseded"), attempt("attempt-2", 2, "running")],
+    visibleTurnItems: [
+      userItem(0, "user-1", "Build it"),
+      item(1, {
+        id: "old-reply",
+        type: "assistant_message",
+        messageId: "msg-old",
+        text: "Starting on it",
+        streaming: false,
+        nodeId: "node-attempt-1",
+        ...(phase === undefined ? {} : { phase }),
+      }),
+      item(2, {
+        id: "old-cmd",
+        type: "command_execution",
+        input: "ls",
+        output: "",
+        exitCode: 0,
+        nodeId: "node-attempt-1",
+      }),
+      { ...userItem(3, "steer-1", "Change direction", "steer") },
+      item(4, {
+        id: "new-reply",
+        type: "assistant_message",
+        messageId: "msg-new",
+        text: "On it",
+        streaming: true,
+        nodeId: "node-attempt-2",
+      }),
+    ],
+  });
+  const rows = projectThreadSnapshot(steered()).rows;
+  const fold = rows.find((row) => row._tag === "AttemptFold");
+  assert.strictEqual(fold?.id, "attempt-fold:attempt-1");
+  const folded = rows.flatMap((row) =>
+    "foldId" in row && row.foldId === "attempt-fold:attempt-1" ? [row.id] : [],
+  );
+  assert.deepStrictEqual(folded, ["old-reply", "group:old-cmd"]);
+  // The fold row comes before what it folds; the steer and the new reply stay in view.
+  assert.isBelow(
+    rows.findIndex((row) => row._tag === "AttemptFold"),
+    rows.findIndex((row) => row.id === "old-reply"),
+  );
+  const newReply = rows.find((row) => row.id === "new-reply");
+  assert.strictEqual(newReply?._tag === "AssistantMessage" ? newReply.foldId : "missing", null);
+
+  // An attempt whose reply was a final answer still answered: nothing folds.
+  const retained = projectThreadSnapshot(steered("final_answer")).rows;
+  assert.isFalse(retained.some((row) => row._tag === "AttemptFold"));
+});
+
+it.each([false, true])(
+  "folds finished subagent wakes into the turn that launched them, working=%s, as apps/web (#53157)",
+  (working) => {
+    const child = (ordinal: number, id: string) =>
+      item(ordinal, {
+        id: `child-${id}`,
+        type: "subagent",
+        subagentId: id,
+        driver: "codex",
+        providerInstanceId: "codex",
+        origin: "provider_native",
+        title: id,
+        prompt: id,
+        result: null,
+        childThreadId: null,
+        status: "completed",
+      });
+    const wake = (ordinal: number, runId: string, id: string) =>
+      item(ordinal, {
+        id,
+        runId,
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [runId] },
+        outcome: "completed",
+        summary: id,
+      });
+    const command = (ordinal: number, runId: string, id: string) =>
+      item(ordinal, { id, runId, type: "command_execution", input: id, exitCode: 0 });
+    const answer = (ordinal: number, runId: string, id: string) =>
+      item(ordinal, {
+        id,
+        runId,
+        type: "assistant_message",
+        messageId: `msg-${id}`,
+        text: id,
+        streaming: false,
+      });
+    const present = (intervening: Projection.TurnItemFields[] = []) =>
+      projectThreadSnapshot({
+        ...projection,
+        runs: [
+          run("run-1", 1, "completed", "msg-user"),
+          run("wake-a", 2, "completed", "msg-user"),
+          run("other", 3, "completed", "msg-user"),
+          run(
+            "wake-b",
+            4,
+            working ? "running" : "completed",
+            "msg-user",
+            working ? { completedAt: null } : {},
+          ),
+        ],
+        visibleTurnItems: [
+          ...projection.visibleTurnItems.slice(0, 3),
+          child(4, "wake-a"),
+          child(5, "wake-b"),
+          answer(6, "run-1", "launched"),
+          wake(20, "wake-a", "wake-a-notice"),
+          item(21, {
+            id: "monitor-notice",
+            runId: "wake-a",
+            type: "notification",
+            source: { kind: "monitor" },
+            outcome: "completed",
+            summary: "monitor-notice",
+          }),
+          command(22, "wake-a", "read-a"),
+          answer(25, "wake-a", "ack-a"),
+          ...intervening.map((fields, index) => item(30 + index, fields)),
+          wake(40, "wake-b", "wake-b-notice"),
+          command(41, "wake-b", "read-b"),
+          ...(working ? [] : [answer(45, "wake-b", "summary")]),
+        ],
+      }).rows;
+    const shown = (rows: ReadonlyArray<ThreadRow>) =>
+      rows.flatMap((row) =>
+        row._tag === "TurnFold" ||
+        (row._tag === "AssistantMessage" && row.foldId !== null) ||
+        (row._tag === "WorkGroup" && row.foldId !== null)
+          ? []
+          : row._tag === "AssistantMessage"
+            ? [row.text]
+            : row._tag === "Notification"
+              ? [row.id]
+              : [],
+      );
+    const rows = present();
+    assert.deepStrictEqual(
+      rows.filter((row) => row._tag === "TurnFold").map((row) => row.id),
+      ["fold:run-1"],
+    );
+    const visible = shown(rows);
+    assert.include(visible.join(" "), "monitor-notice");
+    assert.notInclude(visible, "launched");
+    if (working) {
+      // The wake still answering stays itemized; the reply before it stays in view.
+      assert.include(visible, "ack-a");
+    } else {
+      assert.notInclude(visible, "ack-a");
+      assert.include(visible, "summary");
+      const separated = shown(
+        present([
+          {
+            id: "question",
+            runId: "other",
+            type: "user_message",
+            messageId: "msg-question",
+            inputIntent: "turn_start",
+            text: "question",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+          {
+            id: "unrelated",
+            runId: "other",
+            type: "assistant_message",
+            messageId: "msg-unrelated",
+            text: "unrelated",
+            streaming: false,
+          },
+        ]),
+      );
+      assert.include(separated, "unrelated");
+      assert.include(separated, "summary");
+    }
+  },
+);
+
+it("draws subagents one provider turn launched together as one group row", () => {
+  const subagent = (ordinal: number, id: string, title: string) =>
+    item(ordinal, {
+      id,
+      type: "subagent",
+      subagentId: `node-${id}`,
+      driver: "codex",
+      providerInstanceId: "codex",
+      origin: "provider_native",
+      title,
+      prompt: title,
+      result: null,
+      childThreadId: null,
+      status: "running",
+      providerTurnId: "turn-1",
+    });
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+    visibleTurnItems: [
+      userItem(0, "user-1", "Review it"),
+      subagent(1, "sub-1", "Check the tests"),
+      subagent(2, "sub-2", "Check the docs"),
+    ],
+  }).rows;
+  const groups = rows.filter((row) => row._tag === "Subagent");
+  assert.strictEqual(groups.length, 1);
+  assert.deepStrictEqual(
+    groups[0]?._tag === "Subagent" ? groups[0].members.map((member) => member.title) : [],
+    ["Check the tests", "Check the docs"],
+  );
+  // apps/web: the Thinking row says the turn waits on its running children.
+  const thinking = rows.at(-1);
+  assert.strictEqual(thinking?._tag === "Thinking" ? thinking.waitingOn : undefined, 2);
+});
+
+it("names a model divider's models from the catalog, by slug without one", () => {
+  const models = {
+    kind: "switch" as const,
+    from: [{ model: "gpt-5", instanceId: "", effort: "high" }],
+    to: { model: "gpt-5-mini", instanceId: "", effort: "" },
+  };
+  assert.strictEqual(
+    dividerModelText(models, { "gpt-5": "GPT-5", "gpt-5-mini": "GPT-5 mini" }),
+    "GPT-5 high → GPT-5 mini",
+  );
+  assert.strictEqual(dividerModelText(models, {}), "gpt-5 high → gpt-5-mini");
+});
+
+it("names the provider a run is starting in its Thinking row", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+    providerSessions: [
+      Projection.providerSession({
+        driver: "codex",
+        providerInstanceId: "devReplay",
+        startupPhase: "mcp",
+      }),
+    ],
+    visibleTurnItems: [userItem(0, "user-1", "Hello")],
+  }).rows;
+  const thinking = rows.at(-1);
+  assert.deepStrictEqual(
+    thinking?._tag === "Thinking" && thinking.starting !== undefined
+      ? [messagesFor(undefined)(thinking.starting.label), thinking.starting.driver]
+      : [],
+    ["Starting Codex MCP servers", "codex"],
+  );
+});
+
+it("names a starting run by its provider instance's name, as apps/web (#53774)", () => {
+  const rows = projectThreadSnapshot(
+    {
+      ...projection,
+      runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+      providerSessions: [
+        Projection.providerSession({
+          driver: "codex",
+          providerInstanceId: "devReplay",
+          startupPhase: "mcp",
+        }),
+      ],
+      visibleTurnItems: [userItem(0, "user-1", "Hello")],
+    },
+    undefined,
+    "showAll",
+    undefined,
+    [
+      {
+        instanceId: ProviderInstanceId.make("devReplay"),
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Work Codex",
+      },
+    ],
+  ).rows;
+  const thinking = rows.at(-1);
+  assert.strictEqual(
+    thinking?._tag === "Thinking" && thinking.starting !== undefined
+      ? messagesFor(undefined)(thinking.starting.label)
+      : undefined,
+    "Starting Work Codex MCP servers",
+  );
+});
+
+it("reports each provider session's pending startup, as apps/web pendingProviderStartup (#53774)", () => {
+  const { meta } = projectThreadSnapshot({
+    ...projection,
+    providerSessions: [
+      Projection.providerSession({
+        driver: "codex",
+        providerInstanceId: "devReplay",
+        startupPhase: "mcp",
+      }),
+    ],
+  });
+  assert.deepStrictEqual(meta.providerStartups, { devReplay: { phase: "mcp" } });
+});
+
+it("finds the thread a t3_thread_read call read, and how it went", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    visibleTurnItems: [
+      userItem(0, "user-1", "Read the other thread"),
+      item(1, {
+        id: "read-1",
+        type: "dynamic_tool",
+        toolName: "t3_thread_read",
+        input: { threadId: "thread-other" },
+        output: null,
+      }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Done",
+        streaming: false,
+      }),
+    ],
+  }).rows;
+  const entry = rows.flatMap((row) => (row._tag === "WorkGroup" ? row.entries : []))[0];
+  const environmentId = EnvironmentId.make("env-1");
+  assert.deepStrictEqual(entry && workEntryThreadRead(entry, environmentId, false), {
+    environmentId,
+    threadId: ThreadId.make("thread-other"),
+    title: null,
+    status: "completed",
+  });
+});
+
+it("an agent's waiting request to move the thread carries what the card answers it with", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [],
+    messages: [],
+    visibleTurnItems: [
+      item(0, {
+        id: "handoff-request-1",
+        type: "handoff_request",
+        status: "completed",
+        environmentId: EnvironmentId.make("env-studio"),
+        label: "Studio",
+        handoffStatus: "pending",
+      }),
+    ],
+  }).rows;
+  const row = rows.find((candidate) => candidate._tag === "HandoffRequest");
+  assert.deepStrictEqual(row?._tag === "HandoffRequest" ? row.pending : undefined, {
+    threadId: ThreadId.make("thread-1"),
+    itemId: TurnItemId.make("handoff-request-1"),
+    environmentId: EnvironmentId.make("env-studio"),
+    projectId: null,
+  });
+});
+
+it("locks the model picker to a started thread's provider unless its session can hand off", () => {
+  const withSession = (supportsProviderSwitchingViaHandoff: boolean) => {
+    const session = Projection.providerSession();
+    return projectThreadSnapshot({
+      ...projection,
+      providerSessions: [
+        Projection.providerSession({
+          capabilities: {
+            ...session.capabilities,
+            sessions: { ...session.capabilities.sessions, supportsProviderSwitchingViaHandoff },
+          },
+        }),
+      ],
+    }).meta.lockedProvider;
+  };
+  assert.strictEqual(withSession(false), ProviderInstanceId.make("devReplay"));
+  assert.isNull(withSession(true));
+});
+
+it("marks a provider workflow thread's script message for the opening block", () => {
+  const script = "// plan\nexport const meta = { name: 'audit' }";
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    thread: Projection.appThread("thread-1", {
+      creationSource: "provider",
+      lineage: {
+        rootThreadId: "thread-parent",
+        parentThreadId: "thread-parent",
+        relationshipToParent: "subagent",
+      },
+    }),
+    messages: [message("msg-script", "run-1", script)],
+  });
+  assert.deepStrictEqual(snapshot.meta.workflowOpening, {
+    parentThreadId: ThreadId.make("thread-parent"),
+    messageId: "msg-script",
+    script,
+  });
+});
+
+it("hides the tool calls the setting names, keeping a deferred turn's anchor for its fold (#48522)", () => {
+  const turn = {
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, {
+        id: "cmd-anchor",
+        type: "command_execution",
+        input: "vp test run",
+        output: "",
+        exitCode: 0,
+        deferredWork: { cursor: "cursor-1", itemCount: 160, lastOrdinal: 161, deferredTurn: true },
+      }),
+      item(2, { id: "cmd-ok", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(3, {
+        id: "cmd-failed",
+        type: "command_execution",
+        status: "failed",
+        input: "cat missing",
+        output: "",
+        exitCode: 1,
+      }),
+      item(162, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Done.",
+        streaming: false,
+      }),
+    ],
+  };
+  const shown = (visibility: "showAll" | "hideSuccessful" | "hideAll") => {
+    const rows = projectThreadSnapshot(turn, undefined, visibility).rows;
+    const fold = rows.find((row) => row._tag === "TurnFold");
+    return {
+      deferred: fold?._tag === "TurnFold" ? fold.deferredWork.map(String) : [],
+      work: rows.flatMap((row) =>
+        row._tag === "WorkGroup" ? row.entries.map((entry) => entry.id) : [],
+      ),
+    };
+  };
+  assert.deepStrictEqual(shown("showAll"), {
+    deferred: ["cmd-anchor"],
+    work: ["cmd-anchor", "cmd-ok", "cmd-failed"],
+  });
+  assert.deepStrictEqual(shown("hideSuccessful"), {
+    deferred: ["cmd-anchor"],
+    work: ["cmd-failed"],
+  });
+  assert.deepStrictEqual(shown("hideAll"), { deferred: ["cmd-anchor"], work: [] });
+});
+
+it("zen shows final answers only, folds no turn, and drops the working row once the answer lands (#30000)", () => {
+  const reply = (ordinal: number, id: string, text: string, runId: string) =>
+    item(ordinal, {
+      id,
+      runId,
+      type: "assistant_message",
+      messageId: `msg-${id}`,
+      text,
+      streaming: false,
+    });
+  const turns = (providerTurn: "running" | "completed") => ({
+    ...projection,
+    runs: [
+      run("run-1", 1, "completed", "msg-user-1"),
+      run("run-2", 2, "running", "msg-user-2", {
+        completedAt: null,
+        activeAttemptId: "attempt-2",
+      }),
+    ],
+    providerTurns: [
+      decodeProviderTurn({
+        id: "provider-turn-2",
+        providerThreadId: "provider-thread-1",
+        nodeId: "node-2",
+        runAttemptId: "attempt-2",
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: providerTurn,
+        startedAt: at(4),
+        completedAt: providerTurn === "running" ? null : at(9),
+      }),
+    ],
+    visibleTurnItems: [
+      userItem(0, "user-1", "Add clamp"),
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      reply(2, "interim-1", "Looking at the files.", "run-1"),
+      reply(3, "answer-1", "Added clamp.", "run-1"),
+      item(4, {
+        id: "user-2",
+        runId: "run-2",
+        type: "user_message",
+        messageId: "msg-user-2",
+        inputIntent: "turn_start",
+        text: "Now test it",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      item(5, {
+        id: "think-2",
+        runId: "run-2",
+        type: "reasoning",
+        text: "Planning the tests\nthen running them",
+        streaming: false,
+      }),
+      item(6, {
+        id: "cmd-2",
+        runId: "run-2",
+        type: "command_execution",
+        input: "vp test",
+        output: "",
+        exitCode: 0,
+      }),
+      reply(7, "answer-2", "Tests pass.", "run-2"),
+    ],
+  });
+  const ids = (rows: ReadonlyArray<ThreadRow>) =>
+    rows.map((row) => (row._tag === "Working" || row._tag === "Thinking" ? row._tag : row.id));
+
+  // The running turn's reply waits for it to end; its latest line reads in the Thinking row.
+  const running = projectThreadSnapshot(turns("running"), undefined, "zen").rows;
+  assert.deepStrictEqual(ids(running), ["user-1", "answer-1", "user-2", "Working", "Thinking"]);
+  const thinking = running.at(-1);
+  assert.strictEqual(thinking?._tag === "Thinking" ? thinking.preview : null, "Tests pass.");
+  assert.deepStrictEqual(
+    ids(projectThreadSnapshot(turns("running"), undefined, "zen", "msg-interim-1").rows),
+    ["user-1", "interim-1", "answer-1", "user-2", "Working", "Thinking"],
+  );
+
+  // Once the provider turn ends, its answer shows and nothing reads as working.
+  assert.deepStrictEqual(ids(projectThreadSnapshot(turns("completed"), undefined, "zen").rows), [
+    "user-1",
+    "answer-1",
+    "user-2",
+    "answer-2",
+  ]);
+  // Other settings fold the settled turn and preview nothing.
+  const all = projectThreadSnapshot(turns("running"), undefined, "showAll").rows;
+  assert.isTrue(all.some((row) => row._tag === "TurnFold"));
+  assert.isFalse(all.some((row) => row._tag === "Thinking" && row.preview !== undefined));
+});
+
+it("an old server's thread detail follows the tool call setting too", () => {
+  const detail = (status: "idle" | "running") => ({
+    threadId: ThreadId.make("thread-1"),
+    title: "Old server",
+    status,
+    provider: ProviderInstanceId.make("devReplay"),
+    model: "showcase",
+    interactionMode: "default" as const,
+    runtimeMode: "full-access" as const,
+    branch: null,
+    items: [
+      { _tag: "UserMessage" as const, id: TurnItemId.make("u1"), text: "Fix it", createdAt: "" },
+      {
+        _tag: "CommandExecution" as const,
+        id: TurnItemId.make("ok"),
+        input: "ls",
+        output: "",
+        exitCode: 0,
+        status: "completed" as const,
+      },
+      {
+        _tag: "CommandExecution" as const,
+        id: TurnItemId.make("bad"),
+        input: "cat missing",
+        output: "",
+        exitCode: 1,
+        status: "completed" as const,
+      },
+      {
+        _tag: "AssistantMessage" as const,
+        id: TurnItemId.make("interim"),
+        text: "Looking.",
+        streaming: false,
+        createdAt: "",
+      },
+      {
+        _tag: "AssistantMessage" as const,
+        id: TurnItemId.make("answer"),
+        text: "Fixed.",
+        streaming: false,
+        createdAt: "",
+      },
+    ],
+  });
+  const shown = (
+    visibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
+    status = "idle" as "idle" | "running",
+  ) =>
+    snapshotFromDetail(detail(status), visibility).rows.flatMap((row) =>
+      row._tag === "WorkGroup" ? row.entries.map((entry) => entry.id) : [row.id],
+    );
+  assert.deepStrictEqual(shown("showAll"), ["u1", "ok", "bad", "interim", "answer"]);
+  assert.deepStrictEqual(shown("hideSuccessful"), ["u1", "bad", "interim", "answer"]);
+  assert.deepStrictEqual(shown("hideAll"), ["u1", "interim", "answer"]);
+  assert.deepStrictEqual(shown("zen"), ["u1", "answer"]);
+  assert.deepStrictEqual(shown("zen", "running"), ["u1", "working:thread-1"]);
+});
+
+it("a rewound turn's context usage no longer fills the context meter (#50794)", () => {
+  const usage = (status: "completed" | "rolled_back") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, status, "msg-user")],
+      attempts: [attempt("attempt-1", 1, "running")],
+      providerTurns: [
+        decodeProviderTurn({
+          id: "provider-turn-1",
+          providerThreadId: "provider-thread-1",
+          nodeId: "node-1",
+          runAttemptId: "attempt-1",
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: at(1),
+          completedAt: at(2),
+          tokenUsage: {
+            usedTokens: 120_000,
+            maxTokens: 200_000,
+            updatedAt: "2026-01-01T00:00:02.000Z",
+          },
+        }),
+      ],
+    }).meta.contextUsage?.usedTokens ?? null;
+  assert.strictEqual(usage("completed"), 120_000);
+  assert.isNull(usage("rolled_back"));
+});
+
+it("lists a rewound turn's file edits, whose diff the panel closes (#51487)", () => {
+  const edit = item(1, {
+    id: "edit-1",
+    type: "file_change",
+    fileName: "src/math.ts",
+    diffStr: "@@ -1 +1,2 @@\n a\n+b\n",
+  }).item;
+  const rewound = (status: "completed" | "rolled_back") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, status, "msg-user")],
+      turnItems: [edit],
+    }).meta.rewoundEdits;
+  assert.deepStrictEqual(rewound("completed"), []);
+  assert.deepStrictEqual(rewound("rolled_back"), ["edit-1"]);
+});
+
+it("names the model a pending handoff leaves, and none while a /clear fresh run starts", () => {
+  // apps/web resolvePendingHandoff: the latest started run's model, until a fresh run waits.
+  assert.deepStrictEqual(projectThreadSnapshot(projection).meta.pendingHandoffSource, {
+    instanceId: "devReplay",
+    model: "showcase",
+  });
+  const fresh = {
+    ...projection,
+    runs: [
+      run("run-1", 1, "completed", "msg-user"),
+      run("run-2", 2, "queued", "msg-queued", { freshContext: true }),
+    ],
+  };
+  assert.isNull(projectThreadSnapshot(fresh).meta.pendingHandoffSource);
+});

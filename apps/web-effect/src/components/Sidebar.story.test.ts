@@ -1,0 +1,1254 @@
+import * as Schema from "effect/Schema";
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { Component, Router } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
+import { Story } from "effect/ui/testing";
+import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { AtomRegistry } from "effect/reactivity";
+
+import { I18n } from "../i18n/I18n.ts";
+import { declinedNavigations } from "../lib/navigationBlocks.ts";
+import { UpdateUiState } from "../lib/appsWebUiState.ts";
+import { groupProjects } from "../lib/projectGroups.ts";
+import type { ProjectItem, ThreadItem } from "../model.ts";
+import { SidebarRequestError } from "../services/SidebarApi.ts";
+import { serverConfig } from "../services/ServerConfig.test-fixtures.ts";
+import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import {
+  AttachDroppedFiles,
+  heldFileDropOutcome,
+  SidebarEvents,
+  SidebarMessage,
+  SidebarNoDeps,
+} from "./Sidebar.ts";
+import { AppRoute, threadRoute } from "../routes.ts";
+import { SidebarOperation, type SidebarSettings } from "./sidebar/sidebarSchema.ts";
+import { SidebarClock } from "./sidebar/sidebarClock.ts";
+import {
+  searchHistoryFile,
+  StoredSearchHistory,
+  StoredSettledShelf,
+  StoredSidebarWidth,
+  StoredSnoozedShelf,
+  StoredWorkingShelf,
+  StoredCollapsedGroups,
+} from "./sidebar/sidebarStored.ts";
+import { findForMessageMatch } from "./sidebar/messageFind.ts";
+import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
+import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
+import {
+  answered,
+  ctxOf,
+  messageSearchFailed,
+  messageSearchOf,
+  LoadOlderSettled,
+  DiscardDraft,
+  menuItemsFor,
+  RestoreDrafts,
+  RunSidebarOperations,
+} from "./sidebar/sidebarUpdate.ts";
+import { Toast } from "../ui/index.ts";
+import type { SidebarProps } from "./sidebar/sidebarSchema.ts";
+
+const NOW = "2026-11-26T04:00:00.000Z";
+const SHELVES = { settledExpanded: false, snoozedExpanded: false, workingExpanded: false };
+
+const project = (id: string, title: string): ProjectItem => ({
+  id: ProjectId.make(id),
+  environmentId: memoryEnvironmentId,
+  title,
+  workspaceRoot: `/workspace/${title}`,
+  defaultProvider: ProviderInstanceId.make("devReplay"),
+  defaultModel: "showcase",
+});
+
+const thread = (id: string, title: string, updatedAt: string): ThreadItem => ({
+  id: ThreadId.make(id),
+  environmentId: memoryEnvironmentId,
+  projectId: ProjectId.make("proj-1"),
+  title,
+  status: "idle",
+  provider: ProviderInstanceId.make("devReplay"),
+  model: "showcase",
+  interactionMode: "default",
+  runtimeMode: "full-access",
+  branch: "main",
+  updatedAt,
+  latestMessagePreview: null,
+  hasPendingApproval: false,
+  lastError: null,
+});
+
+const projects = [
+  project("proj-1", "codething-mvp"),
+  project("proj-2", "effect"),
+  project("proj-3", "website"),
+].map(sidebarProjectOf);
+const threads = [
+  thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
+  thread("thread-2", "Port the sidebar", "2026-11-26T02:00:00.000Z"),
+].map(sidebarThreadOf);
+const [first, second] = threads;
+
+const props: SidebarProps = {
+  projects,
+  threads,
+  selectedThread: first!.ref,
+  primaryEnvironmentId: memoryEnvironmentId,
+  activeRouteTag: "EnvironmentThread",
+  connectionStatus: "live",
+  theme: "dark",
+  confirmThreadDelete: true,
+};
+
+const isOperations = Schema.is(Schema.Struct({ operations: Schema.Array(SidebarOperation) }));
+
+const settled = (
+  current: SidebarProps["threads"],
+  done: ReadonlyArray<SidebarProps["threads"][number]>,
+): SidebarProps["threads"] =>
+  current.map((row) =>
+    done.some((thread) => threadKey(thread.ref) === threadKey(row.ref))
+      ? { ...row, settled: true }
+      : row,
+  );
+
+const story = (start: SidebarProps = props) =>
+  Story.start(SidebarNoDeps, start)
+    .shared(I18n, { locale: "en" })
+    .shared(SidebarClock, NOW)
+    .shared(StoredSidebarWidth, 256)
+    .shared(StoredSettledShelf, false)
+    .shared(StoredSnoozedShelf, false)
+    .shared(StoredWorkingShelf, false)
+    .shared(StoredCollapsedGroups, [])
+    .shared(StoredSearchHistory, searchHistoryFile([]))
+    .keepPending("config")
+    .keepPending("configs")
+    .keepPending("finalPullRequests");
+
+type SearchArgs = {
+  readonly environmentId: EnvironmentId;
+  readonly query: string;
+  readonly projectIds: ReadonlyArray<ProjectId>;
+  readonly olderSettledBefore?: string;
+  readonly environmentLabel?: string;
+};
+
+/** The message search's args, one per machine it asks, for the search as typed now. */
+const searchArgs = (cursor: ReturnType<typeof story>) =>
+  ["messageSearch", "messageSearchAcross"].flatMap(
+    (name) =>
+      (cursor.queryInfo.find((info) => info.name === name)?.args ??
+        []) as ReadonlyArray<SearchArgs>,
+  );
+
+describe("Sidebar", () => {
+  it("attaches files dropped on another row only once its own navigation commits, as apps/web", () => {
+    const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+    const id = "sidebar-file-drop-1";
+    const drop = () =>
+      story()
+        .send(SidebarMessage.DroppedFilesOnThread({ thread: second!.ref, files: [file] }))
+        .expectExact(Router.Push.make({ route: threadRoute(second!.ref) }))
+        // An unsaved-changes prompt stopped the navigation: the drop waits for its answer.
+        .resolve(Router.Push, "blocked");
+    const key = (s: ReturnType<typeof drop>) =>
+      s.current.subscriptions().find((entry) => entry.includes("held-file-drop"));
+
+    // Stay, or another navigation first, cancels the drop.
+    const stayed = drop();
+    stayed.subscription(key(stayed)!, SidebarMessage.LeftHeldFileDrop({ id }));
+    assert.deepStrictEqual(stayed.current.pending, []);
+    assert.isUndefined(key(stayed));
+
+    // Leave anyway: the drop's own navigation commits, and its files are attached.
+    const left = drop();
+    left
+      .subscription(key(left)!, SidebarMessage.ArrivedForFileDrop({ id }))
+      .expectExact(AttachDroppedFiles.make({ thread: second!.ref, files: [file], locale: "en" }))
+      .resolve(AttachDroppedFiles, SidebarMessage.SucceededAttachFiles({ thread: second!.ref }));
+    assert.isUndefined(key(left));
+  });
+
+  it.effect(
+    "a held file drop waits for the navigation to its thread, which a prompt may let through",
+    () =>
+      Effect.gen(function* () {
+        const router = yield* Router.Router;
+        const registry = yield* AtomRegistry.AtomRegistry;
+        const route = threadRoute(second!.ref);
+        const outcome = (id: string, run: Effect.Effect<unknown>) =>
+          Effect.gen(function* () {
+            const fiber = yield* heldFileDropOutcome(id, second!.ref).pipe(
+              Stream.runHead,
+              Effect.forkChild({ startImmediately: true }),
+            );
+            yield* run;
+            return yield* Fiber.join(fiber);
+          });
+        const blocked = Effect.scoped(
+          Effect.gen(function* () {
+            yield* router.block("unsaved");
+            assert.strictEqual(yield* router.push(route), "blocked");
+          }),
+        );
+        yield* blocked;
+        // Leave anyway: the stopped navigation runs again, and nothing goes into the address.
+        const left = yield* outcome(
+          "drop-1",
+          router.retry({ _tag: "Navigate", href: AppRoute.print(route), replace: false }),
+        );
+        assert.deepStrictEqual(
+          left,
+          Option.some(SidebarMessage.ArrivedForFileDrop({ id: "drop-1" })),
+        );
+        assert.strictEqual(router.location().hash, "");
+        // Stay: the prompt's answer cancels the drop, even if the thread opens later.
+        yield* router.push(threadRoute(first!.ref));
+        const stayed = yield* outcome(
+          "drop-2",
+          Effect.sync(() => registry.update(declinedNavigations, (n) => n + 1)),
+        );
+        assert.deepStrictEqual(
+          stayed,
+          Option.some(SidebarMessage.LeftHeldFileDrop({ id: "drop-2" })),
+        );
+        // Another navigation first cancels it too.
+        const elsewhere = yield* outcome("drop-3", router.push(AppRoute.Usage()));
+        assert.deepStrictEqual(
+          elsewhere,
+          Option.some(SidebarMessage.LeftHeldFileDrop({ id: "drop-3" })),
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Router.memory({ routes: AppRoute, url: "/workflows" }),
+            AtomRegistry.layer,
+          ),
+        ),
+      ),
+  );
+
+  it("a thread dropped on another project's folder opens Move to project with it chosen, as apps/web (#53170)", () => {
+    const moving = { ...first!, projectId: ProjectId.make("proj-1") };
+    const effect = projects[1]!;
+    const s = story({
+      ...props,
+      projectFolders: true,
+      threads: [moving, { ...second!, projectId: effect.id, groupProject: effect.ref }],
+    })
+      .send(
+        SidebarMessage.ChangedWorkspaceMoveEnvironments({ environmentIds: [memoryEnvironmentId] }),
+      )
+      .send(SidebarMessage.StartedThreadDrag({ thread: moving.ref, section: "active" }));
+    // Its own folder takes no drop.
+    s.send(SidebarMessage.DraggedOverProjectFolder({ project: projects[0]!.ref }));
+    assert.isNull(s.model.threadMoveOver ?? null);
+    s.send(SidebarMessage.DraggedOverProjectFolder({ project: effect.ref }));
+    assert.strictEqual(s.model.threadMoveOver, projectKey(effect.ref));
+    s.send(
+      SidebarMessage.DroppedOnProjectFolder({ project: effect.ref, dragged: moving.ref }),
+    ).emitted(
+      SidebarEvents.RequestedMoveThreadWorkspace({ thread: moving.ref, projectId: effect.id }),
+    );
+    assert.isNull(s.model.dragging);
+  });
+
+  it("opens the thread on its running terminal from the row's terminal badge", () => {
+    story()
+      .send(SidebarMessage.PressedTerminalBadge({ thread: second!.ref, terminalId: "term-2" }))
+      .emitted(
+        SidebarEvents.RequestedRevealTerminal({ thread: second!.ref, terminalId: "term-2" }),
+      );
+  });
+
+  it("settles the open thread, opens the next one and undoes it", () => {
+    const s = story().send(SidebarMessage.PressedSettleThread({ thread: first!.ref }));
+    s.emitted(SidebarEvents.RequestedSettleThread({ thread: first!.ref, nextThread: second!.ref }));
+    // As apps/web, the notice waits for the settle to go through: nothing to undo yet.
+    assert.notInclude(s.subscriptions.join(), "undoExpiry");
+    s.send(SidebarMessage.PressedUndo());
+    assert.strictEqual(s.current.pending.length, 0);
+    s.props((current) => ({ ...current, threads: settled(current.threads, [first!]) }));
+    assert.strictEqual(s.model.undo?.action, "Settled");
+    // A thread that was never un-settled goes back without a restored time.
+    s.send(SidebarMessage.PressedUndo()).expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [
+        SidebarOperation.RestoreUnsettled({ thread: first!.ref, restoreUnsettledAt: null }),
+      ],
+    });
+    assert.isNull(s.model.undo);
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("answers a send-and-next with the next open row, and none past the last (#49032)", () => {
+    story()
+      .props((current) => ({ ...current, advanceRequest: { seq: 1, from: first!.ref } }))
+      .send(SidebarMessage.ReceivedAdvanceRequest({ seq: 1, from: first!.ref }))
+      .emitted(SidebarEvents.AdvancedFromThread({ seq: 1, from: first!.ref, next: second!.ref }))
+      .send(SidebarMessage.ReceivedAdvanceRequest({ seq: 2, from: second!.ref }))
+      .emitted(SidebarEvents.AdvancedFromThread({ seq: 2, from: second!.ref, next: null }));
+    story()
+      .props((current) => ({ ...current, threads: settled(current.threads, [second!]) }))
+      .send(SidebarMessage.ReceivedAdvanceRequest({ seq: 1, from: first!.ref }))
+      .emitted(SidebarEvents.AdvancedFromThread({ seq: 1, from: first!.ref, next: null }));
+  });
+
+  it("moves on from the open thread it snoozes, wrapping as a snooze from elsewhere does (#52810)", () => {
+    story()
+      .send(SidebarMessage.PickedSnoozePreset({ thread: first!.ref, presetId: "custom" }))
+      .send(SidebarMessage.PickedCustomSnooze({ snoozedUntil: "2099-01-01T09:00:00.000Z" }))
+      .emitted(SidebarEvents.ParkedOpenThread({ from: first!.ref, next: second!.ref }));
+    story()
+      .send(SidebarMessage.ReceivedAdvanceRequest({ seq: 1, from: second!.ref, wrap: true }))
+      .emitted(SidebarEvents.AdvancedFromThread({ seq: 1, from: second!.ref, next: first!.ref }));
+  });
+
+  // Story.explore can't give a component its shared reads in effect 4.2.0, and the Sidebar reads
+  // SidebarClock, so these are the orders it would search, written out.
+  it("grows one notice for repeated settles and undoes them together", () => {
+    const s = story()
+      .send(SidebarMessage.PressedSettleThread({ thread: first!.ref }))
+      .emitted(SidebarEvents.RequestedSettleThread({ thread: first!.ref, nextThread: second!.ref }))
+      .send(SidebarMessage.PressedSettleThread({ thread: second!.ref }))
+      .emitted(SidebarEvents.RequestedSettleThread({ thread: second!.ref, nextThread: undefined }))
+      .props((current) => ({ ...current, threads: settled(current.threads, [first!, second!]) }));
+    const latest = s.model.undo;
+    assert.strictEqual(latest?.count, 2);
+    // A grown notice restarts its timer: the expiry follows the latest token.
+    assert.include(s.subscriptions, `undoExpiry:${latest!.token}`);
+    s.send(SidebarMessage.ExpiredUndo({ token: latest!.token - 1 }));
+    assert.strictEqual(s.model.undo, latest);
+
+    s.send(SidebarMessage.PressedUndo()).expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [first!, second!].map((thread) =>
+        SidebarOperation.RestoreUnsettled({ thread: thread.ref, restoreUnsettledAt: null }),
+      ),
+    });
+    // A second press, or the notice's own timer, has nothing left to undo.
+    s.send(SidebarMessage.PressedUndo()).send(SidebarMessage.ExpiredUndo({ token: latest!.token }));
+    assert.isNull(s.model.undo);
+    assert.strictEqual(s.current.pending.length, 1);
+    assert.notInclude(s.subscriptions.join(), "undoExpiry");
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("archives with an undo that unarchives, reopening only the open thread", () => {
+    const s = story()
+      .send(SidebarMessage.PressedArchiveThread({ thread: first!.ref }))
+      .emitted(SidebarEvents.RequestedArchiveThread({ thread: first!.ref }))
+      .send(SidebarMessage.PressedArchiveThread({ thread: second!.ref }))
+      .emitted(SidebarEvents.RequestedArchiveThread({ thread: second!.ref }))
+      .props((current) => ({ ...current, threads: [] }));
+    assert.strictEqual(s.model.undo?.action, "Archived");
+    s.send(SidebarMessage.PressedUndo()).emitted(
+      SidebarEvents.RequestedUnarchiveThread({ thread: first!.ref, reopen: true }),
+      SidebarEvents.RequestedUnarchiveThread({ thread: second!.ref }),
+    );
+  });
+
+  it("moves through the project filter with the arrow keys", () => {
+    const s = story()
+      .send(SidebarMessage.ToggledProjectFilter())
+      .send(SidebarMessage.UpdatedProjectQuery({ value: "e" }))
+      .send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowDown", shift: false }));
+    const active = s.model.projectActive;
+    assert.isNotNull(active);
+    // Down from the last row wraps to the first.
+    s.send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowUp", shift: false })).send(
+      SidebarMessage.PressedProjectQueryKey({ key: "ArrowDown", shift: false }),
+    );
+    assert.strictEqual(s.model.projectActive, active);
+    // Enter picks the active row, not the first match.
+    s.send(SidebarMessage.PressedProjectQueryKey({ key: "Enter", shift: false }));
+    assert.isFalse(s.model.projectFilterOpen);
+    assert.strictEqual(s.model.projectScope.length, 1);
+  });
+
+  it("moves between rows with the arrow keys", () => {
+    // Refs compare by identity, so the focused row is read from the command's ref key.
+    const s = story()
+      .send(SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "ArrowDown" }))
+      .expectExact(HtmlCommand.Focus);
+    assert.nestedPropertyVal(
+      s.current.pending[0]?.command.args,
+      "ref.key",
+      ThreadRowRef.at(threadKey(second!.ref)).key,
+    );
+    s.resolve(HtmlCommand.Focus, { found: true })
+      .send(SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "End" }))
+      .expectExact(HtmlCommand.Focus);
+    assert.nestedPropertyVal(
+      s.current.pending[0]?.command.args,
+      "ref.key",
+      TreeButtonRef.at("shelf:settled").key,
+    );
+    // A top-level row has no parent to go back to.
+    s.resolve(HtmlCommand.Focus, { found: true }).send(
+      SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "ArrowLeft" }),
+    );
+    assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("dismisses a woken thread's Woke status as seen at its wake", () => {
+    const wokeAt = "2026-11-26T03:30:00.000Z";
+    const woken = sidebarThreadOf({
+      ...thread("thread-2", "Port the sidebar", "2026-11-26T02:00:00.000Z"),
+      snoozedAt: "2026-11-26T02:30:00.000Z",
+      snoozedUntil: wokeAt,
+      lastVisitedAt: "2026-11-26T02:00:00.000Z",
+    });
+    const s = story()
+      .props((current) => ({ ...current, threads: [first!, woken] }))
+      .send(SidebarMessage.PressedDismissWoke({ thread: woken.ref }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [SidebarOperation.VisitThread({ thread: woken.ref, visitedAt: wokeAt })],
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("orders projects by the sidebarProjectSortOrder setting", () => {
+    const late = sidebarThreadOf({
+      ...thread("thread-3", "Ship the site", "2026-11-26T01:00:00.000Z"),
+      projectId: ProjectId.make("proj-3"),
+      createdAt: "2026-11-26T03:30:00.000Z",
+    });
+    const s = story().props((current) => ({ ...current, threads: [first!, late] }));
+    const orderBy = (projectSortOrder: SidebarSettings["projectSortOrder"]) => {
+      s.send(
+        SidebarMessage.ChangedClientSettings({
+          settings: { ...s.model.settings, projectSortOrder },
+        }),
+      );
+      return ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived.orderedProjects.map((row) => row.title);
+    };
+    assert.deepStrictEqual(orderBy("updated_at"), ["codething-mvp", "website", "effect"]);
+    assert.deepStrictEqual(orderBy("created_at"), ["website", "codething-mvp", "effect"]);
+    assert.deepStrictEqual(orderBy("manual"), ["codething-mvp", "effect", "website"]);
+  });
+
+  it("takes no drop on the Snoozed shelf, as apps/web", () => {
+    const s = story()
+      .send(SidebarMessage.StartedThreadDrag({ thread: second!.ref, section: "active" }))
+      .send(SidebarMessage.DroppedOnSection({ section: "snoozed", dragged: second!.ref }));
+    assert.isNull(s.model.dragging);
+    assert.strictEqual(s.current.pending.length, 0);
+    assert.isNull(s.model.undo);
+  });
+
+  it("a row dropped between a group's members joins it, and one dropped outside leaves, as apps/web (#51000)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const third = sidebarThreadOf(thread("thread-3", "Draft docs", "2026-11-26T01:00:00.000Z"));
+    const grouped = threads.map((row) => ({ ...row, group }));
+    const s = story({ ...props, threads: [...grouped, third] }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    const groupOps = () => {
+      const args = s.current.pending[0]?.command.args;
+      return isOperations(args)
+        ? args.operations.filter((operation) => operation._tag === "SetThreadGroup")
+        : [];
+    };
+    // Just above a member, under the heading or the member before it: inside the group.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: third.ref, section: "active" }))
+      .send(
+        SidebarMessage.DroppedOnThread({
+          thread: grouped[0]!.ref,
+          dragged: third.ref,
+          y: 5,
+          height: 40,
+        }),
+      )
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(groupOps(), [
+      SidebarOperation.SetThreadGroup({ thread: third.ref, group, expectedGroup: null }),
+    ]);
+    s.resolve(RunSidebarOperations, Component.noop);
+    // A member dropped below a non-member leaves its group.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: grouped[0]!.ref, section: "active" }))
+      .send(
+        SidebarMessage.DroppedOnThread({
+          thread: third.ref,
+          dragged: grouped[0]!.ref,
+          y: 30,
+          height: 40,
+        }),
+      )
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(groupOps(), [
+      SidebarOperation.SetThreadGroup({
+        thread: grouped[0]!.ref,
+        group: null,
+        expectedGroup: group,
+      }),
+    ]);
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("a dragged group heading moves its members together past the row it lands on, as apps/web (#51000)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const other = { id: "g2", name: "Docs" };
+    const row = (id: string, key: string) => ({
+      ...sidebarThreadOf(thread(id, id, "2026-11-26T01:00:00.000Z")),
+      activeOrderKey: key,
+    });
+    const [lone, a, b, c] = [row("lone", "b0"), row("a", "c0"), row("b", "c1"), row("c", "d0")];
+    const s = story({
+      ...props,
+      threads: [lone!, { ...a!, group }, { ...b!, group }, { ...c!, group: other }],
+    }).send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: c!.ref }));
+    s.expectExact(RunSidebarOperations);
+    const args = s.current.pending[0]?.command.args;
+    const ops = isOperations(args) ? args.operations : [];
+    assert.deepStrictEqual(
+      ops.map((op) => (op._tag === "ReorderActive" ? op.thread.threadId : op._tag)),
+      ["a", "b"],
+    );
+    const keys = ops.flatMap((op) => (op._tag === "ReorderActive" ? [op.orderKey] : []));
+    assert.isTrue(keys[0]! < keys[1]!);
+    s.resolve(RunSidebarOperations, Component.noop);
+    // Its own members are no target.
+    s.send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: b!.ref }));
+    assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("Active lists thread groups above ungrouped threads, and a drop across that line does nothing, as apps/web (#51400)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const other = { id: "g2", name: "Docs" };
+    const row = (id: string, key: string) => ({
+      ...sidebarThreadOf(thread(id, id, "2026-11-26T01:00:00.000Z")),
+      activeOrderKey: key,
+    });
+    const [lone, a, b, c] = [row("lone", "b0"), row("a", "c0"), row("b", "c1"), row("c", "d0")];
+    const s = story({
+      ...props,
+      threads: [lone!, { ...a!, group }, { ...b!, group }, { ...c!, group: other }],
+    }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    // A heading can't land among the ungrouped threads.
+    s.send(SidebarMessage.DroppedGroup({ groupId: "g1", section: "active", onThread: lone!.ref }));
+    assert.strictEqual(s.current.pending.length, 0);
+    // An ungrouped thread dropped between two groups would sit above one.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: lone!.ref, section: "active" })).send(
+      SidebarMessage.DroppedOnThread({ thread: b!.ref, dragged: lone!.ref, y: 30, height: 40 }),
+    );
+    assert.isNull(s.model.dragging);
+    assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("the drop line shows only where apps/web's resolveSidebarDropTarget takes the drop", () => {
+    const group = { id: "g1", name: "Launch" };
+    const other = { id: "g2", name: "Docs" };
+    const row = (id: string, key: string) => ({
+      ...sidebarThreadOf(thread(id, id, "2026-11-26T01:00:00.000Z")),
+      activeOrderKey: key,
+    });
+    const [lone, a, b, c] = [row("lone", "b0"), row("a", "c0"), row("b", "c1"), row("c", "d0")];
+    const s = story({
+      ...props,
+      threads: [lone!, { ...a!, group }, { ...b!, group }, { ...c!, group: other }],
+    }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    // A heading among the ungrouped threads lands nowhere; past the next group it lands below it.
+    s.send(SidebarMessage.StartedGroupDrag({ groupId: "g1", section: "active" }));
+    s.send(SidebarMessage.DraggedOverThread({ thread: lone!.ref, y: 10, height: 40 }));
+    assert.isNull(s.model.dropSlot);
+    s.send(SidebarMessage.DraggedOverThread({ thread: c!.ref, y: 10, height: 40 }));
+    assert.deepStrictEqual(s.model.dropSlot, { row: threadKey(c!.ref), edge: "bottom" });
+    s.send(SidebarMessage.EndedGroupDrag());
+    assert.isNull(s.model.dropSlot);
+    // An ungrouped thread between two groups lands nowhere; under a heading it joins the group.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: lone!.ref, section: "active" }));
+    s.send(SidebarMessage.DraggedOverThread({ thread: b!.ref, y: 30, height: 40 }));
+    assert.isNull(s.model.dropSlot);
+    s.send(SidebarMessage.DraggedOverThread({ thread: a!.ref, y: 10, height: 40 }));
+    assert.deepStrictEqual(s.model.dropSlot, { row: threadKey(a!.ref), edge: "top" });
+    s.send(SidebarMessage.LeftDropRow({ row: threadKey(a!.ref) }));
+    assert.isNull(s.model.dropSlot);
+    s.send(SidebarMessage.DraggedOverGroupHeading({ groupId: "g2", section: "active" }));
+    assert.deepStrictEqual(s.model.dropSlot, { row: "group:active:g2", edge: "bottom" });
+  });
+
+  it("an unpinned member dragged inside a pinned group is pinned where it lands, as apps/web (#51687)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const keyed = { ...first!, group, pinned: true, pinOrderKey: "m" };
+    const loose = { ...second!, group };
+    const s = story({ ...props, threads: [keyed, loose] });
+    const drop = (y: number) =>
+      SidebarMessage.DroppedOnThread({ thread: keyed.ref, dragged: loose.ref, y, height: 40 });
+    // Back on its own place: nothing changes, so nothing pins it.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: loose.ref, section: "pinned" })).send(
+      drop(30),
+    );
+    assert.strictEqual(s.current.pending.length, 0);
+    s.send(SidebarMessage.StartedThreadDrag({ thread: loose.ref, section: "pinned" }))
+      .send(drop(5))
+      .expectExact(RunSidebarOperations);
+    const args = s.current.pending[0]?.command.args;
+    const ops = isOperations(args) ? args.operations : [];
+    assert.deepStrictEqual(
+      ops.map((op) => `${op._tag}:${"thread" in op ? op.thread.threadId : ""}`),
+      ["PinAt:thread-2"],
+    );
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("settles a row dropped among the settled ones, as apps/web", () => {
+    const s = story()
+      .props((current) => ({ ...current, threads: settled(current.threads, [first!]) }))
+      .send(SidebarMessage.StartedThreadDrag({ thread: second!.ref, section: "active" }))
+      .send(
+        SidebarMessage.DroppedOnThread({
+          thread: first!.ref,
+          dragged: second!.ref,
+          y: 30,
+          height: 40,
+        }),
+      );
+    assert.isNull(s.model.dragging);
+    assert.strictEqual(s.model.undo?.action, "Settled");
+  });
+
+  it("moves focus with a row that changes shelves, or to the row in its place", () => {
+    const key = threadKey(second!.ref);
+    const focusedRef = (cursor: ReturnType<typeof story>) =>
+      cursor.current.pending[0]?.command.args;
+    const s = story().send(SidebarMessage.FocusedThreadRow({ row: key }));
+    assert.include(s.subscriptions.join(), "focusFollowsRow");
+    // Nothing moved, so focus stays where it is.
+    s.send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(second) }));
+    assert.strictEqual(s.current.pending.length, 0);
+
+    const pinned = { ...second!, pinned: true };
+    s.props((current) => ({ ...current, threads: [first!, pinned] }))
+      .send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(pinned) }))
+      .expectExact(HtmlCommand.Focus);
+    assert.nestedPropertyVal(focusedRef(s), "ref.key", ThreadRowRef.at(key).key);
+    assert.nestedPropertyVal(focusedRef(s), "options.preventScroll", true);
+
+    // Settled into the closed shelf, the row is gone: its place goes to the next row.
+    const settled = { ...second!, settled: true };
+    s.resolve(HtmlCommand.Focus, { found: true })
+      .props((current) => ({ ...current, threads: [first!, settled] }))
+      .send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(settled) }))
+      .expectExact(HtmlCommand.Focus);
+    assert.nestedPropertyVal(focusedRef(s), "ref.key", TreeButtonRef.at("shelf:settled").key);
+    s.resolve(HtmlCommand.Focus, { found: true }).send(SidebarMessage.LeftThreadRow({ row: key }));
+    assert.isNull(s.model.focusedRow);
+    assert.notInclude(s.subscriptions.join(), "focusFollowsRow");
+  });
+
+  it("slides out while the edge is dragged past the collapse threshold", () => {
+    // App marks its root with the preview, which the page headers follow.
+    const s = story()
+      .send(SidebarMessage.DraggedSidebarPastCollapse())
+      .emitted(SidebarEvents.PreviewedCollapse({ collapsing: true }));
+    assert.isTrue(s.model.collapsePreview);
+    // Back above the threshold, it shows again at the dragged width.
+    s.send(SidebarMessage.ResizedSidebar({ width: 300 })).emitted(
+      SidebarEvents.PreviewedCollapse({ collapsing: false }),
+    );
+    assert.isFalse(s.model.collapsePreview);
+    s.send(SidebarMessage.DraggedSidebarPastCollapse())
+      .emitted(SidebarEvents.PreviewedCollapse({ collapsing: true }))
+      .send(SidebarMessage.ReleasedSidebarCollapse())
+      .emitted(
+        SidebarEvents.PreviewedCollapse({ collapsing: false }),
+        SidebarEvents.RequestedCollapseSidebar(),
+      );
+    assert.isFalse(s.model.collapsePreview);
+  });
+
+  it("widens the project filter when the open thread is outside it", () => {
+    const outside = projects[1]!.ref;
+    const s = story()
+      .send(SidebarMessage.SelectedProjectFilter({ project: outside }))
+      .emitted(SidebarEvents.ChangedProjectScope({ keys: [] }))
+      .resolve(UpdateUiState, Component.noop);
+    assert.deepStrictEqual(s.model.projectScope, [outside]);
+    assert.include(
+      s.subscriptions,
+      `revealSelectedThread:${JSON.stringify(threadKey(first!.ref))}`,
+    );
+    s.send(SidebarMessage.ChangedSelectedThread({ thread: first!.ref }))
+      .emitted(SidebarEvents.ChangedProjectScope({ keys: [] }))
+      .resolve(UpdateUiState, Component.noop);
+    assert.deepStrictEqual(s.model.projectScope, []);
+  });
+
+  it("copies an unsent draft's path and discards it from its menu", () => {
+    const key = `new:${projectKey(projects[0]!.ref)}`;
+    const s = story()
+      .send(SidebarMessage.FoundUnsentDrafts({ drafts: [{ key, preview: "hi", attachments: 0 }] }))
+      .send(SidebarMessage.RightClickedDraft({ key, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "copy-path" }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [SidebarOperation.CopyText({ text: projects[0]!.workspaceRoot })],
+    });
+    s.resolve(RunSidebarOperations, Component.noop)
+      .send(SidebarMessage.RightClickedDraft({ key, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "discard" }))
+      .expectExact(DiscardDraft);
+    assert.deepStrictEqual(s.model.drafts, []);
+    assert.isNull(s.model.menu);
+    // As apps/web, the notice follows the clear, and undo puts the kept draft back.
+    assert.strictEqual(s.model.undo, null);
+    const row = { key, preview: "hi", attachments: 0 };
+    const discarded = { row, draft: { text: "hi", attachments: [] }, session: null };
+    s.resolve(DiscardDraft, SidebarMessage.DiscardedDraft({ discarded }));
+    assert.strictEqual(s.model.undo?.action, "Discarded");
+    assert.strictEqual(s.model.undo?.count, 1);
+    s.send(SidebarMessage.PressedUndo()).expectExact(RestoreDrafts);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, { drafts: [discarded] });
+    assert.isNull(s.model.undo);
+    s.resolve(RestoreDrafts, SidebarMessage.RestoredDrafts({ rows: [row], refused: 0 }));
+    assert.deepStrictEqual(s.model.drafts, [row]);
+  });
+
+  it("keeps a draft written to since its discard, and says why", () => {
+    story()
+      .send(SidebarMessage.RestoredDrafts({ rows: [], refused: 1 }))
+      .sent(
+        Toast.Owner,
+        Toast.add({
+          id: "sidebar:restore-draft",
+          variant: "error",
+          title: "Failed to restore draft",
+          description: "The draft has new content.",
+        }),
+      );
+  });
+
+  it("offers Continue on another machine… where links are offered, and opens App's dialog", () => {
+    const offered = (s: ReturnType<typeof story>) =>
+      menuItemsFor(
+        ctxOf(s.current.props, s.model, {
+          reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+          queries: s.queries,
+        }),
+        { target: "thread", thread: first!.ref, x: 10, y: 10, submenu: null },
+      ).some((item) => item.id === "continue-elsewhere");
+    assert.isFalse(offered(story()));
+    const s = story().loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({
+        environment: { capabilities: { peerLinks: true } },
+      }),
+    );
+    assert.isTrue(offered(s));
+    // A session without the operate scope may not move the thread.
+    s.send(SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: [memoryEnvironmentId] }));
+    assert.isFalse(offered(s));
+    s.send(SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: [] }))
+      .send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "continue-elsewhere" }))
+      .emitted(SidebarEvents.RequestedThreadHandoff({ thread: first!.ref }));
+    assert.isNull(s.model.menu);
+  });
+
+  it("pops a thread out into its own window, and returns it, while pop-outs are on", () => {
+    const s = story();
+    s.props((props) => ({ ...props, threadPopouts: { poppedOut: [] } }))
+      .send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "popout" }))
+      .emitted(SidebarEvents.RequestedThreadPopout({ thread: first!.ref, open: true }));
+    s.props((props) => ({ ...props, threadPopouts: { poppedOut: [threadKey(first!.ref)] } }))
+      .send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "popout" }))
+      .emitted(SidebarEvents.RequestedThreadPopout({ thread: first!.ref, open: false }));
+  });
+
+  it("adds a thread to a group named in the dialog, and takes it out again, as apps/web (#51000)", () => {
+    const s = story().loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    s.send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "group" }))
+      .send(SidebarMessage.UpdatedGroupName({ value: " Launch " }))
+      .send(SidebarMessage.SubmittedGroupDialog({}))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [
+        SidebarOperation.JoinNewThreadGroup({
+          threads: [{ thread: first!.ref, expectedGroup: null }],
+          name: "Launch",
+        }),
+      ],
+    });
+    assert.isNull(s.model.groupDialog);
+    const group = { id: "g1", name: "Launch" };
+    s.resolve(RunSidebarOperations, Component.noop).props((current) => ({
+      ...current,
+      threads: current.threads.map((row) =>
+        threadKey(row.ref) === threadKey(first!.ref) ? { ...row, group } : row,
+      ),
+    }));
+    s.send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "ungroup" }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [
+        SidebarOperation.SetThreadGroup({ thread: first!.ref, group: null, expectedGroup: group }),
+      ],
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("a group heading's menu settles, renames and ungroups its threads, as apps/web (#51000, #51169)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const grouped = threads.slice(0, 2).map((row) => ({ ...row, group }));
+    const s = story({ ...props, threads: [...grouped, ...threads.slice(2)] }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    const section = "active";
+    s.send(SidebarMessage.OpenedGroupMenu({ groupId: "g1", section, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "settle-group" }))
+      // In the order the group lists them.
+      .emitted(
+        SidebarEvents.RequestedSettleThread({ thread: grouped[1]!.ref }),
+        SidebarEvents.RequestedSettleThread({ thread: grouped[0]!.ref }),
+      );
+    s.send(SidebarMessage.OpenedGroupMenu({ groupId: "g1", section, x: 10, y: 10 })).send(
+      SidebarMessage.PressedMenuItem({ menuItemId: "rename-group" }),
+    );
+    assert.deepStrictEqual(s.model.groupDialog, {
+      kind: "rename",
+      threads: [],
+      group,
+      name: "Launch",
+    });
+    s.send(SidebarMessage.UpdatedGroupName({ value: "Ship" }))
+      .send(SidebarMessage.SubmittedGroupDialog({}))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: grouped.map((row) =>
+        SidebarOperation.SetThreadGroup({
+          thread: row.ref,
+          group: { id: "g1", name: "Ship" },
+          expectedGroup: group,
+        }),
+      ),
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("a row listed for a message match opens find on it, as apps/web", () => {
+    const results = {
+      matches: [
+        {
+          thread: first!.ref,
+          snippet: "Then the Sidebars move",
+          source: "user" as const,
+          messageId: "msg-7",
+        },
+      ],
+      threads: [],
+    };
+    const s = story().send(SidebarMessage.UpdatedSearch({ value: "sidebars" }));
+    s.loaded("messageSearch", searchArgs(s)[0]!, results)
+      .send(
+        SidebarMessage.ClickedThread({
+          thread: first!.ref,
+          meta: false,
+          ctrl: false,
+          shift: false,
+        }),
+      )
+      .emitted(
+        SidebarEvents.SelectedThread({
+          thread: first!.ref,
+          find: {
+            query: "Sidebars",
+            entryId: "msg-7",
+            near: { before: "Then the ", after: " move" },
+          },
+        }),
+      );
+  });
+
+  it("pages older settled threads from every environment, in settled order, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const settledRow = (id: string, environmentId: EnvironmentId, settledAt: string) =>
+      sidebarThreadOf({
+        ...thread(id, id, settledAt),
+        environmentId,
+        settled: true,
+        settledAt,
+      });
+    // The primary's shell holds settled rows down to the 20th, the remote's only to the 25th.
+    const primaryRow = settledRow("thread-old", memoryEnvironmentId, "2026-11-22T00:00:00.000Z");
+    const s = story().props((current) => ({
+      ...current,
+      threads: [...current.threads, primaryRow],
+      olderSettledCuts: [
+        {
+          environmentId: memoryEnvironmentId,
+          cut: { before: "2026-11-20T00:00:00.000Z", count: 3 },
+        },
+        { environmentId: remote, cut: { before: "2026-11-25T00:00:00.000Z", count: 1 } },
+      ],
+    }));
+    const derived = () =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, settledExpanded: true, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived;
+    // The 22nd waits under the remote's unread page, which may hold the 23rd.
+    assert.notInclude(
+      derived().visibleThreads.map((ref) => ref.threadId),
+      primaryRow.ref.threadId,
+    );
+    assert.strictEqual(derived().settledCount, 5);
+
+    s.send(SidebarMessage.PressedShowMoreSettled()).expectExact(LoadOlderSettled);
+    assert.deepInclude(s.current.pending[0]?.command.args, {
+      environmentId: remote,
+      settledAt: "2026-11-25T00:00:00.000Z",
+    });
+    const remoteRow = settledRow("thread-remote", remote, "2026-11-23T00:00:00.000Z");
+    // The remote has nothing older: the primary reads below its own cut next.
+    s.resolve(
+      LoadOlderSettled,
+      SidebarMessage.SucceededLoadOlderSettled({
+        environmentId: remote,
+        generation: 0,
+        threads: [remoteRow],
+        remaining: 0,
+      }),
+    ).expectExact(LoadOlderSettled);
+    assert.deepInclude(s.current.pending[0]?.command.args, {
+      environmentId: memoryEnvironmentId,
+      settledAt: "2026-11-20T00:00:00.000Z",
+    });
+    assert.deepStrictEqual(
+      derived()
+        .visibleThreads.map((ref) => ref.threadId)
+        .slice(-2),
+      [remoteRow.ref.threadId, primaryRow.ref.threadId],
+    );
+    s.resolve(
+      LoadOlderSettled,
+      SidebarMessage.SucceededLoadOlderSettled({
+        environmentId: memoryEnvironmentId,
+        generation: 0,
+        threads: [],
+        remaining: 0,
+      }),
+    );
+    assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("searches messages from two letters on, and keeps a failed search's error", () => {
+    const results = {
+      matches: [
+        { thread: first!.ref, snippet: "port the sidebar next", source: "user" as const },
+        { thread: second!.ref, snippet: "the sidebar port", source: "user" as const },
+      ],
+      threads: [],
+    };
+    const derived = (cursor: ReturnType<typeof story>) =>
+      ctxOf(props, cursor.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: cursor.queries,
+      }).derived;
+    // One letter searches titles only: the query is disabled.
+    assert.deepStrictEqual(
+      searchArgs(story().send(SidebarMessage.UpdatedSearch({ value: "s" }))),
+      [],
+    );
+    const s = story().send(SidebarMessage.UpdatedSearch({ value: "sidebar" }));
+    s.loaded("messageSearch", searchArgs(s)[0]!, results);
+    assert.deepStrictEqual(
+      derived(s).messageResults.map((result) => result.thread.ref),
+      [first!.ref],
+      "a thread whose title already matched is listed once",
+    );
+    s.send(SidebarMessage.UpdatedSearch({ value: "sidebar port" }));
+    s.loadFailed(
+      "messageSearch",
+      searchArgs(s)[0]!,
+      new SidebarRequestError({ operation: "searchThreadMessages", cause: "offline" }),
+    );
+    assert.isTrue(messageSearchFailed(s.queries.messageSearch));
+  });
+
+  it("searches every machine with projects and shows what answered, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const remoteProject: ProjectItem = {
+      ...projects[0]!,
+      id: ProjectId.make("remote-project"),
+      environmentId: remote,
+    };
+    const remoteThread = {
+      ...threads[0]!,
+      ref: { environmentId: remote, threadId: ThreadId.make("remote-thread") },
+    };
+    const s = Story.start(SidebarNoDeps, {
+      ...props,
+      projects: [...projects, sidebarProjectOf(remoteProject)],
+      threads: [...threads, remoteThread],
+    })
+      .shared(I18n, { locale: "en" })
+      .shared(SidebarClock, NOW)
+      .shared(StoredSidebarWidth, 256)
+      .shared(StoredSettledShelf, false)
+      .shared(StoredSnoozedShelf, false)
+      .shared(StoredWorkingShelf, false)
+      .shared(StoredCollapsedGroups, [])
+      .shared(StoredSearchHistory, searchHistoryFile([]))
+      .shared(StoredSearchHistory, searchHistoryFile([]))
+      .keepPending("config")
+      .keepPending("configs")
+      .keepPending("finalPullRequests")
+      .send(SidebarMessage.UpdatedSearch({ value: "zebra" }));
+    const asked = searchArgs(s);
+    assert.deepStrictEqual(
+      asked.map((args) => args.environmentId).toSorted(),
+      [memoryEnvironmentId, remote].toSorted(),
+    );
+    const own = asked.find((args) => args.environmentId === memoryEnvironmentId)!;
+    const theirs = asked.find((args) => args.environmentId === remote)!;
+    s.loaded("messageSearchAcross", theirs, {
+      matches: [{ thread: remoteThread.ref, snippet: "a zebra", source: "user" as const }],
+      threads: [],
+    });
+    // The remote machine answered while the other is still searching.
+    assert.deepStrictEqual(answered(messageSearchOf(s.queries))?.matches.length, 1);
+    s.loadFailed(
+      "messageSearchAcross",
+      own,
+      new SidebarRequestError({ operation: "searchThreadMessages", cause: "offline" }),
+    );
+    assert.isFalse(messageSearchFailed(messageSearchOf(s.queries)), "one machine still answered");
+  });
+
+  it("holds message results in place once the arrow keys move, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const remoteThread = {
+      ...threads[1]!,
+      ref: { environmentId: remote, threadId: ThreadId.make("remote-thread") },
+    };
+    const start = () => {
+      const s = Story.start(SidebarNoDeps, {
+        ...props,
+        projects: [
+          ...projects,
+          sidebarProjectOf({ ...project("remote-project", "infra"), environmentId: remote }),
+        ],
+        threads: [...threads, remoteThread],
+      })
+        .shared(I18n, { locale: "en" })
+        .shared(SidebarClock, NOW)
+        .shared(StoredSidebarWidth, 256)
+        .shared(StoredSettledShelf, false)
+        .shared(StoredSnoozedShelf, false)
+        .shared(StoredWorkingShelf, false)
+        .shared(StoredCollapsedGroups, [])
+        .shared(StoredSearchHistory, searchHistoryFile([]))
+        .keepPending("config")
+        .keepPending("configs")
+        .keepPending("finalPullRequests")
+        .send(SidebarMessage.UpdatedSearch({ value: "zebra" }))
+        // This machine is still answering while the user moves through the results.
+        .keepPending("messageSearchAcross");
+      const asked = searchArgs(s);
+      // The remote answers first, with a match inside a word.
+      s.loaded(
+        "messageSearchAcross",
+        asked.find((args) => args.environmentId === remote)!,
+        {
+          matches: [
+            { thread: remoteThread.ref, snippet: "zebras", source: "user" as const, quality: 0.3 },
+          ],
+          threads: [],
+        },
+      );
+      return { s, own: asked.find((args) => args.environmentId === memoryEnvironmentId)! };
+    };
+    // This machine's whole-word match is better, and an older settled thread's title matches.
+    const older = {
+      ...thread("older", "Zebra crossing", "2026-11-01T00:00:00.000Z"),
+      settled: true,
+    };
+    const better = {
+      matches: [{ thread: first!.ref, snippet: "a zebra", source: "user" as const, quality: 1 }],
+      threads: [older],
+    };
+    const shown = (s: ReturnType<typeof start>["s"]) =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived.messageResults.map((result) => result.thread.ref.threadId);
+
+    // Untouched, the late better match ranks first.
+    const free = start();
+    free.s.loaded("messageSearchAcross", free.own, better);
+    assert.deepStrictEqual(shown(free.s), [first!.ref.threadId, remoteThread.ref.threadId]);
+
+    // Once the arrow keys move, the rows already shown keep their places.
+    const held = start();
+    held.s
+      .send(SidebarMessage.PressedSearchKey({ key: "ArrowDown" }))
+      .resolve(HtmlCommand.ScrollIntoView, { found: true });
+    held.s.loaded("messageSearchAcross", held.own, better);
+    assert.deepStrictEqual(shown(held.s), [remoteThread.ref.threadId, first!.ref.threadId]);
+
+    // The older title match lands above the highlighted row; Enter still opens the highlighted one.
+    held.s.send(SidebarMessage.PressedSearchKey({ key: "Enter" })).emitted(
+      SidebarEvents.SelectedThread({
+        thread: remoteThread.ref,
+        find: findForMessageMatch({ snippet: "zebras" }, "zebra"),
+      }),
+    );
+  });
+
+  it("search skips every machine's No project name and sends machine names, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const scratch = {
+      ...project("remote-scratch", "Scratch pad"),
+      environmentId: remote,
+      workspaceRoot: "/srv/scratch",
+    };
+    const quick = sidebarThreadOf({
+      ...thread("quick", "Quick question", "2026-11-26T01:00:00.000Z"),
+      environmentId: remote,
+      projectId: scratch.id,
+    });
+    const s = Story.start(SidebarNoDeps, {
+      ...props,
+      projects: [...projects, sidebarProjectOf(scratch)],
+      threads: [...threads, quick],
+      olderSettledCuts: [
+        { environmentId: remote, cut: { before: "2026-11-20T00:00:00.000Z", count: 1 } },
+      ],
+    })
+      .shared(I18n, { locale: "en" })
+      .shared(SidebarClock, NOW)
+      .shared(StoredSidebarWidth, 256)
+      .shared(StoredSettledShelf, false)
+      .shared(StoredSnoozedShelf, false)
+      .shared(StoredWorkingShelf, false)
+      .shared(StoredCollapsedGroups, [])
+      .shared(StoredSearchHistory, searchHistoryFile([]))
+      .keepPending("config")
+      .loaded(
+        "configs",
+        { environmentId: remote },
+        serverConfig({ scratchWorkspaceRoot: "/srv/scratch" }),
+      )
+      .keepPending("configs")
+      .keepPending("finalPullRequests")
+      .send(
+        SidebarMessage.ChangedEnvironmentLabels({
+          labels: { [memoryEnvironmentId]: "Studio", [remote]: "Build box" },
+        }),
+      )
+      .send(SidebarMessage.UpdatedSearch({ value: "scratch" }))
+      .keepPending("messageSearchAcross");
+    const derived = () =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived;
+    // The other machine's scratch home is "No project" there too: its name matches nothing.
+    assert.notInclude(
+      derived().searchResults.map((row) => row.ref.threadId),
+      quick.ref.threadId,
+    );
+    // The machine's name matches, and reaches the server with its older settled search.
+    s.send(SidebarMessage.UpdatedSearch({ value: "build box" })).keepPending("messageSearchAcross");
+    assert.include(
+      derived().searchResults.map((row) => row.ref.threadId),
+      quick.ref.threadId,
+    );
+    assert.deepInclude(
+      searchArgs(s).find((args) => args.environmentId === remote),
+      { olderSettledBefore: "2026-11-20T00:00:00.000Z", environmentLabel: "Build box" },
+    );
+  });
+});
+
+it("folders, the filter and the manual order live in apps/web's UI state, under its keys", () => {
+  // As appShells groups them, each row carries the keys apps/web keeps its choices under.
+  const keyed = groupProjects(
+    projects,
+    [],
+    { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+    null,
+  ).projects.map(sidebarProjectOf);
+  const [codething, effect, website] = keyed;
+  const groupKey = (row: (typeof keyed)[number]) => row.layoutKeys!.project;
+  const physical = (row: (typeof keyed)[number]) => `${row.environmentId}:${row.workspaceRoot}`;
+  // As apps/web's uiStateStore saves it.
+  const values = new Map([
+    [
+      "t3code:ui-state:v1",
+      JSON.stringify({
+        projectExpandedById: { [groupKey(effect!)]: false },
+        projectOrder: [physical(website!), physical(codething!)],
+        threadLastVisitedAtById: {},
+        defaultAdvertisedEndpointKey: null,
+        sidebarProjectScopeKeys: [groupKey(codething!)],
+        sidebarProjectScopeKey: groupKey(codething!),
+        pullRequestMergeMethod: "merge",
+      }),
+    ],
+  ]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  const s = (() => {
+    try {
+      return story({ ...props, projects: keyed });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  })();
+  assert.deepStrictEqual(s.model.projectOrder, [physical(website!), physical(codething!)]);
+  assert.deepStrictEqual(s.model.projectExpandedById, { [groupKey(effect!)]: false });
+  // The filter's rows are found once the projects its keys name are listed.
+  const key = s.current.subscriptions().find((entry) => entry.includes("projectScope"));
+  assert.isDefined(key);
+  s.subscription(key!, SidebarMessage.ResolvedProjectScope());
+  assert.deepStrictEqual(s.model.projectScope, [codething!.ref]);
+
+  // Opening the folder saves it under every key apps/web reads for it.
+  s.send(SidebarMessage.ToggledProjectFolder({ project: effect!.ref }));
+  assert.deepStrictEqual(s.current.pending.at(-1)?.command.args, {
+    change: { _tag: "SetProjectExpanded", ids: effect!.layoutKeys!.expansion, expanded: true },
+  });
+  s.resolve(UpdateUiState, Component.noop);
+  s.send(SidebarMessage.ToggledProjectInFilter({ project: website!.ref }));
+  assert.deepStrictEqual(s.current.pending.at(-1)?.command.args, {
+    change: { _tag: "SetProjectScopeKeys", keys: [groupKey(codething!), groupKey(website!)] },
+  });
+  s.emitted(
+    SidebarEvents.ChangedProjectScope({ keys: [groupKey(codething!), groupKey(website!)] }),
+  ).resolve(UpdateUiState, Component.noop);
+});

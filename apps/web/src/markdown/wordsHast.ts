@@ -1050,7 +1050,7 @@ function breakLines(paragraph: Element, breaks: boolean) {
 }
 
 /**
- * The wrapper copying reads (markdown-clipboard's MATH_SELECTOR): the formula's TeX, as the source
+ * The wrapper copying reads (markdownClipboard's MATH_SELECTOR): the formula's TeX, as the source
  * Words drew it from, so copying any part of a formula copies the whole of it.
  */
 // A formula wider than its block scrolls, with room for the glyphs that reach past its box; in a

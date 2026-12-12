@@ -1,11 +1,21 @@
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
-import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import {
+  EnvironmentServers,
+  type ServerConfigSubscriptionOptions,
+} from "@t3tools/client-runtime/state/server";
+import { EnvironmentShells, ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
+  EnvironmentThreads,
+  ThreadCommandQueue,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
+import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
+import {
+  PullRequestDiffLoader,
+  PullRequestRefreshes,
+} from "@t3tools/client-runtime/state/pull-requests";
+import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -44,7 +54,18 @@ const layerSnapshotLoader = Layer.mergeAll(
   PullRequestDiffLoader.layer,
 );
 
+// client-runtime's sync engines, one per environment or thread, shared by every atom over them.
+const layerClientState = Layer.mergeAll(
+  ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
+  EnvironmentThreads.layer,
+  EnvironmentServers.layer(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS),
+  VcsStatuses.layer,
+  PullRequestRefreshes.layer,
+  ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
+);
+
 type ConnectionLayerSource =
+  | typeof layerClientState
   | typeof Connection.layer
   | typeof layerSnapshotLoader
   | typeof Runtime.layer
@@ -52,7 +73,8 @@ type ConnectionLayerSource =
   | typeof BackgroundActivityReporter.layerObserver
   | typeof BackgroundActivityReporter.layer;
 
-const layerProvidedClientConnection = layerSnapshotLoader.pipe(
+const layerProvidedClientConnection = layerClientState.pipe(
+  Layer.provideMerge(layerSnapshotLoader),
   Layer.provideMerge(
     Connection.layerWithOptions({
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,

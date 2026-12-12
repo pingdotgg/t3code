@@ -1,8 +1,10 @@
 import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
+
 import { observeResize } from "~/lib/observeResize";
-import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
+import { threadSyncLabel } from "../../threadSync";
 import { cn } from "~/lib/utils";
 import { useMessages } from "gt-react";
 

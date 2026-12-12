@@ -1,0 +1,240 @@
+/* apps/web's rich text composer rules (index.css, `.composer-tiptap`). The stored prompt stays
+   Markdown; only the surface renders styled text. Loaded with the editor's chunk. */
+
+.composer-tiptap {
+  position: relative;
+}
+
+/* Tiptap's injected base CSS disables ligatures; match sent messages. Chromium reshapes edited
+   text from a reused prefix, so any non-zero word-spacing makes it reshape the whole run. */
+.composer-tiptap.ProseMirror {
+  font-variant-ligatures: normal;
+  font-feature-settings: normal;
+  word-spacing: 0.01px;
+}
+
+.composer-tiptap p {
+  margin: 0;
+}
+
+/* apps/web's steady idle caret: a caret at rest stops blinking, so the compositor idles. */
+[data-idle-caret] .composer-tiptap,
+[data-idle-caret] .ProseMirror {
+  caret-animation: manual;
+}
+
+.composer-tiptap:focus,
+.composer-tiptap .ProseMirror:focus {
+  outline: none;
+}
+
+.composer-tiptap ul,
+.composer-tiptap ol,
+.composer-tiptap blockquote,
+.composer-tiptap hr {
+  margin: 0.65rem 0;
+}
+
+.composer-tiptap :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.25rem 0 0.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+
+.composer-tiptap h1 {
+  font-size: 1.25rem;
+}
+
+.composer-tiptap h2 {
+  font-size: 1.125rem;
+}
+
+.composer-tiptap h3 {
+  font-size: 1rem;
+}
+
+.composer-tiptap :is(h4, h5, h6) {
+  font-size: 0.875rem;
+}
+
+.composer-tiptap h6 {
+  color: var(--muted-foreground);
+}
+
+.composer-tiptap ul {
+  --list-gutter: 1.25rem;
+  padding-inline-start: max(1.25rem, 2ch);
+  list-style-type: disc;
+}
+
+.composer-tiptap ol {
+  --list-gutter: max(1.25rem, 3ch);
+  padding-inline-start: var(--list-gutter, 1.25rem);
+  list-style-type: decimal;
+}
+
+.composer-tiptap ol > li::marker {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The composer shows the marker the source has, `3)` or a nested `7.`, not the browser counter. */
+.composer-tiptap ol > li[data-marker]::marker {
+  content: attr(data-marker) " ";
+}
+
+.composer-tiptap ol:has(> li[data-marker-width="3"]) {
+  --list-gutter: max(1.25rem, 4ch);
+}
+
+.composer-tiptap ol:has(> li[data-marker-width="4"]) {
+  --list-gutter: max(1.25rem, 5ch);
+}
+
+.composer-tiptap ol:has(> li[data-marker-width="5"]) {
+  --list-gutter: max(1.25rem, 6ch);
+}
+
+.composer-tiptap ol:has(> li[data-marker-width="6"]) {
+  --list-gutter: max(1.25rem, 7ch);
+}
+
+.composer-tiptap ol:has(> li[data-marker-width="7"]) {
+  --list-gutter: max(1.25rem, 8ch);
+}
+
+.composer-tiptap ol:has(> li[data-marker-width="8"]) {
+  --list-gutter: max(1.25rem, 9ch);
+}
+
+.composer-tiptap ol:has(> li[data-marker-width="9"]) {
+  --list-gutter: max(1.25rem, 10ch);
+}
+
+.composer-tiptap ol:has(> li[data-marker-width="10"]) {
+  --list-gutter: max(1.25rem, 11ch);
+}
+
+.composer-tiptap ul ul {
+  list-style-type: circle;
+}
+
+.composer-tiptap ul ul ul {
+  list-style-type: square;
+}
+
+.composer-tiptap blockquote {
+  border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
+  padding-inline-start: 0.8rem;
+  color: inherit;
+}
+
+/* Block spacing separates blocks, not the draft from the composer edge. */
+.composer-tiptap > :first-child,
+.composer-tiptap :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
+}
+
+.composer-tiptap > :last-child {
+  margin-bottom: 0;
+}
+
+.composer-tiptap :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: color-mix(in oklab, var(--muted-foreground) 12%, transparent);
+  border-radius: 0.3em;
+  padding: 0.05em 0.25em;
+}
+
+.composer-tiptap .composer-codeblock {
+  margin: 0.65rem 0;
+}
+
+.composer-tiptap .composer-codeblock pre {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0;
+  padding: 0.25rem 0.75rem 0.5rem;
+}
+
+.composer-tiptap .composer-codeblock pre code {
+  display: block;
+  min-height: 1lh;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code, inherit);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Markdown delimiters shown, as editable text, around styled text with the caret in it. */
+.composer-rich-marker {
+  color: var(--muted-foreground);
+  opacity: 0.75;
+  font-weight: 400;
+  font-style: normal;
+  text-decoration: none;
+}
+
+/* Delimiters of source restored by undo or redo, once the caret leaves it. */
+.composer-rich-marker-hidden {
+  display: none;
+}
+
+.composer-tiptap .composer-chip-range-selected {
+  position: relative;
+}
+
+.composer-tiptap.ProseMirror-focused .composer-chip-range-selected::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  background: Highlight;
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+/* Task items render as real checkboxes; Tiptap's TaskItem view marks them with data-checked. */
+.composer-tiptap ul[data-type="taskList"] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.composer-tiptap ul[data-type="taskList"] ul[data-type="taskList"] {
+  padding-inline-start: 1.375rem;
+}
+
+.composer-tiptap li[data-checked] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+}
+
+.composer-tiptap li[data-checked] > label {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 1lh;
+  cursor: pointer;
+}
+
+.composer-tiptap li[data-checked] > label input[type="checkbox"] {
+  display: block;
+  margin: 0;
+  width: 0.95rem;
+  height: 0.95rem;
+  cursor: pointer;
+}
+
+.composer-tiptap li[data-checked] > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.composer-tiptap li[data-checked] > div > p {
+  margin: 0;
+}

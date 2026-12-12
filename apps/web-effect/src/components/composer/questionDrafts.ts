@@ -1,0 +1,103 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { onThreadRequestsResolved } from "@t3tools/client-runtime/state/thread-requests";
+import type { RuntimeRequestId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { UiAtom } from "effect/ui";
+
+import {
+  QuestionDraft,
+  storedAnswerText,
+  withAnswerTranscript,
+} from "../../domain/composer/pendingQuestion.ts";
+import { PendingQuestion } from "../../model.ts";
+
+/** An open question and the answers given to it so far; null before any. */
+export const StoredQuestion = Schema.Struct({
+  pending: PendingQuestion,
+  draft: Schema.NullOr(QuestionDraft),
+});
+export type StoredQuestion = typeof StoredQuestion.Type;
+
+type StoredQuestions = Readonly<Record<string, StoredQuestion>>;
+
+const NONE: StoredQuestions = {};
+
+// Resolution can come from anywhere, another device or the turn ending, with the thread closed.
+const questionsAtom = Atom.family((draftKey: string) =>
+  Atom.writable(
+    (get): StoredQuestions => {
+      get.addFinalizer(
+        onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
+          if (threadKey({ environmentId, threadId }) !== draftKey) return;
+          const current = Option.getOrElse(get.self<StoredQuestions>(), () => NONE);
+          const kept = Object.entries(current).filter(([requestId]) =>
+            pendingRequestIds.some((pending) => pending === requestId),
+          );
+          if (kept.length !== Object.keys(current).length) get.setSelf(Object.fromEntries(kept));
+        }),
+      );
+      return NONE;
+    },
+    (ctx, next: StoredQuestions) => ctx.setSelf(next),
+  ).pipe(Atom.keepAlive),
+);
+
+/**
+ * apps/web's pending user-input answer store, by the composer draft's key: the answers given to
+ * an open question outlive its composer, until the question is answered or dismissed.
+ */
+export const PendingQuestionDrafts = UiAtom.family(questionsAtom, {
+  name: "PendingQuestionDrafts",
+  schema: Schema.Record(Schema.String, StoredQuestion),
+});
+
+/**
+ * The stored questions with `pending` kept open and the composer's answers to it; a composer
+ * that has none yet leaves the stored ones alone.
+ */
+export const withQuestionDraft = (
+  stored: StoredQuestions,
+  pending: PendingQuestion,
+  draft: QuestionDraft | null,
+): StoredQuestions => {
+  const mine = draft !== null && draft.requestId === pending.requestId ? draft : null;
+  return {
+    ...stored,
+    [pending.requestId]: { pending, draft: mine ?? stored[pending.requestId]?.draft ?? null },
+  };
+};
+
+/**
+ * Adds a transcript to a still open question's stored answer, for a dictation that finished
+ * after its composer left; false when the question is gone or takes no typed answer.
+ */
+export const addQuestionTranscript = Effect.fn("PendingQuestionDrafts.addTranscript")(function* (
+  draftKey: string,
+  requestId: RuntimeRequestId,
+  questionId: string,
+  text: string,
+) {
+  const registry = yield* AtomRegistry.AtomRegistry;
+  const atom = PendingQuestionDrafts.family(draftKey);
+  const stored = registry.get(atom);
+  const entry = stored[requestId];
+  if (entry === undefined) return false;
+  const draft = withAnswerTranscript(entry.pending, entry.draft, questionId, text);
+  if (draft === null) return false;
+  registry.set(atom, { ...stored, [requestId]: { pending: entry.pending, draft } });
+  return true;
+});
+
+/** A still open question's stored typed answer; null when the question is gone. */
+export const readQuestionAnswer = Effect.fn("PendingQuestionDrafts.readAnswer")(function* (
+  draftKey: string,
+  requestId: RuntimeRequestId,
+  questionId: string,
+) {
+  const registry = yield* AtomRegistry.AtomRegistry;
+  const entry = registry.get(PendingQuestionDrafts.family(draftKey))[requestId];
+  return entry === undefined ? null : storedAnswerText(entry.pending, entry.draft, questionId);
+});

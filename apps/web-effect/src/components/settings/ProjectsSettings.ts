@@ -1,0 +1,694 @@
+import { Command, Component, Query, Router, Subscription } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { SidebarProjectGroupingMode, ScopedProjectRef } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
+import { ChevronRight, FolderOpen, FolderPlus } from "lucide";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { AppRoute } from "../../routes.ts";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
+import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  LucideIcon,
+  PageEmptyState,
+  PlainButton,
+  Settings,
+} from "../../ui/index.ts";
+import { ProjectsImportSection } from "./ProjectsImportSection.ts";
+import { DataProjectActions } from "./DataProjectActions.ts";
+import { ProjectDetail } from "./DataProjectDetail.ts";
+import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
+import { projectFavicon } from "./DataProjectFavicon.ts";
+import { withProjectGroupingOverride, type DataProjectGroup } from "./DataProjectGroups.ts";
+import { projectScopeMembers, scopedDataPatch } from "./DataProjectScope.ts";
+import { GetArchiveSnapshot } from "../../queries/settings/GetArchiveSnapshot.ts";
+import { moveProjectDraftSessions } from "../newThread/draftSession.ts";
+import {
+  ArchiveSnapshotArgs,
+  archiveSnapshotArgs,
+  cachedArchiveSnapshot,
+  dataSettingsSubscription,
+  settledWrite,
+  withPendingPatches,
+} from "./dataServerSettings.ts";
+import {
+  DEFAULT_GROUPING,
+  effectiveModel,
+  groupScopeKey,
+  groupsOf,
+  ProjectsSettingsEvents,
+  ProjectsSettingsMessage,
+  ProjectsSettingsModel,
+  ProjectUpdate,
+  regroupedScopeKey,
+  selectedGroup,
+} from "./DataProjectsState.ts";
+import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+
+// apps/web's ProjectsSettings: a chooser of project groups (one row per repository, as the
+// sidebar groups them), then the chosen group's ProjectSettingsPanel (DataProjectDetail.ts).
+
+/** Saves a server settings patch; the page reports a failure in its banner. */
+class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
+  "settings/ProjectsSettings/UpdateDataSettings",
+  {
+    args: { patch: SettingsDataApi.DataSettingsPatch },
+    success: SettingsDataApi.DataServerSettings,
+    error: SettingsDataApi.DataError,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return ({ patch }) => api.updateSettings(patch);
+    }),
+  );
+}
+
+class FetchProjects extends Command.Service<FetchProjects>()("settingsData/FetchProjects", {
+  args: ArchiveSnapshotArgs,
+  success: ProjectsSettingsMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<GetArchiveSnapshot | Query.Cache>();
+      return (args) =>
+        cachedArchiveSnapshot(args).pipe(
+          Effect.match({
+            onSuccess: (archive) => ProjectsSettingsMessage.SucceededFetchProjects({ archive }),
+            onFailure: (error) =>
+              ProjectsSettingsMessage.FailedFetchProjects({
+                message: SettingsDataApi.dataErrorText(error),
+              }),
+          }),
+          Effect.provideContext(context),
+        );
+    }),
+  );
+}
+
+class FetchProjectModels extends Command.Service<FetchProjectModels>()(
+  "settingsData/FetchProjectModels",
+  { args: {}, success: ProjectsSettingsMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return () =>
+        api.providerModels.pipe(
+          Effect.match({
+            onSuccess: (models) => ProjectsSettingsMessage.SucceededFetchProviderModels({ models }),
+            onFailure: () => ProjectsSettingsMessage.FailedFetchProviderModels(),
+          }),
+        );
+    }),
+  );
+}
+
+class FetchFavicons extends Command.Service<FetchFavicons>()("settingsData/FetchFavicons", {
+  args: { targets: Schema.Array(ProjectFavicons.FaviconTarget) },
+  success: ProjectsSettingsMessage,
+  stream: true,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ProjectFavicons.ProjectFavicons,
+      (favicons) =>
+        ({ targets }) =>
+          favicons
+            .stream(targets)
+            .pipe(
+              Stream.map((favicons) =>
+                ProjectsSettingsMessage.CompletedFetchFavicons({ favicons }),
+              ),
+            ),
+    ),
+  );
+}
+
+class ChangeProjects extends Command.Service<ChangeProjects>()("settingsData/ChangeProjects", {
+  args: { updates: Schema.Array(ProjectUpdate) },
+  success: ProjectsSettingsMessage,
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return ({ updates }) =>
+        Effect.forEach(updates, (update) => api.updateProject(update), { discard: true }).pipe(
+          Effect.match({
+            onSuccess: () => ProjectsSettingsMessage.SucceededProjectChange(),
+            onFailure: (error) =>
+              ProjectsSettingsMessage.FailedProjectChange({
+                message: SettingsDataApi.dataErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/RemoveProjects", {
+  args: {
+    projects: Schema.Array(ScopedProjectRef),
+    /** A checkout the project keeps, which the removed ones' drafts move to. */
+    kept: Schema.NullOr(ScopedProjectRef),
+    leftGroup: Schema.Boolean,
+  },
+  success: ProjectsSettingsMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return ({ projects, kept, leftGroup }) =>
+        Effect.forEach(
+          projects,
+          (project) =>
+            api
+              .deleteProject(project)
+              .pipe(
+                Effect.andThen(
+                  kept === null ? Effect.void : moveProjectDraftSessions(project, kept),
+                ),
+              ),
+          { discard: true },
+        ).pipe(
+          Effect.match({
+            onSuccess: () => ProjectsSettingsMessage.SucceededRemoveMembers({ leftGroup }),
+            onFailure: (error) =>
+              ProjectsSettingsMessage.FailedProjectChange({
+                message: SettingsDataApi.dataErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+/** Grouping rules are client settings, so they stay editable without project write access. */
+class SaveGroupingOverrides extends Command.Service<SaveGroupingOverrides>()(
+  "settingsData/SaveGroupingOverrides",
+  {
+    args: { overrides: Schema.Record(Schema.String, SidebarProjectGroupingMode) },
+    success: ProjectsSettingsMessage,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const core = yield* Effect.serviceOption(SettingsCoreApi.SettingsCoreApi);
+      return ({ overrides }) =>
+        (Option.isSome(core)
+          ? core.value.updateClientSettings({ sidebarProjectGroupingOverrides: overrides })
+          : Effect.void
+        ).pipe(Effect.as(ProjectsSettingsMessage.SucceededProjectChange()));
+    }),
+  );
+}
+
+const SETTINGS_PROJECTS_ROUTE = AppRoute.SettingsSection({
+  params: { section: "projects" },
+  search: {},
+});
+
+/** apps/web's `selectScope`: the open project lives in the URL, so Back returns to the list. */
+const navigateToProject = (scopeKey: string | null, history: "push" | "replace" = "push") =>
+  Router.patchSearch(
+    AppRoute,
+    SETTINGS_PROJECTS_ROUTE,
+    { project: scopeKey ?? undefined },
+    { history },
+  ).pipe(Command.asNoop);
+
+/** Remembers the open group's checkouts before a change that can move them to another group. */
+const followGroup = (model: ProjectsSettingsModel, props: SettingsSectionProps) => ({
+  ...model,
+  followMembers: selectedGroup(model, props)?.members.map((member) => member.id) ?? [],
+});
+
+/** Applies updates locally so the page shows them before the server confirms. */
+function applyUpdates(
+  model: ProjectsSettingsModel,
+  updates: ReadonlyArray<ProjectUpdate>,
+): ProjectsSettingsModel {
+  const archive = model.archive;
+  if (archive === null) return model;
+  const byId = new Map(updates.map((update) => [update.projectId, update]));
+  return {
+    ...model,
+    error: null,
+    archive: {
+      ...archive,
+      projects: archive.projects.map((project) => {
+        const update = byId.get(project.id);
+        if (update === undefined) return project;
+        const { projectId: _id, ...fields } = update;
+        return { ...project, ...fields };
+      }),
+    },
+  };
+}
+
+const faviconTargets = (model: ProjectsSettingsModel) =>
+  (model.archive?.projects ?? []).map((project) => ({
+    id: project.id,
+    environmentId: project.environmentId,
+    cwd: project.workspaceRoot,
+    faviconPath: project.faviconPath,
+  }));
+
+/** apps/web's SettingsScopeNotice row: a project group, its state and its folder. */
+function groupSecondary(
+  group: DataProjectGroup,
+  groups: ReadonlyArray<DataProjectGroup>,
+  archivedLabel: string,
+): string {
+  const duplicateName = groups.some(
+    (other) => other.projectKey !== group.projectKey && other.displayName === group.displayName,
+  );
+  const machines = duplicateName
+    ? Array.from(
+        new Set(group.members.map((member) => member.environmentLabel ?? member.environmentId)),
+      )
+    : [];
+  return [
+    ...(group.archived ? [archivedLabel] : []),
+    ...machines,
+    group.representative.workspaceRoot,
+  ].join(" · ");
+}
+
+const ITEM_ROW =
+  "first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4 flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+const GROUP_CARD =
+  "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5 *:not-first:border-t *:not-first:border-border/50";
+
+type ProjectsStep = Component.Update<
+  ProjectsSettingsModel,
+  ProjectsSettingsMessage,
+  ProjectsSettingsEvents,
+  SettingsSectionProps
+>;
+
+/** Writes the same fields to every checkout of the open group. */
+const updateGroup = (
+  $: ProjectsStep,
+  fields: Omit<ProjectUpdate, "projectId" | "environmentId">,
+) => {
+  const group = selectedGroup($.model, $.props);
+  if (group === null) return $.model;
+  const updates = group.members.map((member) => ({
+    environmentId: member.environmentId,
+    projectId: member.id,
+    ...fields,
+  }));
+  return $.set({ ...applyUpdates($.model, updates), dialog: "none" }).run(
+    ChangeProjects.make({ updates }),
+  );
+};
+
+/**
+ * apps/web's project-scoped write: the project's defaults are overrides in the environment's
+ * settings, one entry per checkout in scope. Shown at once, before the server confirms.
+ */
+const updateProjectSettings = ($: ProjectsStep, patch: SettingsDataApi.DataSettingsPatch) => {
+  const settings = $.model.settings;
+  const scoped = scopedDataPatch(settings, patch, projectScopeMembers($.props));
+  if (settings === null || "refused" in scoped) return $.model;
+  return $.evolve({
+    settings: SettingsDataApi.applyDataSettingsPatch(settings, scoped.patch),
+    pendingPatches: [...$.model.pendingPatches, scoped.patch],
+    error: null,
+  }).run(
+    UpdateDataSettings.make({ patch: scoped.patch }).pipe(
+      Command.match({
+        onSuccess: (next) =>
+          ProjectsSettingsMessage.SucceededUpdateDataSettings({ settings: next }),
+        onFailure: (error) =>
+          ProjectsSettingsMessage.FailedUpdateDataSettings({
+            message: SettingsDataApi.dataErrorText(error),
+          }),
+      }),
+    ),
+  );
+};
+
+export const ProjectsSettings = Html.component({
+  name: "ProjectsSettings",
+  props: SettingsSectionProps,
+  model: ProjectsSettingsModel,
+  message: ProjectsSettingsMessage,
+  events: ProjectsSettingsEvents,
+  reads: { i18n: I18n },
+  // A removal confirm open when the page left history doesn't come back with it.
+  restore: (model) =>
+    model.confirming?.open === true
+      ? { ...model, confirming: null, busy: false }
+      : { ...model, confirming: null },
+})
+  .make({
+    init: ($) =>
+      $.set({
+        archive: null,
+        models: [],
+        settings: null,
+        pendingPatches: [],
+        grouping: DEFAULT_GROUPING,
+        favicons: {},
+        nameDraft: null,
+        dialog: "none",
+        busy: false,
+        error: null,
+        followMembers: [],
+        confirming: null,
+      }).run(FetchProjects.make(archiveSnapshotArgs($.props, false)), FetchProjectModels.make({})),
+    update: {
+      SucceededFetchProjects: ($, { archive }) => {
+        const next = { ...$.model, archive };
+        return $.set(next).run(FetchFavicons.make({ targets: faviconTargets(next) }));
+      },
+      FailedFetchProjects: ($, { message }) =>
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
+      SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
+      FailedFetchProviderModels: ($) => $.model,
+      CompletedFetchFavicons: ($, { favicons }) => $.evolve({ favicons }),
+      ReceivedSettings: ($, { settings }) =>
+        $.evolve({ settings: withPendingPatches(settings, $.model.pendingPatches) }),
+      SucceededUpdateDataSettings: ($, { settings }) =>
+        $.evolve(settledWrite(settings, $.model.pendingPatches)),
+      FailedUpdateDataSettings: ($, { message }) =>
+        $.evolve({
+          error: messagesFor($.reads.i18n.locale)(message),
+          pendingPatches: (patches) => patches.slice(1),
+        }),
+      ReceivedGrouping: ($, { grouping }) => $.evolve({ grouping }),
+      PressedAddProject: ($) => $.emit(ProjectsSettingsEvents.RequestedAddProject()),
+      PressedProjectGroup: ($, { scopeKey }) =>
+        $.evolve({ nameDraft: null, dialog: "none", error: null, followMembers: [] }).run(
+          navigateToProject(scopeKey),
+        ),
+      PickedProjectModel: ($, { instanceId, model: picked }) =>
+        updateProjectSettings($, {
+          defaultModelSelection: { instanceId, model: picked },
+        }),
+      ChangedProjectModelOptions: ($, { options }) => {
+        const current = effectiveModel($.model, $.props);
+        if (current === null) return $.model;
+        return updateProjectSettings($, {
+          defaultModelSelection: { ...current, options: options.map((option) => ({ ...option })) },
+        });
+      },
+      PressedResetModel: ($) => updateProjectSettings($, { defaultModelSelection: null }),
+      PressedResetWorkspace: ($) => updateProjectSettings($, { defaultThreadEnvMode: null }),
+      UpdatedNameDraft: ($, { value }) => $.evolve({ nameDraft: value }),
+      CommittedName: ($, { value }) => {
+        const group = selectedGroup($.model, $.props);
+        const title = value.trim();
+        if (group === null) return $.evolve({ nameDraft: null });
+        if (!title)
+          return $.evolve({
+            nameDraft: null,
+            error: messagesFor($.reads.i18n.locale)(msg("Project title cannot be empty")),
+          });
+        const updates = group.members
+          .filter((member) => member.title !== title)
+          .map((member) => ({ environmentId: member.environmentId, projectId: member.id, title }));
+        if (updates.length === 0) return $.evolve({ nameDraft: null });
+        return $.set({ ...applyUpdates($.model, updates), nameDraft: null }).run(
+          ChangeProjects.make({ updates }),
+        );
+      },
+      ToggledPinned: ($) => {
+        const group = selectedGroup($.model, $.props);
+        return group === null ? $.model : updateGroup($, { pinned: !group.pinned });
+      },
+      PressedArchiveProject: ($) => {
+        const group = selectedGroup($.model, $.props);
+        return group === null ? $.model : updateGroup($, { archived: !group.archived });
+      },
+      SelectedWorkspace: ($, { mode }) => updateProjectSettings($, { defaultThreadEnvMode: mode }),
+      PressedChooseIcon: ($) => $.evolve({ dialog: "icon" }),
+      PickedIcon: ($, { icon }) => updateGroup($, { projectIcon: icon, faviconPath: null }),
+      CancelledIconPicker: ($) => $.evolve({ dialog: "none" }),
+      PressedChooseFile: ($) => $.evolve({ dialog: "file" }),
+      PickedFaviconFile: ($, { path }) => updateGroup($, { projectIcon: null, faviconPath: path }),
+      CancelledFilePicker: ($) => $.evolve({ dialog: "none" }),
+      PressedResetIcon: ($) => updateGroup($, { projectIcon: null, faviconPath: null }),
+      SelectedGroupingRule: ($, { overrideKey, selection }) => {
+        const overrides = withProjectGroupingOverride(
+          $.model.grouping.overrides,
+          overrideKey,
+          selection,
+        );
+        return $.set({
+          ...followGroup($.model, $.props),
+          grouping: { ...$.model.grouping, overrides },
+        }).run(SaveGroupingOverrides.make({ overrides }));
+      },
+      PressedRemoveMembers: ($, { memberIds }) => {
+        const group = selectedGroup($.model, $.props);
+        if (group === null || $.model.busy) return $.model;
+        const members = group.members.filter((member) => memberIds.includes(member.id));
+        const keptMember = group.members.find((member) => !memberIds.includes(member.id));
+        const m = messagesFor($.reads.i18n.locale);
+        const { confirmationMessage, isWholeGroup } = planProjectRemoval(
+          {
+            members,
+            groupMemberCount: group.members.length,
+            hasOtherMembers: false,
+            displayName: group.displayName,
+            threads: [],
+          },
+          m,
+        );
+        const [title = "", ...rest] = confirmationMessage.split("\n");
+        const question = {
+          title,
+          description: rest.join("\n"),
+          confirmLabel: m(msg({ context: "verb, removes a checkout" })`Remove`),
+          destructive: true,
+        };
+        const removal = {
+          projects: members.map((member) => ({
+            environmentId: member.environmentId,
+            projectId: member.id,
+          })),
+          kept:
+            keptMember === undefined
+              ? null
+              : { environmentId: keptMember.environmentId, projectId: keptMember.id },
+          leftGroup: isWholeGroup,
+        };
+        return $.evolve({
+          busy: true,
+          error: null,
+          confirming: ConfirmDialog.opened(question, removal),
+        });
+      },
+      PressedConfirmRemoveMembers: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        return $.evolve({ confirming: ConfirmDialog.closed }).run(
+          RemoveProjects.make(confirming.subject),
+        );
+      },
+      CancelledRemoveMembers: ($) =>
+        $.model.confirming?.open === true
+          ? $.evolve({ confirming: ConfirmDialog.closed, busy: false })
+          : $.model,
+      SucceededRemoveMembers: ($, { leftGroup }) => {
+        const step = $.evolve({ busy: false }).run(
+          FetchProjects.make(archiveSnapshotArgs($.props, true)),
+        );
+        return leftGroup ? step.run(navigateToProject(null)) : step;
+      },
+      SucceededProjectChange: ($) =>
+        $.set({ ...followGroup($.model, $.props), busy: false }).run(
+          FetchProjects.make(archiveSnapshotArgs($.props, true)),
+        ),
+      FollowedRegroupedProject: ($, { scopeKey }) =>
+        $.evolve({ followMembers: [] }).run(navigateToProject(scopeKey, "replace")),
+      FailedProjectChange: ($, { message }) =>
+        $.evolve({ busy: false, error: messagesFor($.reads.i18n.locale)(message) }).run(
+          FetchProjects.make(archiveSnapshotArgs($.props, true)),
+        ),
+    },
+    subscriptions: ($) => [
+      Subscription.make(
+        "follow-regrouped-project",
+        regroupedScopeKey($.model, $.props) ?? "",
+        (scopeKey) =>
+          scopeKey === ""
+            ? Stream.empty
+            : Stream.make(ProjectsSettingsMessage.FollowedRegroupedProject({ scopeKey })),
+      ),
+      dataSettingsSubscription<ProjectsSettingsMessage>(
+        (settings) => ProjectsSettingsMessage.ReceivedSettings({ settings }),
+        (message) => ProjectsSettingsMessage.FailedFetchProjects({ message }),
+      ),
+      Subscription.make(
+        "project-grouping",
+        Stream.unwrap(
+          Effect.map(Effect.serviceOption(SettingsCoreApi.SettingsCoreApi), (core) =>
+            Option.isNone(core)
+              ? Stream.empty
+              : core.value.clientSettings.pipe(
+                  Stream.map((settings) =>
+                    ProjectsSettingsMessage.ReceivedGrouping({
+                      grouping: {
+                        mode: settings.sidebarProjectGroupingMode,
+                        overrides: settings.sidebarProjectGroupingOverrides,
+                      },
+                    }),
+                  ),
+                ),
+          ),
+        ),
+      ),
+    ],
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const group = selectedGroup(model, h.props);
+      const errorAlert = model.error ? Alert(h, { variant: "error" }).children(model.error) : null;
+      if (group !== null) {
+        return Settings.Page(h, { gap: "tight" }).children(
+          errorAlert,
+          ProjectDetail(h, m, model, group, h.props),
+          ConfirmDialog.Root(h, {
+            m,
+            state: model.confirming,
+            onConfirm: ProjectsSettingsMessage.PressedConfirmRemoveMembers(),
+            onCancel: ProjectsSettingsMessage.CancelledRemoveMembers(),
+          }),
+        );
+      }
+      const groups = groupsOf(model, h.props);
+      if ((h.props.projectScope ?? null) !== null) {
+        // apps/web's ProjectSettingsPanel without a match for `?project=`.
+        return Settings.Page(h).children(
+          errorAlert,
+          model.archive === null
+            ? null
+            : h.div
+                .class("flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground")
+                .children(
+                  groups.length === 0
+                    ? m(msg("Add a project from the sidebar to configure it here."))
+                    : m(msg("This project is no longer available.")),
+                ),
+          ProjectsImportSection(h, m, h.props.importEnvironment ?? null),
+        );
+      }
+      // apps/web's projectScopeMenuGroups: a picked machine lists only its own projects.
+      const machine = h.props.environmentId ?? null;
+      const shown =
+        machine === null
+          ? groups
+          : groups.filter((entry) =>
+              entry.members.some((member) => member.environmentId === machine),
+            );
+      const archivedLabel = m(msg({ context: "project state" })`Archived`);
+      return Settings.Page(h, { gap: "tight" })
+        .class("min-h-full")
+        .children(
+          errorAlert,
+          h.div.class("flex flex-1 flex-col justify-center gap-4").children(
+            PageEmptyState(h, {
+              icon: LucideIcon(h, FolderOpen, { size: 18 }),
+              title: m(msg("Choose a project")),
+              description: m(
+                msg("Choose a project to manage its name, icon, checkouts and actions."),
+              ),
+              children: [
+                Button(h, {
+                  size: "sm",
+                  variant: "outline",
+                  onPress: ProjectsSettingsMessage.PressedAddProject(),
+                }).children(LucideIcon(h, FolderPlus, { size: 16 }), m(msg("Add project"))),
+              ],
+            }),
+            ProjectsImportSection(h, m, h.props.importEnvironment ?? null),
+            shown.length > 0
+              ? Settings.Section(h, {
+                  title: m(msg("Your projects")),
+                  plain: true,
+                  children: [
+                    h.div
+                      .attr("data-slot", "settings-group")
+                      .class(GROUP_CARD)
+                      .children(
+                        shown.map((entry) => {
+                          const secondary = groupSecondary(entry, shown, archivedLabel);
+                          return PlainButton(h, {
+                            onPress: ProjectsSettingsMessage.PressedProjectGroup({
+                              scopeKey: groupScopeKey(entry, h.props),
+                            }),
+                          })
+                            .key(entry.projectKey)
+                            .class(ITEM_ROW)
+                            .children(
+                              projectFavicon(
+                                h,
+                                {
+                                  id: entry.representative.id,
+                                  title: entry.displayName,
+                                  projectIcon: entry.representative.projectIcon,
+                                },
+                                model.favicons,
+                                16,
+                              ),
+                              h.span
+                                .class("flex min-w-0 flex-1 items-baseline gap-2")
+                                .children(
+                                  h.span
+                                    .class("min-w-0 truncate text-sm font-medium")
+                                    .children(entry.displayName),
+                                  h.span
+                                    .class("min-w-16 flex-1 truncate text-xs text-muted-foreground")
+                                    .attr("title", secondary)
+                                    .children(secondary),
+                                ),
+                              LucideIcon(h, ChevronRight, { size: 16 }).attr(
+                                "class",
+                                "size-4 shrink-0 text-muted-foreground",
+                              ),
+                            );
+                        }),
+                      ),
+                  ],
+                })
+              : null,
+            // apps/web's ProjectActionsSettings at "All projects": the environment's default actions.
+            DataProjectActions(h, {
+              key: "actions-all-projects",
+              props: { members: [], section: h.props, allProjects: true },
+            }),
+          ),
+        );
+    },
+  })
+  .pipe(
+    Component.provide(FetchProjects.layer),
+    Component.provide(GetArchiveSnapshot.layer),
+    Component.provide(FetchProjectModels.layer),
+    Component.provide(FetchFavicons.layer),
+    Component.provide(ChangeProjects.layer),
+    Component.provide(RemoveProjects.layer),
+    Component.provide(SaveGroupingOverrides.layer),
+    Component.provide(UpdateDataSettings.layer),
+  );
+
+export { ProjectsSettingsMessage, ProjectsSettingsModel };

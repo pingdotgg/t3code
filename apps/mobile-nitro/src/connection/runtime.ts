@@ -1,11 +1,19 @@
 import { Connection } from "@t3tools/client-runtime/connection";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
+import {
+  PullRequestDiffLoader,
+  PullRequestRefreshes,
+} from "@t3tools/client-runtime/state/pull-requests";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import { EnvironmentShells, ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
+  EnvironmentThreads,
+  ThreadCommandQueue,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
+import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";
@@ -158,14 +166,27 @@ export const serverConfigOptions = {
   modelCapabilityProfiles: true,
 } as const;
 
+// client-runtime's sync engines, one per environment or thread, shared by every atom over them.
+const layerClientState = Layer.mergeAll(
+  ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
+  EnvironmentThreads.layer,
+  EnvironmentServers.layer(serverConfigOptions),
+  VcsStatuses.layer,
+  PullRequestRefreshes.layer,
+  ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
+);
+
 // Background-work leases ride on the environment connections, like apps/mobile's.
-const layerConnection = Layer.mergeAll(
-  BackgroundActivity.layerReporter,
-  ShellSnapshotLoader.layer,
-  BoundedThreadSnapshotLoader.layer,
-  PullRequestDiffLoader.layer,
-  ThreadHistoryController.layer,
-).pipe(
+const layerConnection = layerClientState.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      BackgroundActivity.layerReporter,
+      ShellSnapshotLoader.layer,
+      BoundedThreadSnapshotLoader.layer,
+      PullRequestDiffLoader.layer,
+      ThreadHistoryController.layer,
+    ),
+  ),
   Layer.provideMerge(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",

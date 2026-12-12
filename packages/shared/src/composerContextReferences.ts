@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   type KnownComposerContextRecord,
   type ScopedThreadRef,
+  type EnvironmentContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
@@ -102,6 +103,20 @@ export function threadContextRecord(ref: ScopedThreadRef, title: string): Thread
     environmentId: ref.environmentId,
     threadId: ref.threadId,
     title: label,
+  };
+}
+
+/** One record per machine, so mentioning the same machine twice reuses its chip. */
+export function environmentContextRecord(
+  environmentId: EnvironmentId,
+  label: string,
+): EnvironmentContextRecord {
+  return {
+    version: 1,
+    kind: "environment",
+    contextId: toKindScopedComposerContextId("environment", environmentId),
+    label: sanitizeComposerContextLabel(label, "environment"),
+    environmentId,
   };
 }
 
@@ -300,6 +315,32 @@ export function replaceComposerContextReferences(
     cursor = occurrence.end;
   }
   return result + text.slice(cursor);
+}
+
+/**
+ * `replaceComposerContextReferences`, with `caret` moved along: a caret after a reference moves by
+ * the change in its length, and one inside a replaced reference goes to the end of what replaced it,
+ * so text inserted at the caret never lands inside a reference.
+ */
+export function replaceComposerContextReferencesWithCaret(
+  text: string,
+  caret: number,
+  replace: (occurrence: ComposerContextReferenceOccurrence) => string,
+): { readonly text: string; readonly caret: number } {
+  let result = "";
+  let cursor = 0;
+  let mapped = Math.max(0, Math.min(caret, text.length));
+  let delta = 0;
+  for (const occurrence of collectComposerContextReferences(text)) {
+    const replacement = replace(occurrence);
+    result += text.slice(cursor, occurrence.start) + replacement;
+    cursor = occurrence.end;
+    const change = replacement.length - (occurrence.end - occurrence.start);
+    if (caret >= occurrence.end) mapped += change;
+    else if (caret > occurrence.start) mapped = occurrence.start + delta + replacement.length;
+    delta += change;
+  }
+  return { text: result + text.slice(cursor), caret: mapped };
 }
 
 const CONTEXT_ENVELOPE_TAG = "t3_context";

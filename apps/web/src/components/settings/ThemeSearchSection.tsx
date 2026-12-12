@@ -8,7 +8,7 @@ import {
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
   type OpenVsxThemeSort,
-} from "../../openVsxThemes";
+} from "@t3tools/shared/openVsxThemes";
 import {
   getCustomThemes,
   getStoredCustomThemeCollection,
@@ -123,7 +123,7 @@ export function createThemeSearch(
     const controller = new AbortController();
     request = controller;
     const key = keyOf();
-    void search(query, { signal: controller.signal, sortBy })
+    void search(query, { signal: controller.signal, sortBy, resolve: m })
       .then(
         (results) => {
           if (controller.signal.aborted) return;
@@ -289,7 +289,7 @@ export function ThemeSearchSection({
     const installSignal = themeSearch.beginInstall();
     setInstallingId(extension.id);
     try {
-      const themes = await importOpenVsxThemeExtension(extension, installSignal);
+      const themes = await importOpenVsxThemeExtension(extension, installSignal, m);
       if (!installSignal.aborted) {
         const imported = replaceCustomThemeCollection(extension.collectionId, themes, {
           expectedCollection: installedCollection,

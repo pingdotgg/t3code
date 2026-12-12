@@ -55,6 +55,7 @@ catalog:
   "@effect/platform-node-shared": 4.2.0
   "@effect/sql-pg": 4.2.0
   "@effect/sql-sqlite-do": 4.2.0
+  "@effect/ui-devtools": 4.2.0
   "@effect/vitest": 4.2.0
   "@electron-webauthn/macos": 1.3.1
   "@formatjs/intl-displaynames": 6.8.13
@@ -70,17 +71,25 @@ catalog:
   "@tailwindcss/node": 4.3.3
   "@tailwindcss/oxide": 4.3.3
   "@tailwindcss/vite": 4.3.3
+  "@types/canvas-confetti": 1.9.0
+  "@types/culori": ^4.0.1
   "@types/node": 24.12.4
   "@types/plist": 3.0.5
   "@types/react": ~19.3.0
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
   alchemy: 2.0.0-beta.85
+  canvas-confetti: 1.9.4
+  culori: ^4.0.2
   effect: 4.2.0
   electron-webauthn: 1.3.1
   jose: 6.2.2
   jsonc-parser: 3.3.1
+  jszip: 3.10.1
+  katex: ^0.18.2
   lightningcss: 1.33.0
+  lucide: 0.564.0
+  lucide-react: 0.564.0
   objc-js: 1.5.0
   pele: ^1.8.0
   # The relay deploy runs Alchemy migrations, whose Postgres executor needs the raw pg driver.
@@ -88,6 +97,8 @@ catalog:
   plist: 3.1.1
   react: 19.3.0
   react-dom: 19.3.0
+  speech-rule-engine: 4.1.5
+  tailwind-merge: 3.6.0
   tailwindcss: 4.3.3
   tldts: 7.4.2
   undici: 8.12.4
@@ -304,7 +315,9 @@ patchedDependencies:
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
-  # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
+  # The MCP Events extension (SEP-3415) on effect/ai, and on effect/ui/kit's toasts: `instant` add/close,
+  # a free `data` field, swipe state in the parts, timers that resume with what they had left, and
+  # `pauseWhenHidden: false` to pause on window blur only, as Base UI. Until Effect ships them.
   effect@4.2.0: patches/effect@4.2.0.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
@@ -364,6 +377,7 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
+  - "@effect/ui-devtools@4.2.0"
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.76.2"
   - "@effect/tsgo-darwin-x64@0.76.2"

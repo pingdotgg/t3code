@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 const ROOTS = [
   "apps/web/src",
+  "apps/web-effect/src",
   "apps/mobile/src",
   "apps/mobile-nitro/src",
   "packages/client-runtime/src",
@@ -13,6 +14,7 @@ const RULE = "no-untranslated-copy";
 // Split these one level deeper; they hold most of each app.
 const SPLIT = new Set([
   "apps/web/src/components",
+  "apps/web-effect/src/components",
   "apps/mobile/src/features",
   "apps/mobile-nitro/src/features",
 ]);

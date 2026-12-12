@@ -36,6 +36,7 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createGitEnvironmentAtoms } from "./git.ts";
+import * as VcsStatuses from "./vcsStatuses.ts";
 
 import { createVcsEnvironmentAtoms, makeCachedVcsRefsChanges, resolveQuickAction } from "./vcs.ts";
 import { invalidateVcsRefs, vcsRefsCacheStateAtom } from "./vcsRefInvalidation.ts";
@@ -162,9 +163,13 @@ describe("branch subscriptions", () => {
             Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
         const runtime = Atom.runtime(
-          Layer.merge(
-            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-            Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+          VcsStatuses.layer.pipe(
+            Layer.provideMerge(
+              Layer.merge(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+                Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+              ),
+            ),
           ),
         );
         const atoms = createVcsEnvironmentAtoms(runtime);
@@ -214,10 +219,15 @@ describe("status subscriptions", () => {
         followStream: (_environmentId, stream) =>
           Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const registryLayer = Layer.succeed(
+        EnvironmentRegistry.EnvironmentRegistry,
+        environmentRegistry,
+      );
       const atoms = createVcsEnvironmentAtoms(
         Atom.runtime(
-          Layer.merge(
-            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          Layer.mergeAll(
+            registryLayer,
+            VcsStatuses.layer.pipe(Layer.provide(registryLayer)),
             Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
           ),
         ),
@@ -293,8 +303,13 @@ describe("status subscriptions", () => {
       } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const atoms = createVcsEnvironmentAtoms(
         Atom.runtime(
-          Layer.merge(
+          Layer.mergeAll(
             Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            VcsStatuses.layer.pipe(
+              Layer.provide(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+              ),
+            ),
             Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
           ),
         ),
@@ -379,9 +394,13 @@ describe("cached VCS refs", () => {
         followStream,
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const runtime = Atom.runtime(
-        Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-          Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+        VcsStatuses.layer.pipe(
+          Layer.provideMerge(
+            Layer.merge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+              Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
+            ),
+          ),
         ),
       );
       const atoms = createVcsEnvironmentAtoms(runtime);
@@ -477,13 +496,17 @@ describe("cached VCS refs", () => {
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const clears = yield* Ref.make(0);
       const runtime = Atom.runtime(
-        Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-          Layer.succeed(
-            Persistence.EnvironmentCacheStore,
-            cacheWithRefs(Option.none(), {
-              clearVcsRefs: () => Ref.update(clears, (count) => count + 1),
-            }),
+        VcsStatuses.layer.pipe(
+          Layer.provideMerge(
+            Layer.merge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+              Layer.succeed(
+                Persistence.EnvironmentCacheStore,
+                cacheWithRefs(Option.none(), {
+                  clearVcsRefs: () => Ref.update(clears, (count) => count + 1),
+                }),
+              ),
+            ),
           ),
         ),
       );
@@ -700,8 +723,13 @@ describe("cached VCS refs", () => {
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const clears = yield* Ref.make(0);
       const runtime = Atom.runtime(
-        Layer.merge(
+        Layer.mergeAll(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          VcsStatuses.layer.pipe(
+            Layer.provide(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            ),
+          ),
           Layer.succeed(
             Persistence.EnvironmentCacheStore,
             cacheWithRefs(Option.none(), {
@@ -795,8 +823,13 @@ describe("shared VCS status streams", () => {
           followStream,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
         const runtime = Atom.runtime(
-          Layer.merge(
+          Layer.mergeAll(
             Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            VcsStatuses.layer.pipe(
+              Layer.provide(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+              ),
+            ),
             Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
           ),
         );

@@ -5,7 +5,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
-const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
+const APPS = ["apps/web", "apps/mobile", "apps/desktop", "apps/web-effect"];
 const root = NodePath.resolve(import.meta.dirname, "..");
 let failed = false;
 

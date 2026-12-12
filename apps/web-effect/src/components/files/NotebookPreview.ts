@@ -1,0 +1,304 @@
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
+import { msg, part, plural } from "gt-i18n";
+import * as Schema from "effect/Schema";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { RenderPierreFile } from "../../lib/pierreDiff.ts";
+import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
+import { Button } from "../../ui/index.ts";
+import { MountNotebookOutputFrame } from "./officePreviewFrames.ts";
+import { previewFailureText, SurfaceFailure, SurfaceNotice } from "./previewShared.ts";
+
+// apps/web's NotebookPreview over its worker's `openNotebook`: saved cells and outputs only.
+
+const MAX_CELLS = 500;
+const MAX_OUTPUTS = 100;
+const MAX_IMAGE_BASE64 = 4 * 1024 * 1024;
+const PAGE = 20;
+// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
+const NOTEBOOK_OSC_PATTERN =
+  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
+const notebookPlainText = (text: string) =>
+  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
+
+type NotebookOutput = { readonly kind: "text" | "image" | "html"; readonly text: string };
+
+interface NotebookCell {
+  readonly kind: "markdown" | "code" | "raw";
+  readonly source: string;
+  readonly outputs: ReadonlyArray<NotebookOutput>;
+}
+
+interface Notebook {
+  readonly language: string;
+  readonly cells: ReadonlyArray<NotebookCell>;
+}
+
+const record = (value: unknown): Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value))
+    : {};
+
+const notebookText = (value: unknown): string =>
+  typeof value === "string"
+    ? value
+    : Array.isArray(value)
+      ? value.filter((line): line is string => typeof line === "string").join("")
+      : "";
+
+const tracebackLines = (value: unknown) =>
+  Array.isArray(value)
+    ? value.filter((line): line is string => typeof line === "string").join("\n")
+    : undefined;
+
+function notebookOutput(value: unknown): NotebookOutput {
+  const output = record(value);
+  const data = record(output.data);
+  for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
+    const base64 = notebookText(data[mime]).replaceAll(/\s/g, "");
+    if (base64 !== "" && base64.length <= MAX_IMAGE_BASE64) {
+      return { kind: "image", text: `data:${mime};base64,${base64}` };
+    }
+  }
+  const html = notebookText(data["text/html"]);
+  if (html.trim()) return { kind: "html", text: html };
+  // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+  const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
+  const raw = notebookText(
+    output.text ??
+      (plainIsBlank ? undefined : data["text/plain"]) ??
+      data["text/markdown"] ??
+      tracebackLines(output.traceback),
+  );
+  const text =
+    output.output_type === "stream"
+      ? notebookStreamText(raw, notebookPlainText)
+      : notebookPlainText(raw);
+  if (text.trim() || output.output_type !== "error") return { kind: "text", text };
+  const summary = [output.ename, output.evalue]
+    .filter((value): value is string => typeof value === "string")
+    .map(notebookPlainText)
+    .filter((value) => value.trim().length > 0)
+    .join(": ");
+  return { kind: "text", text: summary };
+}
+
+/** A version 4 notebook's cells, or the failure code apps/web's worker reports. */
+export function readNotebook(text: string): Notebook | { readonly code: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { code: "parse-failed" };
+  }
+  const notebook = record(parsed);
+  if (
+    notebook.nbformat !== 4 ||
+    !Array.isArray(notebook.cells) ||
+    notebook.cells.length > MAX_CELLS
+  )
+    return { code: "notebook-unsupported" };
+  const metadata = record(notebook.metadata);
+  const kernelspec = record(metadata.kernelspec);
+  const explicit = [record(metadata.language_info).name, kernelspec.language].find(
+    (value): value is string => typeof value === "string" && value !== "",
+  );
+  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
+  // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
+  const language =
+    (
+      explicit ??
+      (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "")
+    )
+      .replaceAll(/[^a-z\d+#-]/gi, "")
+      .slice(0, 40) || "text";
+  const cells: Array<NotebookCell> = [];
+  for (const value of notebook.cells) {
+    const cell = record(value);
+    const groups = Array.from(
+      notebookOutputGroups(Array.isArray(cell.outputs) ? cell.outputs : [], notebookText),
+    );
+    if (groups.length > MAX_OUTPUTS) return { code: "notebook-too-many-outputs" };
+    cells.push({
+      kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
+      source: notebookText(cell.source),
+      outputs: groups
+        .map((group) =>
+          group.kind === "stream"
+            ? { kind: "text" as const, text: notebookStreamText(group.text, notebookPlainText) }
+            : notebookOutput(group.output),
+        )
+        .filter((output) => output.text.trim().length > 0),
+    });
+  }
+  return { language, cells };
+}
+
+let lastNotebook: {
+  readonly text: string;
+  readonly result: ReturnType<typeof readNotebook>;
+} | null = null;
+const parseNotebook = (text: string) => {
+  if (lastNotebook?.text !== text) lastNotebook = { text, result: readNotebook(text) };
+  return lastNotebook.result;
+};
+
+const FORMAT_TO_EXTENSION = new Map<string, string>();
+for (const [extension, format] of Object.entries(EXTENSION_TO_FILE_FORMAT)) {
+  if (format && !FORMAT_TO_EXTENSION.has(format)) FORMAT_TO_EXTENSION.set(format, extension);
+}
+
+const cellFileName = (kind: "code" | "raw", language: string) => {
+  if (kind !== "code") return "cell.txt";
+  const normalized = language.toLowerCase();
+  if (/^c\+\+\d*$/.test(normalized)) return "cell.cpp";
+  if (normalized === "c#") return "cell.cs";
+  if (normalized === "f#") return "cell.fs";
+  return `cell.${FORMAT_TO_EXTENSION.get(normalized) ?? normalized}`;
+};
+
+const NotebookPreviewMessage = UiSchema.TaggedEnum({ PressedShowMoreCells: {} });
+
+export const NotebookPreview = Html.component({
+  name: "NotebookPreview",
+  props: Schema.Struct({
+    text: Schema.String,
+    sizeBytes: Schema.Number,
+    theme: Schema.Literals(["dark", "light"]),
+  }),
+  model: Schema.Struct({ visible: Schema.Number }),
+  message: NotebookPreviewMessage,
+  reads: { i18n: I18n },
+  restore: false,
+}).make({
+  init: () => ({ visible: PAGE }),
+  update: {
+    PressedShowMoreCells: ($) => $.evolve({ visible: (visible) => visible + PAGE }),
+  },
+  view: (h, model) => {
+    const props = h.props;
+    const locale = h.reads.i18n.locale;
+    const m = messagesFor(locale);
+    const notebook = parseNotebook(props.text);
+    if ("code" in notebook) {
+      return SurfaceFailure(h, m, previewFailureText(m, { message: "", code: notebook.code }));
+    }
+    const count = notebook.cells.length;
+    const remaining = count - model.visible;
+    const format = new Intl.NumberFormat(locale);
+    const cellLabel = (index: number) => m(msg`Cell ${{ number: String(index + 1) }}`);
+    return h.div.class("flex min-h-0 flex-1 flex-col").children(
+      h.div
+        .attr("role", "status")
+        .class("border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums")
+        .children(
+          `${m(
+            msg`${plural({ count }, { one: part`${{ formatted: format.format(count) }} cell`, other: part`${{ formatted: format.format(count) }} cells` })}`,
+          )} · ${notebook.language} · ${props.sizeBytes === 0 ? m(msg("0 bytes")) : formatAttachmentSize(props.sizeBytes, m, locale)}`,
+        ),
+      SurfaceNotice(h, m(msg("Saved outputs only. Code is never executed."))),
+      h.div.class("min-h-0 flex-1 overflow-auto").children(
+        h.div
+          .attr("tabindex", "-1")
+          .attr("aria-keyshortcuts", "Space Shift+Space")
+          .class("min-h-full outline-none")
+          .children(
+            h.div.class("mx-auto max-w-4xl space-y-5 px-5 py-6").children(
+              notebook.cells.slice(0, model.visible).map((cell, index) =>
+                h.section
+                  .key(`cell${index}`)
+                  .attr("aria-label", cellLabel(index))
+                  .class("min-w-0 overflow-hidden rounded-md border border-border/60")
+                  .children(
+                    h.div
+                      .class(
+                        "border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground",
+                      )
+                      .children(
+                        `${cell.kind === "code" ? notebook.language : cell.kind} · ${index + 1}`,
+                      ),
+                    cell.kind === "markdown"
+                      ? ChatMarkdown(h, {
+                          key: "markdown",
+                          props: {
+                            markdown: cell.source,
+                            theme: props.theme,
+                            className: "t3-words-markdown t3-chat-markdown px-4 py-3",
+                            findText: false,
+                            // apps/web draws a notebook cell with no thread, so no mention chips.
+                            mentionKinds: "none",
+                          },
+                        })
+                      : cell.source.trim()
+                        ? h.div
+                            .class(
+                              "t3-pierre-diff flex min-h-0 flex-col overflow-auto outline-none",
+                            )
+                            .onMount(
+                              RenderPierreFile({
+                                fileName: cellFileName(cell.kind, notebook.language),
+                                contents: cell.source,
+                                theme: props.theme,
+                                wrap: false,
+                                maxHeight: 360,
+                              }),
+                            )
+                        : null,
+                    cell.outputs.map((output, outputIndex) =>
+                      h.div
+                        .key(`out${outputIndex}`)
+                        .class("box-content border-t border-border/60")
+                        .children(
+                          output.kind === "html"
+                            ? h.iframe.class("block h-20 w-full border-0").onMount(
+                                MountNotebookOutputFrame({
+                                  html: output.text,
+                                  title: m(msg`Cell ${{ number: String(index + 1) }} HTML output`),
+                                  theme: props.theme,
+                                }),
+                              )
+                            : output.kind === "image"
+                              ? h.img
+                                  .attr("src", output.text)
+                                  .attr("alt", m(msg`Cell ${{ number: String(index + 1) }} output`))
+                                  .attr("loading", "lazy")
+                                  .class("max-h-96 max-w-full p-4 object-contain")
+                              : h.pre
+                                  .class(
+                                    "overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words",
+                                  )
+                                  .children(output.text),
+                        ),
+                    ),
+                  ),
+              ),
+              count === 0
+                ? h.p
+                    .class("text-sm text-muted-foreground")
+                    .children(m(msg("This notebook is empty.")))
+                : null,
+              remaining > 0
+                ? h.div.class("select-none").children(
+                    Button(h, {
+                      variant: "outline",
+                      size: "sm",
+                      onPress: NotebookPreviewMessage.PressedShowMoreCells(),
+                    }).children(
+                      m(
+                        msg`${plural({ count: remaining }, { one: part`Show more cells (${{ count: remaining }} remaining)`, other: part`Show more cells (${{ count: remaining }} remaining)` })}`,
+                      ),
+                    ),
+                  )
+                : null,
+            ),
+          ),
+      ),
+    );
+  },
+});

@@ -1,0 +1,145 @@
+// apps/web's markdownFragments: headings carry GitHub's ids, and a `#heading` link scrolls to its
+// heading without touching the URL.
+
+const SANITIZED_FRAGMENT_PREFIX = "user-content-";
+
+function decodeMarkdownFragmentId(href: string): string {
+  const encodedId = href.slice(1);
+  try {
+    return decodeURIComponent(encodedId);
+  } catch {
+    return encodedId;
+  }
+}
+
+function normalizeSanitizedFragmentId(id: string): string {
+  let normalizedId = id;
+  while (normalizedId.startsWith(SANITIZED_FRAGMENT_PREFIX)) {
+    normalizedId = normalizedId.slice(SANITIZED_FRAGMENT_PREFIX.length);
+  }
+  return normalizedId;
+}
+
+/** A `#fragment` href or an element id, without the sanitizer prefixes either may carry. */
+export function normalizeMarkdownFragmentId(hrefOrId: string): string {
+  const raw = hrefOrId.startsWith("#") ? decodeMarkdownFragmentId(hrefOrId) : hrefOrId;
+  return normalizeSanitizedFragmentId(raw);
+}
+
+// GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
+export function githubHeadingSlug(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
+    .replace(/ /g, "-");
+}
+
+/**
+ * apps/web's rehypeHeadingIds: the id for each heading's text, its slug numbered past the ids
+ * already `taken`, or null for a heading with no slug. Like the sanitizer's ids they carry the
+ * `user-content-` prefix, so they cannot clobber app element ids; fragment lookup accounts for it.
+ */
+export function headingIds(
+  texts: ReadonlyArray<string>,
+  taken: ReadonlySet<string>,
+): Array<string | null> {
+  const used = new Set(taken);
+  const nextSuffix = new Map<string, number>();
+  return texts.map((text) => {
+    const slug = githubHeadingSlug(text);
+    if (!slug) return null;
+    let count = nextSuffix.get(slug) ?? 0;
+    let id = `${SANITIZED_FRAGMENT_PREFIX}${slug}`;
+    while (used.has(id)) {
+      count += 1;
+      id = `${SANITIZED_FRAGMENT_PREFIX}${slug}-${count}`;
+    }
+    nextSuffix.set(slug, count);
+    used.add(id);
+    return id;
+  });
+}
+
+const HEADING = "h1, h2, h3, h4, h5, h6";
+
+/** Gives each heading under `root` without an id its `headingIds` id, returning those it named. */
+export function assignHeadingIds(root: ParentNode): ReadonlySet<Element> {
+  // A heading inside another's content, as raw HTML can write, keeps no id of its own.
+  const headings = Array.from(root.querySelectorAll(HEADING)).filter(
+    (heading) => !heading.hasAttribute("id") && !heading.parentElement?.closest(HEADING),
+  );
+  const taken = new Set(Array.from(root.querySelectorAll("[id]"), (element) => element.id));
+  const ids = headingIds(
+    headings.map((heading) => heading.textContent ?? ""),
+    taken,
+  );
+  const named = new Set<Element>();
+  headings.forEach((heading, index) => {
+    const id = ids[index];
+    if (!id) return;
+    heading.id = id;
+    named.add(heading);
+  });
+  return named;
+}
+
+/** The first element under `root` whose id names the same fragment as `normalizedId`. */
+export function findFragmentIn(root: ParentNode, normalizedId: string): HTMLElement | null {
+  for (const element of root.querySelectorAll<HTMLElement>("[id]")) {
+    if (normalizeSanitizedFragmentId(element.id) === normalizedId) return element;
+  }
+  return null;
+}
+
+function findMarkdownFragmentTarget(markdownRoot: HTMLElement, href: string): HTMLElement | null {
+  const decodedId = decodeMarkdownFragmentId(href);
+  // Add the sanitizer prefix without stripping prefixes that belong to the authored slug.
+  const sanitizedId = `${SANITIZED_FRAGMENT_PREFIX}${decodedId}`;
+  const normalizedId = normalizeSanitizedFragmentId(decodedId);
+  const local = Array.from(markdownRoot.querySelectorAll<HTMLElement>("[id]"));
+  const localTarget =
+    local.find((element) => element.id === sanitizedId) ??
+    local.find(
+      (element) =>
+        element.id === decodedId || normalizeSanitizedFragmentId(element.id) === normalizedId,
+    );
+  if (localTarget) return localTarget;
+  const document = markdownRoot.ownerDocument;
+  return (
+    document.getElementById(sanitizedId) ??
+    document.getElementById(decodedId) ??
+    findFragmentIn(document, normalizedId)
+  );
+}
+
+/** A plain click that should not follow its link: a modifier or another button keeps its meaning. */
+export function isPlainClick(event: MouseEvent): boolean {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey
+  );
+}
+
+/** The `#fragment` href of the same-document link a click landed on. */
+export function fragmentHrefOf(event: Event): string | null {
+  const target = event.target;
+  if (!(target instanceof Element)) return null;
+  return target.closest('a[href^="#"]')?.getAttribute("href") ?? null;
+}
+
+/** apps/web's handleMarkdownFragmentClick, for a click anywhere in the drawn Markdown `root`. */
+export function listenForFragmentLinks(root: HTMLElement) {
+  root.addEventListener("click", (event) => {
+    const href = fragmentHrefOf(event);
+    if (href === null || !isPlainClick(event)) return;
+    // Never let the browser follow the fragment or write it to the URL: desktop keeps its route
+    // in the hash, so replacing the hash navigates away from the thread.
+    event.preventDefault();
+    findMarkdownFragmentTarget(root, href)?.scrollIntoView({ block: "start" });
+  });
+}

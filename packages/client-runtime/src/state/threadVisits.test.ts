@@ -1,12 +1,37 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { it as effectIt } from "@effect/vitest";
+import {
+  EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
+  type OrchestrationV2Command,
+} from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { VisitThreadInput } from "../operations/commands.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import * as EnvironmentSessions from "./environmentSessions.ts";
+import * as EnvironmentShells from "./environmentShells.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./environmentShells.ts";
+import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
   createThreadVisitTracker,
+  layer,
+  ThreadViewing,
+  ThreadVisits,
   VISIT_DISPATCH_THROTTLE_MS,
   VISIT_RETRY_THROTTLE_MS,
 } from "./threadVisits.ts";
@@ -27,7 +52,6 @@ function at(seconds: number) {
   return `2026-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
 }
 
-// claimThreadOpen dedupes per thread in module state, so each test opens its own thread.
 function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> | null) {
   vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
   const threadId = ThreadId.make(threadName);
@@ -42,7 +66,9 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
+  const threadOpens = makeThreadOpenLedger();
   const tracker = createThreadVisitTracker({
+    threadOpens,
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
     visit: {
@@ -63,6 +89,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   const registry = AtomRegistry.make();
   return {
     ref,
+    threadOpens,
     visits,
     localVisits,
     attempts,
@@ -192,6 +219,79 @@ it("retries rejected opens only once per connection generation", async () => {
   await vi.advanceTimersByTimeAsync(3 * VISIT_DISPATCH_THROTTLE_MS);
   expect(t.attempts).toHaveLength(2);
 });
+
+effectIt.effect("tracks a thread as a service only while it is viewed", () =>
+  Effect.gen(function* () {
+    const commands = yield* Queue.unbounded<OrchestrationV2Command>();
+    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+      target: new BearerConnectionTarget({ environmentId, label: "Test", connectionId: "test" }),
+      state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+      session: yield* SubscriptionRef.make(
+        Option.some({
+          client: {
+            [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+              Queue.offer(commands, command).pipe(Effect.as({ sequence: 1 })),
+          },
+        } as unknown as RpcSession),
+      ),
+    } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+    const viewing = yield* SubscriptionRef.make(false);
+    // The socket connects after the cached shell is already showing.
+    const transport = yield* SubscriptionRef.make(Option.none<RpcSession>());
+    const thread = { ...v2ThreadShell, id: ThreadId.make("thread-service") };
+    const shell: EnvironmentShellState = {
+      ...EMPTY_SHELL_STATE,
+      status: "live",
+      snapshot: Option.some({ ...v2ShellSnapshot, threads: [thread] }),
+    };
+    // Built in the test's scope: visits already sent belong to the service's lifetime.
+    const services = yield* Layer.build(
+      layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(EnvironmentShells.EnvironmentShells, {
+              changes: () => Stream.succeed(shell).pipe(Stream.concat(Stream.never)),
+              quietChanges: () => Stream.succeed(shell).pipe(Stream.concat(Stream.never)),
+            }),
+            Layer.succeed(EnvironmentSessions.EnvironmentSessions, {
+              sessionGeneration: () => Stream.succeed(1).pipe(Stream.concat(Stream.never)),
+              transportSession: () => SubscriptionRef.changes(transport),
+            } as unknown as EnvironmentSessions.EnvironmentSessions["Service"]),
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+              run: (_environmentId, effect) =>
+                Effect.provideService(
+                  effect,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+            } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+            Layer.succeed(
+              SecureRandom.SecureRandom,
+              SecureRandom.make((size) => new Uint8Array(size).fill(7)),
+            ),
+            Layer.succeed(ThreadViewing, { changes: SubscriptionRef.changes(viewing) }),
+            ThreadOpens.layer,
+          ),
+        ),
+      ),
+    );
+    const visits = Context.get(services, ThreadVisits);
+    yield* visits.track({ environmentId, threadId: thread.id }).pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+    expect(yield* Queue.size(commands)).toBe(0);
+
+    yield* SubscriptionRef.set(viewing, true);
+    yield* Effect.yieldNow;
+    expect(yield* Queue.size(commands)).toBe(0);
+
+    yield* SubscriptionRef.set(transport, Option.some({} as RpcSession));
+    expect(yield* Queue.take(commands)).toMatchObject({
+      type: "thread.visit",
+      threadId: thread.id,
+      opened: true,
+    });
+  }),
+);
 it("coalesces streaming updates to at least 60s while clearing unseen completions immediately", () => {
   expect(VISIT_DISPATCH_THROTTLE_MS).toBeGreaterThanOrEqual(60_000);
   using t = setup("thread-coalesce-60s", {
