@@ -5,6 +5,7 @@ import { wordsHast } from "~/markdown/wordsHast";
 import {
   pullRequestCommentPreview,
   pullRequestFootnoteExtensions,
+  pullRequestMarkdownContext,
   pullRequestMarkdownExtensions,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -168,6 +169,23 @@ describe("pullRequestMarkdownExtensions", () => {
       ["#12", "https://gitlab.com/group/sub/project/-/issues/12", "reference"],
       ["!15", "https://gitlab.com/group/sub/project/-/merge_requests/15", "reference"],
     ]);
+  });
+});
+
+describe("pullRequestMarkdownContext", () => {
+  it("keeps repository for source-control trackers and drops it for other trackers", () => {
+    expect(
+      pullRequestMarkdownContext(
+        "github",
+        "https://github.com/team/repo/issues/5",
+        "team/repo",
+        null,
+      ).repository,
+    ).toBe("team/repo");
+    expect(
+      pullRequestMarkdownContext("jira", "https://acme.atlassian.net/browse/SUP-1", "SUP", null)
+        .repository,
+    ).toBeNull();
   });
 });
 

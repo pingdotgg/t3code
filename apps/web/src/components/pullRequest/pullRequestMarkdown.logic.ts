@@ -157,13 +157,14 @@ export function pullRequestMarkdownContext(
   repository: string | null,
   threadRef: ScopedThreadRef | null,
 ) {
+  const sourceControl = sourceControlClients.find(provider ?? "");
   return {
     extensions: pullRequestMarkdownExtensions(
       provider === null || url === null ? null : { provider, url },
     ),
-    lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
+    lineBreaks: sourceControl?.hardLineBreaks ?? false,
     threadRef,
-    repository,
+    repository: sourceControl !== undefined ? repository : null,
   };
 }
 
