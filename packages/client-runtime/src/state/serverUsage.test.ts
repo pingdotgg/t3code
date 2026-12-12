@@ -133,23 +133,24 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
         } satisfies UsageSummary;
       }),
   } as unknown as WsRpcProtocolClient;
-  const session: RpcSession = {
+  const makeSession = (config: ServerConfig): RpcSession => ({
     client,
-    initialConfig: Effect.succeed(CONFIG),
+    initialConfig: Effect.succeed(config),
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
-  };
+  });
+  const sessionRef = yield* SubscriptionRef.make(Option.some(makeSession(CONFIG)));
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make<SupervisorConnectionState>({
       ...AVAILABLE_CONNECTION_STATE,
       phase: "connected",
     }),
-    session: yield* SubscriptionRef.make(Option.some(session)),
+    session: sessionRef,
     prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
     connect: Effect.void,
     disconnect: Effect.void,
@@ -209,6 +210,8 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     atoms,
     requests: () => requests,
     inputs: () => inputs,
+    replaceSession: (config: ServerConfig) =>
+      SubscriptionRef.set(sessionRef, Option.some(makeSession(config))),
     updateSettings,
     summary: (input = INPUT) => atoms.usageSummary({ environmentId: TARGET.environmentId, input }),
   };
@@ -264,6 +267,45 @@ function waitForCost<E>(
     Stream.runHead,
   );
 }
+
+it.effect("rejects a bounded-day query before calling usage on a legacy session", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness();
+    const boundedInput: UsageSummaryInput = {
+      ...INPUT,
+      resolution: "boundedDay",
+      sinceTime: "2026-09-01T13:00:00Z",
+      untilTime: "2026-09-04T06:00:00Z",
+    };
+    const query = harness.summary(boundedInput);
+    const result = yield* AtomRegistry.toStream(harness.registry, query).pipe(
+      Stream.filter((result) => !result.waiting && result._tag !== "Initial"),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    expect(result._tag).toBe("Failure");
+    expect(harness.inputs()).toEqual([]);
+
+    // Reconnecting a mounted bounded-day query from a supporting session to a legacy session
+    // must also fail without sending a bounded-day RPC to the legacy session.
+    const unmount = harness.registry.mount(query);
+    yield* harness.replaceSession({ ...CONFIG, usageBoundedDay: true });
+    const supported = yield* settledSummary(harness.registry, query);
+    expect(supported.sinceDay).toBe(INPUT.sinceDay);
+    const callsBeforeDowngrade = harness.inputs().length;
+    expect(callsBeforeDowngrade).toBeGreaterThan(0);
+
+    yield* harness.replaceSession(CONFIG);
+    const downgraded = yield* AtomRegistry.toStream(harness.registry, query).pipe(
+      Stream.filter((next) => !next.waiting && next._tag === "Failure"),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    expect(downgraded._tag).toBe("Failure");
+    expect(harness.inputs().length).toBe(callsBeforeDowngrade);
+    unmount();
+  }),
+);
 
 it.effect("restarts a pending usage read after a price change", () =>
   Effect.gen(function* () {

@@ -15,14 +15,16 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
+  MAX_CUSTOM_USAGE_WINDOW_MS,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
   SecretProviderId,
   UsageDay,
+  UsageResolution,
   type UsageSource,
   type UsageSummary,
-  type UsageSummaryInput,
+  UsageSummaryInput,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
@@ -76,16 +78,19 @@ vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOri
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeUnknownJsonString = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeUsageResolutionExit = Schema.decodeUnknownExit(UsageResolution);
+const decodeUsageSummaryInput = Schema.decodeUnknownSync(UsageSummaryInput);
 
 function claudeLine(
   id: number,
   outputTokens: number,
   model = "claude-fable-5",
   sessionId = "session-1",
+  timestamp = "2026-08-01T10:00:00Z",
 ): string {
   return `${JSON.stringify({
     type: "assistant",
-    timestamp: "2026-08-01T10:00:00Z",
+    timestamp,
     requestId: `req_${id}`,
     sessionId,
     message: {
@@ -3093,5 +3098,168 @@ describe("UsageService", () => {
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
         );
       }),
+  );
+
+  it.effect(
+    "filters boundedDay windows at exact [start, end) instants on warm rollup and persisted-cache paths without cross-window collisions",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-04T12:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        const at = (id: number, time: string, tokens: number) =>
+          claudeLine(id, tokens, undefined, undefined, time);
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            transcript,
+            [
+              at(1, "2026-08-01T09:59:59.999Z", 100),
+              at(2, "2026-08-01T10:00:00.000Z", 5),
+              at(3, "2026-08-02T01:00:00.000Z", 7), // Still August 1 in Los Angeles.
+              at(4, "2026-08-01T08:00:00.000Z", 200),
+              at(4, "2026-08-02T12:00:00.000Z", 200), // Copy of an event outside the range.
+              at(6, "2026-08-03T06:00:00.000Z", 11), // Inside the wider range only.
+              at(7, "2026-08-03T10:00:00.000Z", 300),
+            ].join(""),
+          ),
+        );
+
+        const fullDayWindow: UsageSummaryInput = {
+          sinceDay: UsageDay.make("2026-08-01"),
+          untilDay: UsageDay.make("2026-08-03"),
+          timeZone: "America/Los_Angeles",
+        };
+        const widerBounded: UsageSummaryInput = {
+          ...fullDayWindow,
+          resolution: "boundedDay",
+          sinceTime: "2026-08-01T10:00:00.000Z",
+          untilTime: "2026-08-03T10:00:00.000Z",
+          maxStaleMs: 60_000,
+        };
+        const narrowerBounded: UsageSummaryInput = {
+          ...fullDayWindow,
+          resolution: "boundedDay",
+          sinceTime: "2026-08-01T10:00:00.000Z",
+          untilTime: "2026-08-03T05:00:00.000Z",
+          maxStaleMs: 60_000,
+        };
+
+        const serviceLayer = layerService({
+          prefix: "usage-service-bounded-day-warm",
+          home,
+          settings,
+          ratesDocument: COPY_RATES,
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          // Warm fileCache, pre-aggregated daily rollups (fileRollupCache), and persisted summary.
+          const full = yield* service.readSummary(fullDayWindow);
+          assert.strictEqual(totalOutputTokens(full), 623);
+          const fullWarm = yield* service.readSummary(fullDayWindow);
+          assert.strictEqual(totalOutputTokens(fullWarm), 623);
+
+          // Bounded daily reads on the same days must bypass daily rollups and stay isolated in summaryCache.
+          const wider = yield* service.readSummary(widerBounded);
+          const narrower = yield* service.readSummary(narrowerBounded);
+
+          assert.deepStrictEqual(
+            wider.buckets.map((bucket) => [
+              bucket.day,
+              bucket.hourStart,
+              bucket.totals.outputTokens,
+            ]),
+            [
+              ["2026-08-01", undefined, 12],
+              ["2026-08-02", undefined, 11],
+            ],
+          );
+          assert.deepStrictEqual(
+            narrower.buckets.map((bucket) => [
+              bucket.day,
+              bucket.hourStart,
+              bucket.totals.outputTokens,
+            ]),
+            [["2026-08-01", undefined, 12]],
+          );
+          assert.closeTo(
+            wider.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
+            0.00145,
+            1e-12,
+          );
+          assert.closeTo(
+            narrower.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
+            0.0008,
+            1e-12,
+          );
+
+          // Wait for persisted summary debounce so restart exercises cold provisional path.
+          yield* TestClock.adjust("3 seconds");
+        }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+
+        // On cold restart with provisional: true, boundedDay must not return the full-day persisted summary.
+        yield* Effect.gen(function* () {
+          const restarted = yield* UsageService.make;
+          const { maxStaleMs: _a, ...widerProvisional } = widerBounded;
+          const { maxStaleMs: _b, ...narrowerProvisional } = narrowerBounded;
+          const wider = yield* restarted.readSummary({ ...widerProvisional, provisional: true });
+          const narrower = yield* restarted.readSummary({
+            ...narrowerProvisional,
+            provisional: true,
+          });
+          assert.strictEqual(totalOutputTokens(wider), 23);
+          assert.strictEqual(totalOutputTokens(narrower), 12);
+        }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+      }),
+  );
+
+  it.effect("validates boundedDay contract bounds, exact instants, and the 92-day cap", () =>
+    Effect.gen(function* () {
+      const nowMs = Date.parse("2026-08-04T12:00:00.000Z");
+      yield* TestClock.setTime(nowMs);
+      const { settings, home } = yield* setup;
+
+      const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+      // UsageResolution stays day/hour for output/chart helpers, while UsageSummaryInput accepts boundedDay.
+      assert.isTrue(Exit.isFailure(decodeUsageResolutionExit("boundedDay")));
+      const decodedInput = decodeUsageSummaryInput({
+        sinceDay: "2026-05-04",
+        untilDay: "2026-08-04",
+        timeZone: "UTC",
+        resolution: "boundedDay",
+        sinceTime: isoAt(nowMs - MAX_CUSTOM_USAGE_WINDOW_MS),
+        untilTime: isoAt(nowMs),
+      });
+      assert.strictEqual(decodedInput.resolution, "boundedDay");
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+
+        const { sinceTime: _sinceTime, untilTime, ...window } = decodedInput;
+        const invalidCases = [
+          window,
+          { ...window, sinceTime: window.sinceDay, untilTime },
+          { ...window, sinceTime: untilTime, untilTime },
+          { ...window, sinceTime: isoAt(nowMs - MAX_CUSTOM_USAGE_WINDOW_MS - 1), untilTime },
+          { ...window, sinceTime: "2026-02-30T10:00:00Z", untilTime: "2026-03-03T10:00:00Z" },
+        ];
+        for (const invalid of invalidCases) {
+          const error = yield* Effect.flip(service.readSummary(invalid));
+          assert.strictEqual(error.reason, "invalidWindow");
+        }
+
+        // Exact 92-day window is accepted.
+        const maxValid = yield* service.readSummary(decodedInput);
+        assert.deepStrictEqual(maxValid.buckets, []);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-bounded-day-validation",
+            home,
+            settings,
+          }),
+        ),
+      );
+    }),
   );
 });

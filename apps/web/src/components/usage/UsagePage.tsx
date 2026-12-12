@@ -39,6 +39,7 @@ import {
 } from "../../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
@@ -46,13 +47,12 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
-import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { showsUsageErrorsOnly, useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   enumerateDays,
   enumerateHourStarts,
   formatCount,
-  formatDateTimeShort,
   formatDayShort,
   formatPercent,
   formatTokens,
@@ -85,6 +85,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
+import { UsageCustomWindow } from "./UsageCustomWindow";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -110,6 +111,12 @@ import {
   providersWithUsage,
   rankProvidersByMetric,
 } from "./usageProviders";
+import {
+  formatUsageWindowBounds,
+  lastCustomChartDay,
+  makeCustomUsageWindow,
+  type CustomUsageBounds,
+} from "./usageCustomWindow.logic";
 import {
   readUsagePagePreferences,
   saveUsagePagePreferences,
@@ -198,14 +205,27 @@ export function UsagePage() {
     });
     return shortcut ? gt`${{ label: m(option.label) }} (${{ shortcut }})` : m(option.label);
   };
-  const [windowSelection, setWindowSelection] = useState(() => ({
-    days: preferences.windowDays,
-    window: makeWindow(
+  const [windowSelection, setWindowSelection] = useState<{
+    readonly days: UsagePagePreferences["windowDays"];
+    readonly custom?: CustomUsageBounds;
+    readonly window: UsageSummaryInput;
+    /** Limits reads access prompts through this preset, which every server version can answer. */
+    readonly preset: UsageSummaryInput;
+  }>(() => {
+    const preset = makeWindow(
       preferences.windowDays,
       undefined,
       preferences.windowDays === 1 ? "hour" : "day",
-    ),
-  }));
+    );
+    return preferences.customWindow !== undefined
+      ? {
+          days: preferences.windowDays,
+          custom: preferences.customWindow,
+          window: makeCustomUsageWindow(preferences.customWindow),
+          preset,
+        }
+      : { days: preferences.windowDays, window: preset, preset };
+  });
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -216,8 +236,8 @@ export function UsagePage() {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
-  const { days: windowDays, window } = windowSelection;
-  const isPast24Hours = windowDays === 1;
+  const { days: windowDays, custom: customBounds, window, preset: presetWindow } = windowSelection;
+  const isPast24Hours = customBounds === undefined && windowDays === 1;
   const {
     merged: answeredUsage,
     environments,
@@ -225,10 +245,16 @@ export function UsagePage() {
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  } = useUsage(
+    showingLimits ? presetWindow : window,
+    selectedEnvironmentIds,
+    hiddenProviders,
+    !showingLimits && customBounds !== undefined,
+  );
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
+  const shownIsCustom = shown?.custom ?? customBounds !== undefined;
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -259,12 +285,21 @@ export function UsagePage() {
   };
   const selectWindow = (days: number) => {
     if (!isUsageWindowDays(days)) return;
-    updatePreferences({ windowDays: days });
+    updatePreferences({ windowDays: days, customWindow: undefined });
+    const nextWindow = makeWindow(days, undefined, days === 1 ? "hour" : "day");
+    setWindowSelection({ days, window: nextWindow, preset: nextWindow });
+  };
+  const selectCustomWindow = (bounds: CustomUsageBounds) => {
+    const nextWindow = makeCustomUsageWindow(bounds);
+    updatePreferences({ customWindow: bounds });
     setWindowSelection({
-      days,
-      window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
+      days: windowDays,
+      custom: bounds,
+      window: nextWindow,
+      preset: presetWindow,
     });
   };
+  const saveCustomWindow = useStableCallback(selectCustomWindow);
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
@@ -337,14 +372,22 @@ export function UsagePage() {
       });
       return;
     }
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const nextWindow =
+      customBounds !== undefined
+        ? makeCustomUsageWindow(customBounds)
+        : makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
       nextWindow.untilTime !== window.untilTime
     ) {
-      setWindowSelection({ days: windowDays, window: nextWindow });
+      setWindowSelection({
+        days: windowDays,
+        ...(customBounds !== undefined ? { custom: customBounds } : {}),
+        window: nextWindow,
+        preset: customBounds !== undefined ? presetWindow : nextWindow,
+      });
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
@@ -371,9 +414,14 @@ export function UsagePage() {
     if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
   }, [showingLimits, connectedLimitsEnvironments]);
 
-  const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
+  const days = enumerateDays(
+    shownWindow.sinceDay,
+    shownIsCustom && shownWindow.resolution === "boundedDay" && shownWindow.untilTime !== undefined
+      ? lastCustomChartDay(shownWindow.untilTime)
+      : shownWindow.untilDay,
+  );
   const hours =
-    shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
+    !shownHourly || shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
       ? []
       : enumerateHourStarts(shownWindow.sinceTime, shownWindow.untilTime);
   const showChatGptSharing =
@@ -384,14 +432,26 @@ export function UsagePage() {
         (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
     );
 
+  // A saved custom range shows immediately; the retained chart below stays dimmed while it loads.
+  const labelWindow = customBounds !== undefined ? window : shownWindow;
+  const exactWindowBounds =
+    labelWindow.sinceTime !== undefined && labelWindow.untilTime !== undefined
+      ? formatUsageWindowBounds(
+          labelWindow.sinceTime,
+          labelWindow.untilTime,
+          labelWindow.timeZone,
+          hour12,
+          locale,
+        )
+      : null;
   const windowLabel =
-    shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
-      ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
-      : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
+    exactWindowBounds !== null
+      ? gt`${{ start: exactWindowBounds.start }} to ${{ end: exactWindowBounds.end }}`
+      : gt`${{ start: formatDayShort(labelWindow.sinceDay, locale) }} to ${{ end: formatDayShort(labelWindow.untilDay, locale) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
+    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 @7xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
         <WorkspaceBreadcrumbItem>
           <h1>
@@ -422,7 +482,15 @@ export function UsagePage() {
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {!showingLimits ? (
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
+        <span
+          className={cn(
+            "min-w-0 truncate text-xs text-muted-foreground",
+            shownIsCustom || customBounds !== undefined
+              ? "col-span-full order-last @7xl/usage-header:order-none"
+              : "hidden @7xl/usage-header:block",
+            figureClass(showingKept),
+          )}
+        >
           {windowLabel}
         </span>
       ) : null}
@@ -430,21 +498,24 @@ export function UsagePage() {
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
         {showingLimits ? null : (
-          <ToggleGroup
-            aria-label={gt`Usage period`}
-            variant="segmented"
-            value={[String(windowDays)]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value) selectWindow(Number(value));
-            }}
-          >
-            {WINDOW_OPTIONS.map((option) => (
-              <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
-                {m(option.label)}
-              </Toggle>
-            ))}
-          </ToggleGroup>
+          <>
+            <ToggleGroup
+              aria-label={gt`Usage period`}
+              variant="segmented"
+              value={customBounds !== undefined ? [] : [String(windowDays)]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value) selectWindow(Number(value));
+              }}
+            >
+              {WINDOW_OPTIONS.map((option) => (
+                <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+                  {m(option.label)}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+            <UsageCustomWindow bounds={customBounds} onSave={saveCustomWindow} />
+          </>
         )}
         <ToggleGroup
           aria-label={gt`Usage metric`}
@@ -474,27 +545,37 @@ export function UsagePage() {
       </div>
       <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
         {showingLimits ? null : (
-          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
-            <SelectTrigger
-              aria-label={gt`Usage period`}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
+          <>
+            <Select
+              value={customBounds !== undefined ? "" : String(windowDays)}
+              onValueChange={(value) => selectWindow(Number(value))}
             >
-              <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
-                  key={option.days}
-                  value={String(option.days)}
-                  title={shortcutTitle(option)}
-                >
-                  {m(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+              <SelectTrigger
+                aria-label={gt`Usage period`}
+                size="compact"
+                variant="ghost"
+                className="w-auto min-w-0"
+              >
+                <SelectValue>
+                  {customBounds !== undefined
+                    ? gt`Custom`
+                    : windowOptionLabel && m(windowOptionLabel)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {WINDOW_OPTIONS.map((option) => (
+                  <SelectItem
+                    key={option.days}
+                    value={String(option.days)}
+                    title={shortcutTitle(option)}
+                  >
+                    {m(option.label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <UsageCustomWindow bounds={customBounds} onSave={saveCustomWindow} />
+          </>
         )}
         <Select
           value={metric}
@@ -560,22 +641,25 @@ export function UsagePage() {
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}
               />
+            ) : !showingKept && showsUsageErrorsOnly(selectedEnvironments) ? (
+              <div className="space-y-2 py-12 text-center text-sm text-muted-foreground">
+                {selectedEnvironments
+                  .filter((environment) => environment.error !== null)
+                  .map((environment) => (
+                    <p key={environment.environmentId}>
+                      {selectedEnvironments.length > 1
+                        ? gt`${{ environment: environment.label }}: ${{ error: environment.error }}`
+                        : environment.error}
+                    </p>
+                  ))}
+              </div>
             ) : shown === null ? (
               <UsageSkeleton />
-            ) : !canReadDiagnostics ? (
-              <div className="space-y-2 py-12 text-center text-sm text-muted-foreground">
-                {selectedEnvironments.map((environment) => (
-                  <p key={environment.environmentId}>
-                    {selectedEnvironments.length > 1
-                      ? gt`${{ environment: environment.label }}: ${{ error: environment.error }}`
-                      : environment.error}
-                  </p>
-                ))}
-              </div>
             ) : (
               <UsageOverview
                 merged={merged}
                 shownWindow={shownWindow}
+                shownIsCustom={shownIsCustom}
                 hour12={hour12}
                 days={days}
                 hours={hours}
@@ -600,6 +684,7 @@ export function UsagePage() {
             days,
             hours,
             resolution: shownHourly ? "hour" : "day",
+            exactHourly: shownIsCustom,
             timeZone: shownWindow.timeZone,
             referenceTime: shownWindow.untilTime,
             hour12,
@@ -624,6 +709,7 @@ export function UsagePage() {
 function UsageOverview({
   merged,
   shownWindow,
+  shownIsCustom,
   hour12,
   days,
   hours,
@@ -637,6 +723,7 @@ function UsageOverview({
 }: {
   readonly merged: MergedUsage;
   readonly shownWindow: UsageSummaryInput;
+  readonly shownIsCustom: boolean;
   readonly hour12: boolean;
   readonly days: readonly string[];
   readonly hours: readonly string[];
@@ -691,9 +778,20 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const unsupportedWindowEnvironments = showingKept
+    ? []
+    : selectedEnvironments.filter(
+        (environment) =>
+          environment.requiresUsageWindowUpdate === true && environment.error !== null,
+      );
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
+      {unsupportedWindowEnvironments.map((environment) => (
+        <p key={environment.environmentId} role="status" className="text-sm text-muted-foreground">
+          {gt`${{ environment: environment.label }}: ${{ error: environment.error }}`}
+        </p>
+      ))}
       {sourceMessages.map((message) => (
         <p key={message} className="mb-4 text-sm text-muted-foreground">
           {message}
@@ -844,6 +942,7 @@ function UsageOverview({
             metric={metric}
             referenceTime={shownWindow.untilTime}
             resolution={shownHourly ? "hour" : "day"}
+            exactHourly={shownIsCustom}
             timeZone={shownWindow.timeZone}
             hour12={hour12}
           />
@@ -1075,6 +1174,7 @@ function UsageOverview({
                               shownWindow.timeZone,
                               hour12,
                               locale,
+                              shownIsCustom,
                             )
                           : formatDayShort(period.day, locale)}
                       </td>
@@ -1185,7 +1285,7 @@ function UsageCoverageNotice({
   return (
     <div className="flex flex-col gap-1 border-t border-border px-2 py-2 text-xs text-muted-foreground">
       {failed.map((environment) => (
-        <span key={environment.label}>
+        <span key={environment.environmentId}>
           {gt`${{ environment: environment.label }}: ${{ error: environment.error }}`}
         </span>
       ))}
@@ -1297,23 +1397,25 @@ function UsageEnvironmentFilter({
             selectedEnvironmentIds.has(environment.environmentId);
           const progress = usageEnvironmentProgress(environment, refreshing);
           const status =
-            environment.error !== null
-              ? gt`Unavailable`
-              : environment.summary !== null &&
-                  !isCompatibleUsageContractVersion(
-                    environment.summary.contractVersion,
-                    USAGE_CONTRACT_VERSION,
-                  )
-                ? gt`Update required`
-                : !environment.isConnected
-                  ? gt`Connecting…`
-                  : progress.phase === "loading"
-                    ? gt`Scanning…`
-                    : progress.phase === "stale"
-                      ? gt`Refreshing…`
-                      : progress.phase === "partway"
-                        ? updatingProvidersLabel(progress.providers, providerLabel, m)
-                        : gt({ context: "environment usage status" })`Ready`;
+            environment.requiresUsageWindowUpdate === true
+              ? gt`Update required`
+              : environment.error !== null
+                ? gt`Unavailable`
+                : environment.summary !== null &&
+                    !isCompatibleUsageContractVersion(
+                      environment.summary.contractVersion,
+                      USAGE_CONTRACT_VERSION,
+                    )
+                  ? gt`Update required`
+                  : !environment.isConnected
+                    ? gt`Connecting…`
+                    : progress.phase === "loading"
+                      ? gt`Scanning…`
+                      : progress.phase === "stale"
+                        ? gt`Refreshing…`
+                        : progress.phase === "partway"
+                          ? updatingProvidersLabel(progress.providers, providerLabel, m)
+                          : gt({ context: "environment usage status" })`Ready`;
           const showPinnedBreak = isPinnedSectionBoundary(
             orderedEnvironments,
             index,

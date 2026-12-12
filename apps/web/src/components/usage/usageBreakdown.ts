@@ -10,6 +10,7 @@ import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageForma
 import { msg } from "gt-react";
 
 import type { ShareSegment } from "./UsageShareBar";
+import { formatCustomHourShort } from "./usageCustomWindow.logic";
 
 // A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
 export function breakdownHourLabel(
@@ -18,7 +19,9 @@ export function breakdownHourLabel(
   timeZone: string,
   hour12: boolean,
   locale?: string,
+  exact = false,
 ) {
+  if (exact) return formatCustomHourShort(hourStart, timeZone, hour12, locale);
   const label = (hour: string) => formatHourShort(hour, timeZone, hour12, locale);
   const first = hours[0];
   const last = hours.at(-1);

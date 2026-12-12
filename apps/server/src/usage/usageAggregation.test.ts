@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import {
+  preAggregateFileRecords,
+  resolveModelAliases,
+  UsageAggregator,
+} from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
@@ -192,5 +196,46 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.records).toBe(2);
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
+  });
+
+  it("applies exact [start, end) bounds when day resolution receives sinceTimeMs and untilTimeMs", () => {
+    const sinceTimeMs = Date.parse("2026-08-06T10:00:00.000Z");
+    const untilTimeMs = Date.parse("2026-08-08T10:00:00.000Z");
+    const aggregator = new UsageAggregator({
+      timeZone: "America/Los_Angeles",
+      sinceDay: "2026-08-06",
+      untilDay: "2026-08-08",
+      resolution: "day",
+      sinceTimeMs,
+      untilTimeMs,
+      rates,
+    });
+
+    // Pre-aggregated day rollups have no timestamps and must be rejected for bounded daily windows.
+    const rollup = preAggregateFileRecords(
+      [record({ timestampMs: Date.parse("2026-08-07T00:00:00.000Z") })],
+      { timeZone: "America/Los_Angeles", rates },
+    );
+    expect(aggregator.addPreAggregated(rollup.buckets[0]!)).toBe(false);
+
+    // Before start: excluded.
+    aggregator.add(record({ timestampMs: sinceTimeMs - 1 }));
+    // Exact start: included (2026-08-06 in America/Los_Angeles).
+    aggregator.add(record({ timestampMs: sinceTimeMs }));
+    // Dedupe key claimed outside window: later copy inside window must not count.
+    aggregator.add(record({ dedupeKey: "msg_outside", timestampMs: sinceTimeMs - 1000 }));
+    aggregator.add(record({ dedupeKey: "msg_outside", timestampMs: sinceTimeMs + 1000 }));
+    // Inside window, 2026-08-08T01:00Z is 2026-08-07 in America/Los_Angeles.
+    aggregator.add(record({ timestampMs: Date.parse("2026-08-08T01:00:00.000Z") }));
+    // Exact end: excluded (exclusive upper bound).
+    aggregator.add(record({ timestampMs: untilTimeMs }));
+
+    const result = aggregator.finish();
+    expect(result.buckets.map((bucket) => [bucket.day, bucket.hourStart, bucket.records])).toEqual([
+      ["2026-08-06", undefined, 1],
+      ["2026-08-07", undefined, 1],
+    ]);
+    expect(result.duplicatesDropped).toBe(1);
+    expect(result.outOfWindow).toBe(3);
   });
 });

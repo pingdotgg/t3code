@@ -29,6 +29,7 @@ export interface UsageChartWindow {
   readonly days: readonly string[];
   readonly hours: readonly string[];
   readonly resolution: "day" | "hour";
+  readonly exactHourly?: boolean;
   readonly timeZone: string;
   readonly referenceTime: string | undefined;
   readonly hour12: boolean;
@@ -114,6 +115,7 @@ export function UsageModelDialog({
               metric={costUnknown ? "tokens" : metric}
               referenceTime={chartWindow.referenceTime}
               resolution={chartWindow.resolution}
+              exactHourly={chartWindow.exactHourly ?? false}
               timeZone={chartWindow.timeZone}
               hour12={chartWindow.hour12}
             />

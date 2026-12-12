@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   AuthProvidersManageScope,
   AuthDiagnosticsReadScope,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
+  type ServerConfig,
   type UsageBucket,
   type UsageAccessRequest,
   type UsageSummary,
@@ -32,11 +34,26 @@ export interface EnvironmentUsageStatus {
   readonly pinned: boolean;
   readonly isPending: boolean;
   readonly canReadDiagnostics: boolean;
+  readonly requiresUsageWindowUpdate?: boolean;
   /** Agents still waiting for a usage access answer that this session may save. */
   readonly accessRequests: readonly UsageAccessRequest[];
   readonly isConnected: boolean;
   readonly error: string | null;
   readonly summary: UsageSummary | null;
+}
+
+export function usageWindowAvailability(
+  input: UsageSummaryInput,
+  phase: EnvironmentConnectionPhase,
+  readInitialConfig: () => ServerConfig | null,
+) {
+  if (input.resolution !== "boundedDay") return "ready";
+  if (phase === "connected") {
+    const config = readInitialConfig();
+    if (config === null) return "pending";
+    return config.usageBoundedDay === true ? "ready" : "unsupported";
+  }
+  return phase === "connecting" || phase === "reconnecting" ? "pending" : "disconnected";
 }
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
@@ -68,6 +85,30 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         });
         continue;
       }
+      // Read the current socket's bootstrap config because presentation config can survive a reconnect.
+      const availability = usageWindowAvailability(input, presentation.connection.phase, () =>
+        get(environmentSession.initialConfigValueAtom(environmentId)),
+      );
+      if (availability === "pending" || availability === "unsupported") {
+        statuses.push({
+          environmentId,
+          label: presentation.entry.target.label,
+          pinned: presentation.entry.pinned === true,
+          isConnected,
+          isPending: availability === "pending",
+          canReadDiagnostics: false,
+          ...(availability === "unsupported" ? { requiresUsageWindowUpdate: true } : {}),
+          error:
+            availability === "unsupported"
+              ? m(msg("Update this environment to report custom windows longer than 24 hours."))
+              : null,
+          accessRequests: [],
+          summary: null,
+        });
+        continue;
+      }
+      // The query can serve its cached report offline; the RPC checks the live session's capability.
+      const isDisconnected = availability === "disconnected";
       const result = get(
         serverEnvironment.usageSummary({
           environmentId,
@@ -82,10 +123,10 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         environmentId,
         label: presentation.entry.target.label,
         pinned: presentation.entry.pinned === true,
-        isPending: result.waiting,
-        canReadDiagnostics: true,
+        isPending: !isDisconnected && result.waiting,
+        canReadDiagnostics: !isDisconnected,
         accessRequests:
-          (summary?.accessRequests?.length ?? 0) === 0
+          isDisconnected || (summary?.accessRequests?.length ?? 0) === 0
             ? []
             : unansweredUsageAccessRequests({
                 canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
@@ -93,8 +134,11 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
         isConnected,
-        error:
-          result._tag === "Failure" ? m(msg("This environment could not report usage.")) : null,
+        error: isDisconnected
+          ? m(msg("This environment is not connected."))
+          : result._tag === "Failure"
+            ? m(msg("This environment could not report usage."))
+            : null,
         summary,
       });
     }
@@ -109,11 +153,21 @@ export interface UsageView {
   readonly isPending: boolean;
   readonly shown: {
     readonly window: UsageSummaryInput;
+    readonly custom: boolean;
     readonly merged: MergedUsage;
     readonly environments: readonly EnvironmentUsageStatus[];
   } | null;
   readonly isPartial: boolean;
   readonly refresh: (input?: UsageSummaryInput) => Promise<void>;
+}
+
+/** Every environment settled without a summary, so totals would only be a misleading zero.
+ * An errored environment counts as settled even while a refresh retries it. */
+export function showsUsageErrorsOnly(environments: readonly EnvironmentUsageStatus[]): boolean {
+  return environments.every(
+    (environment) =>
+      environment.summary === null && (environment.error !== null || !environment.isPending),
+  );
 }
 
 export function mergeAnsweredUsage(
@@ -193,6 +247,7 @@ export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  custom = false,
 ): UsageView {
   const windowKey = JSON.stringify({
     sinceDay: input.sinceDay,
@@ -219,20 +274,26 @@ export function useUsage(
   }
   const { selectedEnvironments, merged } = current;
 
-  const refresh = (nextInput?: UsageSummaryInput) =>
-    refreshUsage({
+  const refresh = (nextInput = input) => {
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    return refreshUsage({
       registry: appAtomRegistry,
       server: serverEnvironment,
       presentations: environmentPresentations,
       environmentIds: selectedEnvironments
         .filter(
-          (environment) =>
-            environment.canReadDiagnostics &&
-            readEnvironmentScope(environment.environmentId, AuthDiagnosticsReadScope),
+          ({ environmentId }) =>
+            readEnvironmentScope(environmentId, AuthDiagnosticsReadScope) &&
+            usageWindowAvailability(
+              nextInput,
+              presentations.get(environmentId)?.connection.phase ?? "offline",
+              () => appAtomRegistry.get(environmentSession.initialConfigValueAtom(environmentId)),
+            ) === "ready",
         )
         .map(({ environmentId }) => environmentId),
-      input: nextInput ?? (JSON.parse(windowKey) as UsageSummaryInput),
+      input: nextInput,
     });
+  };
 
   const answeredCount = selectedEnvironments.filter(
     (environment) => environment.summary !== null,
@@ -253,11 +314,13 @@ export function useUsage(
     answeredCount > 0 &&
     (lastAnswered?.merged !== merged ||
       lastAnswered.window !== input ||
+      lastAnswered.custom !== custom ||
       !sameSet(lastAnswered.selection, selectedEnvironmentIds) ||
       !sameSet(lastAnswered.hidden, hiddenProviders))
   ) {
     setLastAnswered({
       window: input,
+      custom,
       merged,
       environments: selectedEnvironments,
       selection: selectedEnvironmentIds,
@@ -270,7 +333,7 @@ export function useUsage(
     sameSet(lastAnswered.hidden, hiddenProviders)
       ? lastAnswered
       : null;
-  const fresh = { window: input, merged, environments: selectedEnvironments };
+  const fresh = { window: input, custom, merged, environments: selectedEnvironments };
   const shown = isPending ? kept : fresh;
 
   return {
