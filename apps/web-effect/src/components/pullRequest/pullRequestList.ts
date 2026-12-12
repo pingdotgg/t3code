@@ -215,7 +215,8 @@ export function toggleLabel(search: PullRequestsSearch, label: string): SearchPa
   return { labels: next.length === 0 ? undefined : next };
 }
 
-export const activeFilterCount = (search: PullRequestsSearch) =>
+/** A server choice the menu hides (one environment) doesn't count toward the Filters badge. */
+export const activeFilterCount = (search: PullRequestsSearch, showsServerFilter: boolean) =>
   [
     search.state !== "open",
     search.involvement !== "all",
@@ -226,7 +227,7 @@ export const activeFilterCount = (search: PullRequestsSearch) =>
     (search.labels ?? []).length > 0,
     search.projectId !== undefined,
     search.host !== undefined,
-    search.environmentId !== undefined,
+    showsServerFilter && search.environmentId !== undefined,
   ].filter(Boolean).length;
 
 /** apps/web's pullRequestEntryViewer: the row's machine's viewer on its host. */

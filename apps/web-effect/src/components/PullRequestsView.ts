@@ -1545,8 +1545,8 @@ export const PullRequestsView = Html.component({
         }),
       ];
       const unconfigured = data.providers.filter((provider) => !provider.configured);
-      const filterCount = activeFilterCount(search);
       const environments = h.props.environments ?? [];
+      const filterCount = activeFilterCount(search, environments.length > 1);
       const environmentLabels = new Map(
         environments.map((environment) => [environment.environmentId, environment.label]),
       );

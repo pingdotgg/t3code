@@ -6,6 +6,7 @@ import { mergedListAnswer } from "../../services/SourceControlAcrossEnvironments
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import {
+  activeFilterCount,
   EMPTY_LIST,
   filterQueryMatcher,
   listArgsOf,
@@ -175,4 +176,10 @@ it("a list narrowed to one host still offers the projects' other hosts", () => {
     ["github.com", "gitlab.com", "dev.azure.com"],
   );
   assert.deepStrictEqual(pullRequestHostEntries(data, expected, undefined), [github]);
+});
+
+it("the Filters badge leaves out a server filter the menu hides, as apps/web (#53821)", () => {
+  const onServer = search({ environmentId: EnvironmentId.make("env-remote") });
+  assert.strictEqual(activeFilterCount(onServer, true), 1);
+  assert.strictEqual(activeFilterCount(onServer, false), 0);
 });
