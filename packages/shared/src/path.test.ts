@@ -49,6 +49,8 @@ describe("resolvePastedPath", () => {
     ["a typed backslash before a pasted name", "/tmp/a\\ b/", "/tmp/a\\ b/repo"],
     ["Windows separators", "", "C:\\Users\\me\\code"],
     ["a name after ~/, which may be a Windows home", "~/", "~/Projects\\#archive\\repo"],
+    ["a name after a Windows share", "//server/share/", "//server/share/Projects\\#archive\\repo"],
+    ["Windows separators after /", "/Users/me/", "/Users/me/Projects\\#archive\\repo"],
   ])("keeps %s", (_case, previous, next) => {
     expect(resolvePastedPath(previous, next)).toBe(next);
   });
