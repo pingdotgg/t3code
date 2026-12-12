@@ -99,4 +99,25 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toBe("instance");
       }),
   );
+
+  it.effect("keeps the server's Claude OAuth token away from an instance with its own home", () =>
+    Effect.gen(function* () {
+      const host = { CLAUDE_CODE_OAUTH_TOKEN: "server-account" };
+      const ownToken = [
+        { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "instance-account", sensitive: true },
+      ];
+      const ownConfigDir = [
+        { name: "CLAUDE_CONFIG_DIR", value: "/tmp/claude-b", sensitive: false },
+      ];
+      const merge = (homePath: string, instance?: typeof ownToken) =>
+        mergeClaudeProcessEnvironment({ homePath, enabled: false }, instance, host).pipe(
+          Effect.map((environment) => environment.CLAUDE_CODE_OAUTH_TOKEN),
+        );
+
+      expect(yield* merge("")).toBe("server-account");
+      expect(yield* merge("~/.claude-b")).toBeUndefined();
+      expect(yield* merge("", ownConfigDir)).toBeUndefined();
+      expect(yield* merge("~/.claude-b", ownToken)).toBe("instance-account");
+    }),
+  );
 });

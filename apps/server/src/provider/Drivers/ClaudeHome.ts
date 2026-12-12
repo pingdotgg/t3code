@@ -83,6 +83,19 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T3 Code itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
+  // Claude Code prefers this token over the login in CLAUDE_CONFIG_DIR, so an instance with its
+  // own home would run on the server's account. Its own environment can still set one.
+  const windows = (yield* HostProcess.Platform) === "win32";
+  const named = (name: string, expected: string) =>
+    windows ? name.toUpperCase() === expected : name === expected;
+  const configDir = instanceEnvironment?.findLast((variable) =>
+    named(variable.name, "CLAUDE_CONFIG_DIR"),
+  );
+  if (config.homePath.trim().length > 0 || (configDir !== undefined && configDir.value !== "")) {
+    for (const name of Object.keys(baseEnvironment)) {
+      if (named(name, "CLAUDE_CODE_OAUTH_TOKEN")) delete baseEnvironment[name];
+    }
+  }
   const environment = yield* withVendorCliInstallPath(
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );
