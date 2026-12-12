@@ -86,6 +86,11 @@ let audioContext: AudioContext | undefined;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 const playing = new Set<string>();
 
+function suspendIfIdle(context: AudioContext) {
+  // Otherwise Chromium holds the Bluetooth output open for ~30s after the chime.
+  if (isElectron && playing.size === 0) void context.suspend().catch(() => undefined);
+}
+
 function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
   let buffer = buffers.get(url);
   if (!buffer) {
@@ -110,7 +115,7 @@ export function unlockNotificationAudio() {
   // Electron can resume on demand. A click or keypress shouldn't reopen its audio device.
   if (!isElectron) void audioContext.resume().catch(() => undefined);
   if (!firstUnlock) return;
-  if (isElectron) void audioContext.suspend().catch(() => undefined);
+  suspendIfIdle(audioContext);
   // Fetch and decode during interaction so the first alert is ready when the thread finishes.
   for (const url of [completionUrl, inputUrl]) {
     void loadNotificationBuffer(audioContext, url).catch(() => undefined);
@@ -127,7 +132,13 @@ export async function playNotificationSound(
   try {
     const decoded = await loadNotificationBuffer(context, url);
     if (!shouldPlay()) return;
-    if (isElectron && context.state === "suspended") await context.resume();
+    if (isElectron && context.state === "suspended") {
+      await context.resume();
+      if (!shouldPlay()) {
+        suspendIfIdle(context);
+        return;
+      }
+    }
     // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
     if (context.state !== "running" || playing.has(url)) return;
     const source = context.createBufferSource();
@@ -135,8 +146,7 @@ export async function playNotificationSound(
     source.connect(context.destination);
     source.onended = () => {
       playing.delete(url);
-      // Otherwise Chromium holds the Bluetooth output open for ~30s after the chime.
-      if (isElectron && playing.size === 0) void context.suspend().catch(() => undefined);
+      suspendIfIdle(context);
     };
     source.start();
     playing.add(url);
