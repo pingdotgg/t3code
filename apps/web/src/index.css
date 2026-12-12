@@ -1892,8 +1892,9 @@ body {
 /* Blur what sits under an open modal with a plain filter instead of a backdrop-filter,
    which Chromium intermittently drops for a frame on macOS >60 Hz displays while scrolling
    (#25552, #23788, #30759). Scoping :has() to `~` keeps DOM mutations inside #root from
-   invalidating it. A dialog under a nested dialog lives outside #root, so Base UI's
-   nested flag blurs it instead. */
+   invalidating it. Dialogs live outside #root: one covered by a later dialog's portal, or
+   by a nested dialog (portaled inside its own), blurs its popup. Not the portal: a filter
+   there would become the containing block of its fixed viewport. */
 :is(#root, [data-dialog-blur-target]) {
   transition: filter 200ms ease;
 }
@@ -1902,6 +1903,14 @@ body {
   ~ .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style]),
   ~ * .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style])
 ),
+[data-base-ui-portal]:has(
+    ~ * .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style])
+  )
+  :is(
+    [data-slot="dialog-popup"],
+    [data-slot="alert-dialog-popup"],
+    [data-slot="command-dialog-popup"]
+  ),
 :is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"])[data-nested-dialog-open] {
   filter: blur(4px);
 

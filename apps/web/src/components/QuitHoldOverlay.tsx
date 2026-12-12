@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import { useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 
 import { isMacPlatform } from "../lib/utils";
 
@@ -59,7 +60,8 @@ export function QuitHoldOverlay() {
     visibleMode === "hold"
       ? gt`Hold ${{ shortcut }} or press twice to quit`
       : gt`Press ${{ shortcut }} again to quit`;
-  return (
+  // Outside #root, which is blurred while a modal is open.
+  return createPortal(
     <div
       role="status"
       className="pointer-events-none fixed inset-x-0 top-[22%] z-[150] flex justify-center"
@@ -67,6 +69,7 @@ export function QuitHoldOverlay() {
       <div className="rounded-full bg-foreground/95 px-8 py-4 text-2xl font-bold text-background shadow-xl">
         {message}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
