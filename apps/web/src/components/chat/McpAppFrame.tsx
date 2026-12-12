@@ -14,6 +14,7 @@ import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
   MCP_APP_DEFAULT_HEIGHT,
+  MCP_APP_MIN_HEIGHT,
   MCP_APP_MAX_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
@@ -467,6 +468,7 @@ export function McpAppFrame(props: {
           variant="ghost"
           onClick={() => {
             setAppDocument(null);
+            setHeight(MCP_APP_DEFAULT_HEIGHT);
             setDocumentId(randomUUID());
             setClosed(false);
           }}
@@ -493,16 +495,18 @@ export function McpAppFrame(props: {
   }
 
   const fullscreen = displayMode === "fullscreen";
+  // The navigated-away notice needs room for its text even after the app collapsed to 0.
+  const rowHeight = navigatedAway ? Math.max(height, MCP_APP_MIN_HEIGHT) : height;
   return (
     // Preserve inline row height during fullscreen to prevent timeline jumps.
     <div
       // Content-box keeps the iframe at the height the app reported.
       className={
-        app.prefersBorder === true
+        app.prefersBorder === true && rowHeight > 0
           ? "box-content overflow-hidden rounded-lg border border-border"
           : undefined
       }
-      style={{ height }}
+      style={{ height: rowHeight }}
     >
       <div
         ref={attachBox}
