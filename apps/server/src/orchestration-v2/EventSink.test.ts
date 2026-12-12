@@ -4,6 +4,7 @@ import {
   EventId,
   NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -15,6 +16,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -123,6 +125,111 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     assert.isFalse(replayed.committed);
     const missing = yield* projections.getThread(targetId).pipe(Effect.flip);
     assert.instanceOf(missing, ProjectionStore.ProjectionStoreThreadNotFoundError);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps usage reported after a turn settled over the run's older snapshots", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const settledAt = yield* DateTime.now;
+    const threadId = ThreadId.make("late-usage-thread");
+    const providerInstanceId = ProviderInstanceId.make("acp");
+    const driver = ProviderDriverKind.make("acp");
+    const providerThread: OrchestrationV2ProviderThread = {
+      id: ProviderThreadId.make("late-usage-provider-thread"),
+      driver,
+      providerInstanceId,
+      providerSessionId: null,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "active",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      contextUsage: { usedTokens: 22_468 },
+      nativeMetadata: null,
+      createdAt: settledAt,
+      updatedAt: settledAt,
+    };
+    const providerThreadUpdate = (
+      id: string,
+      payload: OrchestrationV2ProviderThread,
+    ): OrchestrationV2DomainEvent => ({
+      id: EventId.make(id),
+      type: "provider-thread.updated",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: payload.updatedAt,
+      payload,
+    });
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("late-usage-thread-created"),
+          type: "thread.created",
+          threadId,
+          occurredAt: settledAt,
+          payload: {
+            id: threadId,
+            projectId: ProjectId.make("project"),
+            title: "Late usage",
+            createdBy: "user",
+            creationSource: "web",
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "kimi" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdAt: settledAt,
+            updatedAt: settledAt,
+            archivedAt: null,
+            deletedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastVisitedAt: null,
+          },
+        },
+      ],
+    });
+    const storedUsage = projections
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.map(({ providerThreads }) => providerThreads[0]?.contextUsage?.usedTokens));
+    yield* sink.write({
+      events: [
+        providerThreadUpdate("late-usage", {
+          ...providerThread,
+          status: "idle",
+          contextUsage: { usedTokens: 22_521 },
+          updatedAt: DateTime.add(settledAt, { milliseconds: 1 }),
+        }),
+      ],
+    });
+    // The run's closing snapshot was taken first but reaches the store second.
+    yield* sink.write({ events: [providerThreadUpdate("closing-snapshot", providerThread)] });
+    assert.equal(yield* storedUsage, 22_521);
+    yield* sink.writeWithEffects({
+      keepStoredContextUsage: true,
+      effects: [],
+      events: [
+        providerThreadUpdate("run-settled", {
+          ...providerThread,
+          status: "idle",
+          updatedAt: DateTime.add(settledAt, { milliseconds: 5 }),
+        }),
+      ],
+    });
+    assert.equal(yield* storedUsage, 22_521);
   }).pipe(Effect.provide(layer)),
 );
 
