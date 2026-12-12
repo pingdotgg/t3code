@@ -108,12 +108,10 @@ export function SubagentRow(props: {
   );
 }
 
-function SubagentMetadata(props: {
-  readonly environmentId: EnvironmentId;
-  readonly subagent: SubagentRowSubagent;
-}) {
-  const { environmentId, subagent } = props;
-  const messages = useMessages();
+export function useSubagentProvider(
+  environmentId: EnvironmentId,
+  subagent: Pick<SubagentRowSubagent, "providerInstanceId" | "driver" | "remoteChild">,
+) {
   // A task in a linked environment runs a provider instance of that environment.
   const config = useEnvironmentServerConfig(subagent.remoteChild?.environmentId ?? environmentId);
   const providers = (config?.providers ?? []).map((candidate) => {
@@ -133,10 +131,45 @@ function SubagentMetadata(props: {
   const provider = providers.find(
     (candidate) => candidate.instanceId === subagent.providerInstanceId,
   );
-  const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, providers);
-  // A remote task's own driver is only a "remote" label.
-  const driver =
-    provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined);
+  return {
+    provider,
+    showBadge: provider !== undefined && shouldShowInstanceBadge(provider, providers),
+    // A remote task's own driver is only a "remote" label.
+    driver: provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined),
+  };
+}
+
+export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
+
+export function SubagentProviderMark(props: {
+  readonly provider: SubagentProvider;
+  readonly size: number;
+}) {
+  const { provider, showBadge, driver } = props.provider;
+  return showBadge && provider ? (
+    <ProviderInstanceIcon
+      provider={provider.driver}
+      iconUrl={provider.iconUrl}
+      size={props.size}
+      displayName={resolveProviderInstanceDisplayName(provider)}
+      accentColor={provider.accentColor}
+      showBadge
+    />
+  ) : driver === undefined ? (
+    <SymbolView name="robot" size={props.size - 1} tintColorClassName="accent-icon-muted" />
+  ) : (
+    <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={props.size} />
+  );
+}
+
+function SubagentMetadata(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subagent: SubagentRowSubagent;
+}) {
+  const { environmentId, subagent } = props;
+  const messages = useMessages();
+  const subagentProvider = useSubagentProvider(environmentId, subagent);
+  const { provider } = subagentProvider;
   const parent = useThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
   const child = useThreadShell(
     subagent.childThreadId === null ? null : scopeThreadRef(environmentId, subagent.childThreadId),
@@ -162,20 +195,7 @@ function SubagentMetadata(props: {
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
   return (
     <View className="min-w-0 flex-row items-center gap-1.5">
-      {showBadge ? (
-        <ProviderInstanceIcon
-          provider={provider.driver}
-          iconUrl={provider.iconUrl}
-          size={12}
-          displayName={resolveProviderInstanceDisplayName(provider)}
-          accentColor={provider.accentColor}
-          showBadge
-        />
-      ) : driver === undefined ? (
-        <SymbolView name="robot" size={11} tintColorClassName="accent-icon-muted" />
-      ) : (
-        <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
-      )}
+      <SubagentProviderMark provider={subagentProvider} size={12} />
       <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
         {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
         {modelLabel}

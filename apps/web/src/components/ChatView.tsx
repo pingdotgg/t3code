@@ -292,6 +292,7 @@ import {
 } from "../state/environments";
 import {
   resolveThreadDetailRef,
+  useChildThreadInputs,
   useEnvironmentSupportsServerBrowser,
   useProject,
   useQuietThreadProjection,
@@ -304,6 +305,7 @@ import {
   useQuietThreadShell,
   useThreadCheckpointSummaries,
 } from "../state/entities";
+import { subagentRequest } from "@t3tools/client-runtime/state/thread-shell";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ConversationComposer, type ChatComposerHandle } from "./chat/ConversationComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -2143,6 +2145,14 @@ export default function ChatView(props: ChatViewProps) {
   const linkedItemsSurfaceAvailable =
     pullRequestsSurfaceAvailable ||
     (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
+  const childThreadInputs = useChildThreadInputs(
+    isServerThread && !embedded ? activeThreadRef : null,
+  );
+  const subagentRequests = new Map<ThreadId, "approval" | "user_input">();
+  for (const shell of childThreadInputs) {
+    const request = subagentRequest(shell.source);
+    if (request) subagentRequests.set(shell.id, request);
+  }
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
   const activeProjectRepository = sourceControlClients.repositorySelector(
@@ -3703,6 +3713,7 @@ export default function ChatView(props: ChatViewProps) {
                   // A fork would promote the side chat.
                   {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
+                  subagentRequests={subagentRequests}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}

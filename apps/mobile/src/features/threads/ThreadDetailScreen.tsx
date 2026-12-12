@@ -1563,6 +1563,22 @@ function ThreadDetailBody(
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
                   feed={props.selectedThreadFeed}
+                  childThreadInputs={childThreadInputs}
+                  onOpenAgents={
+                    turnSubagents !== null
+                      ? () => {
+                          Keyboard.dismiss();
+                          if (props.onOpenAgentsInspector) {
+                            props.onOpenAgentsInspector();
+                            return;
+                          }
+                          navigation.navigate("ThreadAgents", {
+                            environmentId: props.environmentId,
+                            threadId: props.selectedThread.id,
+                          });
+                        }
+                      : undefined
+                  }
                   pendingHandoff={props.pendingHandoff}
                   statusLines={statusLines}
                   worktreeSetup={props.worktreeSetup}
