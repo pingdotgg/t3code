@@ -35,6 +35,7 @@ import {
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitCooldownStore from "../usage/UsageLimitCooldownStore.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -279,6 +280,7 @@ export const layer: Layer.Layer<
     const analytics = yield* ProviderTurnAnalytics;
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const cooldowns = yield* UsageLimitCooldownStore.UsageLimitCooldownStore;
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
@@ -965,14 +967,45 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
+                  if (storedEvents.length === 0) return;
+                  if (input.event.type === "turn_item.updated") {
+                    const item = input.event.turnItem;
+                    if (
+                      item.type === "error" &&
+                      item.failure.class === "usage_limit" &&
+                      item.failure.resetAt
+                    ) {
+                      cooldowns.resolveReset(item.id, item.failure.resetAt);
+                    }
+                    return;
+                  }
                   if (
-                    storedEvents.length === 0 ||
                     input.event.type !== "turn.terminal" ||
                     input.event.status !== "failed" ||
                     input.event.failure.class !== "usage_limit"
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
+                  const model = input.analyticsContext?.modelSelection.model;
+                  if (model !== undefined) {
+                    // The stored failure includes the reset recovered from the hub, if any.
+                    const item = storedEvents.findLast(
+                      ({ event }) =>
+                        event.type === "turn-item.updated" && event.payload.type === "error",
+                    )?.event;
+                    const failureItem =
+                      item?.type === "turn-item.updated" && item.payload.type === "error"
+                        ? item.payload
+                        : undefined;
+                    cooldowns.record(
+                      input.providerInstanceId,
+                      model,
+                      failureItem?.failure.resetAt ?? input.event.failure.resetAt ?? null,
+                      DateTime.toEpochMillis(yield* DateTime.now),
+                      yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
+                      failureItem?.id,
+                    );
+                  }
                   if (!instance?.snapshot.refreshUsage) return;
                   yield* instance.snapshot
                     .refreshUsage()
@@ -1051,6 +1084,20 @@ export const layer: Layer.Layer<
                       providerTurn = event.payload;
                   }
                   if (providerTurn === undefined) return;
+                  // Either adapter event can commit the root turn's completion first.
+                  if (
+                    providerTurn.status === "completed" &&
+                    providerTurn.runAttemptId !== null &&
+                    providerTurn.nativeTurnRef !== null &&
+                    input.analyticsContext
+                  ) {
+                    const instance = yield* instances.getInstance(input.providerInstanceId);
+                    cooldowns.clear(
+                      input.providerInstanceId,
+                      input.analyticsContext.modelSelection.model,
+                      yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
+                    );
+                  }
                   const key = `${input.providerInstanceId}:${providerTurn.id}`;
                   if (completedTurnAnalytics.has(key)) return;
                   completedTurnAnalytics.add(key);
@@ -1080,4 +1127,4 @@ export const layer: Layer.Layer<
         ),
     });
   }),
-);
+).pipe(Layer.provide(UsageLimitCooldownStore.layer));

@@ -744,6 +744,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       /** Omitted when it only restates the id. */
       label: Schema.optional(Schema.String),
       options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
+      /** Earliest retry time for a known usage limit. */
+      usageLimitResetAt: Schema.optional(IsoDateTime),
       /** Set only on the user's favorite models. */
       favorite: Schema.optional(Schema.Literal(true)),
     }),
@@ -1177,6 +1179,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "parent_not_active",
       "provider_unavailable",
       "model_unavailable",
+      "usage_limit",
       "runtime_mode_escalation_denied",
       "interaction_mode_escalation_denied",
       "task_not_found",

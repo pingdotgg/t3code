@@ -20,11 +20,14 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -40,6 +43,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import {
@@ -144,6 +148,7 @@ function makeProviderSnapshot(input: {
     models: [
       {
         slug: input.model,
+        aliases: ["gpt"],
         name: input.model,
         isCustom: false,
         capabilities:
@@ -212,10 +217,65 @@ describe("orchestrator MCP toolkit", () => {
   it.live.each([
     { label: "distinct", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ result, latestSummary }) =>
+    { label: "quota-limited", result: queuedFollowupResult, latestSummary: null },
+  ])("reports $label child results", ({ label, result, latestSummary }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
+      const replayGate = makeProviderReplayGate(["late-reset"]);
+      // The provider corrects the 15-minute estimate to five minutes after the run ends.
+      const resetSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000) + 300;
+      if (label === "quota-limited") {
+        const index = rawTranscript.entries.findIndex(
+          (entry) => entry.label === "child.original.turn/completed",
+        );
+        const frame = rawTranscript.entries[index]?.frame;
+        if (
+          !Predicate.isObject(frame) ||
+          !Predicate.isObject(frame.params) ||
+          !Predicate.isObject(frame.params.turn)
+        ) {
+          return yield* Effect.die("Missing recorded child turn.");
+        }
+        // The failed turn reads its reset time instead of starting the recorded follow-up.
+        const error = {
+          message: "Quota exceeded",
+          codexErrorInfo: "usageLimitExceeded",
+          additionalDetails: null,
+        };
+        rawTranscript.entries.splice(
+          index,
+          rawTranscript.entries.length,
+          {
+            type: "emit_inbound",
+            frame: {
+              ...frame,
+              params: { ...frame.params, turn: { ...frame.params.turn, status: "failed", error } },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { id: 12, method: "account/rateLimits/read", params: null },
+          },
+          {
+            type: "emit_inbound",
+            frame: { id: 12, error: { code: -32600, message: "Reset unavailable." } },
+          },
+          {
+            type: "emit_inbound",
+            label: "late-reset",
+            frame: {
+              method: "account/rateLimits/updated",
+              params: {
+                rateLimits: {
+                  limitId: "codex",
+                  primary: { usedPercent: 100, resetsAt: resetSeconds, windowDurationMins: 300 },
+                },
+              },
+            },
+          },
+        );
+      }
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
@@ -229,6 +289,7 @@ describe("orchestrator MCP toolkit", () => {
         CodexOrchestratorReplayHarness,
         // The transcript ends before the parent's wake, so wakes are dropped.
         {
+          replayGate,
           continuationRequests: Layer.succeed(
             ProviderContinuationRequests.ProviderContinuationRequests,
             { offer: () => Effect.void, take: Effect.never },
@@ -376,7 +437,7 @@ describe("orchestrator MCP toolkit", () => {
             );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
-        const delegatedCall = yield* invoke("delegate_task", {
+        const request = {
           task: delegatedPrompt,
           target: {
             providerInstanceId: codexInstanceId,
@@ -384,7 +445,8 @@ describe("orchestrator MCP toolkit", () => {
           },
           mode: "async",
           clientRequestId: "delegate-codex-replay-1",
-        });
+        };
+        const delegatedCall = yield* invoke("delegate_task", request);
         const delegatedStart = yield* decodeDelegateTaskResult(
           delegatedCall.structuredContent,
         ).pipe(Effect.orDie);
@@ -416,6 +478,57 @@ describe("orchestrator MCP toolkit", () => {
         const delegated = yield* decodeDelegateTaskResult(
           delegatedStatusCall.structuredContent,
         ).pipe(Effect.orDie);
+        if (label === "quota-limited") {
+          expect(delegated.status).toBe("failed");
+          const capabilities = yield* invoke("orchestrator_capabilities", { search: codexModel });
+          expect(capabilities.structuredContent).toMatchObject({
+            providers: [
+              {
+                providerInstanceId: codexInstanceId,
+                models: [{ id: codexModel, usageLimitResetAt: expect.any(String) }],
+              },
+            ],
+          });
+          const child = localChild(delegated.childThreadId);
+          const afterSequence = yield* orchestrator.getThreadEventSequence(child);
+          replayGate.release("late-reset");
+          yield* orchestrator.streamStoredEventsFrom({ threadId: child, afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "turn-item.updated" &&
+                event.payload.type === "error" &&
+                event.payload.failure.resetAt != null,
+            ),
+            Stream.runHead,
+          );
+          const updated = yield* invoke("orchestrator_capabilities", { search: codexModel });
+          expect(updated.structuredContent).toMatchObject({
+            providers: [
+              {
+                models: [
+                  {
+                    usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(resetSeconds * 1000)),
+                  },
+                ],
+              },
+            ],
+          });
+          const retry = yield* invoke("delegate_task", request);
+          expect(retry.structuredContent).toMatchObject({ taskId: delegated.taskId });
+          const blocked = yield* invoke("delegate_task", {
+            ...request,
+            target: { ...request.target, model: "GPT" },
+            clientRequestId: "second-task",
+          });
+          expect(blocked.isError).toBe(true);
+          expect(blocked.content).toMatchObject([
+            { type: "text", text: expect.stringContaining("usage_limit") },
+          ]);
+          expect((yield* orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(
+            1,
+          );
+          return;
+        }
         expect(delegated).toMatchObject({
           status: "completed",
           summary: delegatedResult,

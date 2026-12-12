@@ -83,6 +83,7 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import * as UsageLimitCooldownStore from "../usage/UsageLimitCooldownStore.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -200,6 +201,7 @@ function promptTitle(prompt: string): string {
 }
 
 interface ResolvedTarget {
+  readonly provider: ServerProvider;
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
 }
@@ -1520,6 +1522,7 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const cooldowns = yield* UsageLimitCooldownStore.UsageLimitCooldownStore;
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -2059,6 +2062,7 @@ const make = Effect.gen(function* () {
       options = [...selections.values()];
     }
     return {
+      provider,
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
@@ -3117,6 +3121,7 @@ const make = Effect.gen(function* () {
         unscanned.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
+      const now = yield* Clock.currentTimeMillis;
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
@@ -3160,9 +3165,11 @@ const make = Effect.gen(function* () {
             driverKind: provider.driver,
             displayName: provider.displayName ?? null,
             models: listed.map((model) => {
+              const usageLimitResetAt = cooldowns.resetAt(provider, model.slug, now);
               const options = model.capabilities?.optionDescriptors ?? [];
               return {
                 id: model.slug,
+                ...(usageLimitResetAt === undefined ? {} : { usageLimitResetAt }),
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
                   ? {}
                   : { label: model.name }),
@@ -3250,6 +3257,16 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      if (!isRetryOfAcceptedDelegation) {
+        const { instanceId, model } = target.modelSelection;
+        const resetAt = cooldowns.resetAt(target.provider, model, yield* Clock.currentTimeMillis);
+        if (resetAt !== undefined) {
+          return yield* failure(
+            "usage_limit",
+            `Usage limit reached for ${model} on ${instanceId}. Retry after ${resetAt}. No child was started.`,
+          );
+        }
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -4365,4 +4382,4 @@ export const layer: Layer.Layer<
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
-> = Layer.effect(OrchestratorMcpService, make);
+> = Layer.effect(OrchestratorMcpService, make).pipe(Layer.provide(UsageLimitCooldownStore.layer));
