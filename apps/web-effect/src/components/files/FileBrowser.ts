@@ -919,7 +919,7 @@ export const FileBrowserNoDeps = Html.component({
     const rootEntries = entriesOf(data, "");
     const refreshing = root !== undefined && AsyncResult.isWaiting(root);
     const rootLoading = root !== undefined && AsyncResult.isInitial(root) && root.waiting;
-    const allExpanded = allFoldersExpanded(model, data);
+    const collapsesAll = model.expandAll || allFoldersExpanded(model, data);
     const hasFolders = (rootEntries ?? []).some((entry) => entry.kind === "directory");
     const searchActive = model.search.trim().length > 0;
     const searchResults = searchResultsOf(model, data);
@@ -1146,14 +1146,13 @@ export const FileBrowserNoDeps = Html.component({
             hasFolders
               ? IconButton(h, tips, {
                   id: "toggle-folders",
-                  label:
-                    model.expandAll || allExpanded
-                      ? m(msg("Collapse all folders"))
-                      : m(msg("Expand all folders")),
+                  label: collapsesAll
+                    ? m(msg("Collapse all folders"))
+                    : m(msg("Expand all folders")),
                   onPress: FileBrowserMessage.ToggledAllFolders(),
                   variant: "ghost",
                   size: "icon-xs",
-                  children: LucideIcon(h, allExpanded ? ChevronsDownUp : ChevronsUpDown, {
+                  children: LucideIcon(h, collapsesAll ? ChevronsDownUp : ChevronsUpDown, {
                     size: 14,
                   }).attr("class", "pointer-events-none size-3.5"),
                 })
