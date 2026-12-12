@@ -73,6 +73,10 @@ struct AppAppearance: UITraitDefinition, Equatable, Sendable {
     var light: Palette = .code
     var dark: Palette = .code
 
+    func isDark(in traits: UITraitCollection) -> Bool {
+        (mode == .system ? traits.userInterfaceStyle : mode.style) == .dark
+    }
+
     static var current: Self {
         let defaults = UserDefaults.standard
         return Self(
@@ -121,7 +125,7 @@ extension UIColor {
             // A pane built offscreen hasn't inherited its window yet. Resolving with the
             // system colors here animates a white background into a dark workspace.
             let theme = traits[AppAppearance.self] ?? .current
-            let dark = (theme.mode == .system ? traits.userInterfaceStyle : theme.mode.style) == .dark
+            let dark = theme.isDark(in: traits)
             let palette = dark ? theme.dark : theme.light
             return UIColor(rgb: palette.colors(dark: dark)[keyPath: role])
         }
@@ -129,6 +133,9 @@ extension UIColor {
 
     static let appBackground = paletteColor(\.background)
     static let appPanel = paletteColor(\.panel)
+    static let appText = UIColor { traits in
+        (traits[AppAppearance.self] ?? .current).isDark(in: traits) ? .white : .black
+    }
     static let appBubble = paletteColor(\.bubble)
     static let appAccent = paletteColor(\.accent)
 }

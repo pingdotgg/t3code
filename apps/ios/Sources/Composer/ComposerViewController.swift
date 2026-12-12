@@ -1255,7 +1255,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private func displayDraftText() {
         restoringText = true
         defer { restoringText = false }
-        editor.textColor = .label
+        editor.textColor = .appText
         editor.text = draft.text
         colorReferences()
         refreshPromptEffort()
@@ -1265,12 +1265,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let storage = editor.textStorage
         if refreshReferenceColor || draft.references != nil {
             storage.beginEditing()
-            storage.addAttribute(.foregroundColor, value: UIColor.label, range: NSRange(location: 0, length: storage.length))
+            storage.addAttribute(.foregroundColor, value: UIColor.appText, range: NSRange(location: 0, length: storage.length))
             for ref in draft.references ?? [] where NSMaxRange(ref.range) <= storage.length {
                 storage.addAttribute(.foregroundColor, value: UIColor.systemBlue, range: ref.range)
             }
             storage.endEditing()
-            editor.typingAttributes[.foregroundColor] = UIColor.label
+            editor.typingAttributes[.foregroundColor] = UIColor.appText
         }
         refreshReferenceColor = false
         showReviewNotes()
@@ -1388,7 +1388,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     func textViewDidChangeSelection(_ textView: UITextView) {
         if textView.selectedRange.length == 0, textView.typingAttributes[.foregroundColor] as? UIColor == .systemBlue {
-            textView.typingAttributes[.foregroundColor] = UIColor.label
+            textView.typingAttributes[.foregroundColor] = UIColor.appText
         }
         suggest()
     }
