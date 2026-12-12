@@ -4,7 +4,7 @@ import { useRef } from "react";
 
 import { Input } from "../ui/input";
 import { ForkBotRowLayoutRow } from "./ForkBotRowLayout";
-import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useForkBotsEnvironmentId } from "~/state/forkBots";
 import { ForkBotQueue } from "./ForkBotQueue";
 import { ForkBotsMap } from "./ForkBotsMap";
 import {
@@ -25,10 +25,10 @@ import {
 export function ForkBotsSettings() {
   const setting = useSearchableSetting();
   const { scope } = useSettingsScope();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  // The map draws one machine's fleet: the selected one, else the primary.
-  const environmentId =
-    ("environmentId" in scope ? scope.environmentId : null) ?? primaryEnvironmentId;
+  // The queue and map draw one machine's fleet: the selected one when it holds bots, else the machine that does.
+  const environmentId = useForkBotsEnvironmentId(
+    "environmentId" in scope ? scope.environmentId : null,
+  );
   return (
     <SettingsPageContainer>
       <ForkBotsSettingsSection />

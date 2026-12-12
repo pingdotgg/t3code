@@ -74,6 +74,131 @@ it.describe("forkBotLinks", () => {
   });
 });
 
+it.describe("forkBotLanes", () => {
+  const bots = [
+    { id: "ads", name: "Ads" },
+    { id: "auf-events", name: "AUF Events" },
+    { id: "cfo", name: "CFO" },
+    { id: "email", name: "Email" },
+    { id: "graphic-design", name: "Graphic Design" },
+    { id: "hr", name: "HR" },
+    { id: "messages", name: "Messages" },
+    { id: "scheduler", name: "Scheduler" },
+  ];
+
+  it("parses Markdown tables with partner, topic, direction hints, and multiple targets", () => {
+    const brief = [
+      "# Ads",
+      "",
+      "## Scope",
+      "Mentions CFO outside the lanes section so it must be ignored.",
+      "",
+      "## Lanes and handoffs",
+      "",
+      "| Area | Partner thread | Rule |",
+      "|---|---|---|",
+      "| **Approved budgets** & post-event spend | AUF Events `mcp:evt-1` | Inbound: yes authorizes budget. Outbound (`inbox`): spend + sales |",
+      "| Missing creative placements | Graphic Design `mcp:gd-1` | Outbound (`queue`) via [Drive](../skills/drive.md) |",
+      "| Booking inquiries in DMs | Messages, Email | Intake only |",
+      "| Self note | Ads | Outbound |",
+      "",
+      "## After",
+      "Mentions Scheduler outside the lanes section.",
+    ].join("\n");
+
+    assert.deepEqual(ForkBots.forkBotLanes(brief, { self: "ads", bots }), [
+      {
+        targetId: "auf-events",
+        topic: "Approved budgets & post-event spend",
+        direction: "both",
+      },
+      {
+        targetId: "email",
+        topic: "Booking inquiries in DMs",
+        direction: "inbound",
+      },
+      {
+        targetId: "graphic-design",
+        topic: "Missing creative placements",
+        direction: "outbound",
+      },
+      {
+        targetId: "messages",
+        topic: "Booking inquiries in DMs",
+        direction: "inbound",
+      },
+    ]);
+  });
+
+  it("parses bullet lists, intake bullets, threadToBotId nicknames, and merges duplicate targets", () => {
+    const brief = [
+      "## Lanes and handoffs",
+      "",
+      "- **Intake:** AUF Events, Email, HR",
+      "- **CFO** (`mcp:cfo-1`): cross-entity calls and tax totals.",
+      "- **Money Lead** (`mcp:cfo-1`): quarterly cash check-ins.",
+      "- **Inbox Desk** (`mcp:mail-1`): send scam verdicts back.",
+      "- From **Messages**: escalated partner threads.",
+    ].join("\n");
+
+    const threadToBotId = new Map([
+      ["mcp:cfo-1", "cfo"],
+      ["mcp:mail-1", "email"],
+    ]);
+
+    assert.deepEqual(ForkBots.forkBotLanes(brief, { self: "ads", bots, threadToBotId }), [
+      {
+        targetId: "auf-events",
+        topic: "AUF Events, Email, HR",
+        direction: "inbound",
+      },
+      {
+        targetId: "cfo",
+        topic: "cross-entity calls and tax totals. · quarterly cash check-ins.",
+        direction: "outbound",
+      },
+      {
+        targetId: "email",
+        topic: "AUF Events, Email, HR · send scam verdicts back.",
+        direction: "both",
+      },
+      {
+        targetId: "hr",
+        topic: "AUF Events, Email, HR",
+        direction: "inbound",
+      },
+      {
+        targetId: "messages",
+        topic: "escalated partner threads.",
+        direction: "inbound",
+      },
+    ]);
+  });
+
+  it("supports Bot | Thread | Owns / interaction tables and ignores sections without lanes", () => {
+    const tableBrief = [
+      "## Lanes and handoffs",
+      "",
+      "| Bot | Thread | Owns / interaction |",
+      "|---|---|---|",
+      "| Calendar Keeper | `mcp:sched-1` | Books settlement meetings |",
+    ].join("\n");
+    const threadToBotId = new Map([["mcp:sched-1", "scheduler"]]);
+
+    assert.deepEqual(ForkBots.forkBotLanes(tableBrief, { self: "ads", bots, threadToBotId }), [
+      {
+        targetId: "scheduler",
+        topic: "Books settlement meetings",
+        direction: "outbound",
+      },
+    ]);
+    assert.deepEqual(
+      ForkBots.forkBotLanes("## Overview\nMentions CFO and Scheduler.", { self: "ads", bots }),
+      [],
+    );
+  });
+});
+
 it.describe("parseBotFile", () => {
   it("reads frontmatter fields and the body after it", () => {
     assert.deepEqual(ForkBots.parseBotFile("---\nname: A\nicon: bot\n---\n\nBody\n"), {
@@ -275,6 +400,33 @@ it.layer(NodeServices.layer)("ForkBots", (it) => {
           assert.deepEqual(listed?.links, ["needs-you"]);
         }).pipe(withBots(dir));
       }),
+  );
+
+  it.effect("returns parsed lanes from Lanes and handoffs sections in list", () =>
+    Effect.gen(function* () {
+      const { dir, path } = yield* botsDirectory;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        path.join(dir, "plain.md"),
+        [
+          "---",
+          "name: Plain",
+          "---",
+          "## Lanes and handoffs",
+          "",
+          "| Area | Owner | Rule |",
+          "|---|---|---|",
+          "| Escalations | Needs you | Outbound (`inbox`) |",
+        ].join("\n"),
+      );
+      yield* Effect.gen(function* () {
+        const bots = yield* ForkBots.ForkBots;
+        const listed = (yield* bots.list).bots.find((bot) => bot.id === "plain");
+        assert.deepEqual(listed?.lanes, [
+          { targetId: "needs-you", topic: "Escalations", direction: "outbound" },
+        ]);
+      }).pipe(withBots(dir));
+    }),
   );
 });
 

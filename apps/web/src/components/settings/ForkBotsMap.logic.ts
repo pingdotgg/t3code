@@ -18,13 +18,26 @@ export interface BotsMapNode<T> {
   readonly lastRunAt: string | null;
 }
 
-/** One brief linking to another bot's file. */
+/** One directed handoff between two bots, from `Lanes and handoffs` or a file link. */
 export interface BotsMapEdge {
   readonly id: string;
   readonly from: string;
   readonly to: string;
   /** Into a bot most of the fleet links to, such as the Scheduler; drawn only on request. */
   readonly hub: boolean;
+  /** Short handoff topic parsed from `Lanes and handoffs`, when present. */
+  readonly topic?: string | undefined;
+  /** Whether the edge came from `Lanes and handoffs` or a file link. */
+  readonly source: "lane" | "link";
+}
+
+/** Bundled cross-department handoffs between two clusters for the overview canvas. */
+export interface BotsMapClusterEdge {
+  readonly id: string;
+  readonly fromClusterId: string;
+  readonly toClusterId: string;
+  readonly count: number;
+  readonly edgeIds: ReadonlyArray<string>;
 }
 
 export interface BotsMapCluster {
@@ -39,6 +52,7 @@ export interface BotsMapCluster {
 export interface BotsMap<T> {
   readonly nodes: ReadonlyMap<string, BotsMapNode<T>>;
   readonly edges: ReadonlyArray<BotsMapEdge>;
+  readonly clusterEdges: ReadonlyArray<BotsMapClusterEdge>;
   readonly clusters: ReadonlyArray<BotsMapCluster>;
   readonly hubIds: ReadonlyArray<string>;
 }
@@ -69,20 +83,54 @@ export function buildBotsMap<T extends BotThread>(
       lastRunAt: thread?.latestRun?.completedAt ?? thread?.latestRun?.startedAt ?? null,
     });
   }
-  const links = bots.flatMap((bot) =>
-    (bot.links ?? []).filter((to) => nodes.has(to)).map((to) => ({ from: bot.id, to })),
-  );
+  const directed = new Map<
+    string,
+    { from: string; to: string; topic?: string; source: "lane" | "link" }
+  >();
+  const addDirected = (
+    from: string,
+    to: string,
+    source: "lane" | "link",
+    topic: string | undefined,
+  ) => {
+    if (from === to || !nodes.has(from) || !nodes.has(to)) return;
+    const id = `${from}>${to}`;
+    const existing = directed.get(id);
+    if (existing === undefined) {
+      directed.set(id, { from, to, source, ...(topic ? { topic } : {}) });
+      return;
+    }
+    if (source === "lane") existing.source = "lane";
+    if (!existing.topic && topic) existing.topic = topic;
+  };
+  for (const bot of bots) {
+    for (const lane of bot.lanes ?? []) {
+      if (lane.direction === "inbound") {
+        addDirected(lane.targetId, bot.id, "lane", lane.topic);
+      } else if (lane.direction === "both") {
+        addDirected(bot.id, lane.targetId, "lane", lane.topic);
+        addDirected(lane.targetId, bot.id, "lane", lane.topic);
+      } else {
+        addDirected(bot.id, lane.targetId, "lane", lane.topic);
+      }
+    }
+    for (const to of bot.links ?? []) {
+      addDirected(bot.id, to, "link", undefined);
+    }
+  }
   const inbound = new Map<string, number>();
-  for (const { to } of links) inbound.set(to, (inbound.get(to) ?? 0) + 1);
+  for (const { to } of directed.values()) inbound.set(to, (inbound.get(to) ?? 0) + 1);
   const hubIds = [...inbound]
     .filter(([, count]) => count >= HUB_MIN_LINKS && count * 2 > bots.length - 1)
     .map(([id]) => id)
     .toSorted();
-  const edges = links.map(({ from, to }) => ({
-    id: `${from}>${to}`,
-    from,
-    to,
-    hub: hubIds.includes(to),
+  const edges: BotsMapEdge[] = [...directed.entries()].map(([id, edge]) => ({
+    id,
+    from: edge.from,
+    to: edge.to,
+    hub: hubIds.includes(edge.to),
+    ...(edge.topic === undefined ? {} : { topic: edge.topic }),
+    source: edge.source,
   }));
 
   const groups = new Map<string | null, ForkBot[]>();
@@ -106,7 +154,44 @@ export function buildBotsMap<T extends BotThread>(
         memberIds: [...(lead ? [lead.id] : []), ...rest.map((bot) => bot.id)],
       };
     });
-  return { nodes, edges, clusters, hubIds };
+
+  const clusterByBotId = new Map<string, string>();
+  for (const cluster of clusters) {
+    for (const memberId of cluster.memberIds) clusterByBotId.set(memberId, cluster.id);
+  }
+  const bundled = new Map<
+    string,
+    { fromClusterId: string; toClusterId: string; edgeIds: string[] }
+  >();
+  for (const edge of edges) {
+    const fromClusterId = clusterByBotId.get(edge.from);
+    const toClusterId = clusterByBotId.get(edge.to);
+    if (fromClusterId === undefined || toClusterId === undefined || fromClusterId === toClusterId) {
+      continue;
+    }
+    const id = `${fromClusterId}>${toClusterId}`;
+    const existing = bundled.get(id);
+    if (existing === undefined) {
+      bundled.set(id, { fromClusterId, toClusterId, edgeIds: [edge.id] });
+    } else {
+      existing.edgeIds.push(edge.id);
+    }
+  }
+  const clusterEdges: BotsMapClusterEdge[] = [...bundled.entries()]
+    .toSorted(
+      ([, left], [, right]) =>
+        left.fromClusterId.localeCompare(right.fromClusterId) ||
+        left.toClusterId.localeCompare(right.toClusterId),
+    )
+    .map(([id, entry]) => ({
+      id,
+      fromClusterId: entry.fromClusterId,
+      toClusterId: entry.toClusterId,
+      count: entry.edgeIds.length,
+      edgeIds: entry.edgeIds,
+    }));
+
+  return { nodes, edges, clusterEdges, clusters, hubIds };
 }
 
 /** A bot, the bots its brief links to, and the bots whose briefs link to it. */
@@ -117,6 +202,21 @@ export function botsMapNeighbors(
   const touching = edges.filter((edge) => edge.from === id || edge.to === id);
   return {
     nodes: new Set([id, ...touching.flatMap((edge) => [edge.from, edge.to])]),
+    edges: new Set(touching.map((edge) => edge.id)),
+  };
+}
+
+/** Every member of a cluster, plus every direct handoff edge touching it and its partner bots. */
+export function botsMapDepartmentNeighbors(
+  edges: ReadonlyArray<BotsMapEdge>,
+  clusters: ReadonlyArray<BotsMapCluster>,
+  clusterId: string,
+): { readonly nodes: ReadonlySet<string>; readonly edges: ReadonlySet<string> } {
+  const cluster = clusters.find((entry) => entry.id === clusterId);
+  const members = new Set(cluster?.memberIds ?? []);
+  const touching = edges.filter((edge) => members.has(edge.from) || members.has(edge.to));
+  return {
+    nodes: new Set([...members, ...touching.flatMap((edge) => [edge.from, edge.to])]),
     edges: new Set(touching.map((edge) => edge.id)),
   };
 }
@@ -155,7 +255,13 @@ export function layoutBotsMap(
     };
   });
   const widest = Math.max(0, ...boxes.map((box) => box.width));
-  const room = narrow ? widest : Math.max(widest, canvasWidth - 56);
+  const totalArea = boxes.reduce(
+    (sum, box) => sum + (box.width + CLUSTER_GAP) * (box.height + CLUSTER_GAP),
+    0,
+  );
+  const room = narrow
+    ? widest
+    : Math.max(widest, canvasWidth - 56, Math.ceil(Math.sqrt(totalArea * 1.55)));
   const shelves: Array<typeof boxes> = [];
   for (const box of boxes) {
     const shelf = shelves.at(-1);
@@ -214,6 +320,24 @@ function borderPoint(rect: FleetRect, toward: { x: number; y: number }) {
 
 /** A gentle curve from one card's border to the other's, bowed so A→B and B→A never overlap. */
 export function botsMapEdgePath(from: FleetRect, to: FleetRect): string {
+  const { start, control, end } = edgeCurvePoints(from, to);
+  const round = (value: number) => Math.round(value * 10) / 10;
+  return `M${round(start.x)} ${round(start.y)}Q${round(control.x)} ${round(control.y)} ${round(end.x)} ${round(end.y)}`;
+}
+
+/** The point at t = 0.5 along `botsMapEdgePath(from, to)`, for placing bundled edge count pills. */
+export function botsMapEdgeMidpoint(
+  from: FleetRect,
+  to: FleetRect,
+): { readonly x: number; readonly y: number } {
+  const { start, control, end } = edgeCurvePoints(from, to);
+  return {
+    x: Math.round((0.25 * start.x + 0.5 * control.x + 0.25 * end.x) * 10) / 10,
+    y: Math.round((0.25 * start.y + 0.5 * control.y + 0.25 * end.y) * 10) / 10,
+  };
+}
+
+function edgeCurvePoints(from: FleetRect, to: FleetRect) {
   const centre = (rect: FleetRect) => ({
     x: rect.x + rect.width / 2,
     y: rect.y + rect.height / 2,
@@ -222,8 +346,20 @@ export function botsMapEdgePath(from: FleetRect, to: FleetRect): string {
   const end = borderPoint(to, centre(from));
   const dx = end.x - start.x;
   const dy = end.y - start.y;
-  const mx = (start.x + end.x) / 2 - dy * 0.15;
-  const my = (start.y + end.y) / 2 + dx * 0.15;
+  const control = {
+    x: (start.x + end.x) / 2 - dy * 0.15,
+    y: (start.y + end.y) / 2 + dx * 0.15,
+  };
+  return { start, control, end };
+}
+
+/** A subtle vertical curve from a cluster lead's bottom edge to a member's top edge. */
+export function botsMapLeadEdgePath(lead: FleetRect, member: FleetRect): string {
+  const sx = lead.x + lead.width / 2;
+  const sy = lead.y + lead.height;
+  const ex = member.x + member.width / 2;
+  const ey = member.y;
+  const my = (sy + ey) / 2;
   const round = (value: number) => Math.round(value * 10) / 10;
-  return `M${round(start.x)} ${round(start.y)}Q${round(mx)} ${round(my)} ${round(end.x)} ${round(end.y)}`;
+  return `M${round(sx)} ${round(sy)}C${round(sx)} ${round(my)} ${round(ex)} ${round(my)} ${round(ex)} ${round(ey)}`;
 }

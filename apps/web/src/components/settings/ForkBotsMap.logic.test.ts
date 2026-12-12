@@ -4,7 +4,10 @@ import { describe, expect, it } from "vite-plus/test";
 import type { BotThread } from "../Sidebar.forkBots.logic";
 import {
   BOTS_MAP_NODE,
+  botsMapDepartmentNeighbors,
+  botsMapEdgeMidpoint,
   botsMapEdgePath,
+  botsMapLeadEdgePath,
   botsMapNeighbors,
   buildBotsMap as buildBotsMapAt,
   layoutBotsMap,
@@ -217,5 +220,126 @@ describe("botsMapEdgePath", () => {
     );
     expect(path.startsWith("M100 20Q")).toBe(true);
     expect(path.endsWith(" 300 20")).toBe(true);
+  });
+
+  it("computes bundled edge midpoints and vertical lead-to-member curves", () => {
+    const mid = botsMapEdgeMidpoint(
+      { x: 0, y: 0, width: 100, height: 40 },
+      { x: 300, y: 0, width: 100, height: 40 },
+    );
+    expect(mid).toEqual({ x: 200, y: 35 });
+    const leadPath = botsMapLeadEdgePath(
+      { x: 100, y: 20, width: 172, height: 44 },
+      { x: 12, y: 72, width: 172, height: 44 },
+    );
+    expect(leadPath.startsWith("M186 64C")).toBe(true);
+    expect(leadPath.endsWith(" 98 72")).toBe(true);
+  });
+});
+
+describe("lanes, clusterEdges, department neighbors, and large-fleet layout", () => {
+  it("builds directed edges from lanes + links, deduplicates, and bundles cross-cluster flows", () => {
+    const map = buildBotsMap(
+      [
+        bot("cfo", {
+          group: "Finance",
+          lead: true,
+          links: ["events"],
+          lanes: [
+            { targetId: "events", topic: "Event settlements", direction: "both" },
+            { targetId: "ads", topic: "Spend reports", direction: "inbound" },
+          ],
+        }),
+        bot("bookkeeper", {
+          group: "Finance",
+          lanes: [{ targetId: "events", topic: "Invoices", direction: "outbound" }],
+        }),
+        bot("events", { group: "AUF", lead: true }),
+        bot("ads", { group: "Marketing" }),
+      ],
+      [],
+    );
+
+    expect(map.edges).toEqual([
+      {
+        id: "cfo>events",
+        from: "cfo",
+        to: "events",
+        hub: false,
+        topic: "Event settlements",
+        source: "lane",
+      },
+      {
+        id: "events>cfo",
+        from: "events",
+        to: "cfo",
+        hub: false,
+        topic: "Event settlements",
+        source: "lane",
+      },
+      {
+        id: "ads>cfo",
+        from: "ads",
+        to: "cfo",
+        hub: false,
+        topic: "Spend reports",
+        source: "lane",
+      },
+      {
+        id: "bookkeeper>events",
+        from: "bookkeeper",
+        to: "events",
+        hub: false,
+        topic: "Invoices",
+        source: "lane",
+      },
+    ]);
+
+    expect(map.clusterEdges).toEqual([
+      {
+        id: "group:AUF>group:Finance",
+        fromClusterId: "group:AUF",
+        toClusterId: "group:Finance",
+        count: 1,
+        edgeIds: ["events>cfo"],
+      },
+      {
+        id: "group:Finance>group:AUF",
+        fromClusterId: "group:Finance",
+        toClusterId: "group:AUF",
+        count: 2,
+        edgeIds: ["cfo>events", "bookkeeper>events"],
+      },
+      {
+        id: "group:Marketing>group:Finance",
+        fromClusterId: "group:Marketing",
+        toClusterId: "group:Finance",
+        count: 1,
+        edgeIds: ["ads>cfo"],
+      },
+    ]);
+
+    const dept = botsMapDepartmentNeighbors(map.edges, map.clusters, "group:Finance");
+    expect([...dept.nodes].toSorted()).toEqual(["ads", "bookkeeper", "cfo", "events"]);
+    expect([...dept.edges].toSorted()).toEqual([
+      "ads>cfo",
+      "bookkeeper>events",
+      "cfo>events",
+      "events>cfo",
+    ]);
+  });
+
+  it("packs many desktop clusters into multiple columns instead of a single tall tower", () => {
+    const largeFleet = Array.from({ length: 11 }, (_, groupIndex) => [
+      bot(`g${groupIndex}-lead`, { group: `Group ${groupIndex}`, lead: true }),
+      ...Array.from({ length: 4 }, (_, memberIndex) =>
+        bot(`g${groupIndex}-m${memberIndex}`, { group: `Group ${groupIndex}` }),
+      ),
+    ]).flat();
+    const { clusters } = buildBotsMap(largeFleet, []);
+    const layout = layoutBotsMap(clusters, 720);
+    const singleClusterWidth = layout.clusters.get("group:Group 0")!.width;
+    expect(layout.width).toBeGreaterThan(singleClusterWidth * 1.8);
+    expect(layout.height).toBeLessThan(1400);
   });
 });

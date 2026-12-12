@@ -7166,6 +7166,8 @@
   "d4703b165d6e7c97": "Personalizado…",
   "5c3e33c17a1c7cf2": "Despertar",
   "dd35696b82659cbb": "Back to questions",
+  "44e6b31c4e65e2df": "Bots map",
+  "18cbbfcdac8c0c40": "Bot settings",
   "02f954df6654aca8": "Fazendo pull das alterações mais recentes...",
   "d200c02e56cb9211": "Iniciando ação de controle de versão...",
   "ee305820609daa52": [
@@ -17721,17 +17723,76 @@
   "454f7daee14c59de": "Choose what each bot row shows, and where. A bot sets its asks and status line at the end of every run.",
   "6d49999f19231b80": "Redefinir",
   "fa7abddc6635a0c7": "Pré-visualização",
+  "40e5c4322719e599": "Loading bots map…",
+  "7a2f4368ff9b31b8": "No bots directory is configured on the connected machines yet.",
+  "ece80470f74b4d85": "Open bot settings",
+  "cc357bbdc4950356": ["No bot Markdown files were found in ", ["directory"], "."],
+  "0b1304e1b78decc1": "Ungrouped",
+  "cd312ddbea67f8b6": [
+    [
+      "bots",
+      "plural",
+      {
+        "one": [["bots"], " bot"],
+        "other": [["bots"], " bots"]
+      }
+    ],
+    " · ",
+    [
+      "groups",
+      "plural",
+      {
+        "one": [["groups"], " group"],
+        "other": [["groups"], " groups"]
+      }
+    ],
+    " · ",
+    [
+      "handoffs",
+      "plural",
+      {
+        "one": [["handoffs"], " handoff"],
+        "other": [["handoffs"], " handoffs"]
+      }
+    ]
+  ],
+  "f9f369d711cf8242": "Lead",
   "ee4bd970329aa99d": "Find a bot on the map",
   "c36bc1f71178c6a9": "Find a bot",
+  "68132b6c6e83e415": "All",
+  "3b2d49a3a49cf767": "Department flows",
+  "bccca28d590cf541": "All bot links",
   "27ada70b78124eb4": ["Links to ", ["hubs"], " (", ["count"], ")"],
-  "0b1304e1b78decc1": "Ungrouped",
+  "9a4a6c1ceffdb168": "Open full map",
   "91314194b6ad61f7": "Running",
   "20e71f56fba6ed4c": "No thread",
   "c1fe374c641d6b6d": "No runs yet",
-  "fe219ed3e21b4c71": "Select a bot to see which bots its brief hands work to, and which hand work to it.",
-  "a15e0eeed1a7a3fe": ["Hands work to: ", ["targets"]],
-  "7ba231312dd7854f": "nobody",
-  "0b629ba403c32199": ["Gets work from: ", ["sources"]],
+  "35f202e272a2daa8": [["group"], " lead"],
+  "9de30a4b94a3bd2c": [
+    "· ",
+    [
+      "bots",
+      "plural",
+      {
+        "one": [["bots"], " bot"],
+        "other": [["bots"], " bots"]
+      }
+    ],
+    " · ",
+    [
+      "handoffs",
+      "plural",
+      {
+        "one": [["handoffs"], " handoff"],
+        "other": [["handoffs"], " handoffs"]
+      }
+    ]
+  ],
+  "9ac9f0480ac27d5a": "Select a bot or department to inspect its handoffs",
+  "6cd22e167d6a168d": "Clear",
+  "9f448988f3ff81de": ["Hands work to (", ["count"], ")"],
+  "0b41d32f270d2126": "None declared",
+  "ad6362db27724cde": ["Gets work from (", ["count"], ")"],
   "0690ae20342b381f": "Bots",
   "5b50b750876e23e7": "Folder of bot files, one Markdown file per bot. A thread given a bot keeps that standing job. Leave empty to turn bots off.",
   "01ba659ea5553c38": "Clear the bots directory",
@@ -21740,7 +21801,6 @@
   "0b74148ac5c5869d": "customize layout sidebar bot row asks status line next run group hide move",
   "9bfbf438d8f23e87": "Your queue",
   "74e257fe8d0bf5e7": "bots asks owed decide do due items waiting on me",
-  "44e6b31c4e65e2df": "Bots map",
   "2bb478d7c98d914b": "fleet graph links groups lead who hands work to",
   "236a3358c0e50ed0": "Geral",
   "009cca2f3dd7fb4d": "Chat",

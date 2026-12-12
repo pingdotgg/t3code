@@ -41,6 +41,8 @@ import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentCatalog } from "../connection/catalog";
 import { usePrimaryEnvironmentId } from "./environments";
+import { environmentSummaries } from "./presentation";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { catalogIsComplete, expectsPrimaryEnvironment } from "./shell";
 import { useEnvironmentQuery } from "./query";
 import { serverEnvironment } from "./server";
@@ -207,10 +209,72 @@ const botsListCachedAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
+const botsListQueryAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): { readonly pending: boolean; readonly data: ForkBotsListResult | null } => {
+    const result = get(botsListAtom(environmentId));
+    const fresh = AsyncResult.getOrElse(result, () => null);
+    if (fresh !== null) {
+      writeCachedBots(environmentId, fresh);
+      return { pending: false, data: fresh };
+    }
+    const pending = result._tag === "Initial" || result.waiting;
+    return { pending, data: readCachedBots(environmentId) };
+  }),
+);
+
+const emptyBotsQueryAtom = Atom.make<{
+  readonly pending: boolean;
+  readonly data: ForkBotsListResult | null;
+}>({ pending: false, data: null });
+
+const resolveBotsEnvironmentAtom = Atom.family((preferred: EnvironmentId | null) =>
+  Atom.make((get): EnvironmentId | null => {
+    const primaryEnvironmentId = get(primaryEnvironmentIdAtom);
+    const botEnvIds = get(botEnvironmentIdsAtom).split(",").filter(Boolean) as EnvironmentId[];
+    const botEnvSet = new Set(botEnvIds);
+    const connectedIds = get(environmentSummaries.connectedEnvironmentIdsAtom);
+
+    const hasConfiguredOrCachedBots = (environmentId: EnvironmentId, checkLiveList: boolean) => {
+      const directory = get(serverEnvironment.settingsValueAtom(environmentId))?.forkBotsDirectory;
+      if (directory !== undefined && directory.trim() !== "") return true;
+      if (botEnvSet.has(environmentId)) return true;
+      const list = checkLiveList
+        ? get(botsListCachedAtom(environmentId))
+        : readCachedBots(environmentId);
+      return list !== null && list.bots.length > 0;
+    };
+
+    if (preferred !== null && hasConfiguredOrCachedBots(preferred, true)) return preferred;
+    if (primaryEnvironmentId !== null && hasConfiguredOrCachedBots(primaryEnvironmentId, true)) {
+      return primaryEnvironmentId;
+    }
+    if (botEnvIds[0] !== undefined) return botEnvIds[0];
+    for (const environmentId of connectedIds) {
+      if (hasConfiguredOrCachedBots(environmentId, false)) return environmentId;
+    }
+    return preferred ?? primaryEnvironmentId;
+  }),
+);
+
 const noBotsAtom = Atom.make<ForkBotsListResult | null>(null);
 
 export function useForkBots(environmentId: EnvironmentId | null) {
   return useAtomValue(environmentId === null ? noBotsAtom : botsListCachedAtom(environmentId));
+}
+
+/** Like `useForkBots`, plus whether the server query is still in flight with no answer yet. */
+export function useForkBotsQuery(environmentId: EnvironmentId | null) {
+  return useAtomValue(
+    environmentId === null ? emptyBotsQueryAtom : botsListQueryAtom(environmentId),
+  );
+}
+
+/**
+ * Picks the environment that actually holds bots: `preferred` when it has bots configured or
+ * assigned, else primary, else the first connected environment with bots, else `preferred ?? primary`.
+ */
+export function useForkBotsEnvironmentId(preferred: EnvironmentId | null): EnvironmentId | null {
+  return useAtomValue(resolveBotsEnvironmentAtom(preferred));
 }
 
 // ponytail: warms only the primary environment's bots for the first Bot menu; a linked one still loads cold.

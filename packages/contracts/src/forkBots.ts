@@ -10,6 +10,16 @@ export const ForkBotId = TrimmedNonEmptyString.check(
 );
 export type ForkBotId = typeof ForkBotId.Type;
 
+/** One declared handoff from a bot brief's `Lanes and handoffs` section to another bot. */
+export const ForkBotLane = Schema.Struct({
+  targetId: ForkBotId,
+  /** Short topic or rule from the table row or bullet, when present. */
+  topic: Schema.optional(Schema.String),
+  /** Direction relative to this bot: outbound (hands off to target), inbound (receives from target), or both. */
+  direction: Schema.optional(Schema.Literals(["outbound", "inbound", "both"])),
+});
+export type ForkBotLane = typeof ForkBotLane.Type;
+
 /** One bot file, as the sidebar and breadcrumb show it. The brief body stays on the server. */
 export const ForkBot = Schema.Struct({
   id: ForkBotId,
@@ -23,6 +33,8 @@ export const ForkBot = Schema.Struct({
   lead: Schema.optional(Schema.Boolean),
   /** Bots this brief links to by file path, the map's edges. */
   links: Schema.optional(Schema.Array(ForkBotId)),
+  /** Declared handoffs parsed from the brief's `Lanes and handoffs` section. */
+  lanes: Schema.optional(Schema.Array(ForkBotLane)),
   /** Absolute path, for the file viewer. */
   path: Schema.String,
 });
