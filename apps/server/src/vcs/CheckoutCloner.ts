@@ -1,6 +1,7 @@
 import * as NodeModule from "node:module";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -58,7 +59,10 @@ export const layer = Layer.effect(
           new CheckoutCloneError({ source: "ffi-rs", destination: "clonefile", cause }),
       }),
     );
-    return Effect.fn("CheckoutCloner.clonefile")(function* (source: string, destination: string) {
+    return Effect.fn("CheckoutCloner.clonefile", { attributes: routineSpan })(function* (
+      source: string,
+      destination: string,
+    ) {
       const clonefile = yield* loadClonefile.pipe(
         Effect.mapError(
           (error) => new CheckoutCloneError({ source, destination, cause: error.cause }),
