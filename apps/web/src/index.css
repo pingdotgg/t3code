@@ -189,6 +189,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-left: var(--desktop-window-controls-inset, 90px);
 }
 
+/* Thread pop-outs render the workspace without a sidebar wrapper. */
+body,
 [data-slot="sidebar-wrapper"] {
   --workspace-titlebar-content-left: calc(
     var(--workspace-controls-left) + var(--workspace-titlebar-control-size) +
