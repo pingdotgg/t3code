@@ -139,6 +139,8 @@ export const PORT_FORWARD_STOP_CHANNEL = "desktop:port-forward-stop";
 export const PORT_FORWARD_LIST_CHANNEL = "desktop:port-forward-list";
 export const PORT_FORWARD_CHANGE_CHANNEL = "desktop:port-forward-change";
 export const PORT_FORWARD_SHARES_LOOPBACK_CHANNEL = "desktop:port-forward-shares-loopback";
+export const LOOPBACK_BEACON_OPEN_CHANNEL = "desktop:loopback-beacon-open";
+export const LOOPBACK_BEACON_REACHED_CHANNEL = "desktop:loopback-beacon-reached";
 
 export const MAC_PERMISSION_HELPER_CHANNEL = "desktop:mac-permission-helper";
 

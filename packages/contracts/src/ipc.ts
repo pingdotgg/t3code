@@ -1029,6 +1029,7 @@ export const DesktopPortForwardSchema = Schema.Struct({
 export type DesktopPortForward = typeof DesktopPortForwardSchema.Type;
 
 export const DesktopSharesLoopbackInputSchema = Schema.Struct({ environmentId: EnvironmentId });
+export const DesktopLoopbackBeaconInputSchema = Schema.Struct({ url: Schema.String });
 
 export const DesktopPortForwardInputSchema = Schema.Struct({
   environmentId: EnvironmentId,
@@ -1416,6 +1417,10 @@ export interface DesktopPreviewBridge {
   listPortForwards: () => Promise<ReadonlyArray<DesktopPortForward>>;
   /** Whether the environment runs on this machine, where its ports need no forward. */
   sharesLoopback: (environmentId: EnvironmentId) => Promise<boolean>;
+  /** A one-off URL on this machine's loopback; only a server on this machine can request it. */
+  openLoopbackBeacon: () => Promise<string>;
+  /** Whether a request for the beacon URL arrived, waiting a few seconds; closes the beacon. */
+  loopbackBeaconReached: (url: string) => Promise<boolean>;
   onPortForwards: (listener: (forwards: ReadonlyArray<DesktopPortForward>) => void) => () => void;
   listBrowserImportSources: () => Promise<ReadonlyArray<BrowserImportSource>>;
   importBrowserCookies: (input: {

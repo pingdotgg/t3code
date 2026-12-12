@@ -28,12 +28,16 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Socket from "effect/socket/Socket";
+import type * as SocketServer from "effect/socket/SocketServer";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 
 const ACCESS_TIMEOUT = "15 seconds";
 const PROBE_TIMEOUT = "3 seconds";
+const BEACON_TIMEOUT = "8 seconds";
+const BEACON_LIFETIME = "30 seconds";
+const BEACON_REQUEST_LINE_MAX = 2048;
 const MAX_FORWARD_CONNECTIONS = 64;
 const CONNECT_TIMEOUT = "10 seconds";
 const OWNER_LOOKUP_TIMEOUT = "5 seconds";
@@ -330,6 +334,13 @@ export class LoopbackTunnel extends Context.Service<
     readonly subscribeForwards: (
       listener: (forwards: ReadonlyArray<DesktopPortForward>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * A one-off URL on this machine's loopback, for an environment to request without the
+     * tunnel: only a server sharing this machine's loopback can reach it.
+     */
+    readonly openBeacon: Effect.Effect<string, SocketServer.SocketServerError>;
+    /** Whether a request for the beacon URL arrived; closes the beacon. */
+    readonly beaconReached: (url: string) => Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/preview/LoopbackTunnel") {}
 
@@ -552,6 +563,67 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const beacons = new Map<
+    string,
+    { readonly arrived: Deferred.Deferred<void>; readonly scope: Scope.Closeable }
+  >();
+  const closeBeacon = (url: string) =>
+    Effect.suspend(() => {
+      const beacon = beacons.get(url);
+      beacons.delete(url);
+      return beacon ? Scope.close(beacon.scope, Exit.void) : Effect.void;
+    });
+
+  const openBeacon = Effect.gen(function* () {
+    const scope = yield* Scope.fork(listenerScope);
+    const path = `/${yield* random.uuidV4()}`;
+    const arrived = yield* Deferred.make<void>();
+    const server = yield* NodeSocketServer.make({ port: 0, host: "127.0.0.1" }).pipe(
+      Scope.provide(scope),
+    );
+    const url = `http://127.0.0.1:${(server.address as NetAddress.InetAddress).port}${path}`;
+    yield* server
+      .run(
+        Effect.fnUntraced(
+          function* (socket: Socket.Socket) {
+            const pull = yield* Socket.readerBytes(socket);
+            const writer = yield* socket.writer;
+            let received = Buffer.alloc(0);
+            while (!received.includes("\r\n") && received.length < BEACON_REQUEST_LINE_MAX) {
+              received = Buffer.concat([received, ...(yield* pull)]);
+            }
+            const [method, target] = received.toString("latin1").split("\r\n", 1)[0]!.split(" ");
+            if (method === "GET" && target === path) yield* Deferred.succeed(arrived, undefined);
+            // No content, so the environment's scan never lists the beacon as a page.
+            yield* writer.write(
+              new TextEncoder().encode("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),
+            );
+          },
+          Effect.scoped,
+          (effect) => Effect.ignoreCause(effect),
+        ),
+      )
+      .pipe(Effect.forkIn(scope));
+    beacons.set(url, { arrived, scope });
+    // Outside the beacon's scope, so closing it does not interrupt the close itself.
+    yield* Effect.sleep(BEACON_LIFETIME).pipe(
+      Effect.andThen(closeBeacon(url)),
+      Effect.forkIn(listenerScope),
+    );
+    return url;
+  });
+
+  const beaconReached = Effect.fn("LoopbackTunnel.beaconReached")(function* (url: string) {
+    const beacon = beacons.get(url);
+    if (!beacon) return false;
+    const reached = yield* Deferred.await(beacon.arrived).pipe(
+      Effect.timeoutOption(BEACON_TIMEOUT),
+      Effect.map(Option.isSome),
+    );
+    yield* closeBeacon(url);
+    return reached;
+  });
+
   const forwardKey = (environmentId: string, port: number) => `${environmentId}:${port}`;
   const currentForwards = () => [...forwarded.values()].map(({ forward }) => forward);
   const announceForwards = Effect.suspend(() => {
@@ -703,6 +775,8 @@ const make = Effect.gen(function* () {
     forwards: Effect.sync(currentForwards),
     sharesLoopback,
     subscribeForwards,
+    openBeacon,
+    beaconReached,
   });
 });
 

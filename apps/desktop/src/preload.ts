@@ -494,6 +494,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     listPortForwards: () => ipcRenderer.invoke(IpcChannels.PORT_FORWARD_LIST_CHANNEL),
     sharesLoopback: (environmentId) =>
       ipcRenderer.invoke(IpcChannels.PORT_FORWARD_SHARES_LOOPBACK_CHANNEL, { environmentId }),
+    openLoopbackBeacon: () => ipcRenderer.invoke(IpcChannels.LOOPBACK_BEACON_OPEN_CHANNEL),
+    loopbackBeaconReached: (url) =>
+      ipcRenderer.invoke(IpcChannels.LOOPBACK_BEACON_REACHED_CHANNEL, { url }),
     onPortForwards: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, forwards: unknown) => {
         if (!Array.isArray(forwards)) return;
