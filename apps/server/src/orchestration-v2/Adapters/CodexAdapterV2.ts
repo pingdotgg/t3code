@@ -4528,6 +4528,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return yield* toProtocolError(`Invalid attachment id '${attachment.id}'`);
             }
             if (attachment.type === "file") {
+              // Dragged WAVs can lack a MIME type, and Codex trusts the file extension.
+              const header = yield* fileSystem.open(attachmentPath).pipe(
+                Effect.flatMap((file) => file.readAlloc(12)),
+                Effect.scoped,
+                Effect.orElseSucceed(() => Option.none()),
+              );
+              if (Option.isNone(header)) return null;
+              const signature = Buffer.from(header.value).toString("latin1");
+              if (!signature.startsWith("RIFF") || signature.slice(8) !== "WAVE") return null;
               return { type: "localAudio" as const, path: attachmentPath };
             }
             const bytes = yield* fileSystem.readFile(attachmentPath).pipe(
@@ -4549,12 +4558,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
 
         const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
-          turnInput: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "message" | "modelSelection">,
+          message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+          model: string,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(turnInput.message.text),
-            attachments: turnInput.message.attachments,
+            text: codexSkillMentionText(message.text),
+            attachments: message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -4568,31 +4578,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               text,
             });
           }
-          const attachments = turnInput.message.attachments.filter(
+          const attachments = message.attachments.filter(
             (attachment) =>
               isProviderNativeImageAttachment(attachment) ||
-              (attachment.type === "file" &&
-                attachment.name.toLowerCase().endsWith(".wav") &&
-                /^audio\/(?:wav|wave|x-wav|vnd\.wave)$/i.test(attachment.mimeType)),
+              (attachment.type === "file" && attachment.name.toLowerCase().endsWith(".wav")),
           );
           const audioBytes = attachments.reduce(
             (total, attachment) => total + (attachment.type === "file" ? attachment.sizeBytes : 0),
             0,
           );
-          // Codex limits each local audio file to 50 MiB. Bound the whole turn to that budget.
+          // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
           const sendAudio =
             audioBytes > 0 &&
             audioBytes <= 50 * 1024 * 1024 &&
             adapterOptions.models !== undefined &&
             (yield* adapterOptions.models).some(
-              (model) => model.slug === turnInput.modelSelection.model && model.supportsAudioInput,
+              (candidate) => candidate.slug === model && candidate.supportsAudioInput,
             );
-          const attachmentItems = yield* Effect.forEach(
-            sendAudio ? attachments : attachments.filter(isProviderNativeImageAttachment),
-            resolveCodexAttachment,
-            { concurrency: 1 },
-          );
-          inputItems.push(...attachmentItems);
+          for (const attachment of attachments) {
+            if (attachment.type === "file" && !sendAudio) continue;
+            const item = yield* resolveCodexAttachment(attachment);
+            if (item !== null) inputItems.push(item);
+          }
           if (inputItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");
           }
@@ -8918,10 +8925,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               input =
                 activeGoal === undefined
                   ? codexInput
-                  : yield* toCodexInput({
-                      message: withRestartGoalContext(turnInput.message, activeGoal),
-                      modelSelection: turnInput.modelSelection,
-                    });
+                  : yield* toCodexInput(
+                      withRestartGoalContext(turnInput.message, activeGoal),
+                      turnInput.modelSelection.model,
+                    );
             }
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
@@ -9206,13 +9213,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               turnInput,
               threadId,
               command.type === "set"
-                ? toCodexInput({
-                    ...turnInput,
-                    message: {
+                ? toCodexInput(
+                    {
                       ...turnInput.message,
                       text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
                     },
-                  })
+                    turnInput.modelSelection.model,
+                  )
                 : Effect.succeed([]),
             );
           },
@@ -9711,7 +9718,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 goalsPausedForWake.has(nativeThreadId) &&
                 goalsByNativeThread.get(nativeThreadId)?.status === "paused"
               ) {
-                return yield* activateGoal(turnInput, nativeThreadId, toCodexInput(turnInput));
+                return yield* activateGoal(
+                  turnInput,
+                  nativeThreadId,
+                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
               if (nativeThreadId != null) {
@@ -9719,7 +9730,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               yield* startNativeTurn(
                 turnInput,
-                !continuation ? yield* toCodexInput(turnInput) : [],
+                !continuation
+                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  : [],
                 continuesRestartGoal,
               );
             }).pipe(
@@ -9767,10 +9780,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
 
               yield* applyServiceTier(threadId, turnInput.modelSelection);
-              const codexInput = yield* toCodexInput({
-                message: turnInput.message,
-                modelSelection: activeTurn.input.modelSelection,
-              });
+              const codexInput = yield* toCodexInput(
+                turnInput.message,
+                reroutedTurnModels.get(activeTurn.nativeTurnId) ??
+                  activeTurn.input.modelSelection.model,
+              );
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
               const sentContext = (yield* Ref.get(additionalContextByThread)).get(threadId);
