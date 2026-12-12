@@ -216,10 +216,12 @@ export const modelCard = <Msg, R = never>(
                   .attr("aria-valuemin", "0")
                   .attr("aria-valuemax", "100")
                   .attr("aria-valuenow", String(percent))
-                  .class("h-1 overflow-hidden rounded-full bg-muted")
+                  .class("h-1 overflow-hidden rounded-full bg-muted forced-colors:border")
                   .children(
                     h.div
-                      .class("h-full bg-primary transition-[width] duration-200")
+                      .class(
+                        "h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]",
+                      )
                       .attr("style", `width:${percent}%`),
                   ),
                 h.p

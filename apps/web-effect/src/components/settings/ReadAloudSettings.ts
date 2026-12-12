@@ -127,10 +127,10 @@ const progressLine = <Msg>(
       .attr("aria-valuemin", "0")
       .attr("aria-valuemax", "100")
       .attr("aria-valuenow", String(Math.round(progress)))
-      .class("h-1 overflow-hidden rounded-full bg-muted")
+      .class("h-1 overflow-hidden rounded-full bg-muted forced-colors:border")
       .children(
         h.div
-          .class("h-full bg-primary transition-[width] duration-200")
+          .class("h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]")
           .style({ width: `${progress}%` }),
       ),
     h.p
