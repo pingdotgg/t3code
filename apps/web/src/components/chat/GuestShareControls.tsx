@@ -145,7 +145,7 @@ function GuestShareDialog({
             <p className="text-muted-foreground text-sm">
               {activeShare !== null
                 ? gt`A new link ends the current one.`
-                : gt`The link works once and expires in 24 hours.`}
+                : gt`This link is only valid for a single guest and expires in 24 hours.`}
             </p>
           )}
           {state.status === "failed" ? (

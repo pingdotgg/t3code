@@ -147,7 +147,7 @@ export function ThreadGuestShareScreen() {
                 </Text>
               </View>
               <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 4 }}>
-                {m(msg("Send it to one person. It works once and expires in 24 hours."))}
+                {m(msg("This link is only valid for a single guest and expires in 24 hours."))}
               </Text>
             </View>
             <View key="actions" layout={{ flexDirection: "row", gap: 12 }}>
@@ -212,7 +212,7 @@ export function ThreadGuestShareScreen() {
                           msg`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`,
                         )
                       : m(msg("A guest link is active. A new link ends the current one."))
-                    : m(msg("The link works once and expires in 24 hours."))}
+                    : m(msg("This link is only valid for a single guest and expires in 24 hours."))}
               </Text>
               {hasPendingMessages ? (
                 <Text fontSize={14} color={theme.muted} numberOfLines={0}>

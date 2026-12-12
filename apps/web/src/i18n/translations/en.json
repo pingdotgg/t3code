@@ -9670,7 +9670,7 @@
   "f6c27c57a1184b52": "Guest link",
   "f6d06308dde2a062": "Copy",
   "738d62a1279097dd": "A new link ends the current one.",
-  "790f22fda326432d": "The link works once and expires in 24 hours.",
+  "901af425a25098bd": "This link is only valid for a single guest and expires in 24 hours.",
   "22b64f4a5b05269d": "Creating...",
   "ec5e89ce54bc1048": "Create link",
   "e2b5f170e6809236": [["guestName"], " is a guest"],

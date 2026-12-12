@@ -9825,7 +9825,7 @@
   "f6c27c57a1184b52": "Enlace de invitado",
   "f6d06308dde2a062": "Copiar",
   "738d62a1279097dd": "Un enlace nuevo invalida el actual.",
-  "790f22fda326432d": "El enlace funciona una vez y caduca en 24 horas.",
+  "901af425a25098bd": "Este enlace solo es válido para un único invitado y caduca en 24 horas.",
   "22b64f4a5b05269d": "Creando...",
   "ec5e89ce54bc1048": "Crear enlace",
   "e2b5f170e6809236": [["guestName"], " es un invitado"],

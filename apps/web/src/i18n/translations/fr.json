@@ -9895,7 +9895,7 @@
   "f6c27c57a1184b52": "Lien invité",
   "f6d06308dde2a062": "Copier",
   "738d62a1279097dd": "Un nouveau lien remplace le lien actuel.",
-  "790f22fda326432d": "Le lien fonctionne une seule fois et expire dans 24 heures.",
+  "901af425a25098bd": "Ce lien n’est valable que pour un seul invité et expire dans 24 heures.",
   "22b64f4a5b05269d": "Création...",
   "ec5e89ce54bc1048": "Créer un lien",
   "e2b5f170e6809236": [["guestName"], " est invité"],
