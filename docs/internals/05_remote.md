@@ -41,6 +41,36 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
+- **A delegated launch is kept before it is sent.**
+  [`RemoteDelegation`](../../apps/server/src/peer/RemoteDelegation.ts) stores a task's launch with
+  the caller namespace, key, link session and caller modes it leaves under. The stored row is the
+  claim: of the callers that ask for one launch at once, only the one whose row is kept sends it,
+  and the others wait for that send and take its task. A lost reply can leave a thread running on
+  the receiving side, so an open task's launch is asked again only under that same identity and
+  never above those modes: a new key, another caller namespace, or a link made since (another
+  session there) would start a second thread and lose the first. The modes are read as each tool
+  request leaves, after its session is set up, since setup can outlast a change to the caller. A
+  task that ended meanwhile, or whose launch was refused when asked again, is never launched
+  again. Stop therefore ends a task that is still launching in its own commit, not in the effect
+  that stops its other tasks, which would leave the launch open to be asked again until it runs.
+  Asked again, an `orchestration_error` from this side or the route means no answer yet, as does a
+  JSON-RPC internal error from the receiving side, which can follow a launch that started. Any
+  code the tool there returns is the receiving side's answer. Returned as `orchestration_error`,
+  that answer does not say whether the launch started: a launch can fail there after its thread
+  is committed, and an older version repeats a refusal that way on every send. On any send, the
+  first included, the launch is then not sent again and its thread is looked for. A first send
+  whose thread is missing there started nothing, so its caller hears the refusal; otherwise its
+  task fails as unconfirmed if no thread arrives. A refusal that every retry would repeat is
+  therefore reported there under another code. The refusal is stored with the launch, so a restart
+  keeps it, and the launch is forgotten only after its task has failed with that refusal. Its
+  thread is only looked for, by the id the receiving side derives from the link session and the
+  key, for as long as an earlier send may still arrive, then followed or stopped.
+- **The linking side reads the receiving side's ids.** It takes the link session from the `sid`
+  claim of the link token and derives the launch's thread id as
+  [`launchCommandId`](../../apps/server/src/mcp/McpInvocationContext.ts) does. A receiving side
+  that changes either makes those lookups miss, so change them only with a fallback. A token it
+  cannot read refuses `delegate_task` over that link before anything is sent; it never grants or
+  widens access.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.

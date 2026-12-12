@@ -142,6 +142,7 @@ function existingThreadIdsForCommand(
     case "delegated_task.completion-delivery.acknowledge":
     case "delegated_task.completion-delivery.dispose":
     case "delegated_task.remote.request":
+    case "delegated_task.remote.attach":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
@@ -2047,7 +2048,12 @@ const make = Effect.gen(function* () {
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
-        if (task.remoteChild === undefined) continue;
+        // One still launching that already ended here owes its stop through its launch.
+        if (
+          task.remoteChild === undefined &&
+          (task.remoteLaunch === undefined || task.result !== null)
+        )
+          continue;
         const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
         yield* (input.remoteDispatch ?? dispatch)(
           task.result === null
@@ -2057,10 +2063,7 @@ const make = Effect.gen(function* () {
                 parentThreadId: input.threadId,
                 taskId: task.id,
                 status: "interrupted",
-                result:
-                  input.reason === undefined
-                    ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
+                result: Orchestrator.stoppedWithParent(input.reason),
               }
             : {
                 type: "delegated_task.remote.stop",

@@ -8,12 +8,14 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -50,6 +52,23 @@ export class PeerMcpClient extends Context.Service<
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /**
+       * The link session (`PeerLinks.tokenSessionId`) the call must leave under. Linking again
+       * makes another session there, which would run a repeated call a second time, so a call
+       * whose link was removed or replaced since fails with `linkChanged` and nothing is sent.
+       */
+      readonly sessionId?: string | undefined;
+      /**
+       * The limits a tool request carries, read as it is about to leave; `limits` is then the
+       * handshake's alone. Resolving the link and starting a session can take long enough for
+       * the caller to be lowered meanwhile. A failure sends nothing.
+       */
+      readonly limitsAtSend?: Effect.Effect<PeerCallLimits, OrchestratorMcpFailure> | undefined;
+      /**
+       * How long a tool request that left may wait for its answer; unset, as long as the peer
+       * takes, which a thread wait needs. Run out, the call may still have run there.
+       */
+      readonly replyTimeout?: Duration.Duration | undefined;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -80,6 +99,36 @@ const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
 /**
+ * A tool request that left with no answer this side can read, so the call may have run there.
+ * To the agent it is the failure it always was; `RemoteDelegation` asks again for a launch
+ * that ends this way.
+ */
+class OutcomeUnknown extends OrchestratorMcpFailure.extend<OutcomeUnknown>("PeerOutcomeUnknown")(
+  {},
+) {}
+// Typed as a plain test: the class adds no field, so a type guard would narrow every failure away.
+export const isOutcomeUnknown: (failure: OrchestratorMcpFailure) => boolean =
+  Schema.is(OutcomeUnknown);
+
+/**
+ * A failure the tool there returned as its result, so the call ran there and this is its answer.
+ * Every other failure is this side's or the route's. `RemoteDelegation` tells the two apart for
+ * an `orchestration_error`, which both can carry.
+ */
+class ReturnedThere extends OrchestratorMcpFailure.extend<ReturnedThere>("PeerReturnedFailure")(
+  {},
+) {}
+// Typed as a plain test, as `isOutcomeUnknown` is.
+export const isReturnedThere: (failure: OrchestratorMcpFailure) => boolean =
+  Schema.is(ReturnedThere);
+
+/** A call bound to a link session found another link, or none. Nothing was sent. */
+const linkChanged = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message: "The link to the environment was removed or replaced, so the call was not sent.",
+});
+
+/**
  * A lost transport, as the agent that asked hears it: what kind of failure it
  * was, whether the call can have run there, and whether to retry. All stay
  * `orchestration_error`, which `RemoteDelegation` already follows again.
@@ -97,13 +146,18 @@ export const transportFailure = {
     message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
   }),
   /** The tool request left and no reply came back. */
-  replyLost: new OrchestratorMcpFailure({
+  replyLost: new OutcomeUnknown({
     code: "orchestration_error",
     message: `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
   }),
+  /** The tool request left and its reply did not come within the caller's `replyTimeout`. */
+  replyTimedOut: new OutcomeUnknown({
+    code: "orchestration_error",
+    message: `The linked environment did not answer in time. ${OUTCOME_UNKNOWN}`,
+  }),
   /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
   gateway: (status: number, toolRequestSent: boolean) =>
-    new OrchestratorMcpFailure({
+    new (toolRequestSent ? OutcomeUnknown : OrchestratorMcpFailure)({
       code: "orchestration_error",
       message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
     }),
@@ -121,8 +175,16 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
   toolRequestSent: Schema.Boolean,
 }) {}
 
+/** A tool request that left got no reply within `replyTimeout`. It says nothing about the link. */
+class PeerReplyTimedOut extends Schema.TaggedError<PeerReplyTimedOut>()("PeerReplyTimedOut", {}) {}
+
+/** `limitsAtSend` failed, so nothing was sent. It says nothing about the link. */
+class PeerCallHeld extends Schema.TaggedError<PeerCallHeld>()("PeerCallHeld", {
+  failure: OrchestratorMcpFailure,
+}) {}
+
 /** A peer link problem, as the agent that asked hears it. */
-const fromLinkError = (error: PeerLinkError) =>
+export const fromLinkError = (error: PeerLinkError) =>
   error.reason === "unreachable"
     ? transportFailure.unreachable(error.message)
     : new OrchestratorMcpFailure({
@@ -237,7 +299,8 @@ const make = Effect.gen(function* () {
       }
       return sessionId;
     },
-    // Only the handshake is bounded: a forwarded tool call may wait for minutes.
+    // The handshake is always bounded. A forwarded tool call may wait for minutes, so only its
+    // caller's `replyTimeout` bounds it.
     (effect, { url }) =>
       effect.pipe(
         Effect.timeout(PeerLinks.probeTimeout(url)),
@@ -250,10 +313,24 @@ const make = Effect.gen(function* () {
 
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
-      const resolved = yield* links.resolve(input.environmentId);
-      const limitHeader = {
-        [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
-      };
+      const resolved = yield* links.resolve(input.environmentId).pipe(
+        Effect.catchIf(
+          (error) => input.sessionId !== undefined && error.reason === "unknown_link",
+          () => Effect.fail(linkChanged),
+        ),
+      );
+      // Checked on the token this call sends, so no link made in between can carry it.
+      if (
+        input.sessionId !== undefined &&
+        PeerLinks.tokenSessionId(resolved.token) !== input.sessionId
+      ) {
+        return yield* linkChanged;
+      }
+      // What the next request carries: a later handshake never asks for more than a tool request did.
+      let limits = input.limits;
+      const limitHeader = () => ({
+        [McpInvocationContext.MODE_LIMIT_HEADER]: `${limits.runtimeMode}/${limits.interactionMode}`,
+      });
       const senderHeader =
         input.sender === undefined
           ? {}
@@ -275,33 +352,50 @@ const make = Effect.gen(function* () {
         ),
       };
       const sessionKey = `${input.environmentId} ${resolved.url}`;
-      const callOnce = (sessionId: string) =>
-        post(
-          resolved.url,
-          resolved.token,
-          {
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: input.tool, arguments: input.arguments },
-          },
-          {
-            ...limitHeader,
-            ...senderHeader,
-            ...labelHeader,
-            "mcp-session-id": sessionId,
-            "mcp-protocol-version": PROTOCOL_VERSION,
-          },
+      // Bounds each wait on the tool request's reply: its headers, then its body, which an
+      // event-stream reply holds until the tool ends.
+      const awaitReply = <A, E, R>(reply: Effect.Effect<A, E, R>) =>
+        input.replyTimeout === undefined
+          ? reply
+          : reply.pipe(
+              Effect.timeout(input.replyTimeout),
+              Effect.catchTags({ TimeoutError: () => Effect.fail(new PeerReplyTimedOut()) }),
+            );
+      const callOnce = Effect.fnUntraced(function* (sessionId: string) {
+        if (input.limitsAtSend !== undefined) {
+          limits = yield* input.limitsAtSend.pipe(
+            Effect.mapError((failure) => new PeerCallHeld({ failure })),
+          );
+        }
+        return yield* awaitReply(
+          post(
+            resolved.url,
+            resolved.token,
+            {
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: input.tool, arguments: input.arguments },
+            },
+            {
+              ...limitHeader(),
+              ...senderHeader,
+              ...labelHeader,
+              "mcp-session-id": sessionId,
+              "mcp-protocol-version": PROTOCOL_VERSION,
+            },
+          ),
         );
+      });
       const existing = (yield* Ref.get(sessions)).get(sessionKey);
-      const sessionId = existing ?? (yield* openSession(resolved, limitHeader));
+      const sessionId = existing ?? (yield* openSession(resolved, limitHeader()));
       // The initialized session outlives a tool request, including a long wait or cancellation.
       if (existing === undefined) {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
       }
       let response = yield* callOnce(sessionId);
       if (response.status === 404) {
-        const renewed = yield* openSession(resolved, limitHeader);
+        const renewed = yield* openSession(resolved, limitHeader());
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
         response = yield* callOnce(renewed);
       }
@@ -324,12 +418,13 @@ const make = Effect.gen(function* () {
       }
       yield* recordLinkExpiry(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
-        responseJson(response.headers["content-type"], yield* response.text),
+        responseJson(response.headers["content-type"], yield* awaitReply(response.text)),
       ).pipe(
+        // Cut short or mangled on the way back: the call may have run there all the same.
         Effect.mapError(
           () =>
             // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
-            new OrchestratorMcpFailure({
+            new OutcomeUnknown({
               code: "orchestration_error",
               message: "The linked environment answered in an unexpected shape.",
             }),
@@ -337,11 +432,18 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          // An internal error can follow a call that ran there, where every other JSON-RPC error
+          // turns the request away before it runs.
+          body.error.code === McpSchema.INTERNAL_ERROR_CODE
+            ? new OutcomeUnknown({
+                code: "orchestration_error",
+                message: `The linked environment answered with an internal error. ${OUTCOME_UNKNOWN}`,
+              })
+            : new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );
       }
       if (body.result === undefined) {
-        return yield* new OrchestratorMcpFailure({
+        return yield* new OutcomeUnknown({
           code: "orchestration_error",
           message: "The linked environment returned no result.",
         });
@@ -351,24 +453,24 @@ const make = Effect.gen(function* () {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
         return Result.fail(
-          refused._tag === "Some"
-            ? new OrchestratorMcpFailure({
-                code: refused.value.code,
-                message: refused.value.message,
-              })
-            : new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message: text || "The linked environment refused the call.",
-              }),
+          new ReturnedThere(
+            refused._tag === "Some"
+              ? { code: refused.value.code, message: refused.value.message }
+              : {
+                  code: "orchestration_error",
+                  message: text || "The linked environment refused the call.",
+                },
+          ),
         );
       }
       const success = Schema.fromJsonString(input.success);
       return yield* Schema.decodeEffect(success)(text).pipe(
         Effect.map(Result.succeed),
+        // The call ran there; only its answer cannot be read here.
         Effect.mapError(
           () =>
             // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
-            new OrchestratorMcpFailure({
+            new OutcomeUnknown({
               code: "orchestration_error",
               message:
                 "The linked environment's answer did not match this version. Update both environments.",
@@ -381,6 +483,9 @@ const make = Effect.gen(function* () {
         Effect.tapError((error) =>
           // Listing checks again whether the peer answers, so a stored
           // "did not answer" would only outlast the peer waking up.
+          error === linkChanged ||
+          error._tag === "PeerCallHeld" ||
+          error._tag === "PeerReplyTimedOut" ||
           error._tag === "HttpClientError" ||
           error._tag === "PeerSessionNotStarted" ||
           error._tag === "PeerGatewayError" ||
@@ -392,6 +497,8 @@ const make = Effect.gen(function* () {
         Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
         Effect.catchTags({
           PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
+          PeerCallHeld: ({ failure }) => Effect.fail(failure),
+          PeerReplyTimedOut: () => Effect.fail(transportFailure.replyTimedOut),
           PeerSessionNotStarted: () => Effect.fail(transportFailure.sessionNotStarted),
           PeerGatewayError: (error) =>
             Effect.fail(transportFailure.gateway(error.status, error.toolRequestSent)),

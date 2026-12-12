@@ -876,7 +876,8 @@ export interface ProjectionStoreV2Shape {
   /**
    * Delegated tasks in a linked environment with work left for this one: no
    * result yet, or cancelled or stopped here without that stop reaching there,
-   * including a Stop after the task had its result.
+   * including a Stop after the task had its result. One still launching there is open
+   * until it has its thread or its result.
    */
   readonly getOpenRemoteDelegatedTasks: Effect.Effect<
     ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
@@ -11268,14 +11269,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       SELECT thread_id, subagent_id FROM orchestration_v2_projection_subagents
       WHERE origin = 'app_owned'
         AND child_thread_id IS NULL
-        AND json_type(payload_json, '$.remoteChild') = 'object'
         AND (
-          json_type(payload_json, '$.result') = 'null'
-          OR (
-            json_extract(payload_json, '$.status') IN ('cancelled', 'interrupted')
-            AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true'
+          (
+            json_type(payload_json, '$.remoteLaunch') = 'object'
+            AND json_type(payload_json, '$.result') = 'null'
           )
-          OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false'
+          OR (
+            json_type(payload_json, '$.remoteChild') = 'object'
+            AND (
+              json_type(payload_json, '$.result') = 'null'
+              OR (
+                json_extract(payload_json, '$.status') IN ('cancelled', 'interrupted')
+                AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true'
+              )
+              OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false'
+            )
+          )
         )
     `.pipe(
       Effect.map((rows) =>

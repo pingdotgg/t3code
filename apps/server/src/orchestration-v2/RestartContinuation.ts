@@ -149,7 +149,9 @@ function hasOpenAwaitedWork(
     if (
       item.type === "subagent" &&
       item.origin === "app_owned" &&
-      (item.childThreadId !== null || item.remoteChild !== undefined)
+      (item.childThreadId !== null ||
+        item.remoteChild !== undefined ||
+        item.remoteLaunch !== undefined)
     )
       return false;
     const work = cancelledTurnItemWork(item);

@@ -10,10 +10,12 @@ import {
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
   RuntimeMode,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
@@ -21,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
-import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
+import { interactionModeRank, runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
@@ -36,6 +38,30 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
+
+/** What holds every send of one launch, and every look for its thread, to one grant. */
+export interface PeerCallBinding {
+  /** The link session it must leave under; see `PeerMcpClient.call`. */
+  readonly sessionId: string;
+  /** The caller's modes when the grant was read, which no send exceeds if they were raised since. */
+  readonly limits: PeerMcpClient.PeerCallLimits;
+  /**
+   * Keeps the modes a tool request leaves under, read after its session is set up and before
+   * it is sent. A launch passes it until one request of it left: the caller may have been
+   * lowered since the grant was read, and no later send may exceed what the first one left
+   * under. A request the other side's restart turned away is sent again and kept again.
+   */
+  readonly bind?: (
+    limits: PeerMcpClient.PeerCallLimits,
+  ) => Effect.Effect<void, OrchestratorMcpFailure>;
+  /**
+   * Runs as each tool request is about to leave, before its modes are read for the last time.
+   * A failure sends nothing and is the call's own.
+   */
+  readonly beforeSend?: Effect.Effect<void, OrchestratorMcpFailure>;
+  /** See `PeerMcpClient.call`. */
+  readonly replyTimeout?: Duration.Duration;
+}
 
 /**
  * Runs T3 MCP tools in a linked environment for an agent here. The tool's own
@@ -55,12 +81,25 @@ export class PeerForwarding extends Context.Service<
       tool: T,
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
+      binding?: PeerCallBinding,
     ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
+    /**
+     * What a `t3_thread_launch` keyed `clientRequestId` leaves under from now on: the link
+     * session, the caller's modes now, and the thread the launch names there, which the other
+     * side derives from that session and the key. Refused, with nothing sent, over a link whose
+     * token does not name its session: a repeated send could not be told from a new launch.
+     */
+    readonly launchGrant: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+      clientRequestId: string,
+    ) => Effect.Effect<PeerCallBinding & { readonly threadId: ThreadId }, OrchestratorMcpFailure>;
     /** `t3_thread_read` there. */
     readonly readThread: (
       scope: Scope,
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadReadInput,
+      binding?: PeerCallBinding,
     ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
     /** `t3_thread_interrupt` there. */
     readonly interruptThread: (
@@ -88,7 +127,28 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
     "Linked environments is turned off on this machine by its organization's policy, so no tool can act on another machine. Leave out environmentId to work here.",
 });
 
+const unreadableLink = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message:
+    "The link's credential does not name its session in a form this version reads, so the task was not sent. Link the environment again, or update T3 Code here.",
+});
+
 const isRuntimeMode = Schema.is(RuntimeMode);
+
+/** The lower of each mode. */
+const narrower = (
+  left: PeerMcpClient.PeerCallLimits,
+  right: PeerMcpClient.PeerCallLimits,
+): PeerMcpClient.PeerCallLimits => ({
+  runtimeMode:
+    runtimeModeRank(left.runtimeMode) < runtimeModeRank(right.runtimeMode)
+      ? left.runtimeMode
+      : right.runtimeMode,
+  interactionMode:
+    interactionModeRank(left.interactionMode) < interactionModeRank(right.interactionMode)
+      ? left.interactionMode
+      : right.interactionMode,
+});
 
 const linkStorageFailure = (error: PeerLinkError) =>
   new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
@@ -172,8 +232,10 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
+    binding?: PeerCallBinding,
   ) {
-    const { caller, limits } = yield* forwardingCaller(scope);
+    const { caller, limits: now } = yield* forwardingCaller(scope);
+    let limits = binding === undefined ? now : narrower(binding.limits, now);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
@@ -198,17 +260,67 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    // A bound call reads the caller's modes again as each tool request leaves, since the caller
+    // may be lowered while its session is set up. No request of it leaves above an earlier one.
+    // Keeping them can wait behind the write that lowers the caller, so they are read again
+    // after it and kept again while lower: every such pass lowers a mode, of which there are few.
+    const limitsAtSend = Effect.gen(function* () {
+      // Before the modes are read: nothing may wait between their last read and the request.
+      if (binding?.beforeSend !== undefined) yield* binding.beforeSend;
+      let kept: PeerMcpClient.PeerCallLimits | undefined;
+      while (true) {
+        limits = narrower(limits, (yield* forwardingCaller(scope)).limits);
+        if (
+          binding?.bind === undefined ||
+          (kept?.runtimeMode === limits.runtimeMode &&
+            kept.interactionMode === limits.interactionMode)
+        ) {
+          return limits;
+        }
+        yield* binding.bind(limits);
+        kept = limits;
+      }
+    });
     return yield* peers.call({
       environmentId,
       tool: toolName,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(binding === undefined
+        ? {}
+        : { sessionId: binding.sessionId, limitsAtSend, replyTimeout: binding.replyTimeout }),
       success: success as Schema.Decoder<A>,
     });
   });
 
-  const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
+  // While a policy turns links off, agents start nothing over them. Tasks already running there
+  // keep following through readThread, waitForThread and interruptThread, so they still finish.
+  const requireEnabled =
+    links.disabled === undefined ? Effect.void : Effect.fail(linkedEnvironmentsOff);
+
+  const launchGrant: PeerForwarding["Service"]["launchGrant"] = Effect.fn(
+    "PeerForwarding.launchGrant",
+  )(function* (scope, environmentId, clientRequestId) {
+    yield* requireEnabled;
+    const { limits } = yield* forwardingCaller(scope);
+    const sessionId = yield* links
+      .sessionId(environmentId)
+      .pipe(Effect.mapError(PeerMcpClient.fromLinkError));
+    if (sessionId === undefined) return yield* unreadableLink;
+    const launched = yield* McpInvocationContext.launchCommandId(
+      McpInvocationContext.clientRequestNamespace(sessionId),
+      yield* scopedRequestId(scope.requestNamespace, clientRequestId),
+    ).pipe(Effect.provideService(Digest.Digest, crypto), Effect.orDie);
+    return { sessionId, limits, threadId: ThreadId.make(launched) };
+  });
+
+  const readThread: PeerForwarding["Service"]["readThread"] = (
+    scope,
+    environmentId,
+    input,
+    binding,
+  ) =>
     forward<OrchestratorMcpThreadReadResult>(
       scope,
       "t3_thread_read",
@@ -216,6 +328,7 @@ const make = Effect.gen(function* () {
       OrchestratorMcpThreadReadResult,
       environmentId,
       input,
+      binding,
     );
 
   const interruptThread: PeerForwarding["Service"]["interruptThread"] = (
@@ -248,11 +361,6 @@ const make = Effect.gen(function* () {
       },
     );
 
-  // While a policy turns links off, agents start nothing over them. Tasks already running there
-  // keep following through readThread, waitForThread and interruptThread, so they still finish.
-  const requireEnabled =
-    links.disabled === undefined ? Effect.void : Effect.fail(linkedEnvironmentsOff);
-
   // Older peers page some cursorless reads forward; ask for the newest page, as a read here gets.
   const newestPage = (toolName: string, params: unknown) => {
     if (toolName !== "t3_thread_read") return undefined;
@@ -262,11 +370,19 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
+  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params, binding) => {
     const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        binding,
+      );
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
@@ -315,6 +431,7 @@ const make = Effect.gen(function* () {
 
   return PeerForwarding.of({
     call,
+    launchGrant,
     readThread,
     interruptThread,
     waitForThread,
