@@ -462,6 +462,20 @@
   "3ca50086601d8df1": "Kopiera sökväg",
   "d3fb0919525e849b": "Filen innehåller binärdata och kan inte visas som text.",
   "aba618e6a2fb5f83": "Förhandsvisningen är begränsad till den första 1 MB av en avkortad fil.",
+  "2f88c222a37f8bb1": "Tryck på en annan rad för att välja ett intervall",
+  "96d0a9d0e6ec43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rad"],
+        "other": [["count"], " rader"]
+      }
+    ]
+  ],
+  "1d693f240f41851d": "Citera",
+  "742ebcf8df19d4d8": "Kommentera",
+  "33e4f8947262aec9": "Citerat i utkastet",
   "403fdca2e97382a8": "Filerna är inte tillgängliga",
   "647d0f1fcd176e83": "Läser in filer…",
   "51b91978b22fe2c8": "Söker filer…",
@@ -11163,6 +11177,8 @@
   "b8006d44bea13e81": "Fler sökresultat finns. Förfina sökningen för att se dem.",
   "d7cc941298fa5884": "Filerna är inte tillgängliga",
   "4d8592f80d61f581": "Inga filer hittades",
+  "a8241e5e113bd569": "Välj rad",
+  "3febc68d653d9a80": "Välj radintervall",
   "bbb646ab4aec078f": "Markera text",
   "0894d32c42fe7e31": "Oformaterad text",
   "f6709876b351298a": "Stäng filsökningen",
@@ -11770,6 +11786,9 @@
   "7a5d1c9379d91c1d": "Senaste omgången",
   "7e1351b99dc87a64": "Omgång",
   "5278f972c1aa05e9": "Repo",
+  "fc09b2c29743bc12": "Rensa radmarkering",
+  "dcb66ca96253d444": "Citera markering i inmatningsfältet",
+  "d1e9fedec3944e77": "Kommentera markering",
   "2d6b4e67d9dec4b0": "Inga granskningsdiffar",
   "7d35634b7d263808": "Tråden har inga färdiga omgångsdiffar och worktree-diffen är tom.",
   "3431477a42a1792e": "Diffen är tom.",
@@ -11785,6 +11804,8 @@
   ],
   "f9e124abc0696b12": "Den inbyggda diff-vyn är inte tillgänglig. Visar den råa patchen.",
   "872ff6a35b52bd14": [["start"], " till ", ["end"]],
+  "d5fee41d56b41893": "Filutdrag",
+  "ceaff808ba0d18b9": ["Granskning av PR #", ["number"]],
   "b0de4bd3441de464": "Granskning",
   "1dfec1c0298657df": "rad",
   "c48d0a86cc82958b": "Filförhandsvisningen överskrider storleksgränsen. Antalen inkluderar alla ändringar.",
