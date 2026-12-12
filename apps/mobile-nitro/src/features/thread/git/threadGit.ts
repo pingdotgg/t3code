@@ -587,12 +587,24 @@ export async function continueDefaultBranchAction(
     await runThreadGitAction(git.target, { action, featureBranch: true }, navigation);
     return;
   }
+  // Ask where the new branch pushes before creating it, so cancelling leaves the checkout as is.
+  const chosen = await withChosenPushRemote<GitActionRequestInput>(
+    { action, featureBranch: true },
+    git.status,
+  );
+  if (chosen === null) return;
   const branches = await readLocalBranches(git.target);
   if (branches === null) return;
-  const created = await createThreadBranch(
-    git.target,
-    resolveAutoFeatureBranchName(branches.map((branch) => branch.name)),
-  );
+  const branchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
+  const created = await createThreadBranch(git.target, branchName);
   if (created === null) return;
-  await runThreadGitAction(git.target, { action }, navigation);
+  await runThreadGitAction(
+    git.target,
+    {
+      action,
+      expectedBranch: branchName,
+      ...(chosen.pushRemote ? { pushRemote: chosen.pushRemote } : {}),
+    },
+    navigation,
+  );
 }

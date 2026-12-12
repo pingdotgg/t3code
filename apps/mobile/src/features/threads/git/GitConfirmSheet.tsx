@@ -1,6 +1,7 @@
 import {
   resolveDefaultBranchActionDialogCopy,
   type DefaultBranchConfirmableAction,
+  type GitActionRequestInput,
 } from "@t3tools/client-runtime/state/vcs";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
@@ -12,7 +13,10 @@ import { View } from "react-native";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetIntro } from "../../../components/ui/SheetIntro";
-import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
+import {
+  useSelectedThreadGitActions,
+  withChosenPushRemote,
+} from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -108,17 +112,28 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       return;
     }
 
+    // Ask where the new branch pushes before creating it, so cancelling leaves the checkout as is.
+    const chosen = await withChosenPushRemote<GitActionRequestInput>(
+      { action: confirmAction, featureBranch: true },
+      gitStatus.data,
+    );
+    if (chosen === null) return;
     const branches = await gitActions.refreshSelectedThreadBranches();
     if (branches === null) return;
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
     if (created === null) return;
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      expectedBranch: newBranchName,
+      ...(chosen.pushRemote ? { pushRemote: chosen.pushRemote } : {}),
+    });
   }, [
     canCreateFeatureBranch,
     confirmAction,
     copy,
     gitActions,
+    gitStatus.data,
     includesCommit,
     returnToThread,
     environmentId,

@@ -4934,12 +4934,13 @@ export const make = Effect.gen(function* () {
         const changeRequestTerms = wantsPr ? yield* changeRequestTermsFor(input.cwd) : null;
         // A stale or missing origin/HEAD hides the default branch from status, so check here
         // before anything is committed or pushed to it.
-        if (changeRequestTerms && !input.featureBranch && initialStatus.branch) {
+        const prHeadBranch = wantsPr && !input.featureBranch ? initialStatus.branch : null;
+        if (changeRequestTerms && prHeadBranch) {
           yield* ensurePrHeadIsNotBase(
             input.cwd,
             {
               ...initialStatus,
-              branch: initialStatus.branch,
+              branch: prHeadBranch,
               chosenRemoteName: input.pushRemote,
             },
             changeRequestTerms.shortLabelWithArticle,
@@ -4947,8 +4948,9 @@ export const make = Effect.gen(function* () {
         }
 
         // Settle where the push goes before committing, so a remote that needs choosing, or a
-        // choice that no longer applies, fails with nothing committed.
-        if (commitAction && wantsPush && currentBranch) {
+        // choice that no longer applies, fails with nothing committed. The PR head check above
+        // already resolved it for the same branch.
+        if (commitAction && wantsPush && currentBranch && !prHeadBranch) {
           yield* gitCore.resolvePushTarget(input.cwd, {
             branch: currentBranch,
             hasUpstream: input.featureBranch ? false : initialStatus.hasUpstream,
