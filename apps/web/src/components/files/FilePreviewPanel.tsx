@@ -205,28 +205,33 @@ function WorkspaceImagePreview(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
-  const resource = workspaceAssetResource({
-    kind:
-      mediaFileReference(props.absolutePath, props.workspaceRoot).relativePath !== undefined
-        ? "workspace-file"
-        : "media-file",
+  const reference = mediaFileReference(props.absolutePath, props.workspaceRoot);
+  const media = workspaceAssetResource({
+    kind: "media-file",
     threadRef: props.threadRef,
     draft: props.draft,
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
-  // A linked image outside the root gets a grant pinned to its inode, so a replacement needs a new one.
+  // A missing workspace image must not fall back to the same path on the client.
+  const resource =
+    media._tag === "media-file" && reference.relativePath !== undefined
+      ? { ...media, hostOnly: true as const }
+      : media;
+  // Recheck the file after each command, but only reload the image when its revision changes.
   const assetUrl = useAssetUrlState(props.environmentId, resource, props.workspaceMutationId);
+  const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
+  const revision = fileRevision ?? props.workspaceMutationId;
   const revisionSuffix =
-    props.workspaceMutationId === null
+    revision === null
       ? ""
-      : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}workspace-revision=${encodeURIComponent(props.workspaceMutationId)}`;
+      : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
   const imageUrl = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
   const actionsSource: MediaActionSource = {
     kind: "image",
     name: props.alt,
     src: imageUrl,
-    reference: mediaFileReference(props.absolutePath, props.workspaceRoot),
+    reference,
     asset: { environmentId: props.environmentId, resource },
   };
 
