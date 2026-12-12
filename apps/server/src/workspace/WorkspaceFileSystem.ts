@@ -295,7 +295,7 @@ export const make = Effect.gen(function* () {
         ? expandHomePath(requestedPath, yield* HostProcess.HomeDirectory)
         : yield* toHostPath(requestedPath);
     if (
-      hasWindowsDriveRoot(hostPath) ||
+      (!path.isAbsolute(hostPath) && hasWindowsDriveRoot(hostPath)) ||
       (isNetworkPath(hostPath) &&
         !KnownWorkspaces.isWithinRoot(path, path.resolve(hostPath), path.resolve(input.cwd)))
     ) {
@@ -561,7 +561,7 @@ export const make = Effect.gen(function* () {
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
     input: ProjectWriteFileInput,
   ) {
-    if (hasWindowsDriveRoot(input.relativePath)) {
+    if (!path.isAbsolute(input.relativePath) && hasWindowsDriveRoot(input.relativePath)) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
