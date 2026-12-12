@@ -24,6 +24,8 @@ import {
   composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
+  resolveComposerDraftKey,
+  revokeUnownedComposerImageUrls,
   terminalContextDedupKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
@@ -343,8 +345,19 @@ export function useComposerContextImport(input: {
     }
     questionPreparation?.release();
     if (stagedImage) {
+      if (!resolveComposerDraftKey(useComposerDraftStore.getState(), attachmentDraftTarget)) {
+        fail(m(msg("Draft unavailable")));
+        return;
+      }
       const image = { ...stagedImage, previewUrl: URL.createObjectURL(file) };
-      const accepted = addComposerDraftImages(attachmentDraftTarget, [image], { allowDuplicates });
+      let accepted: ReadonlyArray<string>;
+      try {
+        accepted = addComposerDraftImages(attachmentDraftTarget, [image], { allowDuplicates });
+      } catch {
+        revokeUnownedComposerImageUrls([image]);
+        toastManager.add({ type: "error", title: m(msg("An error occurred.")) });
+        return;
+      }
       if (!accepted.includes(localId)) {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
         return;

@@ -4776,6 +4776,20 @@ composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.
 
 export const useComposerDraftStore = composerDraftStore;
 
+export function revokeUnownedComposerImageUrls(
+  images: ReadonlyArray<ComposerImageAttachment>,
+): void {
+  if (images.length === 0) return;
+  const ownedUrls = new Set(
+    Object.values(composerDraftStore.getState().draftsByThreadKey).flatMap((draft) =>
+      draft.images.map((image) => image.previewUrl),
+    ),
+  );
+  for (const image of images) {
+    if (!ownedUrls.has(image.previewUrl)) revokeObjectPreviewUrl(image.previewUrl);
+  }
+}
+
 export function subscribeComposerDraftModelReconciliation(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
