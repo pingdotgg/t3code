@@ -443,7 +443,7 @@ import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
-  ServerSettings,
+  ServerSettingsFullWire,
   ServerSettingsError,
   ServerSettingsUpdateResult,
   ClientServerSettingsPatch,
@@ -1153,7 +1153,7 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
 // No in-tree caller; installed Swift TestFlight builds still request it.
 const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
   payload: Schema.Struct({}),
-  success: ServerSettings,
+  success: ServerSettingsFullWire,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 

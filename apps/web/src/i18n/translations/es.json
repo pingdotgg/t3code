@@ -23421,5 +23421,7 @@
   "020d18c320e5dd3f": "Bajar",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
+  "f5738dd4762a44ce": "Mostrar texto de forma fluida",
+  "a1e82d802ace399e": "Muestra el texto a medida que llega, incluso dentro de un párrafo o bloque de código."
 }

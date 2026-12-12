@@ -147,11 +147,13 @@ import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
   paragraph: msg("Show finished paragraphs"),
+  smooth: msg("Stream text smoothly"),
 };
 
 const RESPONSE_STREAMING_MODE_DESCRIPTIONS: Record<ResponseStreamingMode, string> = {
   turn: msg("Text appears once the agent finishes its turn."),
   paragraph: msg("Each paragraph or code block appears as soon as it is complete."),
+  smooth: msg("Show text as it arrives, even within a paragraph or code block."),
 };
 
 const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {
@@ -2396,7 +2398,7 @@ export function ThreadsSettingsPanel() {
               <Select
                 value={mixedResponseStreamingMode ? null : settings.responseStreamingMode}
                 onValueChange={(value) => {
-                  if (value === "turn" || value === "paragraph") {
+                  if (value === "turn" || value === "paragraph" || value === "smooth") {
                     updateSettings({ responseStreamingMode: value });
                   }
                 }}
@@ -2418,6 +2420,9 @@ export function ThreadsSettingsPanel() {
                   </SelectItem>
                   <SelectItem hideIndicator value="paragraph">
                     {messages(RESPONSE_STREAMING_MODE_LABELS.paragraph)}
+                  </SelectItem>
+                  <SelectItem hideIndicator value="smooth">
+                    {messages(RESPONSE_STREAMING_MODE_LABELS.smooth)}
                   </SelectItem>
                 </SelectPopup>
               </Select>

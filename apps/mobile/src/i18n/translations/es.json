@@ -14143,5 +14143,7 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
-  "a8edc9a3b31cf829": "¿Quitar de la cola?"
+  "a8edc9a3b31cf829": "¿Quitar de la cola?",
+  "3708dd74267f6bb3": "Mostrar texto a medida que llega",
+  "a1e82d802ace399e": "Muestra el texto a medida que llega, incluso dentro de un párrafo o bloque de código."
 }

@@ -1203,7 +1203,7 @@ export const BackgroundActivitySettings = Schema.Struct({
 }).pipe(Schema.withDecodingDefault(Effect.succeed({})));
 export type BackgroundActivitySettings = typeof BackgroundActivitySettings.Type;
 
-export const ResponseStreamingMode = Schema.Literals(["turn", "paragraph"]);
+export const ResponseStreamingMode = Schema.Literals(["turn", "paragraph", "smooth"]);
 export type ResponseStreamingMode = typeof ResponseStreamingMode.Type;
 
 /** `on-request`: agents report only when the user asks. `auto`: they also report on their own. */
@@ -1734,14 +1734,52 @@ export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
 
+// Older clients reject unknown mode literals even inside project overrides. Send
+// a mode they understand and carry the opt-in separately on server replies only.
+type StreamingFields = {
+  readonly responseStreamingMode?: ResponseStreamingMode;
+  smoothResponseStreaming?: boolean;
+};
+function decodeStreamingFields<T extends StreamingFields>(value: T): T {
+  if (value.smoothResponseStreaming === undefined) return value;
+  const decoded = { ...value };
+  delete decoded.smoothResponseStreaming;
+  return value.smoothResponseStreaming && value.responseStreamingMode === "paragraph"
+    ? { ...decoded, responseStreamingMode: "smooth" }
+    : decoded;
+}
+function withStreamingWire<S extends Schema.Constraint & { readonly Type: StreamingFields }>(
+  schema: S,
+) {
+  return Schema.decode<S>({
+    decode: SchemaGetter.transform(decodeStreamingFields),
+    encode: SchemaGetter.transform((value) =>
+      value.responseStreamingMode === "smooth"
+        ? { ...value, responseStreamingMode: "paragraph" as const, smoothResponseStreaming: true }
+        : value,
+    ),
+  })(schema);
+}
+const projectOverridesWire = keepUnknownOverrideKeys(
+  Schema.Struct({
+    ...ProjectSettingsOverrides.fields,
+    smoothResponseStreaming: Schema.optionalKey(Schema.Boolean),
+  }),
+).pipe(withStreamingWire);
+
 /**
  * Full settings as a server sends them. Servers older than prompt suggestions omit that key and
  * lack its RPC, so a missing key stays off. Sparse settings keep the `ServerSettings` default.
  */
-export const ServerSettingsFullWire = ServerSettings.mapFields((fields) => ({
+const fullWireFields = ServerSettings.mapFields((fields) => ({
   ...fields,
+  smoothResponseStreaming: Schema.optionalKey(Schema.Boolean),
+  projectSettingsOverrides: Schema.Record(ProjectId, projectOverridesWire).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 }));
+export const ServerSettingsFullWire = fullWireFields.pipe(withStreamingWire);
 
 export const SparseServerSettings = Schema.Record(Schema.String, Schema.Unknown);
 export type SparseServerSettings = typeof SparseServerSettings.Type;
@@ -1752,7 +1790,7 @@ export const ServerSettingsWirePatch = Schema.Struct({
 });
 export type ServerSettingsWirePatch = typeof ServerSettingsWirePatch.Type;
 
-const ServerSettingsJsonCodec = Schema.toCodecJson(ServerSettings);
+const ServerSettingsJsonCodec = Schema.toCodecJson(ServerSettingsFullWire);
 const encodeServerSettingsJson = Schema.encodeSync(ServerSettingsJsonCodec);
 const decodeServerSettingsJson = Schema.decodeUnknownSync(ServerSettingsJsonCodec);
 const ENCODED_DEFAULT_SERVER_SETTINGS = encodeServerSettingsJson(
@@ -1952,10 +1990,12 @@ const ParsedJsonSettings = Schema.declare((_: unknown): _ is unknown => true, {
   toCodecJson: () => undefined,
 });
 
-const ServerSettingsWireSchema = ServerSettingsFullWire.mapFields((fields) => ({
-  ...fields,
-  sparseWire: Schema.optionalKey(Schema.Literal(true)),
-}));
+const ServerSettingsWireSchema = fullWireFields
+  .mapFields((fields) => ({
+    ...fields,
+    sparseWire: Schema.optionalKey(Schema.Literal(true)),
+  }))
+  .pipe(withStreamingWire);
 const ServerSettingsWireJsonCodec = Schema.toCodecJson(ServerSettingsWireSchema);
 type EncodedServerSettingsWire = typeof ServerSettingsWireJsonCodec.Encoded;
 
@@ -2275,6 +2315,13 @@ export const ServerSettingsPatch = Schema.Struct({
           Schema.Struct({
             ...ProjectSettingsOverrides.fields,
             sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyleSettings),
+            smoothResponseStreaming: Schema.optionalKey(Schema.Boolean),
+          }),
+        ).pipe(
+          // Older clients copy the whole project entry when editing an unrelated field.
+          Schema.decode({
+            decode: SchemaGetter.transform(decodeStreamingFields),
+            encode: SchemaGetter.passthrough(),
           }),
         ),
       ),

@@ -23491,5 +23491,7 @@
   "020d18c320e5dd3f": "Nach unten",
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
+  "f5738dd4762a44ce": "Text flüssig einblenden",
+  "a1e82d802ace399e": "Text sofort anzeigen, auch mitten in einem Absatz oder Codeblock."
 }

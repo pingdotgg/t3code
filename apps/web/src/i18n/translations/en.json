@@ -23121,5 +23121,7 @@
   "020d18c320e5dd3f": "Move down",
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Output: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
+  "f5738dd4762a44ce": "Stream text smoothly",
+  "a1e82d802ace399e": "Show text as it arrives, even within a paragraph or code block."
 }

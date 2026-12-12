@@ -38,7 +38,7 @@ const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
 
 const paragraphCases: ReadonlyArray<{
   readonly name: string;
-  readonly mode?: "turn";
+  readonly mode?: "turn" | "smooth";
   readonly steps: ReadonlyArray<Step>;
 }> = [
   {
@@ -177,6 +177,19 @@ const paragraphCases: ReadonlyArray<{
       { at: 800, text: "Intro\r\nBody\r\n\r", shows: "Intro\r\nBody\r\n\r" },
       { at: 1_200, text: "Intro\r\nBody\r\n\r\nNext", shows: "Intro\r\nBody\r\n\r\n" },
       { idle: 2_000, shows: ["Intro\r\nBody\r\n\r\nNext"] },
+    ],
+  },
+  {
+    name: "smooth delivery coalesces bursts without delaying the next flush",
+    mode: "smooth",
+    steps: [
+      { at: 0, text: "A", shows: "A" },
+      { at: 10, text: "AB", shows: null },
+      { at: 47, text: "ABC", shows: null },
+      { idle: 48, shows: ["ABC"] },
+      { at: 50, text: "ABCD", shows: null },
+      { at: 55, final: "Done" },
+      { idle: 96, shows: [] },
     ],
   },
   {

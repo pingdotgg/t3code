@@ -181,6 +181,9 @@ type StreamedMessage = {
   readonly streaming: boolean;
 };
 
+// Coalesce bursts without postponing delivery every time another delta arrives.
+const SMOOTH_INTERVAL_MS = 48;
+
 interface StreamTrack {
   readonly text: string;
   readonly at: number;
@@ -253,6 +256,23 @@ export function makeAssistantStreamingFilter(
     if (!message.streaming) return { delivered: event, key, track: null };
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
+    if (
+      mode === "smooth" &&
+      !(event.type === "turn_item.updated" && event.turnItem.type === "reasoning")
+    ) {
+      if (previous && now - previous.at < SMOOTH_INTERVAL_MS) {
+        return {
+          delivered: null,
+          key,
+          track: { ...previous, held: event, dueAt: previous.at + SMOOTH_INTERVAL_MS },
+        };
+      }
+      return {
+        delivered: event,
+        key,
+        track: { text: message.text, at: now, held: null, dueAt: now, scan: EMPTY_SCAN },
+      };
+    }
     const delivered = previous?.text ?? "";
     const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
       delivered: null,

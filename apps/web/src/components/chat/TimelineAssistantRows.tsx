@@ -10,7 +10,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use, useLayoutEffect, useRef, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
@@ -32,6 +32,55 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const REVEAL_MS = 180;
+
+// Spread each burst over the same time window, even when the next one arrives early.
+// Mount with the current text so scrolling back to a live row never replays its history.
+function useSmoothText(text: string, active: boolean) {
+  const [shown, setShown] = useState(text);
+  const source = useRef(active ? text : null);
+  const arrivals = useRef<Array<{ at: number; size: number }>>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pace the visible prefix against the browser animation clock.
+  useLayoutEffect(() => {
+    const previous = source.current;
+    source.current = active ? text : null;
+    const queue = arrivals.current;
+    if (!active) {
+      queue.length = 0;
+      return;
+    }
+    if (previous === null || !text.startsWith(previous)) {
+      queue.length = 0;
+      setShown(text);
+      return;
+    }
+    if (text.length > previous.length) {
+      queue.push({ at: performance.now(), size: text.length - previous.length });
+    }
+    if (!queue.length) return;
+    let visible = 0;
+    let frame: number;
+    function draw() {
+      const now = performance.now();
+      while (queue[0] && now - queue[0].at >= REVEAL_MS) queue.shift();
+      let pending = 0;
+      for (const part of queue) pending += part.size * (1 - (now - part.at) / REVEAL_MS);
+      const count = text.length - Math.floor(pending);
+      if (count > visible) {
+        const last = graphemes.segment(text).containing(count - 1);
+        visible = last ? last.index + last.segment.length : count;
+        setShown(text.slice(0, visible));
+      }
+      if (visible < text.length) frame = requestAnimationFrame(draw);
+      else queue.length = 0;
+    }
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [text, active]);
+  return active ? shown : text;
+}
+
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -42,10 +91,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
+  const visibleText = useSmoothText(text, Boolean(ctx.smoothResponses && row.message.streaming));
   const messageText =
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
-      : text;
+      : visibleText;
 
   return (
     <>

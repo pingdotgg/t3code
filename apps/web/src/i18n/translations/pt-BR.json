@@ -23429,5 +23429,7 @@
   "020d18c320e5dd3f": "Mover para baixo",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
+  "f5738dd4762a44ce": "Exibir texto de forma fluida",
+  "a1e82d802ace399e": "Exibe o texto à medida que chega, mesmo no meio de um parágrafo ou bloco de código."
 }

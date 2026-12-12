@@ -14184,5 +14184,7 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
-  "a8edc9a3b31cf829": "Retirer de la file d’attente ?"
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
+  "3708dd74267f6bb3": "Afficher le texte progressivement",
+  "a1e82d802ace399e": "Afficher le texte dès sa réception, même au milieu d’un paragraphe ou d’un bloc de code."
 }

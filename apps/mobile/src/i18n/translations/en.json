@@ -13916,5 +13916,7 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remove from queue",
-  "a8edc9a3b31cf829": "Remove from queue?"
+  "a8edc9a3b31cf829": "Remove from queue?",
+  "3708dd74267f6bb3": "Stream text",
+  "a1e82d802ace399e": "Show text as it arrives, even within a paragraph or code block."
 }

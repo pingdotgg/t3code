@@ -23262,5 +23262,7 @@
   "020d18c320e5dd3f": "Flytta ned",
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+  "f5738dd4762a44ce": "Visa text med jämnt flöde",
+  "a1e82d802ace399e": "Visa texten efter hand som den kommer, även mitt i ett stycke eller kodblock."
 }

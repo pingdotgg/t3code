@@ -25067,5 +25067,7 @@
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "f5738dd4762a44ce": "Płynnie wyświetlaj tekst",
+  "a1e82d802ace399e": "Wyświetlaj tekst w miarę jego napływania, także w środku akapitu lub bloku kodu."
 }
