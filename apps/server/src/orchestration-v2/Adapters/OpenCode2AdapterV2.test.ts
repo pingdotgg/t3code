@@ -1087,7 +1087,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
             if (e.type === "turn.terminal") yield* Deferred.succeed(terminal, undefined);
             if (e.type === "command_output.delta") {
               events.push(e);
-              yield* Deferred.succeed(polled, undefined);
+              if (e.chunk === "more\n") yield* Deferred.succeed(polled, undefined);
             }
             if (e.type !== "turn_item.updated" || e.turnItem.type !== "command_execution") return;
             events.push(e);
@@ -1117,7 +1117,8 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       );
       assert.deepEqual(
         events.flatMap((e) => (e.type === "command_output.delta" ? [e.chunk] : [])),
-        ["more\n"],
+        // The launch read seeds the live tail once, so viewers see the same bytes the stored row has.
+        ["retained\n", "more\n"],
       );
       assert.deepInclude(items.at(-1), { status: "interrupted", output: "retained\nmore\n" });
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),

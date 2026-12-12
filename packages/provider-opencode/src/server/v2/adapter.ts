@@ -2076,25 +2076,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return { cursor, output, chunk };
     }, Effect.timeout(INVENTORY_TIMEOUT));
 
-    const readShellOutput = Effect.fn("OpenCode2Adapter.readShellOutput")(function* (
-      id: string,
-      settled = false,
-    ) {
-      const shell = shells.get(id);
-      if (shell === undefined) return;
-      const { cursor, output } = yield* fetchShellOutput(
-        id,
-        {
-          directory: shell.state.directory,
-          cursor: shell.cursor,
-          output: shell.output,
-        },
-        settled,
-      );
-      Object.assign(shell, { cursor, output });
-    });
-
-    // Live output is not persisted; the item is stored again only when the shell settles.
+    // Every running read reaches the live tail, so it holds what stored snapshots hold; polls are never stored.
     const emitShellOutput = (id: string, chunk: string) => {
       const shell = shells.get(id);
       if (shell === undefined || chunk.length === 0) return Effect.void;
@@ -2113,6 +2095,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         chunk,
       });
     };
+
+    const readShellOutput = Effect.fn("OpenCode2Adapter.readShellOutput")(function* (
+      id: string,
+      settled = false,
+    ) {
+      const shell = shells.get(id);
+      if (shell === undefined) return;
+      const { cursor, output, chunk } = yield* fetchShellOutput(
+        id,
+        {
+          directory: shell.state.directory,
+          cursor: shell.cursor,
+          output: shell.output,
+        },
+        settled,
+      );
+      Object.assign(shell, { cursor, output });
+      // A settled item carries its final output; the live tail is only for running viewers.
+      if (!settled) yield* emitShellOutput(id, chunk);
+    });
 
     const emitShell = Effect.fnUntraced(function* (
       id: string,

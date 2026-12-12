@@ -44,6 +44,7 @@ import {
 import {
   type AssistantCitation,
   type EnvironmentId,
+  isOrchestrationV2WorkActive,
   isThreadMoveMessage,
   MessageId,
   type OrchestrationMessageContext,
@@ -78,6 +79,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -964,10 +966,44 @@ function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
   return <WorkRowDetail row={props.row} fetched={fetched} />;
 }
 
+/** A running command's stored output can lag its live stream, so its open row follows the stream (apps/mobile's). */
+function RunningCommandRowDetail(props: { readonly row: ThreadFeedActivity }) {
+  const { threadRef } = useActions();
+  const streams =
+    useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId))?.environment
+      .capabilities.commandOutputStreaming === true;
+  if (streams) return <LiveCommandRowDetail row={props.row} />;
+  return props.row.fetchesDetail ? (
+    <FetchedWorkRowDetail row={props.row} />
+  ) : (
+    <WorkRowDetail row={props.row} fetched={null} />
+  );
+}
+
+function LiveCommandRowDetail(props: { readonly row: ThreadFeedActivity }) {
+  const { threadRef } = useActions();
+  const { sourceThreadId, sourceItemId } = props.row.projectedItem;
+  const live = useAtomValue(
+    orchestrationEnvironment.v2.commandOutput({
+      environmentId: threadRef.environmentId,
+      input: { threadId: sourceThreadId, itemId: sourceItemId },
+    }),
+  );
+  return (
+    <WorkRowDetail
+      row={props.row}
+      fetched={null}
+      liveOutput={AsyncResult.isSuccess(live) ? live.value.output.text : null}
+    />
+  );
+}
+
 /** A work row's expanded body: the call, then its full detail or fetched output (apps/mobile's). */
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
   readonly fetched: DetailResult | null;
+  /** Set for a running command's live stream; null until its first frame. */
+  readonly liveOutput?: string | null;
 }) {
   const { row } = props;
   const m = useMessages();
@@ -1042,22 +1078,28 @@ function WorkRowDetail(props: {
         : row.getFullDetail()
       : null;
   const output =
-    shown.type === "file_search" || shown.type === "web_search"
-      ? turnItemOutputText(shown)
-      : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ??
-          (fetchedItem.type === "notification"
-            ? fetchedItem.summary
-            : fullDetail
-              ? null
-              : m(msg("No output."))))
-        : AsyncResult.isFailure(fetched)
-          ? m(msg("Couldn't load output."))
-          : row.fetchesDetail
-            ? AsyncResult.isSuccess(fetched)
-              ? m(msg("Output is no longer available."))
-              : m(msg("Loading output…"))
-            : null;
+    props.liveOutput !== undefined
+      ? props.liveOutput === null
+        ? m(msg("Loading output…"))
+        : props.liveOutput.trim()
+          ? props.liveOutput
+          : null
+      : shown.type === "file_search" || shown.type === "web_search"
+        ? turnItemOutputText(shown)
+        : fetchedItem
+          ? (turnItemOutputText(fetchedItem) ??
+            (fetchedItem.type === "notification"
+              ? fetchedItem.summary
+              : fullDetail
+                ? null
+                : m(msg("No output."))))
+          : AsyncResult.isFailure(fetched)
+            ? m(msg("Couldn't load output."))
+            : row.fetchesDetail
+              ? AsyncResult.isSuccess(fetched)
+                ? m(msg("Output is no longer available."))
+                : m(msg("Loading output…"))
+              : null;
   const exitCode =
     call && shown.type === "command_execution" && shown.exitCode ? shown.exitCode : null;
   const lines = call
@@ -1349,7 +1391,10 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
-      {!expanded ? null : row.fetchesDetail ? (
+      {!expanded ? null : item.type === "command_execution" &&
+        isOrchestrationV2WorkActive(item.status) ? (
+        <RunningCommandRowDetail row={row} />
+      ) : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (
         <WorkRowDetail row={row} fetched={null} />
