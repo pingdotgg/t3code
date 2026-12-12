@@ -1,5 +1,4 @@
 import type {
-  ContextMenuItem,
   DesktopBridge,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
@@ -301,20 +300,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   probeRemoteEditors: () => ipcRenderer.invoke(IpcChannels.PROBE_REMOTE_EDITORS_CHANNEL, undefined),
   pasteAsText: (threadPopoutName) =>
     ipcRenderer.invoke(IpcChannels.PASTE_AS_TEXT_CHANNEL, threadPopoutName),
-  onAltMenu: (listener) => {
-    const handle = (event: Electron.IpcRendererEvent) => {
-      const port = event.ports[0];
-      if (!port) return;
-      port.onmessage = ({ data }: MessageEvent<{ items: ContextMenuItem[]; y: number }>) => {
-        void listener(data.items, data.y).then((id) => port.postMessage(id));
-      };
-      port.postMessage(null);
-    };
-    ipcRenderer.on(IpcChannels.ALT_MENU_CHANNEL, handle);
-    return () => {
-      ipcRenderer.removeListener(IpcChannels.ALT_MENU_CHANNEL, handle);
-    };
-  },
   onMenuAction: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, action: unknown) => {
       if (typeof action !== "string") return;
