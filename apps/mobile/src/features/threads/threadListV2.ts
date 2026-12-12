@@ -181,6 +181,39 @@ export function resolveThreadListV2SwipeActions(input: {
 
 export { layoutThreadListV2RowMenuActions };
 
+const SHEET_QUICK_ACTION_IDS = [
+  ["pin", "unpin"],
+  ["settle", "unsettle", "unsnooze"],
+  ["snooze"],
+  ["archive"],
+] as const;
+const SHEET_SECTION_IDS = [
+  ["select", "new-thread-on-branch", "rename", "regenerate-title", "mark-unread"],
+  ["copy-thread", "copy-thread-id", "share-guest"],
+];
+
+/** Android's thread sheet: state changes as buttons, then the rest in sections, destructive last. */
+export function groupThreadListV2RowSheetActions(actions: readonly MenuAction[]): {
+  readonly quick: MenuAction[];
+  readonly sections: MenuAction[][];
+} {
+  const quick = SHEET_QUICK_ACTION_IDS.flatMap((ids) =>
+    actions.filter((action) => (ids as readonly string[]).includes(action.id ?? "")),
+  );
+  const rest = actions.filter((action) => !quick.includes(action));
+  const destructive = rest.filter((action) => action.attributes?.destructive === true);
+  const named = SHEET_SECTION_IDS.map((ids) =>
+    rest.filter((action) => !destructive.includes(action) && ids.includes(action.id ?? "")),
+  );
+  const other = rest.filter(
+    (action) => !destructive.includes(action) && !named.some((section) => section.includes(action)),
+  );
+  return {
+    quick,
+    sections: [...named, other, destructive].filter((section) => section.length > 0),
+  };
+}
+
 export function resolveThreadListV2SnoozeGateExpiryMs(
   thread: Pick<
     EnvironmentThreadShell,

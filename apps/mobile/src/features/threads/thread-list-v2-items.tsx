@@ -54,6 +54,7 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import { ThreadRowMenu } from "./ThreadRowMenu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
@@ -2326,7 +2327,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         threadTitle={thread.title}
       >
         {(close) => (
-          <Menu
+          <ThreadRowMenu
+            identity={rowIdentity}
             accessibilityLabel={rowAccessibilityLabel}
             actions={
               triageOnly
@@ -2334,10 +2336,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 : menuActions
             }
             onPressAction={handleMenuAction}
-            shouldOpenOnLongPress
+            sheetTitle={thread.title}
+            sheetSubtitle={[props.project?.title, thread.branch].filter(Boolean).join(" · ")}
           >
             {rowContent(close)}
-          </Menu>
+          </ThreadRowMenu>
         )}
       </ThreadSwipeable>
     </View>
