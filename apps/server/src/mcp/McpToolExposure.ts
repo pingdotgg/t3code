@@ -1,15 +1,19 @@
-import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import {
+  type McpToolExposureMode,
+  SUBMIT_OUTPUT_TOOL_NAME,
+} from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
 
-/** What a deferring client lists before it searches. Pi's extension declares the same three. */
+/** What a deferring client lists before it searches. Pi's extension declares the same tools. */
 const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "orchestrator_capabilities",
   "delegate_task",
   "task_status",
+  SUBMIT_OUTPUT_TOOL_NAME,
   TOOL_SEARCH,
 ]);
 
