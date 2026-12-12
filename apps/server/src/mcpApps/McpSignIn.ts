@@ -23,6 +23,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -93,8 +94,11 @@ export class McpSignIn extends Context.Service<
   }
 >()("t3/mcpApps/McpSignIn") {}
 
-/** How long a server may take to say whether it takes a sign-in before the page shows none. */
-const GATEWAY_STATUS_WAIT = "10 seconds";
+/**
+ * Longer than `status()` waits for discovery, so a server whose GET hangs is reported from HEAD
+ * rather than as unreachable. A token refresh already under way still finishes first.
+ */
+const GATEWAY_STATUS_WAIT = Duration.sum(McpClientOAuth.STATUS_WAIT, Duration.seconds(2));
 
 const isSignInError = Schema.is(ProviderMcpSignInError);
 

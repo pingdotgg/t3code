@@ -5,10 +5,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -495,4 +499,79 @@ it.effect("authenticates a confidential client with Basic when the server lists 
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+/**
+ * What `status` reports within McpSignIn's 12-second wait for a server with no well-known metadata, whose GET
+ * either never answers or sends its sign-in challenge after a delay.
+ */
+const statusWhenGet = (challengeAfter: "never" | Duration.Input) =>
+  Effect.gen(function* () {
+    const getReceived = yield* Deferred.make<void>();
+    const json = (request: HttpClientRequest.HttpClientRequest, status: number, body?: unknown) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(body === undefined ? null : JSON.stringify(body), {
+            status,
+            headers: {
+              "content-type": "application/json",
+              ...(status === 401
+                ? { "www-authenticate": 'Bearer resource_metadata="https://mcp.example/prm"' }
+                : {}),
+            },
+          }),
+        ),
+      );
+    const httpClient = HttpClient.make((request) => {
+      const { host, pathname: path } = new URL(request.url);
+      if (host === "auth.example" && path === "/.well-known/oauth-authorization-server") {
+        return json(request, 200, {
+          issuer: "https://auth.example",
+          authorization_endpoint: "https://auth.example/authorize",
+          token_endpoint: "https://auth.example/token",
+        });
+      }
+      if (path === "/mcp" && request.method === "GET") {
+        return Deferred.succeed(getReceived, undefined).pipe(
+          Effect.andThen(challengeAfter === "never" ? Effect.never : Effect.sleep(challengeAfter)),
+          Effect.andThen(json(request, 401)),
+        );
+      }
+      if (path === "/mcp") return json(request, 405);
+      if (path === "/prm") {
+        return json(request, 200, {
+          resource: "https://mcp.example/mcp",
+          authorization_servers: ["https://auth.example"],
+        });
+      }
+      return json(request, 404);
+    });
+    const testLayer = McpClientOAuth.layer.pipe(
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient)),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    return yield* Effect.gen(function* () {
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const fiber = yield* Effect.forkChild(
+        oauth
+          .status({
+            name: "slow-get",
+            transport: { type: "http", url: "https://mcp.example/mcp", headers: [] },
+          })
+          .pipe(Effect.timeoutOption("12 seconds")),
+      );
+      yield* Deferred.await(getReceived);
+      yield* TestClock.adjust("12 seconds");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(testLayer));
+  }).pipe(Effect.scoped);
+
+it.effect("reports a status within its budget whether the GET hangs or challenges slowly", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* statusWhenGet("never"), Option.some("noSignIn" as const));
+    assert.deepStrictEqual(yield* statusWhenGet("9500 millis"), Option.some("signedOut" as const));
+  }),
 );
