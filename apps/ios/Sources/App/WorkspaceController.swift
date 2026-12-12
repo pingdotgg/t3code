@@ -1146,7 +1146,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private struct ToolBookmark: Codable {
         enum Page: Codable {
             case terminal(TerminalRestoration)
-            case source(directory: String, path: String, line: Int?, dirty: Bool)
+            case source(directory: String, path: String, line: Int?, dirty: Bool, scroll: SourceScroll?)
             case diff(GitDiffBookmark)
             case files, changes
         }
@@ -1166,7 +1166,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             page = terminal.restorableTerminal.map(ToolBookmark.Page.terminal)
         case let file as SourceFileViewController:
             page = file.restorationLocation.map {
-                .source(directory: $0.directory, path: $0.path, line: file.readingLine, dirty: file.hasFileDraft)
+                let location = file.readingLocation
+                return .source(directory: $0.directory, path: $0.path, line: location.line,
+                               dirty: file.hasFileDraft, scroll: location.scroll)
             }
         case let diff as GitDiffViewController: page = diff.restorationLocation.map(ToolBookmark.Page.diff)
         case is FilesViewController: page = .files
@@ -1199,7 +1201,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         // Both a diff and its source file can belong to a sibling worktree.
         let directory: String
         switch saved.page {
-        case .source(let folder, _, _, _): directory = folder
+        case .source(let folder, _, _, _, _): directory = folder
         case .diff(let diff): directory = diff.directory
         default: directory = cwd
         }
@@ -1244,16 +1246,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         switch saved.page {
         case .terminal(let terminal) where actions.contains(.terminal) && environment.permissions.contains("terminal:read"):
             chat.terminal(restoring: terminal)
-        case .source(let directory, let path, let line, let dirty) where actions.contains(.files):
+        case .source(let directory, let path, let line, let dirty, let scroll) where actions.contains(.files):
             let edit = dirty && environment.permissions.contains("filesystem:write")
-            if directory.utf8.elementsEqual(cwd.utf8) {
-                if edit { resumeEditor(path: path, from: chat) }
-                else { chat.files(path: path, line: line) }
+            if edit, directory.utf8.elementsEqual(cwd.utf8) {
+                resumeEditor(path: path, from: chat)
                 return
             }
             showTool(.files, from: chat, replacing: true) {
                 let browser = FilesViewController(rpc: rpc, environment: environment, cwd: cwd)
-                browser.prepareSource(in: directory, path: path, line: line, edit: edit)
+                browser.prepareSource(in: directory, path: path, line: line, edit: edit, scroll: scroll)
                 return browser
             }
         case .diff(let diff) where actions.contains(.changes) && actions.contains(.files):

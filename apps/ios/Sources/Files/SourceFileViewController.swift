@@ -171,6 +171,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private let path: String
     private var editKey: FileEdits.Key
     private var line: Int?
+    private var pendingScroll: SourceScroll?
     private var column: DiagnosticColumn?
     let text = InlineSourceTextView()
     private lazy var columns = TextColumns(text)
@@ -294,7 +295,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard !serverCopy, let path = editKey.path(in: files.environment.id, cwd: files.cwd) else { return nil }
         return (files.cwd, path)
     }
-    var readingLine: Int? { text.isEditable ? text.selectedLine : text.readingLine }
+    var readingLocation: (line: Int?, scroll: SourceScroll?) {
+        if line != nil || pendingScroll != nil { return (line, pendingScroll) }
+        if edit != nil { return (text.selectedLine, nil) }
+        if renderedMarkdown || prefersTable { return (nil, nil) }
+        return text.readingLocation
+    }
     var hasFileDraft: Bool { needsRecovery }
     var hasUnsavedText: Bool { edit.map { document?.contains($0) != true } ?? false }
     var draftFileKey: FileEdits.Key? { needsRecovery ? editKey : nil }
@@ -354,17 +360,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return document
     }
 
-    init(files: WorkspaceFiles, path: String, line: Int?, column: DiagnosticColumn? = nil, resumeEdit: Bool = false) {
+    init(files: WorkspaceFiles, path: String, line: Int?, column: DiagnosticColumn? = nil,
+         resumeEdit: Bool = false, scroll: SourceScroll? = nil) {
         self.resumeEdit = resumeEdit
         self.files = files
         self.path = path
         editKey = .init(environment: files.environment.id, cwd: files.cwd, path: path)
         self.line = line
         self.column = column
+        pendingScroll = scroll
         super.init(nibName: nil, bundle: nil)
         title = (path as NSString).lastPathComponent
-        renderedMarkdown = isMarkdown && line == nil
-        prefersTable = isTable && line == nil
+        renderedMarkdown = isMarkdown && line == nil && scroll == nil
+        prefersTable = isTable && line == nil && scroll == nil
         navigationItem.largeTitleDisplayMode = .never
     }
 
@@ -989,6 +997,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
               path.utf8.elementsEqual(workspace.relativePath(target).utf8) else { return false }
         guard let line else { return true }
         search.close()
+        pendingScroll = nil
         self.column = column
         if edit == nil, renderedMarkdown || prefersTable || document == nil || text.textStorage.length == 0 {
             self.line = line
@@ -1136,7 +1145,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             self.text.showLines(starts, font: font)
             self.columns.fit(codeWidth, margins: self.text.lineMargins)
         }
-        if let line, file != nil {
+        if let pendingScroll, file != nil {
+            self.pendingScroll = nil
+            text.restoreScroll(pendingScroll, line: line)
+            line = nil
+        } else if let line, file != nil {
             self.line = nil
             text.revealLine(number: line, column: column, countsBytes: ext != "rs")
         }
@@ -1285,6 +1298,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let target = original == nil ? nil : line
         let selection = text.editingSelection
         line = nil
+        pendingScroll = nil
         configureEditorButtons()
         if text.isEditable { text.becomeFirstResponder() }
         if let position = recovered?.position {

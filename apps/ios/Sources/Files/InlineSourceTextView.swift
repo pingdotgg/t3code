@@ -8,6 +8,13 @@ struct SourcePosition: Codable, Sendable, Equatable {
     var horizontalOffset: CGFloat?
 }
 
+// A reader saves the top character within its line, never a selection to replace.
+struct SourceScroll: Codable {
+    let column: Int
+    let distance: CGFloat
+    let horizontalOffset: CGFloat?
+}
+
 final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutManagerDelegate {
     weak var searchBar: ToolFindBar?
     weak var columns: TextColumns?
@@ -245,14 +252,40 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         else { reading = saved }
     }
 
-    func revealLine(number: Int, column: DiagnosticColumn? = nil, countsBytes: Bool = true) {
-        let start: Int
+    private func lineStart(_ number: Int) -> Int {
         if lineStarts.isEmpty {
-            start = WorkspaceDocument.range(ofLine: number, in: textStorage.mutableString).location
-        } else {
-            let index = max(1, number) - 1
-            start = index < lineStarts.count ? lineStarts[index] : textStorage.length
+            return WorkspaceDocument.range(ofLine: number, in: textStorage.mutableString).location
         }
+        let index = max(1, number) - 1
+        return index < lineStarts.count ? lineStarts[index] : textStorage.length
+    }
+
+    var readingLocation: (line: Int?, scroll: SourceScroll?) {
+        if isEditable || followedSelection != nil, let selectedLine { return (selectedLine, nil) }
+        guard hasText, let position = sourcePosition else { return (nil, nil) }
+        let line = lineStarts.isEmpty ? nil : firstLine(after: position.anchor)
+        let start = line.map(lineStart) ?? 0
+        return (line, SourceScroll(column: position.anchor - start, distance: position.distance,
+                                   horizontalOffset: position.horizontalOffset))
+    }
+
+    func restoreScroll(_ scroll: SourceScroll, line: Int?) {
+        // The file may have shrunk or changed since it was last open. Large
+        // files have no line index, so their column is relative to the start.
+        let source = textStorage.mutableString
+        let start = line.map(lineStart) ?? 0
+        var end = source.length
+        if line != nil {
+            source.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: start, length: 0))
+        }
+        var anchor = start + min(max(0, scroll.column), end - start)
+        if anchor < source.length { anchor = source.rangeOfComposedCharacterSequence(at: anchor).location }
+        restore(SourcePosition(selection: NSRange(location: anchor, length: 0), anchor: anchor,
+                               distance: scroll.distance, showsCaret: false, horizontalOffset: scroll.horizontalOffset))
+    }
+
+    func revealLine(number: Int, column: DiagnosticColumn? = nil, countsBytes: Bool = true) {
+        let start = lineStart(number)
         guard start <= textStorage.length else { return }
         beginReadingScroll()
         var selection = NSRange(location: start, length: 0)
@@ -564,8 +597,6 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     var selectedLine: Int? {
         lineStarts.isEmpty ? nil : firstLine(after: selectedRange.location)
     }
-
-    var readingLine: Int? { lineStarts.isEmpty ? nil : visibleLines.lowerBound + 1 }
 
     private func firstLine(after offset: Int) -> Int {
         var index = 0, end = lineStarts.count

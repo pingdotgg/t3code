@@ -541,10 +541,10 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         }
     }
 
-    // A restored sibling file sits above Files, which still browses the thread's own checkout.
-    func prepareSource(in directory: String, path: String, line: Int?, edit: Bool) {
+    // Files still browses the thread's own checkout even when restoring a sibling file.
+    func prepareSource(in directory: String, path: String, line: Int?, edit: Bool, scroll: SourceScroll? = nil) {
         let root = WorkspaceFiles(rpc: files.rpc, environment: files.environment, cwd: directory)
-        pending = .reader(SourceFileViewController(files: root, path: path, line: line, resumeEdit: edit))
+        pending = .reader(SourceFileViewController(files: root, path: path, line: line, resumeEdit: edit, scroll: scroll))
     }
 
     func open(path: String, line: Int? = nil, column: DiagnosticColumn? = nil, resumeEdit: Bool = false) {
