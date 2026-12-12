@@ -3258,6 +3258,54 @@ describe("CodexAdapterV2 retries, failure classification, reasoning & media", ()
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("renews the capacity deadline when a replacement turn restarts its numbering", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "capacity-backoff-restart-numbering",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (attempts++ === 0) {
+                yield* controller.emitError({ threadId, turnId, ...capacityNotice(5) });
+                yield* Effect.sleep("340 seconds");
+                yield* controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: false,
+                  ...capacityError,
+                });
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status: "failed",
+                  error: capacityError,
+                });
+                return;
+              }
+              // The replacement turn numbers its own capacity attempts from 1/5.
+              yield* controller.emitError({ threadId, turnId, ...capacityNotice(1) });
+              yield* Effect.sleep("352 seconds");
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Continue.");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* TestClock.adjust("340 seconds");
+      yield* TestClock.adjust("2 seconds");
+      // Past the first notice's ten-minute deadline; the replacement's 1/5 at 342s renewed it.
+      yield* TestClock.adjust("270 seconds");
+      assert.isEmpty(harness.terminals());
+      yield* TestClock.adjust("90 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(
+        controller.requests().filter((r) => r.method === "turn/start"),
+        2,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     {
       name: "message-reset",
