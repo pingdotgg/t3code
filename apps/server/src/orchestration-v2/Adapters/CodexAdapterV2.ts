@@ -825,6 +825,75 @@ function answerValueToStrings(value: unknown): ReadonlyArray<string> {
   return [JSON.stringify(value)];
 }
 
+const CODEX_MCP_TOOL_APPROVAL_QUESTION_PREFIX = "mcp_tool_call_approval_";
+const CODEX_MCP_TOOL_APPROVAL_ALLOW = "Allow";
+// Codex's own Apps server. Its per-tool policy lives outside `mcp_servers`, so it is not readable here.
+const CODEX_APPS_MCP_SERVER = "codex_apps";
+
+function recordField(value: unknown, key: string): unknown {
+  return value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined;
+}
+
+/**
+ * Whether Codex asks before this MCP tool only by its default: no `approval_mode` on the tool and
+ * no `default_tools_approval_mode` on its server. Codex words that ask and one the user configured
+ * the same way, so a tool this cannot place counts as configured.
+ */
+function codexMcpToolAsksByDefault(input: {
+  /** `mcp_servers` from the turn's `config/read`; undefined when the read failed. */
+  readonly mcpServers: unknown;
+  /** Servers T3 Code registered on the thread itself, which carry no approval settings. */
+  readonly registeredServers: ReadonlySet<string>;
+  readonly server: string;
+  readonly tool: string;
+}): boolean {
+  if (input.server === CODEX_APPS_MCP_SERVER || input.mcpServers === undefined) return false;
+  const server = recordField(input.mcpServers, input.server);
+  if (server === undefined) return input.registeredServers.has(input.server);
+  const mode =
+    recordField(recordField(recordField(server, "tools"), input.tool), "approval_mode") ??
+    recordField(server, "default_tools_approval_mode") ??
+    "auto";
+  return mode === "auto";
+}
+
+/**
+ * The answer Full access gives Codex's own approval question for an MCP tool call, or undefined
+ * when a person has to answer. Codex's `never` policy skips these asks itself; T3's Full access is
+ * granular so browser and app prompts still arrive, and under it Codex sends them to the client.
+ */
+export function codexFullAccessMcpToolApprovalAnswers(input: {
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly request: CodexSchema.ToolRequestUserInputParams;
+  /** The running tool call the request names, when it is an MCP tool call. */
+  readonly toolCall: { readonly server: string; readonly tool: string } | undefined;
+  readonly mcpServers: unknown;
+  readonly registeredServers: ReadonlySet<string>;
+}): CodexSchema.ToolRequestUserInputResponse["answers"] | undefined {
+  const [question, ...others] = input.request.questions;
+  if (
+    input.runtimePolicy.runtimeMode !== "full-access" ||
+    input.runtimePolicy.approvalPolicy !== undefined ||
+    input.runtimePolicy.sandboxPolicy !== undefined ||
+    input.toolCall === undefined ||
+    question === undefined ||
+    others.length > 0 ||
+    // The model's own request_user_input questions carry ids it chose, on its own item.
+    question.id !== `${CODEX_MCP_TOOL_APPROVAL_QUESTION_PREFIX}${input.request.itemId}` ||
+    question.options?.some((option) => option.label === CODEX_MCP_TOOL_APPROVAL_ALLOW) !== true ||
+    !codexMcpToolAsksByDefault({
+      mcpServers: input.mcpServers,
+      registeredServers: input.registeredServers,
+      server: input.toolCall.server,
+      tool: input.toolCall.tool,
+    })
+  ) {
+    return undefined;
+  }
+  // "Allow" covers this call only, so leaving Full access makes Codex ask again.
+  return { [question.id]: { answers: [CODEX_MCP_TOOL_APPROVAL_ALLOW] } };
+}
+
 function toCodexUserInputAnswers(
   answers: ProviderUserInputAnswers,
   nativeQuestionIds: ReadonlyMap<string, string>,
@@ -2718,6 +2787,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
           });
         };
+        // `mcp_servers` as the latest turn's config/read gave it, by native thread; absent when
+        // that read failed.
+        const turnMcpServers = new Map<string, unknown>();
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
           string,
@@ -6367,6 +6439,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
+            turnMcpServers.delete(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -7433,6 +7506,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 `No active Codex turn context for user input request turn ${payload.turnId}.`,
                 payload,
               );
+            }
+            const toolCall = (yield* Ref.get(runningDynamicToolsByTurn))
+              .get(payload.turnId)
+              ?.get(payload.itemId);
+            const fullAccessAnswers = codexFullAccessMcpToolApprovalAnswers({
+              runtimePolicy: context.input.runtimePolicy,
+              request: payload,
+              toolCall: toolCall?.type === "mcpToolCall" ? toolCall : undefined,
+              mcpServers: turnMcpServers.get(payload.threadId),
+              registeredServers: new Set([
+                ...CODEX_T3_MCP_SERVERS,
+                ...((yield* mcpSessions.read(context.input.threadId))?.tools?.servers ?? []).map(
+                  (server) => server.name,
+                ),
+              ]),
+            });
+            if (fullAccessAnswers !== undefined) {
+              return {
+                answers: fullAccessAnswers,
+              } satisfies CodexSchema.ToolRequestUserInputResponse;
             }
 
             const artifacts = yield* buildUserInputRequestArtifacts({
@@ -8837,6 +8930,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames =
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
+            if (config === undefined) turnMcpServers.delete(threadId);
+            else turnMcpServers.set(threadId, config.mcp_servers ?? {});
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.

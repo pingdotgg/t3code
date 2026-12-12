@@ -32,6 +32,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { RuntimePolicyV2Override } from "../../RuntimePolicy.ts";
 
 export const SIMPLE_PROMPT = "Respond with the following text: fixture simple ok";
+export const MCP_TOOL_APPROVAL_PROMPT =
+  "Call the replay_fixture_tools lookup_fixture_value tool once, then reply with the value it returned.";
 export const MULTI_TURN_FIRST_PROMPT = "Respond with exactly: first fixture turn complete";
 export const MULTI_TURN_SECOND_PROMPT = "Respond with exactly: second fixture turn complete";
 export const PROVIDER_THREAD_RESUME_FIRST_PROMPT =

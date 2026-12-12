@@ -302,6 +302,93 @@ describe("CodexAdapterV2 runtime policy", () => {
   );
 });
 
+describe("CodexAdapterV2 Full access MCP tool approvals", () => {
+  const itemId = "exec-1";
+  const questionId = `mcp_tool_call_approval_${itemId}`;
+  const answer = (
+    overrides: Partial<Parameters<typeof CodexAdapterV2.codexFullAccessMcpToolApprovalAnswers>[0]>,
+    question: Partial<CodexSchema.ToolRequestUserInputParams["questions"][number]> = {},
+  ) =>
+    CodexAdapterV2.codexFullAccessMcpToolApprovalAnswers({
+      runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+      request: {
+        threadId: "native-thread",
+        turnId: "native-turn",
+        itemId,
+        isBlocking: true,
+        questions: [
+          {
+            id: questionId,
+            header: "Approve app tool call?",
+            question: 'Allow the docs MCP server to run tool "search"?',
+            options: [
+              { label: "Allow", description: "Run the tool and continue." },
+              { label: "Cancel", description: "Cancel this tool call." },
+            ],
+            ...question,
+          },
+        ],
+      },
+      toolCall: { server: "docs", tool: "search" },
+      mcpServers: { docs: { command: "docs-mcp" } },
+      registeredServers: new Set(["t3-code"]),
+      ...overrides,
+    });
+  const allowed = { [questionId]: { answers: ["Allow"] } };
+
+  it("allows a tool that has no approval setting", () => {
+    assert.deepEqual(answer({}), allowed);
+    assert.deepEqual(
+      answer({ mcpServers: { docs: { tools: { search: { approval_mode: "auto" } } } } }),
+      allowed,
+    );
+    // T3 Code's own servers are thread config, so Codex's config does not list them.
+    assert.deepEqual(answer({ toolCall: { server: "t3-code", tool: "preview_open" } }), allowed);
+  });
+
+  it("leaves a tool the user configured to ask", () => {
+    for (const mode of ["prompt", "writes"]) {
+      assert.isUndefined(
+        answer({ mcpServers: { docs: { tools: { search: { approval_mode: mode } } } } }),
+      );
+      assert.isUndefined(answer({ mcpServers: { docs: { default_tools_approval_mode: mode } } }));
+    }
+  });
+
+  it("leaves a tool whose approval setting it cannot read", () => {
+    // Apps connectors keep their per-tool policy outside mcp_servers.
+    assert.isUndefined(answer({ toolCall: { server: "codex_apps", tool: "send_message" } }));
+    // A plugin's server is in neither list.
+    assert.isUndefined(answer({ toolCall: { server: "plugin-server", tool: "search" } }));
+    assert.isUndefined(answer({ mcpServers: undefined }));
+    assert.isUndefined(answer({ toolCall: undefined }));
+  });
+
+  it("leaves questions that are not Codex's approval for the named tool call", () => {
+    assert.isUndefined(answer({}, { id: "mcp_tool_call_approval_other" }));
+    assert.isUndefined(answer({}, { options: [{ label: "Yes", description: "Go ahead." }] }));
+  });
+
+  it("answers only in Full access without an approval or sandbox override", () => {
+    const policy = { interactionMode: "default", cwd: null } as const;
+    assert.isUndefined(answer({ runtimePolicy: { ...policy, runtimeMode: "auto" } }));
+    assert.isUndefined(
+      answer({
+        runtimePolicy: { ...policy, runtimeMode: "full-access", approvalPolicy: "on-request" },
+      }),
+    );
+    assert.isUndefined(
+      answer({
+        runtimePolicy: {
+          ...policy,
+          runtimeMode: "full-access",
+          sandboxPolicy: { type: "readOnly" },
+        },
+      }),
+    );
+  });
+});
+
 describe("CodexAdapterV2 native protocol logging", () => {
   it.effect("logs decoded app-server frames once with credentials redacted", () =>
     Effect.gen(function* () {
