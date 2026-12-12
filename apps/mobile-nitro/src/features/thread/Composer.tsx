@@ -696,7 +696,7 @@ export function Composer(props: {
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
   const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
     restoreComposerDraft(composerKey, text, records);
-    replaceDraft(text);
+    replaceDraft(readComposerDraft(composerKey).text);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
