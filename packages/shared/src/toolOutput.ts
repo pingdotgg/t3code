@@ -261,13 +261,27 @@ export function compactDynamicToolOutput(
 // OpenCode 2 Code Mode reports a script's nested T3 tool calls as one item with the script's result.
 const OPENCODE_CODE_MODE_TOOL_NAME = "execute";
 
+export function isHtmlRenderGatewayCall(
+  toolName: string | null | undefined,
+  input: unknown,
+): boolean {
+  return (
+    toolName === "mcp_call" &&
+    Predicate.isObject(input) &&
+    typeof input.toolName === "string" &&
+    resolveT3McpToolId(input.toolName) === HTML_RENDER_TOOL_NAME
+  );
+}
+
 export function htmlRenderFromToolItem(item: {
   readonly toolName: string | null | undefined;
+  readonly input?: unknown;
   readonly output?: unknown;
 }): HtmlRenderReference | undefined {
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
+    resolveT3McpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME &&
+    !isHtmlRenderGatewayCall(item.toolName, item.input)
   ) {
     return undefined;
   }

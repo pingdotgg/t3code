@@ -24,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   compactHistoryPageForWire,
@@ -167,6 +168,21 @@ describe("orchestration V2 wire projection", () => {
       summary: '{"text":"' + "a".repeat(149) + "…",
       truncated: true,
     });
+  });
+
+  it("keeps gateway HTML renders visible when their inline input exceeds the wire budget", () => {
+    const htmlRender = { attachmentId: "thread-chart-html", title: "Chart", height: 320 };
+    const html = "<p>Chart data</p>".repeat(2_000);
+    const projected = projectTurnItemForWire({
+      ...base,
+      toolName: "mcp_call",
+      input: { toolName: "mcp__t3-code__html_render", arguments: { html } },
+      output: { htmlRender },
+    });
+    expect(projected.type === "dynamic_tool" && htmlRenderFromToolItem(projected)).toEqual(
+      htmlRender,
+    );
+    expect(JSON.stringify(projected)).not.toContain(html);
   });
 
   it("marks truncated command notices while preserving their detail on demand", () => {

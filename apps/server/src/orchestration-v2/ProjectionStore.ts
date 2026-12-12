@@ -8367,6 +8367,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const item = parseEncodedPayload(row.payload_json);
             return {
               toolName: typeof item.toolName === "string" ? item.toolName : null,
+              input: item.input,
               output: item.output,
             };
           }),
