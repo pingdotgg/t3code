@@ -5412,6 +5412,93 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect(
+    "does not move a reused PR worktree onto the same PR number from the primary remote's repository",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const otherRemoteDir = yield* createBareRemote();
+        const pullRequestRemoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", otherRemoteDir]);
+        yield* runGit(repoDir, ["remote", "add", "upstream", pullRequestRemoteDir]);
+        yield* runGit(repoDir, ["push", "origin", "main"]);
+        yield* runGit(repoDir, ["push", "upstream", "main"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-same-number"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "same-number.txt"), "base\n");
+        yield* runGit(repoDir, ["add", "same-number.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Reused PR branch"]);
+        yield* runGit(repoDir, ["push", "-u", "upstream", "feature/pr-same-number"]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        const worktreePath = NodePath.join(
+          repoDir,
+          "..",
+          `pr-same-number-${NodePath.basename(repoDir)}`,
+        );
+        yield* runGit(repoDir, ["worktree", "add", worktreePath, "feature/pr-same-number"]);
+        const staleHead = (yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim();
+
+        const pushHead = Effect.fn("pushHead")(function* (
+          branch: string,
+          remote: string,
+          refs: ReadonlyArray<string>,
+        ) {
+          yield* runGit(repoDir, ["checkout", "-b", branch, staleHead]);
+          NodeFS.writeFileSync(NodePath.join(repoDir, `${branch}.txt`), `${branch}\n`);
+          yield* runGit(repoDir, ["add", `${branch}.txt`]);
+          yield* runGit(repoDir, ["commit", "-m", branch]);
+          for (const ref of refs) {
+            yield* runGit(repoDir, ["push", remote, `${branch}:${ref}`]);
+          }
+          yield* runGit(repoDir, ["checkout", "main"]);
+          return (yield* runGit(repoDir, ["rev-parse", branch])).stdout.trim();
+        });
+        const pullRequestHead = yield* pushHead("intended-head", "upstream", [
+          "refs/heads/feature/pr-same-number",
+          "refs/pull/88/head",
+        ]);
+        const otherRepositoryHead = yield* pushHead("other-head", "origin", ["refs/pull/88/head"]);
+
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 88,
+              title: "Same number in another repository",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/88",
+              baseRefName: "main",
+              headRefName: "feature/pr-same-number",
+              state: "open",
+              headSha: pullRequestHead,
+              isCrossRepository: false,
+              headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
+              headRepositoryOwnerLogin: "pingdotgg",
+            },
+            repositoryCloneUrls: {
+              "pingdotgg/codething-mvp": {
+                url: pullRequestRemoteDir,
+                sshUrl: pullRequestRemoteDir,
+              },
+            },
+          },
+        });
+
+        const result = yield* preparePullRequestThread(manager, {
+          cwd: repoDir,
+          reference: "https://github.com/pingdotgg/codething-mvp/pull/88",
+          mode: "worktree",
+        });
+
+        const worktreeHead = (yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim();
+        expect({
+          onOtherRepositoryHead: worktreeHead === otherRepositoryHead,
+          isOnPullRequestHead: result.isOnPullRequestHead,
+        }).toEqual({
+          onOtherRepositoryHead: false,
+          isOnPullRequestHead: worktreeHead === pullRequestHead,
+        });
+      }),
+  );
+
   it.effect("resets a clean reused PR worktree onto a force-pushed pull request head", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -5678,9 +5765,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(page.refs.some((ref) => ref.name === localBranch)).toBe(padding === 0);
         const { manager } = yield* makeManager({
           providerScenario: {
-            repositoryCloneUrls: forkDir
-              ? { "contributor/codething-mvp": { url: forkDir, sshUrl: forkDir } }
-              : {},
+            repositoryCloneUrls: {
+              "pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
+              ...(forkDir
+                ? { "contributor/codething-mvp": { url: forkDir, sshUrl: forkDir } }
+                : {}),
+            },
             pullRequest: {
               number: 78,
               title: "Paginated PR worktree",
@@ -5733,6 +5823,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       const { manager } = yield* makeManager({
         providerScenario: {
+          repositoryCloneUrls: {
+            "pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
+          },
           pullRequest: {
             number: 90,
             title: "Pull ref only PR",
@@ -5777,6 +5870,51 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("fetches the pull request ref through an origin that uses an SSH host alias", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      const aliasUrl = "git@github.com-personal:pingdotgg/codething-mvp.git";
+      yield* runGit(repoDir, ["config", `url.${remoteDir}.insteadOf`, aliasUrl]);
+      yield* runGit(repoDir, ["remote", "add", "origin", aliasUrl]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/alias-ref-only"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "alias.txt"), "alias\n");
+      yield* runGit(repoDir, ["add", "alias.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Alias ref only"]);
+      const head = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/94/head"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* runGit(repoDir, ["branch", "-D", "feature/alias-ref-only"]);
+
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          pullRequest: {
+            number: 94,
+            title: "Alias ref only",
+            url: "https://github.com/pingdotgg/codething-mvp/pull/94",
+            baseRefName: "main",
+            headRefName: "feature/alias-ref-only",
+            state: "open",
+          },
+        },
+      });
+
+      const result = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: "https://github.com/pingdotgg/codething-mvp/pull/94",
+        mode: "worktree",
+      });
+
+      expect(result.isOnPullRequestHead).toBe(true);
+      expect(
+        (yield* runGit(result.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
+      ).toBe(head);
+      expect((yield* runGit(repoDir, ["remote"])).stdout.trim()).toBe("origin");
+    }),
+  );
+
   it.effect("creates a merge request worktree from the host's own head ref", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -5796,6 +5934,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const { manager } = yield* makeManager({
         providerScenario: {
           kind: "gitlab",
+          repositoryCloneUrls: {
+            "gitlab.com/pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
+          },
           pullRequest: {
             number: 93,
             title: "Merge request ref only",
