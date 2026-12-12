@@ -322,19 +322,34 @@ function FormField(props: {
   readonly multiline?: boolean;
 }) {
   const theme = useTheme();
-  // The input keeps its mounted text, so remount it when a live update rebases the draft.
-  const rebasedAt = useAtomValue(scheduledTaskEditorAtom)?.draft.task?.updatedAt;
+  // The input keeps its mounted text: remount only when the value changes to text the user didn't type.
+  const [shown, setShown] = useState({
+    value: props.defaultValue,
+    typed: props.defaultValue,
+    key: 0,
+  });
+  if (props.defaultValue !== shown.value) {
+    const replaced = props.defaultValue !== shown.typed;
+    setShown({
+      value: props.defaultValue,
+      typed: replaced ? props.defaultValue : shown.typed,
+      key: replaced ? shown.key + 1 : shown.key,
+    });
+  }
   return (
     <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={14} color={theme.secondary}>
         {props.label}
       </Text>
       <TextInput
-        key={rebasedAt}
+        key={shown.key}
         defaultValue={props.defaultValue}
         placeholder={props.placeholder ?? ""}
         multiline={props.multiline === true}
-        onTextChanged={(change) => props.onChange(change.text)}
+        onTextChanged={(change) => {
+          setShown((current) => ({ ...current, typed: change.text }));
+          props.onChange(change.text);
+        }}
         onBeforeTextChange={(edit) => (props.disabled === true ? edit.text : edit.proposedText)}
         layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
       />

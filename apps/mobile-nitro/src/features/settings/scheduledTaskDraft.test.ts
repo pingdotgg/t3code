@@ -138,6 +138,12 @@ describe("scheduledTaskDraft", () => {
     expect(edited).toMatchObject({ runtimeMode: "approval-required", enabled: false });
     expect(edited.schedule.intervalMinutes).toBe("60");
 
+    const filters = [{ path: "headers.x-github-event", op: "equals", value: "push" }] as const;
+    const webhook = { ...task, schedule: { type: "webhook", signature: null, filters } } as const;
+    const limited = { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5 } };
+    const untouched = rebaseDraftOnTask(editDraft(webhook), limited);
+    expect(untouched.schedule.maxDeliveryAgeMinutes).toBe("5");
+
     const local = {
       ...editDraft(task),
       prompt: "Local prompt",

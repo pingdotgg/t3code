@@ -282,6 +282,17 @@ const REBASE_GROUPS: ReadonlyArray<ReadonlyArray<keyof ScheduledTaskDraft>> = [
   ["gateScript"],
 ];
 
+// Filter rows get fresh ids on every editDraft; compare their content only.
+function rebaseSignature(draft: ScheduledTaskDraft, key: keyof ScheduledTaskDraft): string {
+  if (key !== "schedule") return JSON.stringify(draft[key]);
+  const withoutIds = (filters: ScheduleDraft["filters"]) => filters.map(({ id: _, ...row }) => row);
+  return JSON.stringify({
+    ...draft.schedule,
+    filters: withoutIds(draft.schedule.filters),
+    savedFilters: withoutIds(draft.schedule.savedFilters),
+  });
+}
+
 // Groups still as opened take the live task's value, so saving keeps other clients' changes.
 export function rebaseDraftOnTask(
   draft: ScheduledTaskDraft,
@@ -293,7 +304,7 @@ export function rebaseDraftOnTask(
   const after = editDraft(task);
   const rebased: Record<string, unknown> = { ...draft, task };
   for (const group of REBASE_GROUPS) {
-    if (group.every((key) => JSON.stringify(draft[key]) === JSON.stringify(before[key]))) {
+    if (group.every((key) => rebaseSignature(draft, key) === rebaseSignature(before, key))) {
       for (const key of group) rebased[key] = after[key];
     }
   }
