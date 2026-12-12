@@ -1094,3 +1094,168 @@ it.effect(
       assert.equal(secondPass.compactedTurnItemCount, 0);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "skips compacting reasoning/file_change under 32 KB and excludes rich dynamic tools from screenshot cap",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+
+      const initialNow = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:cold-thresholds"), initialNow);
+      const baseItem = (ordinal: number, suffix: string) => ({
+        id: TurnItemId.make(`turn-item:threshold:${suffix}`),
+        threadId: thread.id,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed" as const,
+        title: suffix,
+        startedAt: initialNow,
+        completedAt: initialNow,
+        updatedAt: initialNow,
+      });
+      const wrapEvent = (
+        suffix: string,
+        payload: OrchestrationV2TurnItem,
+      ): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`event:threshold:${suffix}`),
+        type: "turn-item.updated",
+        threadId: thread.id,
+        occurredAt: initialNow,
+        payload,
+      });
+
+      const mediumReasoning = "r".repeat(10_000);
+      const largeReasoning = "R".repeat(40_000);
+      const mediumDiff = "d".repeat(10_000);
+      const largeDiff = "D".repeat(40_000);
+
+      yield* sink.write({
+        events: [
+          { ...threadCreated(thread, initialNow), id: EventId.make("event:threshold:created") },
+          wrapEvent("reasoning-med", {
+            ...baseItem(1, "reasoning-med"),
+            type: "reasoning",
+            text: mediumReasoning,
+            streaming: false,
+          }),
+          wrapEvent("reasoning-big", {
+            ...baseItem(2, "reasoning-big"),
+            type: "reasoning",
+            text: largeReasoning,
+            streaming: false,
+          }),
+          wrapEvent("file-med", {
+            ...baseItem(3, "file-med"),
+            type: "file_change",
+            fileName: "src/med.ts",
+            additions: 10,
+            deletions: 0,
+            diffStr: mediumDiff,
+          }),
+          wrapEvent("file-big", {
+            ...baseItem(4, "file-big"),
+            type: "file_change",
+            fileName: "src/big.ts",
+            additions: 100,
+            deletions: 0,
+            diffStr: largeDiff,
+          }),
+          wrapEvent("shot-1", {
+            ...baseItem(5, "shot-1"),
+            type: "dynamic_tool",
+            toolName: "t3-code.preview_snapshot",
+            input: {},
+            output: {
+              content: [{ type: "image", mimeType: "image/png", data: "A".repeat(20_000) }],
+            },
+          }),
+          wrapEvent("shot-2", {
+            ...baseItem(6, "shot-2"),
+            type: "dynamic_tool",
+            toolName: "t3-code.preview_snapshot",
+            input: {},
+            output: {
+              content: [{ type: "image", mimeType: "image/png", data: "B".repeat(20_000) }],
+            },
+          }),
+          wrapEvent("shot-3", {
+            ...baseItem(7, "shot-3"),
+            type: "dynamic_tool",
+            toolName: "t3-code.preview_snapshot",
+            input: {},
+            output: {
+              content: [{ type: "image", mimeType: "image/png", data: "C".repeat(20_000) }],
+            },
+          }),
+          wrapEvent("mcp-rich", {
+            ...baseItem(8, "mcp-rich"),
+            type: "dynamic_tool",
+            toolName: "app.render",
+            input: {},
+            output: {
+              t3McpApp: {
+                attachmentId: "app-1",
+                server: "app",
+                tool: "render",
+                resourceUri: "ui://app/index.html",
+              },
+              content: [{ type: "image", mimeType: "image/png", data: "M".repeat(20_000) }],
+            },
+          }),
+        ],
+      });
+
+      yield* TestClock.adjust("8 days");
+      const pass = yield* maintenance.pruneEventStore();
+      // Only large reasoning, large file_change, and the oldest regular screenshot (shot-1) compact.
+      assert.equal(pass.compactedTurnItemCount, 3);
+
+      const items = (yield* projections.getThreadProjection(thread.id)).turnItems;
+      const byOrdinal = new Map(items.map((item) => [item.ordinal, item]));
+
+      const rMed = byOrdinal.get(1);
+      assert.equal(rMed?.type, "reasoning");
+      if (rMed?.type === "reasoning") assert.equal(rMed.text, mediumReasoning);
+
+      const rBig = byOrdinal.get(2);
+      assert.equal(rBig?.type, "reasoning");
+      if (rBig?.type === "reasoning") {
+        assert.isAtMost(Buffer.byteLength(rBig.text, "utf8"), 16_384);
+      }
+
+      const fMed = byOrdinal.get(3);
+      assert.equal(fMed?.type, "file_change");
+      if (fMed?.type === "file_change") assert.equal(fMed.diffStr, mediumDiff);
+
+      const fBig = byOrdinal.get(4);
+      assert.equal(fBig?.type, "file_change");
+      if (fBig?.type === "file_change") {
+        assert.isAtMost(Buffer.byteLength(fBig.diffStr ?? "", "utf8"), 32_768);
+      }
+
+      const shot1 = byOrdinal.get(5);
+      if (shot1?.type === "dynamic_tool") {
+        assert.include(JSON.stringify(shot1.output), "image compacted from history");
+      }
+      // Both shot-2 and shot-3 survive because mcp-rich (ordinal 8) did not consume the 2-shot cap.
+      for (const [ordinal, tag] of [
+        [6, "B"],
+        [7, "C"],
+        [8, "M"],
+      ] as const) {
+        const item = byOrdinal.get(ordinal);
+        assert.equal(item?.type, "dynamic_tool");
+        if (item?.type === "dynamic_tool") {
+          assert.include(JSON.stringify(item.output), tag.repeat(100));
+        }
+      }
+    }).pipe(Effect.provide(layerTest)),
+);

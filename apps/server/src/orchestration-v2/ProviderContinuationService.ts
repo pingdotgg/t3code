@@ -21,6 +21,7 @@ import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 const MAX_DELEGATED_COMPLETION_RETRY_ATTEMPTS = 10;
+const MAX_DELEGATED_COMPLETION_RETRY_CHECK_FAILURES = 3;
 const MAX_DELEGATED_COMPLETION_RETRY_DELAY_MS = 60_000;
 const MAX_MANAGED_WORKTREE_RETRY_ATTEMPTS = 3;
 const MANAGED_WORKTREE_RETRY_BASE_DELAY_MS = 1_000;
@@ -77,14 +78,22 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
+    const retryCheckAttempts = yield* Ref.make(new Map<string, number>());
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
-    const clearRetryAttempt = (key: string) =>
-      Ref.update(retryAttempts, (current) => {
+    const deleteRetryEntry = (attempts: Ref.Ref<Map<string, number>>, key: string) =>
+      Ref.update(attempts, (current) => {
         if (!current.has(key)) return current;
         const updated = new Map(current);
         updated.delete(key);
         return updated;
+      });
+
+    const clearRetryCheckAttempt = (key: string) => deleteRetryEntry(retryCheckAttempts, key);
+
+    const clearRetryAttempt = (key: string) =>
+      Effect.all([deleteRetryEntry(retryAttempts, key), clearRetryCheckAttempt(key)], {
+        discard: true,
       });
 
     const releaseRequestLatch = (
@@ -172,12 +181,14 @@ export const layer = Layer.effectDiscard(
       );
     });
 
-    const nextRetryDelay = (key: string, worktreeError: boolean) =>
-      Ref.modify(retryAttempts, (current) => {
+    const nextBackoffDelay = (
+      attempts: Ref.Ref<Map<string, number>>,
+      key: string,
+      maxAttempts: number,
+      baseDelay: number,
+    ) =>
+      Ref.modify(attempts, (current) => {
         const attempt = current.get(key) ?? 0;
-        const maxAttempts = worktreeError
-          ? MAX_MANAGED_WORKTREE_RETRY_ATTEMPTS
-          : MAX_DELEGATED_COMPLETION_RETRY_ATTEMPTS;
         if (attempt >= maxAttempts) {
           if (!current.has(key)) return [null, current] as const;
           const updated = new Map(current);
@@ -186,12 +197,29 @@ export const layer = Layer.effectDiscard(
         }
         const updated = new Map(current);
         updated.set(key, attempt + 1);
-        const baseDelay = worktreeError ? MANAGED_WORKTREE_RETRY_BASE_DELAY_MS : 100;
         return [
           Math.min(baseDelay * 2 ** Math.min(attempt, 10), MAX_DELEGATED_COMPLETION_RETRY_DELAY_MS),
           updated,
         ] as const;
       });
+
+    const nextRetryDelay = (key: string, worktreeError: boolean) =>
+      nextBackoffDelay(
+        retryAttempts,
+        key,
+        worktreeError
+          ? MAX_MANAGED_WORKTREE_RETRY_ATTEMPTS
+          : MAX_DELEGATED_COMPLETION_RETRY_ATTEMPTS,
+        worktreeError ? MANAGED_WORKTREE_RETRY_BASE_DELAY_MS : 100,
+      );
+
+    const nextRetryCheckDelay = (key: string, worktreeError: boolean) =>
+      nextBackoffDelay(
+        retryCheckAttempts,
+        key,
+        MAX_DELEGATED_COMPLETION_RETRY_CHECK_FAILURES,
+        worktreeError ? MANAGED_WORKTREE_RETRY_BASE_DELAY_MS : 100,
+      );
 
     // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
     const releaseIfNeverStarted = Effect.fn("ProviderContinuationService.releaseIfNeverStarted")(
@@ -413,6 +441,7 @@ export const layer = Layer.effectDiscard(
                           worktreeError,
                         },
                       );
+                      yield* clearRetryCheckAttempt(retryKey);
                       yield* disposeExhaustedDelegatedCompletion(request, completion);
                       yield* releaseRequestLatch(request);
                       return;
@@ -426,6 +455,7 @@ export const layer = Layer.effectDiscard(
                           messageIds: [completion.messageId],
                         },
                       );
+                      yield* clearRetryCheckAttempt(retryKey);
                       if (
                         currentDelegatedCompletionDelivery(projection, completion) !== undefined
                       ) {
@@ -446,8 +476,12 @@ export const layer = Layer.effectDiscard(
                                   cause: retryCause,
                                 },
                               );
-                              const fallbackDelay = yield* nextRetryDelay(retryKey, worktreeError);
+                              const fallbackDelay = yield* nextRetryCheckDelay(
+                                retryKey,
+                                worktreeError,
+                              );
                               if (fallbackDelay === null) {
+                                yield* clearRetryAttempt(retryKey);
                                 yield* disposeExhaustedDelegatedCompletion(request, completion);
                                 yield* releaseRequestLatch(request);
                                 return;

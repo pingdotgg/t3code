@@ -184,9 +184,14 @@ const make = Effect.gen(function* () {
                 cwd: checkoutRoot,
                 args: ["status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal"],
                 allowNonZeroExit: true,
+                maxOutputBytes: 16 * 1024 * 1024,
               })
               .pipe(Effect.option);
-            if (Option.isNone(listed) || listed.value.exitCode !== 0) {
+            if (
+              Option.isNone(listed) ||
+              listed.value.exitCode !== 0 ||
+              listed.value.stdoutTruncated
+            ) {
               return yield* firstError;
             }
             const resolvedRoot = path.resolve(checkoutRoot);

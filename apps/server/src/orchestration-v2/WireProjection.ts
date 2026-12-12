@@ -41,7 +41,7 @@ const MAX_ON_DEMAND_BYTES = 256 * 1024;
 export const COLD_TURN_ITEM_BODY_MAX_BYTES = 2_048;
 export const COLD_TURN_ITEM_TRIGGER_BYTES = 4_096;
 const COLD_REASONING_BODY_MAX_BYTES = 16_384;
-const COLD_REASONING_TRIGGER_BYTES = 32_768;
+export const COLD_REASONING_TRIGGER_BYTES = 32_768;
 // Even after discarding a partial UTF-8 character, an oversized item must still exceed the export limit.
 const MAX_STORED_BODY_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 4;
 const COMPACT_REASONING_THRESHOLD_CHARS = 240;
@@ -424,6 +424,12 @@ function boundFileChangeForStorage(
     : bounded;
 }
 
+export function isPreservedRichDynamicToolItem(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+): boolean {
+  return hasMcpAppReference(item.output) || previewRecordingIdFromToolItem(item) !== undefined;
+}
+
 function hasMcpAppReference(output: unknown): boolean {
   return (
     typeof output === "object" &&
@@ -550,8 +556,7 @@ export function compactTurnItemForColdStorage(
     case "dynamic_tool": {
       const input = boundDynamicValue(item.input, COLD_TURN_ITEM_BODY_MAX_BYTES);
       const hasImages = toolOutputImageBlocks(item.output).length > 0;
-      const isPreservedRichOutput =
-        hasMcpAppReference(item.output) || previewRecordingIdFromToolItem(item) !== undefined;
+      const isPreservedRichOutput = isPreservedRichDynamicToolItem(item);
       const candidateOutput =
         options?.stripInlineImages === true && !isPreservedRichOutput
           ? stripInlineImageBlocksForColdStorage(item.output)
