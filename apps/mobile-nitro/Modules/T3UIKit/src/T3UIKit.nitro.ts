@@ -89,6 +89,13 @@ export interface ImageViewerLabels {
   readonly counter: string;
 }
 
+/** Where a full-width top bar starts so it clears iPadOS window controls. */
+export interface WindowControlsInset {
+  readonly top: number;
+  readonly left: number;
+  readonly right: number;
+}
+
 /** UIKit behavior Nitro UI does not expose directly: sheets, keyboard dismissal, scroll edge effects. */
 @iOS({ language: "swift", implementation: { className: "HybridT3UIKit" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3UIKit" } })
@@ -350,4 +357,11 @@ export declare class T3UIKit extends HybridObject {
 
   /** Subscribes to iOS chrome posture changes (folding/unfolding or rotating an iPhone Duo). */
   setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void;
+
+  /**
+   * Where a full-width top bar in `content` goes to clear the window controls an iPadOS 26+ window
+   * puts in a top corner: beside them in a regular-width window, below them in a compact one.
+   * Undefined without window controls, and always on Android.
+   */
+  windowControlsInset(content: ViewController): WindowControlsInset | undefined;
 }

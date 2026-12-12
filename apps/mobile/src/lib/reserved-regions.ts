@@ -21,6 +21,12 @@ export interface NativeLayoutMetrics {
   readonly reservedRegions: ReadonlyArray<ReservedRegion>;
   /** How far above the bottom edge UIKit floats a 48pt bottom bar, level with its tab bar. iOS 27.1+. */
   readonly bottomBarInset?: number;
+  /** Top-corner insets needed to clear iPadOS 26+ windowed traffic-light controls, when present. */
+  readonly windowControls?: {
+    readonly top: number;
+    readonly left: number;
+    readonly right: number;
+  };
 }
 
 function isFullHeightDivision(region: ReservedRegion, metrics: NativeLayoutMetrics) {
@@ -90,4 +96,17 @@ export function deriveSharedTopBand(metrics: NativeLayoutMetrics | null) {
     return { height, left: block.x + block.width, right: 0 };
   }
   return null;
+}
+
+/**
+ * How a full-width top bar clears iPadOS 26+ windowed traffic lights: beside them horizontally in
+ * regular-width windows, or below them vertically in narrow compact windows so controls stay wide.
+ */
+export function deriveWindowControlsBarInset(metrics: NativeLayoutMetrics | null) {
+  const controls = metrics?.windowControls;
+  if (!metrics || !controls) return null;
+  if (metrics.horizontalSizeClass === "regular") {
+    return { top: 0, left: controls.left, right: controls.right };
+  }
+  return { top: controls.top, left: 0, right: 0 };
 }

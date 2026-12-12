@@ -1252,6 +1252,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun chromePosture(): String = "phone"
 
+  override fun windowControlsInset(content: HybridViewControllerSpec): WindowControlsInset? = null
+
   override fun setOnChromePostureChanged(listener: Callback<(posture: String) -> Unit>?) {
     // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
   }

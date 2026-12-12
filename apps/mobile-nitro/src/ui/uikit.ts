@@ -1,7 +1,8 @@
-import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
+import { type ImageViewerItem, T3UIKit, type WindowControlsInset } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
+import type { ViewController } from "nitro-ui-renderer";
 
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText } from "../platform/native.ts";
@@ -291,6 +292,12 @@ export function getChromePosture(): string {
 export function setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void {
   native ??= new T3UIKit();
   native.setOnChromePostureChanged(listener);
+}
+
+/** See T3UIKit.windowControlsInset. */
+export function getWindowControlsInset(content: ViewController): WindowControlsInset | undefined {
+  native ??= new T3UIKit();
+  return native.windowControlsInset(content);
 }
 
 /** A native alert with Cancel and `actionTitle`; resolves whether the action was chosen. */
