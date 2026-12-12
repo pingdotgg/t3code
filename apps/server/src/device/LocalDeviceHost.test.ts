@@ -423,7 +423,11 @@ it.effect.each([
 ])("configures supported emulator cameras for $name", ({ front, back, code, extra, expected }) =>
   Effect.gen(function* () {
     const result = yield* LocalDeviceHost.__testing
-      .hubEnvironment({ ANDROID_HOME: "/sdk", EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: extra })
+      .hubEnvironment({
+        ANDROID_HOME: "/sdk",
+        JAVA_HOME: "/jdk",
+        EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: extra,
+      })
       .pipe(
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HostProcess.UserId, 1000),
@@ -440,6 +444,84 @@ it.effect.each([
       );
     expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
   }),
+);
+
+const macJbr = "/Applications/Android Studio.app/Contents/jbr/Contents/Home";
+const windowsJbr = "C:\\Program Files\\Android\\Android Studio\\jbr";
+it.effect.each([
+  {
+    name: "only the macOS java launcher",
+    platform: "darwin",
+    environment: { PATH: "/usr/bin" },
+    files: ["/usr/bin/java", `${macJbr}/bin/java`],
+    working: [],
+    expected: macJbr,
+  },
+  {
+    name: "a macOS system JDK",
+    platform: "darwin",
+    environment: { PATH: "/usr/bin" },
+    files: ["/usr/bin/java", `${macJbr}/bin/java`],
+    working: ["/usr/bin/java"],
+    expected: undefined,
+  },
+  {
+    name: "a broken java shim on PATH",
+    platform: "linux",
+    environment: { HOME: "/home/u", PATH: "/shims:/usr/bin" },
+    files: ["/shims/java", "/opt/android-studio/jbr/bin/java"],
+    working: [],
+    expected: "/opt/android-studio/jbr",
+  },
+  {
+    name: "a working JDK on PATH",
+    platform: "linux",
+    environment: { HOME: "/home/u", PATH: "/jdk/bin:/usr/bin" },
+    files: ["/jdk/bin/java", "/opt/android-studio/jbr/bin/java"],
+    working: ["/jdk/bin/java"],
+    expected: undefined,
+  },
+  {
+    name: "an explicit JAVA_HOME",
+    platform: "darwin",
+    environment: { PATH: "", JAVA_HOME: "/jdk" },
+    files: [`${macJbr}/bin/java`],
+    working: [],
+    expected: "/jdk",
+  },
+  {
+    name: "Windows without Java",
+    platform: "win32",
+    environment: { USERPROFILE: "C:\\Users\\u", Path: "C:\\Windows" },
+    files: [`${windowsJbr}\\bin\\java.exe`],
+    working: [],
+    expected: windowsJbr,
+  },
+] as const)(
+  "gives the hub Android Studio's JDK with $name",
+  ({ platform, environment, files, working, expected }) =>
+    Effect.gen(function* () {
+      const result = yield* LocalDeviceHost.__testing
+        .hubEnvironment({ ...environment, ANDROID_HOME: "/sdk" })
+        .pipe(
+          Effect.provideService(HostProcess.Platform, platform),
+          Effect.provideService(HostProcess.UserId, 1000),
+          Effect.provideService(
+            FileSystem.FileSystem,
+            FileSystem.makeNoop({
+              exists: (file) => Effect.succeed((files as ReadonlyArray<string>).includes(file)),
+            }),
+          ),
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput((working as ReadonlyArray<string>).includes(input.command) ? 0 : 1),
+              ),
+          }),
+          Effect.provide(platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix),
+        );
+      expect(result.JAVA_HOME).toBe(expected);
+    }),
 );
 
 it.effect("keeps local Android and iOS available without ffmpeg", () =>
