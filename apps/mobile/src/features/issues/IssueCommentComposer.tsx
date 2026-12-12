@@ -24,23 +24,15 @@ import {
   useComposerChrome,
   useComposerTextStyle,
 } from "../../components/ComposerSurface";
-import {
-  ComposerActionButton,
-  ComposerInlineControl,
-  ComposerToolbarRow,
-} from "../../components/ComposerToolbar";
+import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import {
-  ComposerDictationCancelAction,
-  ComposerDictationDraftContent,
+  ComposerDictationButton,
   ComposerDictationError,
-  ComposerDictationPrimaryAction,
-  ComposerDictationStartAction,
-  ComposerDictationStatus,
-  ComposerDictationToolbar,
-  useDictationAccessibilityFocus,
+  ComposerDictationLevelPill,
+  VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
@@ -81,7 +73,11 @@ export function IssueCommentComposer(props: {
   const chrome = useComposerChrome();
   const [focused, setFocused] = useState(false);
   // Animate only while typing, as the thread composer does; a restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(bodyText, draft, Platform.OS === "ios" && focused);
+  const compactEditor = useCompactComposerEditor(
+    bodyText,
+    draft.length > 0,
+    Platform.OS === "ios" && focused,
+  );
   const [contentHeight, setContentHeight] = useState(0);
   const twoLineEditorHeight = Math.max(
     bodyText.lineHeight * 2,
@@ -97,17 +93,18 @@ export function IssueCommentComposer(props: {
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
   });
-  const voicePresentation = resolveVoiceComposerPresentation(
-    voiceInput.state,
-    voiceInput.elapsedSeconds,
-  );
-  const dictating = voicePresentation.statusKind === "active";
-  const {
-    startRef: dictationStartRef,
-    finishRef: dictationFinishRef,
-    focusStart,
-    focusFinish,
-  } = useDictationAccessibilityFocus();
+  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state);
+  // The bars cover the draft from the start of recording until the transcript lands.
+  const dictationCoversDraft =
+    !voiceInput.draftHadText &&
+    (voiceInput.state.phase === "recording" ||
+      voiceInput.state.phase === "transcribing" ||
+      voiceInput.state.phase === "post-processing");
+  // A comment that already had text stays readable; its level floats above the composer instead.
+  const dictationLevelFloats =
+    voiceInput.draftHadText &&
+    (voiceInput.state.phase === "recording" || voiceInput.state.phase === "transcribing");
+  const firstLineHeight = Math.ceil(bodyText.lineHeight);
   const locked = posting || voiceInput.blocksSubmission;
   const canSend = props.blocked === null && !locked && draft.trim().length > 0;
 
@@ -203,16 +200,52 @@ export function IssueCommentComposer(props: {
       </View>
     </Menu>
   ) : null;
-  const dictationStart = (
-    <ComposerDictationStartAction
-      ref={dictationStartRef}
+  const dictationButton = (
+    <ComposerDictationButton
       size={chrome.controlSize}
       state={voiceInput.state}
+      statusLabel={voicePresentation.statusLabel}
       isAvailable={voiceInput.isAvailable}
       disabled={locked}
       onStart={voiceInput.start}
+      onStop={voiceInput.stop}
       onCancel={voiceInput.cancel}
     />
+  );
+  // Keep the editor mounted at opacity 0 under the bars so its draft, height, and focus stay intact.
+  const coverableEditor = (
+    <>
+      <View
+        collapsable={false}
+        accessibilityElementsHidden={dictationCoversDraft}
+        importantForAccessibility={dictationCoversDraft ? "no-hide-descendants" : "auto"}
+        pointerEvents={dictationCoversDraft ? "none" : "auto"}
+        style={[
+          { opacity: dictationCoversDraft ? 0 : 1 },
+          props.audiences ? undefined : { flex: 1, minHeight: 0 },
+        ]}
+      >
+        {editor}
+      </View>
+      {dictationCoversDraft ? (
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          pointerEvents="none"
+          className="absolute inset-x-0 top-0 flex-row items-center"
+          style={
+            props.audiences || compactEditor.isExpanded
+              ? {
+                  top: props.audiences ? 0 : compactEditor.editorProps.contentInsetVertical,
+                  height: firstLineHeight,
+                }
+              : { bottom: 0 }
+          }
+        >
+          <VoiceWaveform audioLevels={voiceInput.audioLevels} height={firstLineHeight} />
+        </View>
+      ) : null}
+    </>
   );
 
   return (
@@ -230,6 +263,11 @@ export function IssueCommentComposer(props: {
         pointerEvents="none"
       />
       <View className="w-full self-center" style={{ maxWidth: props.contentMaxWidth }}>
+        {dictationLevelFloats ? (
+          <View pointerEvents="none" className="absolute inset-x-0 bottom-full z-10 pb-2">
+            <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
+          </View>
+        ) : null}
         <ComposerSurface
           animateLayout={false}
           tone={props.audiences && audience === "internal" ? "warning" : undefined}
@@ -256,28 +294,27 @@ export function IssueCommentComposer(props: {
             <>
               <ComposerDictationError
                 error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
+                code={voiceInput.state.errorCode}
                 onDismiss={voiceInput.cancel}
               />
               {props.audiences ? (
-                <ComposerDictationDraftContent compact hidden={dictating}>
-                  <View className="px-3.5 pt-3 pb-1">{editor}</View>
-                  {/* Send stays where the one-row composer and the dictation toolbar put it. */}
+                <View>
+                  <View className="px-3.5 pt-3 pb-1">
+                    <View>{coverableEditor}</View>
+                  </View>
+                  {/* Send stays where the one-row composer puts it. */}
                   <View
                     className="flex-row items-center"
                     style={{ paddingLeft: EDITOR_LEADING_INSET - 8 }}
                   >
                     <View className="min-w-0 flex-1 items-start">{audienceMenu}</View>
-                    {dictationStart}
+                    {dictationButton}
                     {sendButton}
                   </View>
-                </ComposerDictationDraftContent>
+                </View>
               ) : (
                 <View onLayout={compactEditor.onRowLayout}>
-                  <ComposerDictationDraftContent
-                    className="flex-row items-end"
-                    compact
-                    hidden={dictating}
-                  >
+                  <View className="flex-row items-end">
                     <View style={{ width: EDITOR_LEADING_INSET - 8 }} />
                     <Animated.View
                       className="min-w-0 flex-1"
@@ -290,13 +327,11 @@ export function IssueCommentComposer(props: {
                     />
                     {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
                     <Animated.View
-                      style={[
-                        compactEditor.editorStyle,
-                        // iOS destroys a view under display: none; the editor would lose its focus and caret.
-                        Platform.OS === "android" && dictating ? { display: "none" } : undefined,
-                      ]}
+                      accessible={dictationCoversDraft || undefined}
+                      accessibilityLabel={dictationCoversDraft ? gt`Leave a comment` : undefined}
+                      style={compactEditor.editorStyle}
                     >
-                      {editor}
+                      {coverableEditor}
                     </Animated.View>
                     <View
                       className="min-w-0 shrink flex-row items-center"
@@ -306,59 +341,12 @@ export function IssueCommentComposer(props: {
                           : undefined
                       }
                     >
-                      {dictationStart}
+                      {dictationButton}
                       {sendButton}
                     </View>
-                  </ComposerDictationDraftContent>
+                  </View>
                 </View>
               )}
-              <Animated.View
-                accessibilityElementsHidden={!dictating}
-                collapsable={false}
-                importantForAccessibility={dictating ? "auto" : "no-hide-descendants"}
-                pointerEvents={dictating ? "auto" : "none"}
-                style={{ position: "absolute", bottom: chrome.paddingVertical, left: 0, right: 0 }}
-              >
-                <ComposerDictationToolbar
-                  showsDictation={dictating}
-                  onShown={focusFinish}
-                  onHidden={focusStart}
-                  visible={dictating}
-                >
-                  <ComposerToolbarRow
-                    paddingBottom={0}
-                    paddingHorizontal={0}
-                    paddingTop={0}
-                    style={{ gap: 0 }}
-                  >
-                    <ComposerDictationCancelAction
-                      size={chrome.controlSize}
-                      presentation={voicePresentation}
-                      onCancel={voiceInput.cancel}
-                    />
-                    <ComposerDictationStatus
-                      audioLevels={voiceInput.audioLevels}
-                      elapsedSeconds={voiceInput.elapsedSeconds}
-                      phase={voiceInput.state.phase}
-                      presentation={voicePresentation}
-                    />
-                    <View className="shrink-0 flex-row items-center">
-                      <ComposerDictationPrimaryAction
-                        ref={dictationFinishRef}
-                        size={chrome.controlSize}
-                        state={voiceInput.state}
-                        presentation={voicePresentation}
-                        isAvailable={voiceInput.isAvailable}
-                        disabled={locked}
-                        onStart={voiceInput.start}
-                        onConfirm={voiceInput.stop}
-                        onCancel={voiceInput.cancel}
-                      />
-                      {voicePresentation.showsSend ? sendButton : null}
-                    </View>
-                  </ComposerToolbarRow>
-                </ComposerDictationToolbar>
-              </Animated.View>
             </>
           )}
         </ComposerSurface>

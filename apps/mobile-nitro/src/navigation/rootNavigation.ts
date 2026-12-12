@@ -113,9 +113,10 @@ export function attachRootNavigation(ref: Container | null): void {
 export function flushRootNavigation(): void {
   const link = queued;
   queued = null;
-  if (link !== null) openAppLink(link);
   syncComposeTabVisibility();
+  // Before the link: its thread is not on a stack yet, so recording would drop its pending prompt.
   recordRootNavigationState();
+  if (link !== null) openAppLink(link);
 }
 
 function tabsState(): NavState | undefined {
@@ -334,7 +335,7 @@ const routeParams = (route: { readonly params?: object }) =>
   (route.params ?? {}) as Readonly<Record<string, unknown>>;
 
 function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
-  const chats = stackOf("Chats");
+  const chats = stackOf(hasTab("Chats") ? "Chats" : "SettingsTab");
   if (!chats) return false;
   return chats.routes.some(
     (route) =>
@@ -493,8 +494,11 @@ export function openAppLink(link: AppLink): void {
       const isThread = (route: NavRoute) =>
         routeParams(route).environmentId === link.environmentId &&
         routeParams(route).threadId === link.threadId;
+      // An unmounted tab gets its stack on a later state change, which resolves the prompt then.
+      const tab = hasTab("Chats") ? "Chats" : "SettingsTab";
+      const tabMounted = stackOf(tab) !== undefined;
       showDetailInTab(
-        hasTab("Chats") ? "Chats" : "SettingsTab",
+        tab,
         { name: "Thread", params: thread },
         detail === null ? [] : [detail],
         (route) =>
@@ -503,7 +507,7 @@ export function openAppLink(link: AppLink): void {
           (link.kind !== "thread-file" || routeParams(route).path === link.path) &&
           (link.kind !== "thread-mcp-app" || routeParams(route).itemId === link.itemId),
       );
-      if (link.kind === "thread" && link.promptSearch) {
+      if (link.kind === "thread" && link.promptSearch && tabMounted) {
         resolvePendingThreadPromptLink(isThreadOnActiveStack);
       }
       return;

@@ -6,7 +6,6 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "../threadPullRequests.ts";
-import { hasUnseenRunFailure } from "./threadSettled.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
@@ -22,10 +21,17 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   return groups;
 }
 
-// Each block takes its highest member's position in the normal shelf order.
-export function adjacentGroupMembers<T extends Grouped>(threads: readonly T[]): readonly T[] {
+// Each block takes its highest member's position in the shelf order. With `groupsFirst`, the
+// blocks keep that order but list before every ungrouped thread. Pinned keeps the order of its
+// pins, and Settled the order it pages in, so neither asks for it.
+export function adjacentGroupMembers<T extends Grouped>(
+  threads: readonly T[],
+  groupsFirst = false,
+): readonly T[] {
   const groups = threadGroups(threads);
   if (groups.size === 0) return threads;
+  if (groupsFirst)
+    return [...groups.values()].flat().concat(threads.filter((thread) => !thread.group));
   const result: T[] = [];
   for (const thread of threads) {
     if (!thread.group) result.push(thread);
@@ -38,67 +44,17 @@ export function adjacentGroupMembers<T extends Grouped>(threads: readonly T[]): 
   return result;
 }
 
-type InboxMember = Grouped &
-  Pick<
-    EnvironmentThreadShell,
-    | "hasActionableProposedPlan"
-    | "hasPendingApprovals"
-    | "hasPendingUserInput"
-    | "interactionMode"
-    | "latestRun"
-    | "pendingSubagentRequest"
-    | "runtime"
-  > & {
-    readonly pendingGuestMessageCount?: number | undefined;
-    readonly lastVisitedAt?: string | null | undefined;
-  };
-
-function needsAttention(thread: InboxMember) {
-  return (
-    thread.hasPendingApprovals ||
-    thread.hasPendingUserInput ||
-    thread.pendingSubagentRequest != null ||
-    (thread.pendingGuestMessageCount ?? 0) > 0 ||
-    hasUnseenRunFailure(thread) ||
-    // A usage limit, or a failure with no failed run to date it, stays until the user acts.
-    (thread.runtime?.status === "failed" &&
-      (thread.runtime.lastErrorClass === "usage_limit" || thread.latestRun?.status !== "failed")) ||
-    (thread.interactionMode === "plan" && thread.hasActionableProposedPlan)
-  );
-}
-
-// Moves each group to one inbox shelf. A pinned member keeps the whole group in Pinned. Otherwise
-// a working member hides the group in Working until a member needs attention. Snoozed and settled
-// members are not passed in: those decisions stay per thread.
-export function placeInboxGroups<T extends InboxMember>(pinned: T[], active: T[], working: T[]) {
+// A pinned member keeps the whole group in Pinned. Snoozed and settled members are not passed in:
+// those decisions stay per thread.
+export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
   const pinnedGroups = new Set<string>();
   for (const thread of pinned) if (thread.group) pinnedGroups.add(thread.group.id);
-  const workingGroups = new Set<string>();
-  for (const thread of working) {
-    if (thread.group && !pinnedGroups.has(thread.group.id)) workingGroups.add(thread.group.id);
+  if (pinnedGroups.size === 0) return;
+  const stay: T[] = [];
+  for (const thread of active.splice(0)) {
+    (thread.group && pinnedGroups.has(thread.group.id) ? pinned : stay).push(thread);
   }
-  if (pinnedGroups.size === 0 && workingGroups.size === 0) return;
-  // A member can ask while it still works: a guest message waits on a running thread.
-  for (const shelf of [active, working]) {
-    for (const thread of shelf) {
-      if (thread.group && needsAttention(thread)) workingGroups.delete(thread.group.id);
-    }
-  }
-  const shelves = [pinned, active, working];
-  for (const [index, threads] of shelves.map((shelf) => shelf.splice(0)).entries()) {
-    for (const thread of threads) {
-      const id = thread.group?.id;
-      const shelf =
-        id === undefined
-          ? shelves[index]!
-          : pinnedGroups.has(id)
-            ? pinned
-            : workingGroups.has(id)
-              ? working
-              : active;
-      shelf.push(thread);
-    }
-  }
+  active.push(...stay);
 }
 
 type GroupMember = Pick<
@@ -123,7 +79,7 @@ function pullRequestIdentity(thread: GroupMember) {
   return legacy ? threadPullRequestKeyOf(legacyThreadPullRequestKey(legacy)) : null;
 }
 
-/** The traits that differ between the members of a group. Rows show only these. */
+/** The traits that differ between the members of a group. Mobile rows show only these. */
 export interface GroupDifferences {
   readonly environment: boolean;
   readonly model: boolean;
@@ -171,7 +127,7 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
   };
 });
 
-export function groupDifferences<T extends GroupMember>(
+function groupDifferences<T extends GroupMember>(
   members: readonly T[],
   projectKey: (thread: T) => string,
 ): GroupDifferences {
