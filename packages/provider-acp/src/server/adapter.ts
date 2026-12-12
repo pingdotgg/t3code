@@ -2768,9 +2768,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     instanceId: options.instanceId,
     driver,
     checksVersionAtHandshake: flavor.checksVersionAtHandshake === true,
-    getCapabilities: Effect.fn("AcpAdapter.getCapabilities")(function* () {
-      return yield* readCapabilities;
-    }),
+    getCapabilities: Effect.fn("AcpAdapter.getCapabilities", { attributes: routineSpan })(
+      function* () {
+        return yield* readCapabilities;
+      },
+    ),
     planSelectionTransition: Effect.fn("AcpAdapter.planSelectionTransition")(function (input) {
       return Effect.succeed(acpSelectionTransition(input));
     }),

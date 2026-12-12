@@ -32,6 +32,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as OpenCodeAdapterV2 from "./adapter.ts";
 import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -181,20 +182,22 @@ function selectOpenCodeRuntimeAdapter(input: {
   return {
     instanceId: input.v1.instanceId,
     driver: DRIVER_KIND,
-    getCapabilities: Effect.fn("OpenCodeDriver.getCapabilities")(function* () {
-      const probed = Option.getOrUndefined(yield* input.probe.lastSuccess);
-      const adapter = yield* pick(Effect.succeed(probed));
-      const capabilities = yield* adapter.getCapabilities();
-      return {
-        ...capabilities,
-        turns: {
-          ...capabilities.turns,
-          supportsNativeGoals:
-            capabilities.turns.supportsNativeGoals ??
-            (probed?.generation === "v2" && compareSemverVersions(probed.version, "2.2.5") >= 0),
-        },
-      };
-    }),
+    getCapabilities: Effect.fn("OpenCodeDriver.getCapabilities", { attributes: routineSpan })(
+      function* () {
+        const probed = Option.getOrUndefined(yield* input.probe.lastSuccess);
+        const adapter = yield* pick(Effect.succeed(probed));
+        const capabilities = yield* adapter.getCapabilities();
+        return {
+          ...capabilities,
+          turns: {
+            ...capabilities.turns,
+            supportsNativeGoals:
+              capabilities.turns.supportsNativeGoals ??
+              (probed?.generation === "v2" && compareSemverVersions(probed.version, "2.2.5") >= 0),
+          },
+        };
+      },
+    ),
     planSelectionTransition: (transition) =>
       Effect.flatMap(hot, (adapter) => adapter.planSelectionTransition(transition)),
     openSession: (session) =>

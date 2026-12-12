@@ -29,6 +29,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -308,9 +309,11 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
     driver: MUSE_PROVIDER,
-    getCapabilities: Effect.fn("MuseAdapter.getCapabilities")(function () {
-      return Effect.succeed(MuseProviderCapabilitiesV2);
-    }),
+    getCapabilities: Effect.fn("MuseAdapter.getCapabilities", { attributes: routineSpan })(
+      function () {
+        return Effect.succeed(MuseProviderCapabilitiesV2);
+      },
+    ),
     planSelectionTransition: Effect.fn("MuseAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
