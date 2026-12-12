@@ -84,7 +84,12 @@ export class McpProviderSessions extends Context.Service<
   {
     readonly startupFailures: Effect.Effect<ReadonlyArray<StartupFailure>>;
     readonly startupFailureChanges: Stream.Stream<ReadonlyArray<StartupFailure>>;
-    readonly reportStartupFailure: (failure: StartupFailure) => Effect.Effect<void>;
+    readonly reportStartup: (
+      threadId: ThreadId,
+      instanceId: ProviderInstanceId,
+      name: string,
+      failure: Pick<McpStartupFailure, "canDisable" | "signIn"> | null,
+    ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
     ) => Effect.Effect<void>;
@@ -309,19 +314,37 @@ const make = Effect.gen(function* () {
   return McpProviderSessions.of({
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
-    reportStartupFailure: Effect.fn("McpProviderSessions.reportStartupFailure")(function (failure) {
-      return SubscriptionRef.updateSome(failures, (current) => {
-        const index = current.findIndex(
-          (entry) => entry.instanceId === failure.instanceId && entry.name === failure.name,
-        );
-        if (index < 0) return Option.some([...current, failure]);
-        const previous = current[index]!;
-        return previous.canDisable === failure.canDisable &&
-          previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
-          ? Option.none()
-          : Option.some(current.with(index, failure));
-      });
-    }),
+    reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
+      function* (threadId, instanceId, name, status) {
+        if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
+        const session = (yield* Ref.get(store)).sessions.get(threadId);
+        const supplied = session?.tools?.servers.some((server) => server.name === name);
+        const definedBy = !supplied
+          ? "agent"
+          : session?.mcpProject?.servers.has(name)
+            ? "project"
+            : "settings";
+        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        yield* SubscriptionRef.updateSome(failures, (current) => {
+          const index = current.findIndex(
+            (entry) =>
+              entry.instanceId === instanceId &&
+              entry.name === name &&
+              entry.definedBy === definedBy &&
+              entry.projectId === projectId,
+          );
+          if (status === null)
+            return index < 0 ? Option.none() : Option.some(current.toSpliced(index, 1));
+          const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
+          if (index < 0) return Option.some([...current, failure]);
+          const previous = current[index]!;
+          return previous.canDisable === failure.canDisable &&
+            previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
+            ? Option.none()
+            : Option.some(current.with(index, failure));
+        });
+      },
+    ),
     clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
       return SubscriptionRef.updateSome(failures, (current) =>
         current.some(matches)

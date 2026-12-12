@@ -12,7 +12,6 @@ import {
   mcpServerVariableRecord,
   ProviderMcpSignInError,
   type ResolvedMcpServer,
-  type ProviderInstanceId,
   type ProviderMcpSignInCompleteInput,
   type ProviderMcpSignInCompleteResult,
   type ProviderMcpSignInStartInput,
@@ -140,10 +139,14 @@ const make = Effect.gen(function* () {
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const signedIn = Effect.fn("McpSignIn.signedIn")(
-    function* (server: string, instanceId?: ProviderInstanceId) {
+    function* (server: string, target?: ProviderMcpSignInStartInput) {
       yield* mcpSessions.clearStartupFailures(
         (entry) =>
-          entry.name === server && (instanceId === undefined || entry.instanceId === instanceId),
+          entry.name === server &&
+          (target === undefined
+            ? entry.definedBy === "settings"
+            : entry.signIn?.threadId === target.threadId &&
+              entry.signIn.providerThreadId === target.providerThreadId),
       );
       if (Option.isNone(settings)) return;
       const current = yield* settings.value.getSettings;
@@ -340,8 +343,7 @@ const make = Effect.gen(function* () {
         providerThread,
         server: input.server,
       });
-      if (authorizationUrl === null)
-        yield* signedIn(input.server, providerThread.providerInstanceId);
+      if (authorizationUrl === null) yield* signedIn(input.server, input);
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
@@ -417,7 +419,7 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        yield* signedIn(input.server);
+        yield* signedIn(input.server, input);
         yield* connectSignedIn(input);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
@@ -427,7 +429,7 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
-      yield* signedIn(input.server, providerThread.providerInstanceId);
+      yield* signedIn(input.server, input);
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>

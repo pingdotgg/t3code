@@ -8,6 +8,8 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type ProjectId,
+  type ProjectSettingsOverrides,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -94,16 +96,24 @@ export function ToolsSettingsPanel() {
 
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
-  const { scope } = useSettingsScope();
+  const { scope, groups } = useSettingsScope();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   // Changing servers and reading other agents' configs both need the providers permission.
   const canManage = useAtomValue(
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
+  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
   const failures =
-    useAtomValue(mcpFailuresByEnvironmentAtom).find(
-      (entry) => entry.environmentId === environmentId,
-    )?.failures ?? [];
+    useAtomValue(mcpFailuresByEnvironmentAtom)
+      .find((entry) => entry.environmentId === environmentId)
+      ?.failures.filter(
+        ({ projectId }) =>
+          !projectScoped ||
+          projectId === null ||
+          scope.members.some(
+            (member) => member.environmentId === environmentId && member.id === projectId,
+          ),
+      ) ?? [];
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
   // A server just added at an address signs in as soon as its row shows it offers one.
@@ -116,8 +126,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     },
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
-  // Servers are environment-wide, like the other settings a project scope can't change.
+  // Environment servers can only be edited under All projects.
   const canEdit = canManage && canWriteSettings && settings !== null && !projectScoped;
   const editDisabledReason = !canManage
     ? undefined
@@ -137,50 +146,92 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     <SettingsPageContainer>
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
-          {failures.map(({ name, instanceId, provider, signIn, canDisable }) => {
-            const config = configOf(configs, name);
-            const agent = !isT3McpServer(settings, name);
-            const locked = agent
-              ? isManagedSettingPath(policy, "disabledAgentMcpServers")
-                ? managed
-                : undefined
-              : lockedReason(name);
-            return (
-              <SettingsRow
-                key={JSON.stringify([instanceId, name])}
-                title={
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-                    <span className="truncate">{name}</span>
-                  </span>
-                }
-                description={
-                  signIn
-                    ? gt`${{ provider }} needs a sign-in`
-                    : gt`Failed to start in ${{ provider }}`
-                }
-                control={
-                  <div className="flex items-center gap-3">
-                    {signIn ? (
-                      <McpSessionSignIn environmentId={environmentId} server={name} {...signIn} />
-                    ) : null}
-                    {config || (agent && canDisable) ? (
-                      <EditControl lockedReason={locked} disabledReason={editDisabledReason}>
-                        <RemoveMcpServer
-                          environmentId={environmentId}
-                          name={name}
-                          source={
-                            config ? { config } : { serversOff: settings.disabledAgentMcpServers }
+          {failures.map(
+            ({ name, instanceId, provider, signIn, canDisable, definedBy, projectId }) => {
+              const project =
+                projectId &&
+                groups.find((group) =>
+                  group.memberProjects.some(
+                    (member) => member.environmentId === environmentId && member.id === projectId,
+                  ),
+                );
+              const overrides = projectId
+                ? settings.projectSettingsOverrides[projectId]
+                : undefined;
+              const config = definedBy === "settings" ? configOf(configs, name) : undefined;
+              const source = config
+                ? { config }
+                : definedBy === "project" && projectId && overrides?.mcpServers?.[name]?.transport
+                  ? { projectId, overrides }
+                  : definedBy === "agent" && canDisable && !isT3McpServer(settings, name)
+                    ? { serversOff: settings.disabledAgentMcpServers }
+                    : null;
+              const path =
+                definedBy === "agent"
+                  ? "disabledAgentMcpServers"
+                  : definedBy === "project"
+                    ? `projectSettingsOverrides.${projectId}.mcpServers.${name}`
+                    : `mcpServers.${name}`;
+              const locked = isManagedSettingPath(policy, path) ? managed : undefined;
+              return (
+                <SettingsRow
+                  key={JSON.stringify([instanceId, name, definedBy, projectId])}
+                  title={
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+                      <span className="truncate">{name}</span>
+                      {projectId ? (
+                        <span className="truncate text-xs text-muted-foreground">
+                          {project ? project.displayName : projectId}
+                        </span>
+                      ) : null}
+                    </span>
+                  }
+                  description={
+                    signIn ? (
+                      <span className="flex flex-wrap gap-x-2">
+                        {gt`${{ provider }} needs a sign-in`}
+                        <Link
+                          className="underline underline-offset-2 hover:text-foreground"
+                          to="/$environmentId/$threadId"
+                          params={{ environmentId, threadId: signIn.threadId }}
+                        >{gt`Open thread`}</Link>
+                      </span>
+                    ) : (
+                      gt`Failed to start in ${{ provider }}`
+                    )
+                  }
+                  control={
+                    <div className="flex items-center gap-3">
+                      {signIn ? (
+                        <McpSessionSignIn environmentId={environmentId} server={name} {...signIn} />
+                      ) : null}
+                      {source ? (
+                        <EditControl
+                          lockedReason={locked}
+                          disabledReason={
+                            definedBy === "project" && canWriteSettings
+                              ? undefined
+                              : editDisabledReason
                           }
-                          disabled={!canEdit || locked !== undefined}
-                        />
-                      </EditControl>
-                    ) : null}
-                  </div>
-                }
-              />
-            );
-          })}
+                        >
+                          <RemoveMcpServer
+                            environmentId={environmentId}
+                            name={name}
+                            source={source}
+                            disabled={
+                              locked !== undefined ||
+                              (definedBy === "project" ? !canWriteSettings : !canEdit)
+                            }
+                          />
+                        </EditControl>
+                      ) : null}
+                    </div>
+                  }
+                />
+              );
+            },
+          )}
         </SettingsSection>
       ) : null}
       <SettingsSection
@@ -432,6 +483,7 @@ function RemoveMcpServer({
   readonly name: string;
   readonly source:
     | { readonly config: McpServerConfig }
+    | { readonly projectId: ProjectId; readonly overrides: ProjectSettingsOverrides }
     | { readonly serversOff: ReadonlyArray<string> };
   readonly disabled: boolean;
   readonly compact?: boolean;
@@ -441,29 +493,40 @@ function RemoveMcpServer({
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
+  const removeServer = async () => {
+    if ("serversOff" in source) {
+      return writeAgentMcpServerOff(
+        environmentId,
+        source.serversOff,
+        { server: name, off: true },
+        (disabledAgentMcpServers) =>
+          save({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+      );
+    }
+    if ("projectId" in source) {
+      const mcpServers = { ...source.overrides.mcpServers };
+      delete mcpServers[name];
+      return save({
+        environmentId,
+        input: {
+          patch: {
+            projectSettingsOverrides: {
+              [source.projectId]: { ...source.overrides, mcpServers },
+            },
+          },
+        },
+      });
+    }
+    // Remove the grant first, even if another client just signed in.
+    if (source.config.transport.type === "http") {
+      const result = await signOut({ environmentId, input: { server: name } });
+      if (result._tag === "Failure") return result;
+    }
+    return save({ environmentId, input: { patch: { mcpServers: { [name]: null } } } });
+  };
   const remove = async () => {
     setRemoving("busy");
-    // The sign-in goes first: a removed server's grant would outlive it, unreachable. Any HTTP
-    // server, since another client may have signed it in after this list was read.
-    const signedOut =
-      "config" in source && source.config.transport.type === "http"
-        ? await signOut({ environmentId, input: { server: name } })
-        : undefined;
-    const result =
-      signedOut?._tag === "Failure"
-        ? signedOut
-        : "serversOff" in source
-          ? await writeAgentMcpServerOff(
-              environmentId,
-              source.serversOff,
-              { server: name, off: true },
-              (disabledAgentMcpServers) =>
-                save({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
-            )
-          : await save({
-              environmentId,
-              input: { patch: { mcpServers: { [name]: null } } },
-            });
+    const result = await removeServer();
     setRemoving(null);
     toastManager.add(
       result._tag === "Failure"
@@ -503,7 +566,7 @@ function RemoveMcpServer({
                   Agents in T3 Code will stop loading this server. The original config stays in
                   place. You can turn it back on under Found in your agents.
                 </T>
-              ) : source.config.transport.type === "http" ? (
+              ) : "config" in source && source.config.transport.type === "http" ? (
                 <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
               ) : (
                 <T>Agents stop getting it from T3 Code.</T>

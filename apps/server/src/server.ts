@@ -830,20 +830,20 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       // A removed or disabled server won't start again to report recovery.
       const changes = yield* settings.subscribeChanges;
-      let previous = yield* settings.getSettings.pipe(
-        Effect.map((current) => current.mcpServers),
-        Effect.orElseSucceed(() => undefined),
-      );
+      let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
       yield* changes.pipe(
         Stream.runForEach((current) => {
           const before = previous;
-          previous = current.mcpServers;
-          return sessions.clearStartupFailures(
-            ({ name }) =>
-              isAgentMcpServerOff(current, name) ||
-              (before !== undefined &&
-                JSON.stringify(before[name]) !== JSON.stringify(current.mcpServers[name])),
-          );
+          previous = current;
+          return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
+            if (definedBy === "agent") return isAgentMcpServerOff(current, name);
+            if (before === undefined) return false;
+            const config = (value: typeof current) =>
+              projectId === null
+                ? value.mcpServers[name]
+                : value.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+            return JSON.stringify(config(before)) !== JSON.stringify(config(current));
+          });
         }),
         Effect.forkScoped,
       );
