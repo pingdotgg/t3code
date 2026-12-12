@@ -4,6 +4,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
+import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
@@ -65,6 +66,7 @@ export function HostedBrowserWebview(props: {
   readonly tabId: string;
   readonly runtimeTabId: string;
   readonly initialUrl: string | null;
+  readonly pageTitle: string | null;
   readonly viewport: PreviewViewportSetting;
   readonly pictureInPicture: boolean;
   /** Fixed for the tab lifetime; Electron reads partition before guest attachment. */
@@ -88,6 +90,8 @@ export function HostedBrowserWebview(props: {
     serverDriven = false,
     serverRendering,
   } = props;
+  const gt = useGT();
+  const frameTitle = props.pageTitle?.trim() || gt("Browser page");
   const clientSettingsHydrated = useClientSettingsHydrated();
   const config = usePreviewWebviewConfig(threadRef.environmentId, profileId);
   const [initialSrc] = useState(() => initialUrl ?? "about:blank");
@@ -160,6 +164,18 @@ export function HostedBrowserWebview(props: {
 
   const setWebviewRef = (node: HTMLElement | null) => {
     webviewRef.current = node as ElectronWebview | null;
+    if (!node) return;
+    // Electron exposes its shadow iframe as the frame in the accessibility tree.
+    const nameFrame = () => {
+      const frame = node.shadowRoot?.querySelector("iframe");
+      if (frame) frame.title = frameTitle;
+    };
+    nameFrame();
+    node.addEventListener("did-attach", nameFrame);
+    return () => {
+      node.removeEventListener("did-attach", nameFrame);
+      webviewRef.current = null;
+    };
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the webview's webContents with the desktop bridge and listens for crashes and focus
