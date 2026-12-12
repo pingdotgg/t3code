@@ -1752,11 +1752,48 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      // The interrupted turn never read these steers, so the restart takes them as input ahead of
+      // its own text; marked read with the running write, they are not sent again as follow-ups.
+      const unreadSteers =
+        attempt.reason !== "steering_restart" ||
+        slashCommand ||
+        goalCommand ||
+        isProviderCommand(providerMessage)
+          ? []
+          : (yield* projectionStore.getThreadRecords(projection.thread.id, ["turnItems"], {
+              turnItemTypes: ["user_message"],
+              turnItemStatuses: ["pending"],
+              turnItemRunIds: [run.id],
+            })).turnItems
+              .flatMap((item) =>
+                item.type === "user_message" &&
+                item.messageId !== message.id &&
+                (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+                  ? [item]
+                  : [],
+              )
+              .toSorted((left, right) => left.ordinal - right.ordinal);
+      const promptText = [
+        ...unreadSteers.map((item) =>
+          withMessageSenderNote(
+            item,
+            projectComposerContextForProvider({
+              text: item.text,
+              records: item.context?.records ?? [],
+            }),
+          ),
+        ),
+        messageText,
+      ].join("\n\n");
+      const promptAttachments = [
+        ...unreadSteers.flatMap((item) => item.attachments),
+        ...providerMessage.attachments,
+      ];
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? messageText
-          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? promptText
+          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -1959,7 +1996,7 @@ export const layer: Layer.Layer<
               tokenCap,
               modelContextWindow,
               userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
-              attachments: providerMessage.attachments,
+              attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
                 budgetProviderThread.contextUsage?.usedTokens === undefined
@@ -2896,6 +2933,18 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
+      for (const item of unreadSteers) {
+        events.push({
+          id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+          type: "turn-item.updated",
+          threadId: projection.thread.id,
+          runId: run.id,
+          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
+        });
+      }
       if (rewoundHandoff !== undefined) {
         const prior = yield* projectionStore.getTurnItem({
           threadId,
@@ -3298,7 +3347,7 @@ export const layer: Layer.Layer<
         message: {
           messageId: message.id,
           text: userText,
-          attachments: providerMessage.attachments,
+          attachments: promptAttachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,
           ...(message.scheduledTaskId === undefined
