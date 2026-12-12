@@ -478,9 +478,10 @@ const make = Effect.gen(function* () {
 
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
     threads
-      .getThreadRecords(threadId, ["messages"], {
+      .getThreadRecords(threadId, ["messages", "runs"], {
         messageRoles: ["user", "assistant"],
         recentMessageLimit: 2_000,
+        runStatuses: ["queued"],
       })
       .pipe(
         Effect.flatMap((records) =>
@@ -495,9 +496,14 @@ const make = Effect.gen(function* () {
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
               );
+              // A message still in the queue (held ones stay behind) was never sent to the agent.
+              const unsent = new Set(
+                records.runs.flatMap((run) => (run.status === "queued" ? [run.userMessageId] : [])),
+              );
               for (const message of records.messages.toReversed()) {
                 if (messages.length === 2_000) break;
                 if (
+                  unsent.has(message.id) ||
                   message.streaming ||
                   message.notification !== undefined ||
                   message.delegatedCompletion !== undefined ||
@@ -1096,7 +1102,7 @@ const make = Effect.gen(function* () {
           run.status === "running" ||
           run.status === "starting" ||
           run.status === "waiting" ||
-          run.status === "queued" ||
+          (run.status === "queued" && run.queueHeld !== true) ||
           run.status === "preparing",
       );
       const base = {
