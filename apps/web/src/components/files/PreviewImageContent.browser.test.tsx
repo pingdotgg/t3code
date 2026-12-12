@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { lazy, Suspense } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp } from "vite-plus/test/browser";
 
@@ -35,21 +35,38 @@ it("fits the image inside a pane with a fractional width", async () => {
   });
 });
 
-it("releases a pending image when the preview closes", async () => {
+it("cancels the pending image request when the preview closes", async () => {
   const session = cdp();
+  const paused = vi.fn<(event: { networkId?: string }) => void>();
+  const failed = vi.fn();
+  session.on("Fetch.requestPaused", paused);
+  session.on("Network.loadingFailed", failed);
+  await session.send("Network.enable");
   await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-preview.png" }] });
   try {
+    const preview = <PreviewImageContent src="/pending-preview.png" name="pending-preview.png" />;
+    // A render discarded before commit must not keep the same request alive.
+    const Pending = lazy(() => Promise.withResolvers<never>().promise);
     await using screen = await render(
-      <StrictMode>
-        <PreviewImageContent src="/pending-preview.png" name="pending-preview.png" />
-      </StrictMode>,
+      <Suspense fallback={null}>
+        {preview}
+        <Pending />
+      </Suspense>,
     );
-    const image = screen.container.querySelector("img")!;
-    expect(image.complete).toBe(false);
+    await screen.rerender(preview);
+    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    const requestId = paused.mock.calls[0]![0].networkId;
+    expect(requestId).toBeDefined();
+    expect(screen.container.querySelector("img")?.complete).toBe(false);
     await screen.unmount();
-    expect(image.hasAttribute("src")).toBe(false);
+    await vi.waitFor(() =>
+      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
+    );
   } finally {
+    session.off("Fetch.requestPaused", paused);
+    session.off("Network.loadingFailed", failed);
     await session.send("Fetch.disable");
+    await session.send("Network.disable");
   }
 });
 
