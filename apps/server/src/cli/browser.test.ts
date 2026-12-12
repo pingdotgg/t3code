@@ -16,8 +16,8 @@ import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { browserCommand } from "./browser.ts";
 
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-const BROWSER_ROOT = "/home/me/.t3/tools/chrome-headless-shell";
-const BROWSER = `${BROWSER_ROOT}/linux64/154/chrome-headless-shell`;
+const BROWSER_ROOT = "/home/me/.t3/tools/chrome";
+const BROWSER = `${BROWSER_ROOT}/linux64/158/chrome`;
 
 const notFound = (method: string, path: string) =>
   PlatformError.systemError({
@@ -46,7 +46,7 @@ const runSetupAsRoot = (input: {
   }
   const directories = new Map([
     [BROWSER_ROOT, ["linux64"]],
-    [`${BROWSER_ROOT}/linux64`, ["154"]],
+    [`${BROWSER_ROOT}/linux64`, ["158"]],
   ]);
   const commands: Array<string> = [];
   const fileSystem = FileSystem.makeNoop({

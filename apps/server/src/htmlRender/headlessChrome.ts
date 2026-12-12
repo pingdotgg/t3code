@@ -305,6 +305,14 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       if (url === PAGE_URL && body !== undefined) {
         return yield* fulfillPage(sessionId, paused.requestId, body);
       }
+      // Full Chrome fetches /favicon.ico on every load; answer empty so it does not log an error.
+      if (url === `${PAGE_ORIGIN}/favicon.ico`) {
+        return yield* post(
+          "Fetch.fulfillRequest",
+          { requestId: paused.requestId, responseCode: 204 },
+          sessionId,
+        );
+      }
       // Subframes may show other sites covered by Local Network Access; the main frame stays on T3's page.
       const otherSiteFrame =
         paused.resourceType === "Document" &&
