@@ -50,8 +50,8 @@ import {
   taskPrompt,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
-import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -791,15 +791,17 @@ const make = Effect.gen(function* () {
       remoteChild: OrchestrationV2RemoteTaskChild,
       modelSelection: ModelSelection,
     ) =>
-      recordLaunched(launch, scope.thread.providerInstanceId, remoteChild, modelSelection).pipe(
-        // A stop that did not get through is the follower's, which looks for the thread again.
-        Effect.catch((cause) =>
-          Effect.logWarning("remote-delegation.unrecorded-stop-failed", {
-            parentThreadId: launch.parentThreadId,
-            cause,
-          }).pipe(Effect.as(false)),
+      threads.dispatch({ ...taskRecord(launch), modelSelection, remoteChild }).pipe(
+        // A failed write leaves the launch for the follower. Only a durable rejection (such
+        // as Stop) means the task can never be recorded and its child must be stopped.
+        Effect.flatMap((result) =>
+          result.replayed
+            ? attachLaunching(launch, remoteChild, modelSelection).pipe(
+                Effect.flatMap((attached) => (attached ? Effect.void : Effect.fail(notRecorded))),
+              )
+            : forgetLaunch(launch.taskId).pipe(Effect.ignoreCause({ log: true })),
         ),
-        Effect.flatMap((recorded) => (recorded ? Effect.void : Effect.fail(notRecorded))),
+        orNotRecorded,
       );
     const refuse = (failure: OrchestratorMcpFailure, reason: string) =>
       endLaunch(launch, reason).pipe(
@@ -963,46 +965,6 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Records the thread a launch's first send started there: as a new task, or on the task
-   * recorded while it was launching. True when a task now follows the thread. A thread no task
-   * can be recorded for has nothing here to follow it, so it is stopped there and its launch
-   * forgotten.
-   */
-  const recordLaunched = Effect.fn("RemoteDelegation.recordLaunched")(function* (
-    launch: Launch,
-    providerInstanceId: ProviderInstanceId,
-    remoteChild: OrchestrationV2RemoteTaskChild,
-    modelSelection: ModelSelection,
-  ) {
-    const recorded = yield* threads
-      .dispatch({ ...taskRecord(launch), modelSelection, remoteChild })
-      .pipe(
-        Effect.flatMap((result) =>
-          result.replayed === true
-            ? attachLaunching(launch, remoteChild, modelSelection)
-            : // Answered on its first send: nothing is left to ask, and its key is its caller's alone.
-              forgetLaunch(launch.taskId).pipe(Effect.ignoreCause({ log: true }), Effect.as(true)),
-        ),
-        // The cause goes to the log; the thread is stopped there instead.
-        Effect.catch((cause) =>
-          Effect.logWarning("remote-delegation.record-failed", {
-            parentThreadId: launch.parentThreadId,
-            cause,
-          }).pipe(Effect.as(false)),
-        ),
-      );
-    if (!recorded) {
-      yield* stopUnrecorded(
-        followScope({ threadId: launch.parentThreadId, providerInstanceId }, remoteChild),
-        remoteChild,
-        launch.taskId,
-      );
-      yield* forgetLaunch(launch.taskId).pipe(Effect.ignoreCause({ log: true }));
-    }
-    return recorded;
-  });
-
-  /**
    * Ends a launch that left nothing this side can follow. Its task, if one was recorded while
    * it was launching, fails with `reason` and stays readable as that. The launch is forgotten
    * only after that: it holds the reason, so a failed write or a restart between the two leaves
@@ -1161,10 +1123,21 @@ const make = Effect.gen(function* () {
     const found = yield* findLaunched(there, launch);
     if (found !== undefined && found !== false) {
       // An open task runs on as its thread. An ended one owes it a stop, as any ended task does.
-      if (task !== undefined)
-        return !(yield* attachLaunching(launch, found, launch.modelSelection));
-      yield* stopUnrecorded(there, found, launch.taskId);
-      return true;
+      if (task === undefined) {
+        // The peer can commit before the first local task write fails. Retry that write
+        // under its original command id. A persisted rejection survives every retry.
+        const recorded = yield* recordLaunching(launch).pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed(false),
+          }),
+        );
+        if (!recorded) {
+          yield* stopUnrecorded(there, found, launch.taskId);
+          return true;
+        }
+      }
+      return !(yield* attachLaunching(launch, found, launch.modelSelection));
     }
     // Not there now, but a send that left may still be on its way.
     const since = launch.refused?.at ?? task?.completedAt ?? launch.createdAt;
@@ -1278,8 +1251,6 @@ const make = Effect.gen(function* () {
     stopCount?: number,
     executedModel?: string,
   ) {
-    // Nothing is left there, so a launch still kept for the task's key has done its work.
-    if (stoppedThere !== undefined) yield* forgetLaunch(taskId);
     const attempt = yield* random.uuidV4();
     yield* threads
       .dispatch({

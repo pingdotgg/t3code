@@ -791,8 +791,6 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
-  /** While set, the next write that attaches a launched thread to its task fails, once. */
-  failAttach?: Ref.Ref<boolean>,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -816,8 +814,9 @@ const makeLaptop = (
         },
       ),
     );
+    const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
     const layerThreads = ThreadManagement.layer.pipe(
-      Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      Layer.provide(layerReceipts),
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
@@ -829,25 +828,8 @@ const makeLaptop = (
               ThreadManagement.ThreadManagementService,
               Effect.gen(function* () {
                 const threads = yield* ThreadManagement.ThreadManagementService;
-                const dispatch: typeof threads.dispatch = (command) =>
-                  failAttach === undefined || command.type !== "delegated_task.remote.attach"
-                    ? threads.dispatch(command)
-                    : Ref.getAndSet(failAttach, false).pipe(
-                        Effect.flatMap((fail) =>
-                          fail
-                            ? Effect.fail(
-                                new Orchestrator.OrchestratorDispatchError({
-                                  commandId: command.commandId,
-                                  commandType: command.type,
-                                  cause: "The write failed.",
-                                }),
-                              )
-                            : threads.dispatch(command),
-                        ),
-                      );
                 return {
                   ...threads,
-                  dispatch,
                   getThreadEventSequence: (threadId: ThreadId) =>
                     beforeFollow.pipe(Effect.andThen(threads.getThreadEventSequence(threadId))),
                 };
@@ -875,6 +857,7 @@ const makeLaptop = (
                 ),
             }),
           ),
+          Layer.provide(layerReceipts),
         ),
       ),
       Layer.provide(Layer.succeedContext(linking)),
@@ -1270,8 +1253,8 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
           >([]);
           const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
           const retries = yield* steppedRetries;
-          const failAttach = yield* Ref.make(false);
-          const a = yield* makeLaptop(database, offers, undefined, Effect.void, failAttach).pipe(
+          const sql = Context.get(database, SqlClient.SqlClient);
+          const a = yield* makeLaptop(database, offers).pipe(
             Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
           );
           yield* linkTo(a.links, b, "full-access");
@@ -1342,10 +1325,15 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
           if (key === "supplied") {
             // The answer comes, and the write that attaches its thread fails. The launch stays
             // kept and the thread there is left running, so the next look can attach it.
-            yield* Ref.set(failAttach, true);
+            yield* sql`
+              CREATE TEMP TRIGGER fail_attach BEFORE INSERT ON orchestration_command_receipts
+              WHEN NEW.command_type = 'delegated_task.remote.attach'
+              BEGIN SELECT RAISE(ABORT, 'Failed to attach'); END
+            `;
             yield* Queue.offer(retries.retry, undefined);
             yield* Queue.take(retries.failed);
             expect(yield* Ref.get(thread.stops)).toEqual([]);
+            yield* sql`DROP TRIGGER fail_attach`;
           }
           yield* Queue.offer(retries.retry, undefined);
           const attached = yield* attachedTask(a, task.taskId);
@@ -1371,10 +1359,24 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
             expect(launches.state.keys).toHaveLength(sent);
           }
 
-          // From here it is followed like any task there.
+          if (key === "another session") {
+            yield* sql`
+              CREATE TEMP TRIGGER fail_complete BEFORE INSERT ON orchestration_command_receipts
+              WHEN NEW.command_type = 'delegated_task.remote.complete'
+              BEGIN SELECT RAISE(ABORT, 'Failed to complete'); END
+            `;
+          }
           yield* Ref.set(thread.reply, "All green.");
           yield* Ref.set(thread.status, "completed");
           yield* Deferred.succeed(thread.finished, undefined);
+          if (key === "another session") {
+            // A failed result write must keep the key until the result commits.
+            yield* Queue.take(retries.failed);
+            yield* sql`DROP TRIGGER fail_complete`;
+            const retry = yield* a.call("delegate_task", input, anotherSession);
+            expect(retry.structuredContent).toMatchObject({ taskId: task.taskId });
+            yield* Queue.offer(retries.retry, undefined);
+          }
           expect(yield* taskResult(a, task.taskId)).toMatchObject({
             status: "completed",
             result: "All green.",
@@ -1382,8 +1384,7 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
           expect(
             (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents,
           ).toHaveLength(1);
-          expect(yield* a.unsettledLaunches).toBe(0);
-          // Still that task's key once it ended and its launch is forgotten.
+          // This session's task still owns its key after completion.
           if (key === "supplied") yield* refusedElsewhere;
 
           // Once the task ended, the same request is a launch of its own again.
@@ -1398,12 +1399,53 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
           });
           expect((again.structuredContent as { taskId: NodeId }).taskId).not.toBe(task.taskId);
           expect(new Set(yield* Ref.get(thread.launches)).size).toBe(2);
+          expect(yield* a.unsettledLaunches).toBe(0);
         }),
       ).pipe(
         Effect.provide(NodeHttpServer.layerTest),
         Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
       );
     }),
+);
+
+it.effect("a failed first task write recovers the accepted child without stopping it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const sql = Context.get(database, SqlClient.SqlClient);
+      const retries = yield* steppedRetries;
+      const a = yield* makeLaptop(database, offers).pipe(
+        Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      yield* sql`
+        CREATE TEMP TRIGGER fail_task BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_type = 'delegated_task.remote.request'
+        BEGIN SELECT RAISE(ABORT, 'Failed to record task'); END
+      `;
+      const first = yield* a.call("delegate_task", {
+        task: "Run the full suite on the box.",
+        target: { environmentId: box.environmentId },
+        clientRequestId: "suite-on-box",
+      });
+      expect(first.isError).toBe(true);
+      expect(yield* a.unsettledLaunches).toBe(1);
+      yield* Queue.take(retries.failed);
+      yield* sql`DROP TRIGGER fail_task`;
+      yield* Queue.offer(retries.retry, undefined);
+      const attached = yield* attachedTask(a);
+      expect(attached?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
+      expect((yield* delegateToBox(a)).taskId).toBe(attached?.id);
+      expect(yield* Ref.get(thread.stops)).toEqual([]);
+      expect(yield* Ref.get(thread.launches)).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a launch whose answer is held gives each caller its task when the wait runs out", () =>
