@@ -95,8 +95,10 @@ import {
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const VIEWED_IDLE_TIMEOUT_MS = 8 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -503,6 +505,7 @@ export const layerWithOptions = (
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderInstallationGate.ProviderInstallationGate
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | ThreadViewers.ThreadViewers
 > =>
   Layer.effect(
     ProviderSessionManagerV2,
@@ -551,6 +554,7 @@ export const layerWithOptions = (
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
@@ -693,16 +697,42 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+      const idleTimeoutFor = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        resumeTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
+      ) =>
         Math.max(
           1,
           options.idleTimeoutMs ??
             runtime.idleTimeoutMs ??
             ((runtime.canResumeAfterRestart ??
             runtime.providerSession.capabilities.turns.supportsNativeResume === true)
-              ? DEFAULT_IDLE_TIMEOUT_MS
+              ? resumeTimeoutMs
               : NO_RESUME_IDLE_TIMEOUT_MS),
         );
+      // Both the shared process and the native thread must stay warm. Check by app thread
+      // because a fresh scheduled run can load a different native thread than the next reply uses.
+      const waitForIdle = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        threadId?: ThreadId,
+      ) {
+        const timeout = idleTimeoutFor(runtime);
+        const deadline =
+          (yield* Clock.currentTimeMillis) + idleTimeoutFor(runtime, VIEWED_IDLE_TIMEOUT_MS);
+        yield* Effect.sleep(Duration.millis(timeout));
+        while (true) {
+          const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
+          if (entry?.runtime !== runtime) return yield* Effect.interrupt;
+          const remaining = deadline - (yield* Clock.currentTimeMillis);
+          if (remaining <= 0) return;
+          const viewed =
+            threadId === undefined
+              ? [...entry.attachedThreadIds].some(threadViewers.isViewed)
+              : threadViewers.isViewed(threadId);
+          if (!viewed) return;
+          yield* Effect.sleep(Duration.millis(Math.min(timeout, remaining)));
+        }
+      });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -2021,7 +2051,7 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+        const idleFiber = yield* waitForIdle(entry.runtime).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
@@ -2380,7 +2410,7 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+          const fiber = yield* waitForIdle(entry.runtime, pending.threadId).pipe(
             Effect.andThen(
               unloadIdleThread({
                 providerSessionId,
