@@ -13,6 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -53,6 +54,7 @@ const harness = (options: {
     reconnected: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(McpProviderSessions.layer),
     Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
@@ -259,6 +261,7 @@ const toolsHarness = (
   const signedIn = new Set<string>(["old\n"]);
   const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(McpProviderSessions.layer),
     Layer.provide(
       Layer.mock(McpSignInNotices.McpSignInNotices)({
         announce: (_thread, server, requested) =>
