@@ -4,6 +4,12 @@
     "allowImportingTsExtensions": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true
+    "noImplicitOverride": true,
+    // PdfPreview.android imports the viewer module directly; check it against the published types.
+    "paths": {
+      "react-native-pdf-jsi/src/PdfView": [
+        "./node_modules/react-native-pdf-jsi/lib/typescript/src/PdfView.d.ts"
+      ]
+    }
   }
 }
