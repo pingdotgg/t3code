@@ -26,6 +26,18 @@ Done.`),
     expect(extractJsonObject('Use the "{key}" placeholder, then {"subject":"x"}')).toBe(
       '{"subject":"x"}',
     );
+    expect(extractJsonObject('Use the "{" placeholder, then {"subject":"x"}')).toBe(
+      '{"subject":"x"}',
+    );
+    expect(extractJsonObject('Use the "{" placeholder, then {"subject":"x","body":"}"}')).toBe(
+      '{"subject":"x","body":"}"}',
+    );
+    expect(extractJsonObject('Wrap with "{" then {"subject":"x","body":"a \\"b\\" c"}')).toBe(
+      '{"subject":"x","body":"a \\"b\\" c"}',
+    );
+    expect(extractJsonObject('The 5" screen: {"subject":"x","body":"{}"}')).toBe(
+      '{"subject":"x","body":"{}"}',
+    );
     expect(extractJsonObject("loaded nvm {default}\n{oops} {")).toBe("{default}");
   });
 

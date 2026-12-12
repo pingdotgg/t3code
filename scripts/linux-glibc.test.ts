@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises the packaging filesystem and readelf.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the packaging filesystem and readelf.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

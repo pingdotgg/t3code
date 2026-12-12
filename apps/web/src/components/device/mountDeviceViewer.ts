@@ -55,9 +55,11 @@ export function mountDeviceViewer<V extends MountableViewer>(
   let trackpad: ReturnType<typeof bindPhoneTrackpad> | null = null;
   let stopTrackpadEnd: (() => void) | undefined;
   let mounted: DeviceViewerReady | null = null;
+  // The viewer's own window: a thread pop-out can be on a display with another scale.
+  const view = host.ownerDocument.defaultView ?? window;
   const resize = () => {
     const { width, height } = host.getBoundingClientRect();
-    viewerRef.current?.resize(width, height, window.devicePixelRatio);
+    viewerRef.current?.resize(width, height, view.devicePixelRatio);
   };
   const stopObserving = observeResize(host, resize);
   const blur = () => {
@@ -66,7 +68,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
     if (viewerRef.current) options.cancelInput?.(viewerRef.current);
   };
   options.onInputCancel(blur);
-  window.addEventListener("blur", blur);
+  view.addEventListener("blur", blur);
   void options
     .load()
     .then((create) => {
@@ -103,7 +105,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
     options.onResetReady(null);
     options.onFrameListener(null);
     stopObserving();
-    window.removeEventListener("blur", blur);
+    view.removeEventListener("blur", blur);
     viewerRef.current?.dispose();
     viewerRef.current = null;
   };

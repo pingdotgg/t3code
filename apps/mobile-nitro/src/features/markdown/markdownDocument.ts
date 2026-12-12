@@ -724,14 +724,30 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
 }
 
 /**
+ * An HTML `<img>` as a Markdown image; `|` is escaped so it stays inside a table cell. The
+ * destination keeps `&` bare: parseMarkdownImageAt and the Android renderer read it verbatim.
+ */
+function htmlImageMarkdown(alt: string, url: string): string {
+  const escapedAlt = alt.replace(/[\\[\]&|]/g, "\\$&");
+  const destination = url
+    .replace(/[\r\n]/g, "")
+    .replace(/</g, "%3C")
+    .replace(/>/g, "%3E")
+    .replace(/\|/g, "%7C");
+  return `![${escapedAlt}](<${destination}>)`;
+}
+
+/**
  * Rewrites inline markdown image destinations inside a markdown text part using `replacements`
- * (e.g. substituting local host paths in lists/tables/blockquotes with signed server asset URLs).
+ * (e.g. substituting local host paths in lists/tables/blockquotes with signed server asset URLs),
+ * and turns every HTML `<img>` into a Markdown image, which the native renderer would show as text.
  */
 export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
 ): string {
-  if (replacements.size === 0 || (!markdown.includes("![") && !/<img\b/i.test(markdown))) {
+  const hasHtmlImage = /<img\b/i.test(markdown);
+  if (!hasHtmlImage && (replacements.size === 0 || !markdown.includes("!["))) {
     return markdown;
   }
   const rawLines = markdown.split(/\r?\n/);
@@ -795,12 +811,10 @@ export function rewriteInlineMarkdownImageUrls(
       const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
       if (tag !== null) {
         const parsed = parseHtmlImgTag(tag);
-        const replacement = parsed ? replacements.get(parsed.url) : undefined;
-        if (parsed !== null && replacement !== undefined) {
+        if (parsed !== null) {
           changed = true;
-          const escapedAlt = parsed.alt.replace(/[\\[\]]/g, "\\$&");
           out += line.slice(cursor, pos);
-          out += `![${escapedAlt}](<${replacement}>)`;
+          out += htmlImageMarkdown(parsed.alt, replacements.get(parsed.url) ?? parsed.url);
           cursor = pos + tag.length;
         }
         pos += tag.length;
@@ -813,3 +827,10 @@ export function rewriteInlineMarkdownImageUrls(
   });
   return changed ? rewritten.join("\n") : markdown;
 }
+
+const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
+
+/** The document with its inline HTML `<img>` tags as Markdown images. */
+export const markdownWithHtmlImages = cached((markdown: string): string =>
+  rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
+);

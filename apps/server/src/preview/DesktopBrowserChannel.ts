@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Bridges Playwright's WebSocket transport to the desktop's channel.
+// oxlint-disable effecttsgo/node-builtin-import -- Bridges Playwright's WebSocket transport to the desktop's channel.
 /**
  * Playwright requires a WebSocket CDP endpoint for each desktop tab.
  * The loopback endpoint relays frames over inherited pipes or a WSL socket.
