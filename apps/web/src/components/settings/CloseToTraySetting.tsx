@@ -12,6 +12,7 @@ export function CloseToTraySetting() {
   const gt = useGT();
   const bridge = window.desktopBridge;
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [pendingSave, setPendingSave] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the persisted value from the desktop main process once on mount
   useEffect(() => {
@@ -30,9 +31,14 @@ export function CloseToTraySetting() {
   if (!bridge?.setCloseToTray || isMacPlatform(navigator.platform)) return null;
 
   const update = (next: boolean) => {
+    if (pendingSave) return;
     const previous = enabled;
     setEnabled(next);
-    void bridge.setCloseToTray?.(next).catch(() => setEnabled(previous));
+    setPendingSave(true);
+    void bridge
+      .setCloseToTray?.(next)
+      .catch(() => setEnabled(previous))
+      .finally(() => setPendingSave(false));
   };
 
   return (
@@ -42,7 +48,7 @@ export function CloseToTraySetting() {
       control={
         <Switch
           checked={enabled === true}
-          disabled={enabled === null}
+          disabled={enabled === null || pendingSave}
           onCheckedChange={(checked) => update(Boolean(checked))}
           aria-label={gt`Close to tray`}
         />
