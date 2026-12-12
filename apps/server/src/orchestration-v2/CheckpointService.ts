@@ -757,6 +757,7 @@ export const layer: Layer.Layer<
             }
             const range = yield* captureWorkspaceCheckpoint({
               ...target,
+              retry: input.captureIdentity?.retry === true,
               ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
               ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
             });

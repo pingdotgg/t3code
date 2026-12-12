@@ -9,6 +9,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 export interface CaptureCheckpointInput {
   readonly captureKey?: string;
+  readonly retry?: boolean;
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */

@@ -2221,11 +2221,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (!hasSubmodules) return;
       if (input.captureKey !== undefined) {
         for (const cwd of yield* listSubmodules(input.cwd)) {
-          yield* checkpoints.captureCheckpoint({
+          const child = {
             cwd,
             checkpointRef: input.checkpointRef,
             captureKey: input.captureKey,
-          });
+            retry: input.retry === true,
+          };
+          // The child ref can survive a crash before the parent ref is published.
+          if (child.retry && (yield* checkpoints.hasCheckpointRef(child))) continue;
+          yield* checkpoints.captureCheckpoint(child);
         }
         return;
       }

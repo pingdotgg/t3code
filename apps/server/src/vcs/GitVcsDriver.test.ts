@@ -1949,6 +1949,12 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
     );
 
+    // Simulate a restart after the nested ref was saved but before either parent published.
+    for (const cwd of [root, path.join(root, "library")]) {
+      yield* git(cwd, ["update-ref", "-d", checkpointRef]);
+    }
+    yield* driver.checkpoints.captureCheckpoint({ ...keyed, retry: true });
+
     for (const file of files) {
       yield* fileSystem.writeFileString(file, "changed\n");
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
