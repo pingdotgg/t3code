@@ -8372,8 +8372,33 @@
     },
     " más en Elementos vinculados"
   ],
-  "56f37ff8ca568059": "pila",
-  "6831e9a46cbd8939": "cadena",
+  "4d6f7abb7c73b034": "Pila",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+          ]
+        ]
+      }
+    ]
+  ],
   "3326a14ee3ac5341": "Añadir al chat",
   "54346cbaeca965aa": "Copiar",
   "e210444d674a40d1": "Pegar",

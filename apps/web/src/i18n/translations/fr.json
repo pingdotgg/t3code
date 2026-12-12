@@ -8419,8 +8419,33 @@
     },
     " de plus dans Éléments associés"
   ],
-  "56f37ff8ca568059": "pile",
-  "6831e9a46cbd8939": "chaîne",
+  "4d6f7abb7c73b034": "Pile",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+          ]
+        ]
+      }
+    ]
+  ],
   "3326a14ee3ac5341": "Ajouter à la discussion",
   "54346cbaeca965aa": "Copier",
   "e210444d674a40d1": "Coller",

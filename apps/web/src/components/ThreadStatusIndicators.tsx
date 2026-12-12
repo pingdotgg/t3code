@@ -27,9 +27,9 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
-  pullRequestListLines,
+  openFirstPullRequestListLines,
+  type PullRequestListLine,
   resolveThreadCurrentPullRequestLink,
-  resolveThreadPullRequestChains,
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
@@ -828,27 +828,83 @@ export function ThreadPullRequestsMiniList({
   onOpenPullRequest?: (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
   onShowAll?: (() => void) | undefined;
 }) {
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(pullRequests));
-  if (lines.length === 0) return null;
+  const gt = useGT();
+  const { shown, hiddenCount } = previewChains(openFirstPullRequestListLines(pullRequests));
+  if (shown.length === 0) return null;
+  // A thread can link stacks from more than one host, so each stack names its own.
+  const stackTerm = (lines: ReadonlyArray<PullRequestListLine>) =>
+    changeRequestTermKind(
+      sourceControlClients.findByChangeRequestUrl(lines[0]!.link.url)?.changeRequest ??
+        sourceControlClients.get(undefined).changeRequest,
+    );
+  // Interactive rows carry their own hover padding; the stack heading lines up with them.
+  const inset = onOpenPullRequest ? "px-1" : undefined;
+  const row = (line: PullRequestListLine) => (
+    <LinkedPullRequestMiniListItem
+      key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
+      environmentId={environmentId}
+      projectId={projectId}
+      line={line}
+      onOpenPullRequest={onOpenPullRequest}
+    />
+  );
   return (
     <>
-      <ul className="flex flex-col gap-1">
-        {lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT).map((line) => (
-          <LinkedPullRequestMiniListItem
-            key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
-            environmentId={environmentId}
-            projectId={projectId}
-            line={line}
-            onOpenPullRequest={onOpenPullRequest}
-          />
-        ))}
+      <ul className={cn("flex flex-col", onOpenPullRequest ? "gap-1" : "gap-1.5")}>
+        {shown.map((lines) =>
+          lines.length < 2 ? (
+            lines.map(row)
+          ) : (
+            <li
+              key={lines[0]!.chainKey}
+              className={cn(
+                "rounded-md outline outline-border/60",
+                onOpenPullRequest ? "py-0.5" : "-mx-1.5 px-1.5 py-1",
+              )}
+            >
+              <div className={cn("flex min-w-0 items-center gap-2 text-muted-foreground", inset)}>
+                <PullRequestGlyph.stack aria-hidden className="size-3 shrink-0" />
+                <span className="shrink-0 text-foreground">
+                  <T context="noun, a stack of pull requests">Stack</T>
+                </span>
+                <span className="min-w-0 truncate">
+                  {gt`${plural(
+                    { count: lines.length },
+                    {
+                      one: part`${{ count: lines.length }} ${select(
+                        { term: stackTerm(lines) },
+                        { mr: "merge request", cr: "change request", other: "pull request" },
+                      )}`,
+                      other: part`${{ count: lines.length }} ${select(
+                        { term: stackTerm(lines) },
+                        { mr: "merge requests", cr: "change requests", other: "pull requests" },
+                      )}`,
+                    },
+                  )}`}
+                </span>
+              </div>
+              <ul
+                className={cn("flex flex-col", onOpenPullRequest ? "mt-1 gap-1" : "mt-1.5 gap-1.5")}
+              >
+                {lines.map(row)}
+              </ul>
+            </li>
+          ),
+        )}
       </ul>
-      <LinkedItemsOverflow
-        hidden={lines.length - LINKED_ITEMS_PREVIEW_LIMIT}
-        onShowAll={onShowAll}
-      />
+      <LinkedItemsOverflow hidden={hiddenCount} onShowAll={onShowAll} />
     </>
   );
+}
+
+function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
+  const shown: Array<Array<PullRequestListLine>> = [];
+  for (const line of lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT)) {
+    const last = shown.at(-1);
+    if (last !== undefined && last[0]!.chainKey === line.chainKey) last.push(line);
+    else shown.push([line]);
+  }
+  return { shown, hiddenCount: lines.length - LINKED_ITEMS_PREVIEW_LIMIT };
 }
 
 function LinkedPullRequestMiniListItem({
@@ -859,7 +915,7 @@ function LinkedPullRequestMiniListItem({
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
-  line: ReturnType<typeof pullRequestListLines>[number];
+  line: PullRequestListLine;
   onOpenPullRequest: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
 }) {
   const pr = useLinkedPullRequestStatus(environmentId, projectId, line.link)?.pr ?? null;
@@ -873,20 +929,8 @@ function LinkedPullRequestMiniListItem({
           ? null
           : resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft ?? false })
       }
-      depth={line.depth}
       onOpenPullRequest={onOpenPullRequest}
-    >
-      {line.stack ? (
-        <span className="ml-auto shrink-0 pl-1 text-3xs">
-          {line.stack.kind === "native" ? (
-            <T context="a native stack of pull requests">stack</T>
-          ) : (
-            <T context="a chain of pull requests based on each other">chain</T>
-          )}{" "}
-          · {line.stack.size}
-        </span>
-      ) : null}
-    </ThreadPullRequestMiniListItem>
+    />
   );
 }
 
@@ -895,17 +939,13 @@ function ThreadPullRequestMiniListItem({
   url,
   title,
   presentation,
-  depth = 0,
   onOpenPullRequest,
-  children,
 }: {
   number: number;
   url: string;
   title: string;
   presentation: Pick<ThreadPullRequestBadgePresentation, "Icon" | "toneClassName"> | null;
-  depth?: number;
   onOpenPullRequest?: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
-  children?: ReactNode;
 }) {
   const Icon = presentation?.Icon ?? PullRequestGlyph.pullRequest;
   const content = (
@@ -918,11 +958,10 @@ function ThreadPullRequestMiniListItem({
       <span className="min-w-0 truncate text-foreground/75" dir={textDirection(title)}>
         {title}
       </span>
-      {children}
     </>
   );
   return (
-    <li style={{ paddingLeft: `${Math.min(depth, 3) * 0.75}rem` }}>
+    <li>
       {onOpenPullRequest ? (
         <a
           href={url}

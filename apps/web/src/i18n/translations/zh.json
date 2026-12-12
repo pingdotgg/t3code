@@ -7639,8 +7639,24 @@
     },
     " 项"
   ],
-  "56f37ff8ca568059": "堆叠",
-  "6831e9a46cbd8939": "链",
+  "4d6f7abb7c73b034": "堆叠",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [
+          ["count"],
+          " 个 ",
+          [
+            "term",
+            "select",
+            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+          ]
+        ]
+      }
+    ]
+  ],
   "3326a14ee3ac5341": "添加到聊天",
   "54346cbaeca965aa": "复制",
   "e210444d674a40d1": "粘贴",
