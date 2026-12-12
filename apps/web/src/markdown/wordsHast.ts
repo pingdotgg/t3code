@@ -13,6 +13,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { isCarouselFenceLanguage, unwrapCarouselSlideBody } from "@t3tools/shared/markdownCarousel";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import {
@@ -796,7 +797,29 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   return parts.length === 1 && parts[0]!.type === "text" ? null : parts;
 }
 
-function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
+function carouselCodeElement(node: Element): Element | null {
+  if (node.tagName !== "pre" || !node.position) return null;
+  const code = node.children.find(isElementNode);
+  if (!code || !isElement(code, "code")) return null;
+  if (code.properties.dataMeta !== undefined || code.properties.dataCodeMeta !== undefined) {
+    return null;
+  }
+  const className = code.properties.className;
+  const classes = Array.isArray(className) ? className.map(String) : [];
+  const languageClass = classes.find((cls) => cls.startsWith("language-"));
+  if (!languageClass || !isCarouselFenceLanguage(languageClass.slice("language-".length))) {
+    return null;
+  }
+  return code;
+}
+
+function transform(
+  node: Root | Element,
+  walk: Walk,
+  inLink: boolean,
+  inCode: boolean,
+  inCarousel = false,
+) {
   const children = node.children as ElementContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
@@ -868,6 +891,28 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         ? resolveChangeRequestMediaUrl(props.src, changeRequest.repositoryUrl)
         : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
+    } else if (
+      tagName === "pre" &&
+      !inCarousel &&
+      !walk.options.extensions.userMessage &&
+      !walk.options.extensions.changeRequest
+    ) {
+      const carouselCode = carouselCodeElement(child);
+      if (carouselCode) {
+        const unwrapped = unwrapCarouselSlideBody(textOf(carouselCode));
+        if (unwrapped !== null) {
+          const source = `${walk.definitions(unwrapped)}${unwrapped}`;
+          const recovered = walk.render(source, 0);
+          transform(recovered, { ...walk, source }, inLink, false, true);
+          const blocks = recovered.children.filter(
+            (item) => !(item.type === "text" && item.value.trim() === ""),
+          ) as ElementContent[];
+          blocks.forEach(stripPositions);
+          children.splice(index, 1, ...blocks);
+          index += blocks.length - 1;
+          continue;
+        }
+      }
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {
         props.dataCodeMeta = props.dataMeta;
@@ -933,6 +978,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       walk,
       inLink || tagName === "a",
       inCode || tagName === "code" || tagName === "pre",
+      inCarousel,
     );
   }
 }

@@ -15,6 +15,7 @@ import {
   parseMarkdownSandboxFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { unwrapMarkdownCarouselBlocks } from "@t3tools/shared/markdownCarousel";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
@@ -527,13 +528,16 @@ function blockFileLinkSources(
   text: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
+  unwrapCarousels: boolean,
 ): BlockFileLinkSources {
-  const hrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
+  const unwrap = (markdown: string) =>
+    unwrapCarousels ? unwrapMarkdownCarouselBlocks(markdown) : markdown;
+  const hrefs = extractMarkdownLinkHrefs(unwrap(renderCodexInlineDirectivesAsMarkdown(text)))
     .filter((href) => !parseComposerContextHref(href))
     .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
     .map(normalizeMarkdownLinkHrefKey)
     .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd));
-  const spans = extractInlineCodeSpans(text).filter((span) =>
+  const spans = extractInlineCodeSpans(unwrap(text)).filter((span) =>
     resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd),
   );
   return { hrefs, spans };
@@ -549,12 +553,13 @@ function fileLinkSourcesKey(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   streamingBlocks: ReadonlyArray<string> | null,
+  unwrapCarousels: boolean,
 ): string {
   if (!streamingBlocks) {
-    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir);
+    const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, unwrapCarousels);
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
-  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000`;
+  const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${unwrapCarousels ? "1" : "0"}\u0000`;
   const hrefs = new Set<string>();
   const spans = new Set<string>();
   const last = streamingBlocks.length - 1;
@@ -563,7 +568,7 @@ function fileLinkSourcesKey(
     const key = config + block;
     let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
     if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir);
+      sources = blockFileLinkSources(block, cwd, imageBaseDir, unwrapCarousels);
       if (index !== last) {
         if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
           finishedBlockFileLinkSources.clear();
@@ -624,6 +629,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    extensions = NO_EXTENSIONS,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -846,8 +852,9 @@ function useChatMarkdownState(
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
+  const unwrapCarousels = !extensions.userMessage && !extensions.changeRequest;
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null, unwrapCarousels)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
   const resolveThreadPullRequest = (
@@ -2370,7 +2377,7 @@ function ChatMarkdown({
       ? (splitMarkdownBlocks(text) ?? [text])
       : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+    useChatMarkdownState({ text, inline, extensions, ...props }, streamingBlocks);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;

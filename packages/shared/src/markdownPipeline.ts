@@ -11,9 +11,11 @@ import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
+import { isCarouselFenceLanguage, unwrapCarouselSlideBody } from "./markdownCarousel.ts";
 import { remarkNormalizeListItemIndentation } from "./markdownListIndentation.ts";
 import { remarkKeepOrderedListNumbers } from "./markdownOrderedListNumbers.ts";
 import {
+  keepsLeadingWhitespace,
   remarkEnableLeadingWhitespace,
   remarkKeepLeadingWhitespace,
 } from "./markdownLeadingWhitespace.ts";
@@ -134,6 +136,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkEndAutolinksAtScriptPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkKeepWindowsPaths,
+  remarkUnwrapCarouselBlocks,
   remarkGithubAlerts,
   remarkKeepOrderedListNumbers,
   remarkNormalizeListItemIndentation,
@@ -153,6 +156,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkKeepAutolinkSuffixes,
   remarkKeepLeadingWhitespace,
   remarkKeepWindowsPaths,
+  remarkUnwrapCarouselBlocks,
   remarkGithubAlerts,
   remarkKeepOrderedListNumbers,
   remarkNormalizeListItemIndentation,
@@ -381,6 +385,71 @@ function remarkKeepAutolinkSuffixes(): Transformer<Root> {
     visit(tree);
   };
 }
+function stripAstPositions(node: Root | RootContent | PhrasingContent) {
+  delete node.position;
+  if ("children" in node) node.children.forEach(stripAstPositions);
+}
+
+function collectDocumentDefinitionSeeds(tree: Root): string[] {
+  const seen = new Set<string>();
+  const seeds: string[] = [];
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "definition") {
+      if (!seen.has(node.identifier)) {
+        seen.add(node.identifier);
+        const rawLabel = node.label ?? node.identifier.replace(/([\\[\]])/g, "\\$1");
+        const label = rawLabel.replace(/[\r\n]+/g, " ");
+        seeds.push(`[${label}]: <#>`);
+      }
+      return;
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(tree);
+  return seeds;
+}
+
+/**
+ * Antigravity emits desktop-only `carousel` fenced code blocks separated by `<!-- slide -->`.
+ * Unwrap them into standard Markdown so embedded local images and nested code blocks render.
+ */
+function remarkUnwrapCarouselBlocks(this: Processor) {
+  return (tree: Root) => {
+    if (keepsLeadingWhitespace(this)) return;
+    let definitionSeeds: readonly string[] | undefined;
+    const visit = (node: Root | RootContent, inCarousel: boolean) => {
+      if (!("children" in node)) return;
+      const children = node.children as RootContent[];
+      for (let index = 0; index < children.length; index++) {
+        const child = children[index]!;
+        if (
+          !inCarousel &&
+          child.type === "code" &&
+          isCarouselFenceLanguage(child.lang, child.meta)
+        ) {
+          const body = unwrapCarouselSlideBody(child.value);
+          if (body !== null) {
+            definitionSeeds ??= collectDocumentDefinitionSeeds(tree);
+            const seed = definitionSeeds.length > 0 ? `${definitionSeeds.join("\n")}\n\n` : "";
+            const parsed = this.parse(`${seed}${body}`) as Root;
+            let drop = 0;
+            while (drop < definitionSeeds.length && parsed.children[drop]?.type === "definition") {
+              drop += 1;
+            }
+            const unwrappedChildren = parsed.children.slice(drop);
+            unwrappedChildren.forEach(stripAstPositions);
+            children.splice(index, 1, ...unwrappedChildren);
+            index += unwrappedChildren.length - 1;
+            continue;
+          }
+        }
+        visit(child, inCarousel);
+      }
+    };
+    visit(tree, false);
+  };
+}
+
 function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
   return (tree) => {
     // Raw `<a>` tags are sibling html nodes, so text inside one is not under a link node.

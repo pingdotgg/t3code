@@ -481,6 +481,47 @@ describe("wordsHast", () => {
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
   });
+
+  it("unwraps Antigravity carousel code blocks in assistant messages only", () => {
+    const markdown = [
+      "````carousel",
+      "![Before](/abs/before.png)",
+      "<!-- slide -->",
+      "![After](/abs/after.png)",
+      "<!-- slide -->",
+      "```python",
+      "print(1)",
+      "```",
+      "````",
+      "",
+      "- [ ] task after",
+    ].join("\n");
+
+    const tree = wordsHast(markdown, ASSISTANT);
+    const html = toHtml(tree);
+    expect(html).not.toContain("language-carousel");
+    expect(html).toContain('src="/abs/before.png"');
+    expect(html).toContain('src="/abs/after.png"');
+    expect(html).toContain('<code class="language-python">print(1)\n</code>');
+
+    // Sibling source offsets outside the unwrapped carousel stay intact for task edits.
+    const listItem = tree.children
+      .filter((child): child is Element => child.type === "element" && child.tagName === "ul")
+      .flatMap((ul) => ul.children)
+      .find((child): child is Element => child.type === "element" && child.tagName === "li");
+    expect(markdown.slice(listItem?.position?.start.offset, listItem?.position?.end.offset)).toBe(
+      "- [ ] task after",
+    );
+
+    // Carousel examples inside an outer code fence, plain non-slide carousel blocks, and user messages stay literal.
+    expect(wordsHtml("`````markdown\n````carousel\n![Doc](/abs/doc.png)\n````\n`````")).toContain(
+      "language-markdown",
+    );
+    expect(wordsHtml("```carousel\nconst x = 1;\n```")).toContain("language-carousel");
+    expect(wordsHtml(markdown, { extensions: { userMessage: true } })).toContain(
+      "language-carousel",
+    );
+  });
 });
 
 // The chunked file preview collects footnote references itself; they must match what Words links.

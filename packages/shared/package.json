@@ -596,6 +596,10 @@
       "types": "./src/markdownGithubAlerts.ts",
       "import": "./src/markdownGithubAlerts.ts"
     },
+    "./markdownCarousel": {
+      "types": "./src/markdownCarousel.ts",
+      "import": "./src/markdownCarousel.ts"
+    },
     "./markdownChunks": {
       "types": "./src/markdownChunks.ts",
       "import": "./src/markdownChunks.ts"
