@@ -11,8 +11,9 @@ import {
   AuthSettingsWriteScope,
   type EnvironmentId,
   type EnvironmentSpeechModel,
+  type SpeechBenchmarkTier,
 } from "@t3tools/contracts";
-import { speechModelDownloadPercent } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Text as NativeText, View } from "react-native";
@@ -25,12 +26,14 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
 import {
   runSpeech,
   voiceConnectionAtom,
+  voiceSpeechBenchmarksAtom,
   voiceSpeechModelsAtom,
   voiceSpeechStatusAtom,
 } from "../voice-input/voiceDestination";
@@ -343,6 +346,127 @@ export function LocalModelChoice(props: {
         // Switching to an installed model needs no further step.
         if (props.selected || !active) open();
       }}
+    />
+  );
+}
+
+/** The device's language, which the recommended model must transcribe. */
+export const deviceSpeechLanguage = () =>
+  new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]!.toLowerCase();
+
+/** A row that only reports, styled like the pressable rows around it. */
+export function VoiceStatusRow(props: Parameters<typeof ListRowLayout>[0]) {
+  return (
+    <View accessible className="bg-grouped-card">
+      <ListRowLayout {...props} />
+    </View>
+  );
+}
+
+/** What the environment's local model will do now, with the one step it needs next. */
+export function EnvironmentVoiceStatus(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const voice = useVoiceModels(props.environmentId, props.label);
+  const { status } = voice;
+  const language = deviceSpeechLanguage();
+  const openModels = () =>
+    navigation.navigate("SettingsVoiceModels", { environmentId: props.environmentId });
+  if (!voice.connection || !status || !status.supported)
+    return (
+      <VoiceStatusRow
+        label={gt`Local model`}
+        description={
+          !voice.connection
+            ? gt`Not available on this environment`
+            : status?.supported === false
+              ? status.reason
+              : gt`Checking…`
+        }
+      />
+    );
+  const pending = voice.models.find(
+    (model) => isDownloading(model) || voice.requested === model.id,
+  );
+  if (pending)
+    return <VoiceModelRow model={pending} voice={voice} separated={false} language={language} />;
+  // The polled list sees a model chosen elsewhere before the status is asked again.
+  const active =
+    voice.models.find((model) => model.active && model.state === "installed")?.name ??
+    (status.state !== "missing-model" ? status.model : undefined);
+  if (active !== undefined)
+    return (
+      <ListRow
+        label={active}
+        description={gt`Ready on ${{ environment: props.label }}`}
+        onPress={openModels}
+      />
+    );
+  if (!voice.canManage)
+    return (
+      <VoiceStatusRow
+        label={gt`Local model`}
+        description={gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`}
+      />
+    );
+  return (
+    <RecommendedModelRow
+      environmentId={props.environmentId}
+      voice={voice}
+      selectedModelId={status.modelId}
+      benchmarkTier={status.benchmarkTier}
+      language={language}
+      onChoose={openModels}
+    />
+  );
+}
+
+/** Offers the model the device language needs, so setup takes one tap. */
+function RecommendedModelRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly voice: VoiceModels;
+  readonly selectedModelId: string;
+  readonly benchmarkTier: SpeechBenchmarkTier;
+  readonly language: string;
+  readonly onChoose: () => void;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const catalog = AsyncResult.getOrElse(
+    useAtomValue(voiceSpeechBenchmarksAtom(props.environmentId)),
+    () => null,
+  );
+  const choice = catalog
+    ? chooseSetupSpeechModel(catalog.models, {
+        selectedModelId: props.selectedModelId,
+        intent: "auto",
+        preferred: [props.language],
+        benchmarkTier: props.benchmarkTier,
+      })
+    : undefined;
+  if (!choice)
+    return (
+      <ListRow
+        label={gt`Local model`}
+        description={gt`No model installed · Choose one to download`}
+        onPress={props.onChoose}
+      />
+    );
+  const size = formatBytes(choice.model.size);
+  return (
+    <ListActionRow
+      icon="tray.and.arrow.down"
+      label={gt`Download ${{ model: choice.model.name }}`}
+      description={
+        choice.language
+          ? gt`Recommended for ${{ language: languageLabel(choice.language, locale) }} · ${{ size }}`
+          : size
+      }
+      disabled={props.voice.busy || props.voice.downloading}
+      onPress={() => props.voice.download(choice.model)}
     />
   );
 }

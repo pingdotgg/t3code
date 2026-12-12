@@ -35,6 +35,16 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+  /// The list `applyEdgeEffect` painted with an ancestor's color; a theme change repaints it.
+  private weak var edgeFilledScrollView: UIScrollView?
+
+  override var backgroundColor: UIColor? {
+    didSet {
+      if let scrollView = edgeFilledScrollView, scrollView === insetScrollView {
+        applyEdgeEffect(to: scrollView)
+      }
+    }
+  }
 
   var anchorsToEnd = false {
     didSet { applyAnchoring() }
@@ -215,12 +225,15 @@ final class KeyboardInsetHostView: UIView {
   /// UIKit's scroll-edge material samples the scroll view's own surface; over a clear list it falls
   /// back to a hard band. iOS 27's soft style is a local overlay, so it keeps the automatic one.
   private func applyEdgeEffect(to scrollView: UIScrollView) {
-    if scrollView.backgroundColor == nil || scrollView.backgroundColor == .clear {
+    if edgeFilledScrollView === scrollView || scrollView.backgroundColor == nil
+      || scrollView.backgroundColor == .clear
+    {
       var ancestor = scrollView.superview
       while let view = ancestor, view.backgroundColor == nil || view.backgroundColor == .clear {
         ancestor = view.superview
       }
       scrollView.backgroundColor = ancestor?.backgroundColor ?? .systemBackground
+      edgeFilledScrollView = scrollView
     }
     if #available(iOS 27.0, *) {
       scrollView.topEdgeEffect.style = .automatic
