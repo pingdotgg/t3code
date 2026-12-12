@@ -16485,6 +16485,7 @@
   "51ea846864fce77a": "No se pudo cambiar el backend de WSL",
   "960a48b69a7e401e": "No se pudo cargar el estado del backend de WSL.",
   "6568a6668e0f3f9d": "WSL no está disponible, así que se está ejecutando Windows. Desactiva WSL para borrar esta preferencia.",
+  "7c3dea7338910044": "WSL está bloqueado por una directiva del administrador, así que se está ejecutando Windows. Desactiva WSL para borrar esta preferencia.",
   "9ad490d9e3c5baa8": "Desactivado",
   "a9af05b578d4140b": "Distro predeterminada",
   "b008411ac60dead5": "Ejecuta la distro de WSL seleccionada junto a Windows. Los proyectos se quedan en su sistema de archivos actual.",

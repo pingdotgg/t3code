@@ -17880,6 +17880,7 @@
   "51ea846864fce77a": "Nie udało się zmienić backendu WSL",
   "960a48b69a7e401e": "Nie udało się wczytać stanu backendu WSL.",
   "6568a6668e0f3f9d": "WSL jest niedostępne, więc działa zamiast tego Windows. Wyłącz WSL, aby usunąć to ustawienie.",
+  "7c3dea7338910044": "WSL jest zablokowane przez zasady administratora, więc działa zamiast tego Windows. Wyłącz WSL, aby usunąć to ustawienie.",
   "9ad490d9e3c5baa8": "Wyłączone",
   "a9af05b578d4140b": "Domyślna dystrybucja",
   "b008411ac60dead5": "Uruchamia wybraną dystrybucję WSL obok Windows. Projekty pozostają na obecnym systemie plików.",

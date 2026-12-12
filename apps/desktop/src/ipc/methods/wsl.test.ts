@@ -17,10 +17,11 @@ import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts"
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-import { setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
+import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
 
 const decodeWslState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
 
+const invokeGetWslState = () => getWslState.handler(undefined).pipe(Effect.flatMap(decodeWslState));
 const invokeSetWslBackendEnabled = (enabled: boolean) =>
   setWslBackendEnabled.handler(enabled).pipe(Effect.flatMap(decodeWslState));
 const invokeSetWslDistro = (distro: string | null) =>
@@ -158,4 +159,24 @@ describe("WSL IPC", () => {
       assert.deepEqual(relaunchReasons, ["wslBackendEnabled=false"]);
     }).pipe(Effect.provide(layer));
   });
+
+  const layerWslState = (input: {
+    readonly isAvailable: boolean;
+    readonly blockedByPolicy?: boolean;
+  }) =>
+    Layer.mergeAll(
+      DesktopAppSettings.layerTest(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
+      DesktopWslEnvironment.layerTest(input),
+      layerWslBackend(),
+      layerUnusedLifecycleRuntime,
+    );
+
+  it.effect("names a managed policy as the reason WSL is unavailable", () =>
+    Effect.gen(function* () {
+      const state = yield* invokeGetWslState();
+
+      assert.isFalse(state.available);
+      assert.isTrue(state.blockedByPolicy);
+    }).pipe(Effect.provide(layerWslState({ isAvailable: false, blockedByPolicy: true }))),
+  );
 });

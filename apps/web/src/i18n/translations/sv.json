@@ -16410,6 +16410,7 @@
   "51ea846864fce77a": "Kunde inte ändra WSL-backenden",
   "960a48b69a7e401e": "Kunde inte läsa in WSL-backendens status.",
   "6568a6668e0f3f9d": "WSL är inte tillgängligt, så Windows körs i stället. Stäng av WSL för att rensa den här inställningen.",
+  "7c3dea7338910044": "WSL är blockerat av en administratörsprincip, så Windows körs i stället. Stäng av WSL för att rensa den här inställningen.",
   "9ad490d9e3c5baa8": "Av",
   "a9af05b578d4140b": "Standarddistribution",
   "b008411ac60dead5": "Kör den valda WSL-distributionen parallellt med Windows. Projekt stannar kvar i sitt nuvarande filsystem.",

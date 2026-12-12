@@ -16563,6 +16563,7 @@
   "51ea846864fce77a": "WSL-Backend konnte nicht geändert werden",
   "960a48b69a7e401e": "Der Status des WSL-Backends konnte nicht geladen werden.",
   "6568a6668e0f3f9d": "WSL ist nicht verfügbar, daher läuft stattdessen Windows. Deaktiviere WSL, um diese Einstellung zu löschen.",
+  "7c3dea7338910044": "WSL ist durch eine Richtlinie des Administrators blockiert, daher läuft stattdessen Windows. Deaktiviere WSL, um diese Einstellung zu löschen.",
   "9ad490d9e3c5baa8": "Aus",
   "a9af05b578d4140b": "Standard-Distribution",
   "b008411ac60dead5": "Die ausgewählte WSL-Distribution neben Windows ausführen. Projekte bleiben in ihrem aktuellen Dateisystem.",

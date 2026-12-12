@@ -102,6 +102,22 @@ export function isWslSettingsRowVisible(input: {
   return state ? state.available || state.enabled || state.wslOnly : error !== null;
 }
 
+/** The WSL row explains why the backend cannot run; a policy block is not a missing install. */
+export function resolveWslUnavailableDescription(
+  state: Pick<DesktopWslState, "blockedByPolicy">,
+  resolve: MessageResolver = m,
+): string {
+  return resolve(
+    state.blockedByPolicy
+      ? msg(
+          "WSL is blocked by an administrator's policy or by a policy that couldn't be read, so Windows is running instead. Turn WSL off to clear this preference.",
+        )
+      : msg(
+          "WSL is unavailable, so Windows is running instead. Turn WSL off to clear this preference.",
+        ),
+  );
+}
+
 /**
  * Once client/server versions match, this passive Version label follows the sidebar update action,
  * including retryable failures. Rechecks retain downloaded-update labels; `state` is null outside desktop.

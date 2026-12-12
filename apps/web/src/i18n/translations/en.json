@@ -16294,6 +16294,7 @@
   "51ea846864fce77a": "Could not change WSL backend",
   "960a48b69a7e401e": "Couldn't load the WSL backend state.",
   "6568a6668e0f3f9d": "WSL is unavailable, so Windows is running instead. Turn WSL off to clear this preference.",
+  "9d99d690826edcea": "WSL is blocked by an administrator's policy or by a policy that couldn't be read, so Windows is running instead. Turn WSL off to clear this preference.",
   "9ad490d9e3c5baa8": "Off",
   "a9af05b578d4140b": "Default distro",
   "b008411ac60dead5": "Run the selected WSL distro alongside Windows. Projects remain on their current filesystem.",

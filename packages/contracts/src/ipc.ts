@@ -577,6 +577,8 @@ export interface DesktopWslState {
   // null means "track the current WSL default distro".
   distro: string | null;
   available: boolean;
+  /** True only when a managed policy is the reason WSL cannot run. */
+  blockedByPolicy?: true;
   wslOnly: boolean;
   distros: readonly DesktopWslDistro[];
   // Always null in wsl-only mode, which falls back to Windows with a dialog.
@@ -587,6 +589,7 @@ export const DesktopWslStateSchema = Schema.Struct({
   enabled: Schema.Boolean,
   distro: Schema.NullOr(Schema.String),
   available: Schema.Boolean,
+  blockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   wslOnly: Schema.Boolean,
   distros: Schema.Array(DesktopWslDistroSchema),
   preflightError: Schema.NullOr(Schema.String),

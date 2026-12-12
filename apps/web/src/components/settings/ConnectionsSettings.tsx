@@ -41,6 +41,7 @@ import {
   missingTailscaleEndpointDescription,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
+  resolveWslUnavailableDescription,
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
@@ -1049,7 +1050,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       return (
         <SettingsRow
           {...searchableSetting("wsl-backend")}
-          description={gt`WSL is unavailable, so Windows is running instead. Turn WSL off to clear this preference.`}
+          description={resolveWslUnavailableDescription(desktopWslState, m)}
           status={
             desktopWslError ? (
               <span className="block text-destructive">{desktopWslError}</span>
