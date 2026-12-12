@@ -326,9 +326,19 @@ describe.each([
       startFromOrigin: false,
     });
   });
-});
 
-describe("useNewThreadHandler", () => {
+  it("does not open an automatic draft when activation is pending", async () => {
+    testState.reset(draft);
+    await expect(
+      useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        { replace: true, shouldContinue: () => false },
+      ),
+    ).resolves.toBeNull();
+    expect(testState.router.navigate).not.toHaveBeenCalled();
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");

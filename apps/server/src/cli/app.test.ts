@@ -229,4 +229,73 @@ describe("t3 app", () => {
       }).pipe(Effect.scoped),
     ),
   );
+
+  it.effect("preserves a WSL path and distro when the Windows launcher forwards the request", () =>
+    withTempDirectory("t3-app-wsl-command-test-", (root) =>
+      Effect.gen(function* () {
+        const baseDir = NodePath.join(root, "t3-home");
+        const desktop = yield* fakeDesktop({ baseDir });
+
+        yield* runCli(["app"], {
+          T3CODE_HOME: NodePath.join(root, "other-home"),
+          T3CODE_WSL_DISTRO: "Ubuntu",
+          T3CODE_WSL_WORKSPACE_ROOT: "/home/user/project",
+          T3CODE_WSL_BASE_DIR: baseDir,
+        });
+
+        expect(desktop.received).toMatchObject([
+          { workspaceRoot: "/home/user/project", platform: "linux", wslDistro: "Ubuntu" },
+        ]);
+      }).pipe(Effect.scoped),
+    ),
+  );
+
+  it.effect.each(["failure", "invalid"] as const)(
+    "never falls back after the default desktop sends a %s response",
+    (responseKind) =>
+      withTempDirectory("t3-app-response-test-", (root) =>
+        Effect.gen(function* () {
+          const baseDir = NodePath.join(root, ".t3");
+          const desktop = yield* fakeDesktop({
+            baseDir,
+            reply: (request) =>
+              responseKind === "failure"
+                ? {
+                    version: 1,
+                    requestId: request.requestId,
+                    ok: false,
+                    code: "project-create-failed",
+                    message: "The project path is not available.",
+                  }
+                : { invalid: true },
+          });
+          const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
+
+          const error = yield* runCli(["app"]).pipe(Effect.flip);
+
+          expect(desktop.received).toHaveLength(1);
+          expect(development.received).toHaveLength(0);
+          if (responseKind === "failure") {
+            expect(error).toMatchObject({
+              _tag: "DesktopAppRequestFailedError",
+              code: "project-create-failed",
+              requestId: desktop.received[0]?.requestId,
+              workspaceRoot: yield* HostProcess.WorkingDirectory,
+              message: expect.stringContaining("project-create-failed"),
+              cause: {
+                ok: false,
+                code: "project-create-failed",
+                message: "The project path is not available.",
+              },
+            });
+            expect(error.message).toContain("The project path is not available.");
+          } else {
+            expect(error).toMatchObject({
+              _tag: "DesktopAppUnreachableError",
+              cause: { message: "The desktop app response is invalid." },
+            });
+          }
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
+      ),
+  );
 });
