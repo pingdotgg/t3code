@@ -13898,5 +13898,7 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "62430a10261a50af": "Settle thread",
+  "f3d6329e49155a25": "Un-settle thread"
 }

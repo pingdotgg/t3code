@@ -17,6 +17,11 @@ export interface AppBarAction {
   readonly iconScale?: number;
   /** Android: always in the overflow menu, never a toolbar button. */
   readonly overflowOnly?: boolean;
+  /**
+   * Only in the "More actions" menu: Android's overflow, and the menu the Duo groups its bar
+   * into. An iOS bar with no such menu leaves the action out, so a phone's title keeps its room.
+   */
+  readonly menuOnly?: boolean;
   /** iOS: false shares one glass capsule with neighbouring items. Defaults to true. */
   readonly separateBackground?: boolean;
 }
