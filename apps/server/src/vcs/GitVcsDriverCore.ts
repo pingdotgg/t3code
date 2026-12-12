@@ -5491,8 +5491,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const resolvePushRemoteChoices: GitVcsDriver.GitVcsDriver["Service"]["resolvePushRemoteChoices"] =
     Effect.fn("resolvePushRemoteChoices")(function* (cwd, current) {
-      // Status polls this, so ordinary repositories stop at the cached remote names.
-      const remoteNames = yield* cachedRemoteNames(cwd);
+      // Status polls this, so repositories with origin stop at the cached remote names. The rest
+      // read the checkout's own list, as a push does: a linked worktree's config can add remotes
+      // the shared cache never sees.
+      if ((yield* cachedRemoteNames(cwd)).includes("origin")) return null;
+      const remoteNames = yield* listRemoteNames(cwd);
       if (remoteNames.length < 2 || remoteNames.includes("origin")) return null;
       if (yield* readConfigValue(cwd, "remote.pushDefault")) return null;
       const destination = yield* resolvePushDestination(
