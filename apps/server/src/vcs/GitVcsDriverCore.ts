@@ -419,6 +419,10 @@ function indexEntriesByPath(stdout: string): Map<string, string> {
   return entries;
 }
 
+function indexRecord(name: string, mode: string, id: string) {
+  return mode === "000000" ? "" : `${mode} ${id} 0\t${name}\0`;
+}
+
 function parsePorcelainPath(record: string): string | null {
   const fieldsBeforePath = PORCELAIN_V2_FIELDS_BEFORE_PATH[record[0] ?? ""];
   if (fieldsBeforePath === undefined) return null;
@@ -4639,26 +4643,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     env: NodeJS.ProcessEnv,
     before: ReadonlyMap<string, string>,
-    includeCounts = false,
+    details?: "counts" | "staging",
   ) {
     const files = [];
     for (const { entry, name, oldMode, newMode, oldId, newId, counts } of yield* stagedEntries(
       cwd,
       env,
-      includeCounts,
+      details === "counts",
     )) {
       const index = before.get(name) ?? "";
-      const matchesIndex = (mode: string, id: string) =>
-        index === (mode === "000000" ? "" : `${mode} ${id} 0\t${name}\0`);
+      const matchesHead = index === indexRecord(name, oldMode, oldId);
+      const matchesDisk = index === indexRecord(name, newMode, newId);
+      const canStage = details === "staging" && oldMode !== "160000" && newMode !== "160000";
       files.push({
         path: name,
         ...counts,
         version: yield* sha256Hex(`${entry}\0${index}`),
+        ...(canStage && matchesHead ? { stagingAction: "stage" as const } : {}),
+        ...(canStage && matchesDisk ? { stagingAction: "unstage" as const } : {}),
         // Conflict stages 1–3 are the merge inputs, not a staged resolution.
-        replacesStaged:
-          !/^\d+ [0-9a-f]+ [123]\t/.test(index) &&
-          !matchesIndex(oldMode, oldId) &&
-          !matchesIndex(newMode, newId),
+        replacesStaged: !/^\d+ [0-9a-f]+ [123]\t/.test(index) && !matchesHead && !matchesDisk,
       });
     }
     return files;
@@ -5085,14 +5089,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             stagedOnly: options?.stagedOnly === true,
           });
 
-          const files = before
-            ? yield* stagedFileVersions(
-                cwd,
-                env,
-                before,
-                options?.includeFileVersions && !options.includePatch,
-              )
-            : undefined;
+          let details: "staging" | "counts" | undefined;
+          if (filePaths?.length === 1 && options?.includePatch === true && !options.stagedOnly) {
+            details = "staging";
+          } else if (options?.includeFileVersions && !options.includePatch) {
+            details = "counts";
+          }
+          const files = before ? yield* stagedFileVersions(cwd, env, before, details) : undefined;
           // Never send newly staged content to the message writer on a stale approval.
           if (options?.reviewed && files)
             yield* GitVcsDriver.checkCommitFiles(cwd, options.reviewed, files);
@@ -5303,13 +5306,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const withLockedIndex = Effect.fnUntraced(function* <A>(
     cwd: string,
-    command: "git pull" | "git reset",
+    command: "git pull" | "git reset" | "git update-index",
     update: (env: NodeJS.ProcessEnv) => Effect.Effect<A, GitCommandError>,
   ) {
-    const operation =
-      command === "git pull"
-        ? "GitVcsDriver.pullCurrentBranch"
-        : "GitVcsDriver.commit.syncSelectedIndex";
+    const { operation, detail } = {
+      "git pull": {
+        operation: "GitVcsDriver.pullCurrentBranch",
+        detail:
+          "Could not lock or update the Git index for Pull. Check git status before trying again.",
+      },
+      "git update-index": {
+        operation: "GitVcsDriver.setFileStaged",
+        detail: "Could not lock or update the Git index. Check Changes before trying again.",
+      },
+      "git reset": {
+        operation: "GitVcsDriver.commit.syncSelectedIndex",
+        detail: "Could not lock or update the Git index after the partial commit.",
+      },
+    }[command];
     const indexLocation = yield* runGitStdout(operation, cwd, ["rev-parse", "--git-path", "index"]);
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -5350,13 +5364,111 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             operation,
             command,
             cwd,
-            detail:
-              command === "git pull"
-                ? "Could not lock or update the Git index for Pull. Check git status before trying again."
-                : "Could not lock or update the Git index after the partial commit.",
+            detail,
             cause,
           }),
       }),
+    );
+  });
+
+  const setFileStaged: GitVcsDriver.GitVcsDriver["Service"]["setFileStaged"] = Effect.fn(
+    "GitVcsDriver.setFileStaged",
+  )(function* ({ cwd, path: name, expectedBranch, staged, version }) {
+    const operation = "GitVcsDriver.setFileStaged";
+    const changed = new GitCommandError({
+      operation,
+      command: "git update-index",
+      cwd,
+      reason: "selection_changed",
+      detail: "The checkout, staged copy or file changed. Check both versions in Changes.",
+    });
+    const disk = path.resolve(cwd, name);
+    if (
+      name.includes("\0") ||
+      !isPathWithinRoot(cwd, disk) ||
+      (yield* readCurrentBranch(operation, cwd)) !== expectedBranch
+    ) {
+      return yield* changed;
+    }
+    // A clean filter can finish after an editor replaces the file it read. Check
+    // again before installing the index, without running a filter under the lock.
+    const diskVersion = Effect.tryPromise({
+      try: async () => {
+        const stat = await NodeFS.promises
+          .lstat(disk, { bigint: true })
+          .catch((e: NodeJS.ErrnoException) => {
+            if (e.code === "ENOENT") return null;
+            throw e;
+          });
+        return (
+          stat &&
+          `${stat.dev}:${stat.ino}:${stat.size}:${stat.mode}:${stat.mtimeNs}:${stat.ctimeNs}`
+        );
+      },
+      catch: () => changed,
+    });
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const stamp = yield* diskVersion;
+        // Run add and any clean filters on a private index before taking the checkout's lock.
+        const snapshot = yield* snapshotCommitIndex(cwd);
+        yield* stageCommitChanges(cwd, [name], snapshot.index, {
+          reviewed: [{ path: name, version }],
+        });
+        const entries = yield* stagedEntries(cwd, snapshot.index);
+        const file = entries[0];
+        if (
+          entries.length !== 1 ||
+          !file ||
+          file.name !== name ||
+          file.oldMode === "160000" ||
+          file.newMode === "160000"
+        ) {
+          return yield* changed;
+        }
+        // Only switch between HEAD and the reviewed disk copy. A third version may
+        // exist only in the index. Never overwrite it, even on an explicit Unstage.
+        const before = staged
+          ? indexRecord(name, file.oldMode, file.oldId)
+          : indexRecord(name, file.newMode, file.newId);
+        if ((yield* sha256Hex(`${file.entry}\0${before}`)) !== version) return yield* changed;
+        const mode = staged ? file.newMode : file.oldMode;
+        const id = staged ? file.newId : file.oldId;
+        return yield* withLockedIndex(cwd, "git update-index", (env) =>
+          Effect.gen(function* () {
+            const actual = yield* indexEntries(cwd, [name], env);
+            if (
+              (actual.get(name) ?? "") !== before ||
+              actual.size !== (before ? 1 : 0) ||
+              (yield* snapshot.headChanged) ||
+              (yield* readCurrentBranch(operation, cwd)) !== expectedBranch
+            ) {
+              return yield* changed;
+            }
+            // --index-info implies --replace and could drop a staged file at an ancestor path.
+            const edit =
+              mode === "000000"
+                ? ["--force-remove", "--", name]
+                : ["--add", "--cacheinfo", `${mode},${id},${name}`];
+            yield* runGit(
+              operation,
+              cwd,
+              [
+                ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+                "-c",
+                "core.splitIndex=false",
+                "update-index",
+                ...edit,
+              ],
+              { env },
+            );
+            if ((yield* diskVersion) !== stamp) return yield* changed;
+          }),
+        );
+      }),
+    ).pipe(
+      // Post-index-change hooks must not write extra paths into the temporary index.
+      Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
     );
   });
 
@@ -10917,6 +11029,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     readStatusRefreshRefs: readBranchPickerRefs,
     readRefSnapshot,
     prepareCommitContext,
+    setFileStaged,
     commit: Effect.fnUntraced(function* (cwd, subject, body, options) {
       return yield* withListRefsInvalidation(cwd, commit(cwd, subject, body, options));
     }),

@@ -187,6 +187,7 @@ import {
   GitPushPreview,
   GitGetCommitFilesInput,
   GitGetCommitFilesResult,
+  GitSetFileStagedInput,
   GitRunStackedActionInput,
   VcsStatusInput,
   VcsBranchStatus,
@@ -593,6 +594,7 @@ export const WS_METHODS = {
 
   gitPreviewPush: "git.previewPush",
   gitGetCommitFiles: "git.getCommitFiles",
+  gitSetFileStaged: "git.setFileStaged",
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
   gitPreparePullRequestThread: "git.preparePullRequestThread",
@@ -2108,6 +2110,12 @@ const WsGitGetCommitFilesRpc = Rpc.make(WS_METHODS.gitGetCommitFiles, {
   error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsGitSetFileStagedRpc = Rpc.make(WS_METHODS.gitSetFileStaged, {
+  payload: GitSetFileStagedInput,
+  success: Schema.Void,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsGitRunStackedActionRpc = Rpc.make(WS_METHODS.gitRunStackedAction, {
   payload: GitRunStackedActionInput,
   success: GitActionProgressEvent,
@@ -2954,6 +2962,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsVcsRefreshStatusRpc,
   WsGitPreviewPushRpc,
   WsGitGetCommitFilesRpc,
+  WsGitSetFileStagedRpc,
   WsGitRunStackedActionRpc,
   WsGitResolvePullRequestRpc,
   WsGitPreparePullRequestThreadRpc,

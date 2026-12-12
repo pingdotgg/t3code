@@ -84,6 +84,7 @@ export class GitWorkflowService extends Context.Service<
     readonly previewPush: (
       input: GitPreviewPushInput,
     ) => Effect.Effect<GitPushPreview, GitManagerServiceError>;
+    readonly setFileStaged: GitVcsDriver.GitVcsDriver["Service"]["setFileStaged"];
     readonly getCommitFiles: (
       input: GitGetCommitFilesInput,
     ) => Effect.Effect<GitGetCommitFilesResult, GitCommandError>;
@@ -461,6 +462,13 @@ export const make = Effect.gen(function* () {
     previewPush: Effect.fn("GitWorkflowService.previewPush")(function* (input) {
       yield* ensureGitCommand("GitWorkflowService.previewPush", input.cwd);
       return yield* gitManager.previewPush(input);
+    }),
+    setFileStaged: Effect.fn("GitWorkflowService.setFileStaged")(function* (input) {
+      const { repository } = yield* ensureGitCommand("GitWorkflowService.setFileStaged", input.cwd);
+      return yield* withCheckoutLease(
+        repository.rootPath,
+        git.setFileStaged({ ...input, cwd: repository.rootPath }),
+      ).pipe(Effect.ensuring(gitManager.invalidateLocalStatus(input.cwd)));
     }),
     getCommitFiles: Effect.fn("GitWorkflowService.getCommitFiles")(function* (input) {
       yield* ensureGitCommand("GitWorkflowService.getCommitFiles", input.cwd);

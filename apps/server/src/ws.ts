@@ -4236,6 +4236,16 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.gitPreviewPush]: (input) => gitWorkflow.previewPush(input),
         [WS_METHODS.gitGetCommitFiles]: (input) => gitWorkflow.getCommitFiles(input),
+        [WS_METHODS.gitSetFileStaged]: (input) =>
+          gitWorkflow
+            .setFileStaged(input)
+            .pipe(
+              Effect.tap(() =>
+                vcsStatusBroadcaster
+                  .refreshLocalStatus(input.cwd)
+                  .pipe(Effect.ignoreCause({ log: true })),
+              ),
+            ),
         [WS_METHODS.gitRunStackedAction]: (input) =>
           Stream.callback<
             GitActionProgressEvent,

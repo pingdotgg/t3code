@@ -196,6 +196,8 @@ export const GitGetCommitFilesResult = Schema.Struct({
   files: Schema.Array(
     Schema.Struct({
       ...GitCommitFile.fields,
+      /** Only for a single working patch when the index matches HEAD or the disk copy. */
+      stagingAction: Schema.optionalKey(Schema.Literals(["stage", "unstage"])),
       insertions: Schema.optionalKey(NonNegativeInt),
       deletions: Schema.optionalKey(NonNegativeInt),
     }),
@@ -205,6 +207,15 @@ export const GitGetCommitFilesResult = Schema.Struct({
   canExpandPatch: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GitGetCommitFilesResult = typeof GitGetCommitFilesResult.Type;
+
+export const GitSetFileStagedInput = Schema.Struct({
+  cwd: NonBlankString,
+  expectedBranch: GitRefName,
+  path: GitFilePath,
+  version: GitReviewVersion,
+  staged: Schema.Boolean,
+});
+export type GitSetFileStagedInput = typeof GitSetFileStagedInput.Type;
 
 export const GitRunStackedActionInput = Schema.Struct({
   actionId: TrimmedNonEmptyStringSchema,

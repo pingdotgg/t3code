@@ -8569,6 +8569,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("keeps the only staged copy when the disk file changes before Unstage", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const path = "README.md";
+        yield* writeTextFile(cwd, path, "first edit\n");
+        yield* writeTextFile(cwd, "other.txt", "separate\n");
+        yield* git(cwd, ["add", "other.txt"]);
+        const preview = driver.prepareCommitContext(cwd, [path], {
+          includeFileVersions: true,
+          includePatch: true,
+        });
+        const change = { cwd, expectedBranch: initialBranch, path };
+        const working = (yield* preview)?.files?.[0];
+        assert.isDefined(working);
+        assert.equal(working.stagingAction, "stage");
+        yield* driver.setFileStaged({ ...change, version: working.version, staged: true });
+        const staged = (yield* preview)?.files?.[0];
+        assert.isDefined(staged);
+        assert.equal(staged.stagingAction, "unstage");
+        const unstage = driver.setFileStaged({ ...change, version: staged.version, staged: false });
+
+        yield* writeTextFile(cwd, path, "later edit\n");
+        assert.equal((yield* unstage.pipe(Effect.flip)).reason, "selection_changed");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "first edit");
+
+        yield* writeTextFile(cwd, path, "first edit\n");
+        yield* unstage;
+        assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "other.txt");
+        assert.include(yield* git(cwd, ["diff", "--", path]), "+first edit");
+      }),
+    );
+
     it.effect("prepares an unborn repository without creating a real index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

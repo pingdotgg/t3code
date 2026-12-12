@@ -20,6 +20,7 @@ import {
   type GitPushPreview,
   type GitGetCommitFilesResult,
   type GitGetCommitFilesInput,
+  type GitSetFileStagedInput,
   type GitRunStackedActionInput,
   VcsCheckpointStorageError,
   VcsProcessExitError,
@@ -490,6 +491,7 @@ export class GitVcsDriver extends Context.Service<
     } | null>;
     /** Branch-picker digest input, including worktree paths. */
     readonly readRefSnapshot: (cwd: string, refs?: string) => Effect.Effect<string | null>;
+    readonly setFileStaged: (input: GitSetFileStagedInput) => Effect.Effect<void, GitCommandError>;
     readonly prepareCommitContext: (
       cwd: string,
       filePaths?: readonly string[],

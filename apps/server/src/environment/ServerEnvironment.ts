@@ -290,6 +290,7 @@ export const make = Effect.gen(function* () {
       commitFileVersions: true,
       branchGuardedPull: true,
       checkedPush: true,
+      checkedStaging: true,
       directoryWatch: true,
       threadProjectFromScratch: true,
       threadTitleRegeneration: true,

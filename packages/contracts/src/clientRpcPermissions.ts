@@ -79,6 +79,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
   [WS_METHODS.gitPreviewPush]: AuthSourceControlWriteScope,
   [WS_METHODS.gitGetCommitFiles]: AuthSourceControlWriteScope,
+  [WS_METHODS.gitSetFileStaged]: AuthSourceControlWriteScope,
   [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
   [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsCreateWorktree]: AuthSourceControlWriteScope,
@@ -140,9 +141,10 @@ export function clientRpcRequiredScopes(
       return [AuthSourceControlWriteScope, AuthFilesystemReadScope];
   }
   if (
-    method === WS_METHODS.gitGetCommitFiles &&
-    input !== undefined &&
-    decodeCommitFiles(input).includePatch
+    method === WS_METHODS.gitSetFileStaged ||
+    (method === WS_METHODS.gitGetCommitFiles &&
+      input !== undefined &&
+      decodeCommitFiles(input).includePatch)
   ) {
     return [AuthSourceControlWriteScope, AuthFilesystemReadScope];
   }

@@ -702,7 +702,7 @@ it.effect("answering a secret request with a reference needs provider management
   }),
 );
 
-it.effect("requires file read permission for review patches and outgoing commit subjects", () =>
+it.effect("requires file read permission for Git patches, staging and commit subjects", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
@@ -710,14 +710,22 @@ it.effect("requires file read permission for review patches and outgoing commit 
           tag,
         ): tag is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.gitGetCommitFiles | typeof WS_METHODS.gitPreviewPush
-        > => tag !== WS_METHODS.gitGetCommitFiles && tag !== WS_METHODS.gitPreviewPush,
+          | typeof WS_METHODS.gitGetCommitFiles
+          | typeof WS_METHODS.gitPreviewPush
+          | typeof WS_METHODS.gitSetFileStaged
+        > =>
+          tag !== WS_METHODS.gitGetCommitFiles &&
+          tag !== WS_METHODS.gitPreviewPush &&
+          tag !== WS_METHODS.gitSetFileStaged,
       ),
     );
     const client = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.mergeAll(
           group.toLayerHandler(WS_METHODS.gitGetCommitFiles, () => Effect.succeed({ files: [] })),
+          group.toLayerHandler(WS_METHODS.gitSetFileStaged, () =>
+            Effect.die("Expected permission check"),
+          ),
           group.toLayerHandler(WS_METHODS.gitPreviewPush, () =>
             Effect.die("Expected permission check"),
           ),
@@ -738,6 +746,15 @@ it.effect("requires file read permission for review patches and outgoing commit 
           expectedBranch: "main",
           filePaths: { staged: [{ path: "notes.txt", version: "a".repeat(64) }] },
         },
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
+    expect(
+      yield* client[WS_METHODS.gitSetFileStaged]({
+        cwd: "/repo",
+        expectedBranch: "main",
+        path: "notes.txt",
+        version: "a".repeat(64),
+        staged: true,
       }).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
     const input = { cwd: "/repo", filePaths: ["notes.txt"] };
