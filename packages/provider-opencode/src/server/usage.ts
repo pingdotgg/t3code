@@ -14,6 +14,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
@@ -690,10 +691,12 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       }
     }).pipe(
       (read) => Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(read)),
-      // Run the scan on a reader worker so large databases do not block the server's event loop.
       NodeSqliteClient.readOnly,
       Effect.provide(
-        NodeSqliteClient.layer({ filename: file.path, readonly: true, readerWorker: true }),
+        // This scan needs one connection. Open it and run its transaction on the same worker.
+        NodeSqliteClient.layer({ filename: file.path, readonly: true, writerWorker: true }).pipe(
+          Layer.catch(() => NodeSqliteClient.layer({ filename: file.path, readonly: true })),
+        ),
       ),
       Effect.catchTags({
         SqlError: () => {
