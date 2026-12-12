@@ -10617,7 +10617,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
   const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
     "GitVcsDriver.listWorktreePaths",
-  )(function* (cwd) {
+  )(function* (cwd, options) {
     const { stdout, stdoutTruncated } = yield* executeWorktreeList(
       "GitVcsDriver.listWorktreePaths",
       cwd,
@@ -10650,6 +10650,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Locked registrations can outlive their checkouts, and Git can list a separate metadata
           // directory as the main worktree. Probe the current directory before granting access.
           const physical = yield* fileSystem.realPath(worktree);
+          if (options?.matchPath !== undefined && !options.matchPath(physical)) {
+            return false;
+          }
           const combined = yield* executeGit(
             "GitVcsDriver.validateWorktreePath",
             physical,

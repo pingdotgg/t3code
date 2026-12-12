@@ -628,6 +628,7 @@ const make = Effect.gen(function* () {
     readonly threads?: ReadonlyArray<CleanupThread>;
     readonly targetGroupIds?: ReadonlySet<string>;
     readonly targetThreadIds?: ReadonlySet<string>;
+    readonly targetPaths?: ReadonlyArray<string>;
   }) {
     const resolveCanonical = makeCanonicalCache();
     const projectRows = yield* projects.list({ includeDeleted: true });
@@ -677,11 +678,29 @@ const make = Effect.gen(function* () {
     const gitSources = yield* Effect.filter(sources, hasGitDirectory, { concurrency: 8 });
     const registeredPaths = new Set<string>();
     let registrationsComplete = true;
+    const matchPath =
+      options?.targetPaths === undefined
+        ? undefined
+        : (() => {
+            const targetPathSet = new Set(options.targetPaths);
+            const targetContainers = [
+              ...new Set(
+                options.targetPaths
+                  .map((checkout) => path.dirname(checkout))
+                  .filter((parent) => isGeneratedWorkspaceContainer(path.basename(parent))),
+              ),
+            ];
+            return (physical: string) =>
+              targetPathSet.has(physical) ||
+              targetContainers.some((container) => contains(container, physical));
+          })();
     for (const source of gitSources) {
       // `git worktree list` returns every worktree of the repository, so skip sources
       // already covered by an earlier repository scan in this same inspection pass.
       if (registeredPaths.has(source)) continue;
-      const entry = yield* git.listWorktreePaths(source).pipe(Effect.option);
+      const entry = yield* git
+        .listWorktreePaths(source, matchPath ? { matchPath } : undefined)
+        .pipe(Effect.option);
       if (Option.isNone(entry)) {
         registrationsComplete = false;
         continue;
@@ -1134,6 +1153,9 @@ const make = Effect.gen(function* () {
           group.threads.filter((thread) => thread.deletedAt === null).map((thread) => thread.id),
         ),
       ),
+      ...(input.projectIds !== undefined || input.threadIds !== undefined
+        ? { targetPaths: filteredGroups.flatMap((group) => group.paths) }
+        : {}),
     });
     return yield* Effect.forEach(
       filteredGroups,
@@ -1216,6 +1238,7 @@ const make = Effect.gen(function* () {
                       .filter((thread) => thread.deletedAt === null)
                       .map((thread) => thread.id),
                   ),
+                  targetPaths: current.paths,
                 });
                 const checked = yield* inspect(current, checkedContext, options?.keepWhen);
                 if (checked.report.fingerprint !== target.fingerprint)

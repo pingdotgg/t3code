@@ -1685,3 +1685,68 @@ it.live(
       }).pipe(Effect.provide(context.layer));
     }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );
+
+it.live(
+  "scopes listWorktreePaths with matchPath on targeted list and remove including container siblings",
+  () =>
+    Effect.gen(function* () {
+      const container = "workspace-00000000-0000-4000-8000-000000000004";
+      const context = yield* fixture(false, container);
+      const { fs, path, git, resources, workspace, thread, temp } = context;
+      const source = workspace.bindings[0]!.sourcePathAtBind;
+      const containerDir = path.join(temp, "worktrees", container);
+      const sibling = path.join(containerDir, "sibling");
+      const unrelated = path.join(temp, "worktrees", "unrelated");
+      yield* git.execute({
+        operation: "test",
+        cwd: source,
+        args: ["worktree", "add", "-b", "feature/sibling", sibling],
+      });
+      yield* git.execute({
+        operation: "test",
+        cwd: source,
+        args: ["worktree", "add", "-b", "feature/unrelated", unrelated],
+      });
+
+      const recordedCalls: Array<{
+        cwd: string;
+        options: GitVcsDriver.ListWorktreePathsOptions | undefined;
+      }> = [];
+      const layer = context.layer.pipe(
+        Layer.provide(
+          Layer.succeed(GitVcsDriver.GitVcsDriver, {
+            ...git,
+            listWorktreePaths: (cwd, options) => {
+              recordedCalls.push({ cwd, options });
+              return git.listWorktreePaths(cwd, options);
+            },
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ManagedWorktrees.ManagedWorktrees;
+        const listed = yield* service.list({ threadIds: new Set([thread.id]) });
+        assert.equal(listed.length, 1);
+
+        const listCall = recordedCalls.find((call) => call.cwd === source);
+        assert.isDefined(listCall?.options?.matchPath);
+        assert.isTrue(listCall!.options!.matchPath!(resources[0]!.checkoutRoot));
+        assert.isTrue(listCall!.options!.matchPath!(sibling));
+        assert.isFalse(listCall!.options!.matchPath!(unrelated));
+
+        recordedCalls.length = 0;
+        const [removed] = yield* service.remove({
+          targets: [{ id: listed[0]!.id, fingerprint: listed[0]!.fingerprint }],
+          deleteIgnoredFiles: true,
+        });
+        assert.equal(removed?.outcome, "removed");
+
+        const removeCall = recordedCalls.find((call) => call.cwd === source);
+        assert.isDefined(removeCall?.options?.matchPath);
+        assert.isTrue(removeCall!.options!.matchPath!(resources[0]!.checkoutRoot));
+        assert.isTrue(removeCall!.options!.matchPath!(sibling));
+        assert.isFalse(removeCall!.options!.matchPath!(unrelated));
+        assert.isTrue(yield* fs.exists(containerDir));
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);
