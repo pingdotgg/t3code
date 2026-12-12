@@ -14,7 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { definition } from "../shared/definition.ts";
+import { definition, withoutOwnerMark } from "../shared/definition.ts";
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as Hosts from "./tanStackSourceHosts.ts";
 import * as Json from "./tanStackSourceJson.ts";
@@ -95,8 +95,10 @@ type IssueDetail = typeof IssueDetail.Type;
 const Created = Schema.Struct({ number: Schema.Int });
 const PAGE_LIMIT = 5;
 
+const repositoryOf = (scope: string) =>
+  Hosts.tanStackSourceRepositoryPath(scope) ?? withoutOwnerMark(scope);
 const issueUrl = (host: string, scope: string, number: number | string) =>
-  `https://${host}/@${scope}/issues/${number}`;
+  `https://${host}/@${repositoryOf(scope)}/issues/${number}`;
 const assigneeLogin = (assignee: typeof Assignee.Type) =>
   typeof assignee === "string" ? assignee : assignee.username;
 const pullState = (state: string) =>
@@ -289,6 +291,7 @@ export const make = Effect.gen(function* () {
         return yield* failure("getIssue", `#${input.key} is a pull request, not an issue.`);
       const { comments, events } = toConversation(detail, input);
       const latest = detail.timeline.reduce((newest, entry) => Math.max(newest, entry.at), 0);
+      const repository = repositoryOf(input.scope);
       return {
         ...toSummary(detail, input, latest),
         commentCount: detail.comments ?? comments.length,
@@ -306,10 +309,10 @@ export const make = Effect.gen(function* () {
         commentsCursor: detail.next,
         events,
         linkedPullRequests: (detail.fixedBy ?? []).map((pull) => ({
-          repository: input.scope,
+          repository,
           number: pull.number,
           title: pull.title.trim() || `#${pull.number}`,
-          url: Json.pullUrl(input.host, input.scope, pull.number),
+          url: Json.pullUrl(input.host, repository, pull.number),
           state: pullState(pull.state),
           isDraft: false,
           closesIssue: true,
