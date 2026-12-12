@@ -78,6 +78,14 @@ describe("commandProgramName", () => {
   });
 
   it.each([
+    ["arr[0]=1 git status", "git"],
+    ["map[a[1]]+=x vp test", "vp"],
+    ["bash -c 'arr[0]=1 git status'", "git"],
+  ])("skips indexed array assignments before the program: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
     ["timeout 10s python3 script.py", "python3"],
     ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
     ["script -q -a /dev/null git status", "git"],
