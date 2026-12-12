@@ -13276,6 +13276,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       SDKMessage,
       ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError
     > = Stream.empty,
+    firstQueryStaysOpen = false,
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -13319,9 +13320,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               // The first CLI exits without writing a frame.
               messages:
                 opened === 1
-                  ? firstQueryExit.pipe(
-                      Stream.ensuring(Deferred.succeed(deadStreamEnded, undefined)),
-                    )
+                  ? (firstQueryStaysOpen
+                      ? firstQueryExit.pipe(
+                          Stream.concat(
+                            Stream.drain(
+                              Stream.fromEffect(Deferred.succeed(deadStreamEnded, undefined)),
+                            ),
+                          ),
+                          Stream.concat(Stream.fromQueue(sdkMessages)),
+                        )
+                      : firstQueryExit
+                    ).pipe(Stream.ensuring(Deferred.succeed(deadStreamEnded, undefined)))
                   : Stream.fromQueue(sdkMessages),
               offer: () => Effect.void,
               setModel: () => Effect.void,
@@ -13377,6 +13386,122 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       });
     return { adapter, runtime, turnInput, continuationOffers, openedResumes };
   });
+
+  const claudeStartRefusalResult = (refusal: string) =>
+    ({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      num_turns: 0,
+      duration_ms: 4,
+      duration_api_ms: 0,
+      total_cost_usd: 0,
+      usage: { input_tokens: 0, output_tokens: 0 },
+      modelUsage: {},
+      permission_denials: [],
+      errors: [refusal],
+      uuid: "00000000-0000-4000-8000-000000000001",
+      session_id: "refused-session",
+    }) as unknown as SDKMessage;
+
+  const refusedStartCases = [
+    { name: "a new turn, then exits", resumeTurn: false, staysOpen: false },
+    { name: "a new turn, then stays open", resumeTurn: false, staysOpen: true },
+    { name: "a resumed turn, then exits", resumeTurn: true, staysOpen: false },
+    { name: "a resumed turn, then stays open", resumeTurn: true, staysOpen: true },
+  ];
+
+  const startRefusableTurn = (
+    harness: Effect.Success<ReturnType<typeof openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame>>,
+    resumeTurn: boolean,
+  ) => {
+    const turnInput = harness.turnInput("a", 1);
+    if (!resumeTurn) return harness.runtime.startTurn(turnInput);
+    const { message, ...rest } = turnInput;
+    return harness.runtime.resumeTurn!({ ...rest, messageId: message.messageId });
+  };
+
+  it.effect.each(refusedStartCases)(
+    "fails the start when Claude refuses before $name",
+    ({ name, resumeTurn, staysOpen }) =>
+      Effect.gen(function* () {
+        const refusal =
+          "Failed to resume session: This session was started in Code Mode (experimental).";
+        const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
+          `claude-refuses-${name.replace(/\W+/g, "-")}`,
+          Stream.make(claudeStartRefusalResult(refusal)),
+          staysOpen,
+        );
+        const started = yield* startRefusableTurn(harness, resumeTurn).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(started));
+        if (Exit.isFailure(started)) {
+          assert.strictEqual(
+            makeProviderFailure({ cause: started.cause, class: "transport_error" }).message,
+            "Claude Code refused to start this session.",
+          );
+        }
+        // Held as background work, the refusal would block every later provider switch.
+        assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
+        const followUp = yield* harness.runtime
+          .startTurn(harness.turnInput("b", 2))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isSuccess(followUp));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  // The replay fixture claude_missing_conversation covers the process that exits after refusing.
+  it.effect.each(refusedStartCases.filter((testCase) => testCase.staysOpen))(
+    "keeps the recovery advice when Claude reports a missing conversation before $name",
+    ({ name, resumeTurn }) =>
+      Effect.gen(function* () {
+        const missing = claudeStartRefusalResult(
+          "No conversation found with session ID: refused-session",
+        );
+        const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
+          `claude-missing-${name.replace(/\W+/g, "-")}`,
+          Stream.make(missing),
+          true,
+        );
+        const started = yield* startRefusableTurn(harness, resumeTurn).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(started));
+        if (Exit.isFailure(started)) {
+          assert.include(
+            makeProviderFailure({ cause: started.cause, class: "transport_error" }).message,
+            "Send the message again to continue in a new Claude session",
+          );
+        }
+        assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
+        // A failed resume is what sends the next turn to a fresh native session.
+        const turnInput = harness.turnInput("b", 2);
+        const resumed = yield* harness.runtime
+          .resumeThread({
+            providerThread: turnInput.providerThread,
+            threadId: turnInput.threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(resumed));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   it.effect("resumes in a fresh session after Claude Code reports its conversation gone", () =>
     Effect.gen(function* () {

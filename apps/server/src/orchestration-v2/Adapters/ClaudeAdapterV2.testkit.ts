@@ -1,5 +1,6 @@
 import { ClaudeSettings } from "@t3tools/contracts";
 import {
+  deleteSession,
   forkSession,
   query,
   type CanUseTool,
@@ -604,14 +605,13 @@ function makeReplayQueryRunner(
         if (entry.status === "success") {
           return;
         }
-        fail(
-          new ClaudeReplayRuntimeExitError({
-            scenario: transcript.scenario,
-            cursor: cursor - 1,
-            status: entry.status,
-            ...(entry.error === undefined ? {} : { error: entry.error }),
-          }),
-        );
+        // A recorded process failure, so it ends the stream without failing the replay.
+        throw new ClaudeReplayRuntimeExitError({
+          scenario: transcript.scenario,
+          cursor: cursor - 1,
+          status: entry.status,
+          ...(entry.error === undefined ? {} : { error: entry.error }),
+        });
       }
 
       if (entry.type === "expect_outbound") {
@@ -1891,6 +1891,56 @@ async function recordClaudeRestartingQueries(input: {
   }
 }
 
+/** Records one turn, deletes its session, then records Claude refusing to resume it. */
+async function recordClaudeMissingConversationQuery(
+  input: Parameters<typeof recordClaudeRestartingQueries>[0],
+): Promise<void> {
+  await recordClaudeRestartingQueries({ ...input, prompts: input.prompts.slice(0, 1) });
+  await deleteSession(input.sessionId, { dir: input.cwd });
+  const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    modelSelection: input.modelSelection,
+    nativeThreadId: input.sessionId,
+    resume: true,
+    cwd: input.cwd,
+    ...(input.enableTools === true
+      ? {
+          tools: input.tools ?? { type: "preset", preset: "claude_code" },
+          permissionMode: input.permissionMode ?? "default",
+          ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
+          ...(input.disallowedTools === undefined
+            ? {}
+            : { disallowedTools: input.disallowedTools }),
+          ...(input.allowDangerouslySkipPermissions === true
+            ? { allowDangerouslySkipPermissions: true }
+            : {}),
+        }
+      : {}),
+  });
+  input.entries.push({
+    type: "expect_outbound",
+    label: "query.open:2",
+    frame: makeClaudeQueryOpenFrame({ options }),
+  });
+  // Claude refuses before it reads a prompt, so none is offered.
+  const promptQueue = new RecordingPromptQueue();
+  try {
+    const queryRuntime = await openRecordingQuery({ prompt: promptQueue, options });
+    for await (const message of queryRuntime) {
+      const replayMessage = sanitizeSdkMessageForReplay({ message, scenario: input.scenario });
+      input.entries.push({ type: "emit_inbound", label: replayMessage.type, frame: replayMessage });
+    }
+    input.entries.push({ type: "runtime_exit", status: "success" });
+  } catch (error) {
+    input.entries.push({
+      type: "runtime_exit",
+      status: "error",
+      error: serializeReplayError(error, input.scenario),
+    });
+  } finally {
+    promptQueue.close();
+  }
+}
+
 async function recordClaudeResumeAtCursorQuery(input: {
   readonly scenario: string;
   readonly prompts: ReadonlyArray<string>;
@@ -2598,6 +2648,7 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
   readonly queryMode?:
     | "streaming"
     | "restart"
+    | "missing_conversation"
     | "resume_at_cursor"
     | "fork_session"
     | "fork_session_prior_turn"
@@ -2682,6 +2733,23 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
     });
   } else if (queryMode === "restart") {
     await recordClaudeRestartingQueries({
+      scenario: input.scenario,
+      prompts: input.prompts,
+      modelSelection: input.modelSelection,
+      cwd: input.cwd,
+      sessionId,
+      entries,
+      ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
+      ...(input.tools === undefined ? {} : { tools: input.tools }),
+      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
+      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
+      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
+      ...(input.allowDangerouslySkipPermissions === undefined
+        ? {}
+        : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
+    });
+  } else if (queryMode === "missing_conversation") {
+    await recordClaudeMissingConversationQuery({
       scenario: input.scenario,
       prompts: input.prompts,
       modelSelection: input.modelSelection,
