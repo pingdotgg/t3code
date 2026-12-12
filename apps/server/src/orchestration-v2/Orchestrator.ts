@@ -10131,16 +10131,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetProviderThread === undefined ||
       targetProviderThread.nativeThreadRef === null ||
       requiresFullProviderSwitchContext;
-    // Resume sends the original request (including attachments) as the live prompt. A run
-    // stopped before startup has no provider work to replay alongside it.
+    // Resume sends the original request (including attachments) as the live prompt. A run its
+    // provider never accepted has no provider work to replay alongside it, even when stopped
+    // after the run was marked started.
     const resumedSource =
       providerSwitchCoveredRuns.length > 0
         ? unsentManualContinuationSource(command, projection)
         : undefined;
+    const resumedSourceUndelivered =
+      resumedSource !== undefined &&
+      !projection.providerTurns.some(
+        (turn) =>
+          isDeliveredProviderTurn(turn) &&
+          projection.attempts.some(
+            (attempt) => attempt.id === turn.runAttemptId && attempt.runId === resumedSource.id,
+          ),
+      );
     const replayRunIds = providerSwitchCoveredRuns.flatMap((run) =>
-      run.id === resumedSource?.id && run.startedAt === null && run.status === "interrupted"
-        ? []
-        : [run.id],
+      resumedSourceUndelivered && run.id === resumedSource.id ? [] : [run.id],
     );
     const providerSwitchItems =
       providerSwitchCoveredRuns.length === 0
