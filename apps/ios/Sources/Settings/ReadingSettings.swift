@@ -38,6 +38,7 @@ extension ReadingSizes {
 
 struct ReadingPreferences: Equatable {
     static let didChange = Notification.Name("readingPreferencesChanged")
+    static let wrappingChanged = Notification.Name("codeWrappingChanged")
     static let textRange: ClosedRange<CGFloat> = 11...22
     static let codeRange: ClosedRange<CGFloat> = 8...18
     static let terminalRange: ClosedRange<CGFloat> = 6...24
@@ -45,6 +46,14 @@ struct ReadingPreferences: Equatable {
 
     var sizes: ReadingSizes
     var terminal: CGFloat?
+    var wrapsCode: Bool
+
+    @MainActor static var wrappingAction: UIAction {
+        UIAction(title: String(localized: "Wrap code lines"), image: UIImage(systemName: "return"),
+                 state: Self().wrapsCode ? .on : .off) { _ in
+            update { $0.wrapsCode.toggle() }
+        }
+    }
 
     var terminalSize: CGFloat {
         let scaled = 13 * sizes.text / ReadingSizes.standardText
@@ -68,6 +77,7 @@ struct ReadingPreferences: Equatable {
         sizes = ReadingSizes(text: size("reading.textSize", in: Self.textRange) ?? ReadingSizes.standardText,
                              code: size("reading.codeSize", in: Self.codeRange))
         terminal = size("terminal.fontSize", in: Self.terminalRange, step: Self.terminalStep)
+        wrapsCode = defaults.object(forKey: "reading.wrapCode") as? Bool ?? true
     }
 
     @MainActor static func update(in defaults: UserDefaults = .standard, _ change: (inout Self) -> Void) {
@@ -77,6 +87,10 @@ struct ReadingPreferences: Equatable {
         guard next != old else { return }
         if next.terminal != old.terminal {
             defaults.set(next.terminal.map { Double($0) }, forKey: "terminal.fontSize")
+        }
+        if next.wrapsCode != old.wrapsCode {
+            defaults.set(next.wrapsCode, forKey: "reading.wrapCode")
+            NotificationCenter.default.post(name: wrappingChanged, object: nil)
         }
         if next.sizes != old.sizes {
             defaults.set(Double(next.sizes.text), forKey: "reading.textSize")
@@ -152,7 +166,11 @@ final class ReadingSettingsViewController: SettingsList {
                 Row(follow, accessory: .toggle(preferences.sizes.code == nil, { follows in
                     ReadingPreferences.update { $0.sizes.code = follows ? nil : $0.suggestedCodeSize }
                 })),
-            ] + (preferences.sizes.code == nil ? [] : [Row(String(localized: "Code size"))])),
+            ] + (preferences.sizes.code == nil ? [] : [Row(String(localized: "Code size"))]) + [
+                Row(String(localized: "Wrap code lines"), accessory: .toggle(preferences.wrapsCode, { wraps in
+                    ReadingPreferences.update { $0.wrapsCode = wraps }
+                })),
+            ]),
             Section(String(localized: "Terminal"), [
                 Row("$ git status"),
                 Row(follow, accessory: .toggle(preferences.terminal == nil, { follows in
@@ -176,7 +194,8 @@ final class ReadingSettingsViewController: SettingsList {
 
     @objc private func preferencesChanged() {
         let next = ReadingPreferences()
-        guard (preferences.sizes.code == nil) == (next.sizes.code == nil),
+        guard preferences.wrapsCode == next.wrapsCode,
+              (preferences.sizes.code == nil) == (next.sizes.code == nil),
               (preferences.terminal == nil) == (next.terminal == nil) else {
             rebuild()
             return

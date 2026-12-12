@@ -250,6 +250,13 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        #if canImport(UIKit, _version: 9127.1.13)
+        // A menu attached to a leading title opens over Duo's hinge.
+        if #available(iOS 27.2, *), workspace?.hasHinge == true, let item = topViewController?.navigationItem,
+           item.titleMenuProvider != nil, item.titleAlignment != .center {
+            item.titleAlignment = .center
+        }
+        #endif
         updateCloseButton()
     }
 

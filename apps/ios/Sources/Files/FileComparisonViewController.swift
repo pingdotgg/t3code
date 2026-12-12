@@ -181,7 +181,8 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
     private var resultOffsets: [Int] = []
     private var choiceRevision = 0
     private var task: Task<Void, Never>?
-    fileprivate let tableView = UITableView()
+    private let columns = DiffColumns()
+    fileprivate var tableView: UITableView { columns.table }
     private let action = UIButton(configuration: .plain())
     private lazy var codeFont = currentFont()
 
@@ -200,6 +201,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
             }, UIAction(title: String(localized: "Copy checkout path"), subtitle: checkout, image: UIImage(systemName: "folder")) { _ in
                 UIPasteboard.general.string = checkout
             }]
+            items.append(ReadingPreferences.wrappingAction)
             if let close = self?.navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
                 items.insert(action, at: 0)
             }
@@ -233,7 +235,8 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         action.addTarget(self, action: #selector(advance), for: .primaryActionTriggered)
         let minimum = action.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         minimum.priority = .defaultHigh
-        let stack = UIStackView(arrangedSubviews: [tableView, action])
+        columns.navigation = navigationController
+        let stack = UIStackView(arrangedSubviews: [columns, action])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -284,6 +287,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "label")
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateFont() }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingSizes.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingPreferences.wrappingChanged, object: nil)
         if task == nil { display() }
         else { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
     }
@@ -294,7 +298,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
 
     @objc private func updateFont() {
         codeFont = currentFont()
-        tableView.reloadData()
+        columns.reloadStyle()
     }
 
     @concurrent private static func review(server: String, draft: String, canResolve: Bool) async -> (FileComparison, [[Row]]) {
@@ -430,7 +434,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
             let title = "\(index + 1) / \(comparison.changes.count)   \(label) \(number + 1)"
             return UIAction(title: title, subtitle: String(text.prefix(100))) { [weak self] _ in
                 let target = IndexPath(row: row, section: section)
-                self?.tableView.scrollToRow(at: target, at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
+                self?.columns.jump(to: target)
             }
         }
     }
@@ -457,7 +461,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         if case .repair(_, _, let confirm) = mode { confirm(self); return }
         guard case .merge(let onApply) = mode else { return }
         if let index = choices.firstIndex(of: nil) {
-            tableView.scrollToRow(at: IndexPath(row: 0, section: index), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
+            columns.jump(to: IndexPath(row: 0, section: index))
             return
         }
         withResult(onApply)
@@ -503,6 +507,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         // A choice can shift result numbers after UIKit has prepared an offscreen cell.
         if cell.tag != choiceRevision { configure(cell, at: indexPath) }
+        (cell as? GitLineCell)?.alignCode()
     }
 
     private func configure(_ cell: UITableViewCell, at indexPath: IndexPath) {
@@ -520,7 +525,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
             }
             let position = number + offset + 1
             cell.display(.init(kind: kind, text: text[...], oldPosition: position, newPosition: position),
-                         fonts: (codeFont, codeFont.withSize(codeFont.pointSize * 11 / 13)))
+                         fonts: (codeFont, codeFont.withSize(codeFont.pointSize * 11 / 13)), columns: columns)
             if side != nil && selected == side { cell.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.16) }
             cell.selectionStyle = .none
             if cell.needsHighlight {

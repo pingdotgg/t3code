@@ -2199,6 +2199,7 @@
 "Worktree setup stopped" = "ワークツリーのセットアップを停止しました";
 "Worktrees" = "ワークツリー";
 "Worktrees and Git" = "ワークツリーと Git";
+"Wrap code lines" = "コードを折り返す";
 "Wrap long titles" = "長いタイトルを折り返す";
 "Wrap to two lines" = "2行まで折り返す";
 "Write guide" = "ガイドを作成";

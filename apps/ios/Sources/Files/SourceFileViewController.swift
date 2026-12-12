@@ -147,6 +147,25 @@ struct WorkspaceDocument {
         }
         return InlineSourceTextView.styleSource(text, language: language, font: font, indexed: indexed)
     }
+
+    // Estimate monospaced cells without asking TextKit to lay out the entire file.
+    // Reserve two cells for characters such as CJK ideographs and emoji.
+    @concurrent static func codeWidth(_ source: String, font: UIFont) async -> CGFloat {
+        let column = ("0" as NSString).size(withAttributes: [.font: font]).width
+        let limit = Int(CodeColumns.maximumWidth / column)
+        var longest = 0, current = 0
+        for byte in source.utf8 {
+            switch byte {
+            case 10, 13: longest = max(longest, current); current = 0
+            case 9: current += 4 - current % 4
+            case 128...191: continue
+            case 224...255: current += 2
+            default: current += 1
+            }
+            if current >= limit { return CodeColumns.maximumWidth }
+        }
+        return ceil(CGFloat(max(longest, current) + 1) * column)
+    }
 }
 
 enum FileEditConflict {
@@ -175,7 +194,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var editKey: FileEdits.Key
     private var line: Int?
     private var column: DiagnosticColumn?
-    private let text = InlineSourceTextView()
+    let text = InlineSourceTextView()
+    private let columns = CodeColumns()
+    private lazy var lineWidth = text.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
     private lazy var search = ToolFindBar(text: text)
     private lazy var searchHeight = search.heightAnchor.constraint(equalToConstant: 0)
     private var resumeEdit: Bool
@@ -198,7 +219,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var table: DelimitedTable?
     private var scrolling: Bool {
         if let table { return table.isDragging || table.isDecelerating }
-        return text.isDragging || text.isDecelerating
+        return text.isDragging || text.isDecelerating || columns.isDragging || columns.isDecelerating
     }
     private var width: CGFloat = 0
     private var request: Task<Void, Never>? {
@@ -389,7 +410,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         // The nested tool bar can change height during a fold.
         text.contentInsetAdjustmentBehavior = .never
         text.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(text)
+        columns.contentInsetAdjustmentBehavior = .never
+        columns.scrollsToTop = false
+        columns.delaysContentTouches = false
+        columns.translatesAutoresizingMaskIntoConstraints = false
+        columns.delegate = self
+        view.addSubview(columns)
+        columns.addSubview(text)
+        text.columns = columns
+        let fit = text.widthAnchor.constraint(equalTo: columns.frameLayoutGuide.widthAnchor)
+        fit.priority = .defaultHigh
         readingStatus.textAlignment = .center
         let status = UIStackView(arrangedSubviews: [readingStatus, exportResult])
         status.axis = .vertical
@@ -423,9 +453,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             search.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
             search.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
             searchHeight,
-            text.topAnchor.constraint(equalTo: search.bottomAnchor),
-            text.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            text.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            columns.topAnchor.constraint(equalTo: search.bottomAnchor),
+            columns.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            columns.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            text.topAnchor.constraint(equalTo: columns.contentLayoutGuide.topAnchor),
+            text.bottomAnchor.constraint(equalTo: columns.contentLayoutGuide.bottomAnchor),
+            text.heightAnchor.constraint(equalTo: columns.frameLayoutGuide.heightAnchor),
+            text.leadingAnchor.constraint(equalTo: columns.contentLayoutGuide.leadingAnchor),
+            text.trailingAnchor.constraint(equalTo: columns.contentLayoutGuide.trailingAnchor),
+            text.widthAnchor.constraint(greaterThanOrEqualTo: columns.frameLayoutGuide.widthAnchor),
+            lineWidth, fit,
             text.keyboardConstraint(in: view),
         ])
         text.isEditable = false
@@ -439,6 +476,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFormatting),
                                                name: ReadingSizes.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateFormatting),
+                                               name: ReadingPreferences.wrappingChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(flushEdits),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(checkForChanges),
@@ -458,6 +497,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        columns.navigation = navigationController
         refreshAgentActivity()
         // An existing owner may need to present an alert after the transition.
         if resumeEdit, otherEditor == nil {
@@ -525,7 +565,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if edit != nil, let current = navigationItem.pinnedTrailingGroup?.barButtonItems.last {
             placeEditorAction(current)
         }
-        let available = floor(text.bounds.width - text.textContainerInset.left - text.textContainerInset.right - 10)
+        let available = floor(columns.bounds.width - text.textContainerInset.left - text.textContainerInset.right - 10)
         if available > 0, width != available {
             width = available
             if renderedMarkdown, edit == nil { updateFormatting() }
@@ -923,6 +963,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                 image: UIImage(systemName: "folder")) { _ in UIPasteboard.general.string = checkout }
         copyRoot.accessibilityValue = visibleApprovalText(checkout)
         var items = [copy] + actions + [copyRoot]
+        if edit != nil || (!renderedMarkdown && !prefersTable) {
+            items.insert(ReadingPreferences.wrappingAction, at: 1)
+        }
         if files.environment.permissions.contains("filesystem:write") {
             let allowed = !offersCopy
             items.insert(UIAction(title: String(localized: "Save Options"), subtitle: checkoutName,
@@ -1012,10 +1055,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             grid.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(grid)
             NSLayoutConstraint.activate([
-                grid.leadingAnchor.constraint(equalTo: text.leadingAnchor),
-                grid.trailingAnchor.constraint(equalTo: text.trailingAnchor),
-                grid.topAnchor.constraint(equalTo: text.topAnchor),
-                grid.bottomAnchor.constraint(equalTo: text.bottomAnchor),
+                grid.leadingAnchor.constraint(equalTo: columns.leadingAnchor),
+                grid.trailingAnchor.constraint(equalTo: columns.trailingAnchor),
+                grid.topAnchor.constraint(equalTo: columns.topAnchor),
+                grid.bottomAnchor.constraint(equalTo: columns.bottomAnchor),
             ])
             grid.openCells(in: self)
             grid.didStop = { [weak self] in self?.refreshChangedFile() }
@@ -1068,6 +1111,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     @objc private func updateFormatting() { format(delayed: false) }
 
+    private func sizeColumns(_ code: CGFloat) {
+        let width = code == 0 ? 0 : code + text.lineMargins
+        guard width != lineWidth.constant else { return }
+        lineWidth.constant = width
+        view.layoutIfNeeded()
+        if width == 0 { columns.contentOffset = .zero }
+    }
+
     private func format(delayed: Bool) {
         render?.cancel()
         render = Task { [weak self] in
@@ -1105,6 +1156,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let (styled, starts) = await WorkspaceDocument.format(
             source, markdown: markdown, indexed: indexed, language: language, font: font,
             sizes: sizes, category: category, width: available)
+        let codeWidth = markdown || ReadingPreferences().wrapsCode ? 0 : await WorkspaceDocument.codeWidth(source, font: font)
         guard !Task.isCancelled, text.markedTextRange == nil else { return }
         if let next {
             guard edit == nil, !saving, !openingEditor else { return }
@@ -1128,6 +1180,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             if styled.length == 0 { self.text.font = font }
             self.text.showLines(starts, font: font)
+            self.sizeColumns(codeWidth)
         }
         if let target = line.flatMap({ file?.range(ofLine: $0) }) {
             line = nil
@@ -1208,12 +1261,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 let (styled, starts) = await WorkspaceDocument.format(
                     recovered.text, markdown: false, indexed: false, language: copyLanguage ?? ext,
                     font: font, sizes: sizes, category: category, width: max(1, width))
+                let codeWidth = ReadingPreferences().wrapsCode ? 0 : await WorkspaceDocument.codeWidth(recovered.text, font: font)
                 let offline = await files.rpc.connectedSocketID == nil
                 guard viewIfLoaded?.window != nil, presentedViewController == nil, request == nil else { return }
                 document = nil
                 text.attributedText = styled
                 if styled.length == 0 { text.font = font }
                 text.showLines(starts, font: font)
+                sizeColumns(codeWidth)
                 beginEditing(recovered, offline: offline)
                 refreshNotice = true
                 checkForChanges()
@@ -1631,6 +1686,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { text.beginReadingScroll() }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === columns { text.setNeedsLayout() }
+    }
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         text.beginReadingScroll()

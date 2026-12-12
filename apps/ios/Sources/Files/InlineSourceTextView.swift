@@ -5,10 +5,12 @@ struct SourcePosition: Codable, Sendable, Equatable {
     let anchor: Int
     let distance: CGFloat
     var showsCaret: Bool?
+    var horizontalOffset: CGFloat?
 }
 
 final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutManagerDelegate {
     weak var searchBar: ToolFindBar?
+    weak var columns: UIScrollView?
     private var lineStarts: [Int] = []
     var hasLineNumbers: Bool { !lineStarts.isEmpty }
     // Short source lines can fill several screens below the default character limit.
@@ -19,6 +21,8 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     private var labels: [UILabel] = []
     private var numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     private var gutterWidth: CGFloat = 12
+    var lineMargins: CGFloat { gutterWidth + textContainerInset.right + 2 * textContainer.lineFragmentPadding }
+    private var gutterCover: UIView?
     private weak var keys: SourceKeys?
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
@@ -157,7 +161,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         let part = NSIntersectionRange(match, visibleCharacters)
         guard part.length > 0, let from = position(from: beginningOfDocument, offset: part.location),
               let to = position(from: from, offset: part.length), let range = textRange(from: from, to: to) else { return }
-        let page = bounds.inset(by: adjustedContentInset)
+        let page = readingPage
         fullyVisible = part == match
         for piece in selectionRects(for: range) where !piece.rect.isEmpty {
             if !page.contains(piece.rect) { fullyVisible = false }
@@ -186,7 +190,29 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         let first = caretRect(for: range.start)
         guard !range.isEmpty else { return first }
         let span = first.union(caretRect(for: range.end))
-        return span.height <= bounds.inset(by: adjustedContentInset).height ? span : first
+        let page = readingPage
+        return span.height <= page.height && span.width <= page.width ? span : first
+    }
+
+    private var readingPage: CGRect {
+        var page = bounds.inset(by: adjustedContentInset)
+        if let columns, columns.bounds.width < bounds.width {
+            page.origin.x = columns.contentOffset.x + gutterWidth
+            page.size.width = max(0, columns.bounds.width - gutterWidth)
+        }
+        return page
+    }
+
+    private func revealColumn(_ rect: CGRect) {
+        guard let columns, !columns.isTracking, !columns.isDecelerating,
+              columns.bounds.width > gutterWidth, columns.bounds.width < bounds.width else { return }
+        let page = readingPage
+        let x: CGFloat
+        if rect.minX < page.minX + 4 { x = rect.minX - gutterWidth - 12 }
+        else if rect.maxX > page.maxX - 4 { x = rect.maxX - columns.bounds.width + 12 }
+        else { return }
+        let offset = max(0, min(bounds.width - columns.bounds.width, x))
+        if abs(columns.contentOffset.x - offset) > 0.5 { columns.contentOffset.x = offset }
     }
 
     private var editingTarget: CGRect? {
@@ -204,8 +230,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         return SourcePosition(selection: selectedRange, anchor: offset(from: beginningOfDocument, to: first),
                               distance: caretRect(for: first).minY - top,
                               showsCaret: selectedRange.length == 0 ? editingTarget.map {
-                                  followedSelection?.range == selectedRange || bounds.intersects($0)
-                              } : nil)
+                                  followedSelection?.range == selectedRange || readingPage.intersects($0)
+                              } : nil,
+                              horizontalOffset: columns.flatMap { $0.contentOffset.x > 0 ? $0.contentOffset.x : nil })
     }
 
     func restore(_ saved: SourcePosition) {
@@ -220,6 +247,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         beginReadingScroll()
         selectedRange = range
         layoutIfNeeded()
+        if let columns, let x = saved.horizontalOffset, x.isFinite {
+            columns.contentOffset.x = max(0, min(x, bounds.width - columns.bounds.width))
+        }
         showAnchor(saved)
         // A nonempty selection has no insertion caret. Keep the saved top line
         // while the keyboard and syntax layout catch up with the restored text.
@@ -285,8 +315,8 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     // If the reader scrolled away from an empty caret, start editing where they are reading.
     var editingSelection: NSRange {
         guard selectedRange.length == 0, followedSelection?.range != selectedRange,
-              let caret = selectedTextRange?.start, !bounds.intersects(caretRect(for: caret)),
-              let visible = closestPosition(to: CGPoint(x: textContainerInset.left, y: bounds.minY + 12)) else {
+              let caret = selectedTextRange?.start, !readingPage.intersects(caretRect(for: caret)),
+              let visible = closestPosition(to: CGPoint(x: (columns?.contentOffset.x ?? 0) + gutterWidth, y: bounds.minY + 12)) else {
             return selectedRange
         }
         return NSRange(location: offset(from: beginningOfDocument, to: visible), length: 0)
@@ -459,6 +489,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             let height = bounds.height - top - bottom
             guard !isTracking, !isDecelerating, height > 0, let range = selectedTextRange else { return }
             let match = targetRect(for: range)
+            revealColumn(match)
             let centered = (bounds.height - match.height) / 2
             let distance = max(top, min(centered, bounds.height - bottom - match.height))
             let end = max(contentSize.height, match.maxY + textContainerInset.bottom)
@@ -476,6 +507,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         // A display change can adjust the offset again after the last resize.
         // Follow the current range until the user scrolls or moves the selection.
         let follow = followedSelection != nil || (resized && caretWasVisible)
+        if !isTracking, !isDecelerating { revealColumn(caret) }
         if followedSelection?.atTop == true, !isTracking, !isDecelerating,
            caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
             // UIKit can center the caret when the keyboard splits, even if the
@@ -511,7 +543,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             let target = max(0, y) - adjustedContentInset.top
             if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
         }
-        caretWasVisible = bounds.intersects(caret)
+        caretWasVisible = readingPage.intersects(caret)
     }
 
     // After a fold TextKit can put two different paragraphs at the same y.
@@ -633,6 +665,19 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         // Keep the same label on each line as the page scrolls. Only new lines
         // need fresh glyphs. Freeze the pool size while adding rows on a resize.
         let reusable = labels.count
+        let left = max(0, columns?.contentOffset.x ?? 0)
+        if left > 0, !lineStarts.isEmpty {
+            if gutterCover == nil {
+                let cover = UIView()
+                cover.isUserInteractionEnabled = false
+                cover.backgroundColor = .appBackground
+                cover.layer.zPosition = 1
+                addSubview(cover)
+                gutterCover = cover
+            }
+            gutterCover?.frame = CGRect(x: left, y: bounds.minY, width: gutterWidth, height: bounds.height)
+            gutterCover?.isHidden = false
+        } else { gutterCover?.isHidden = true }
         var first = 0, used = 0
         func slot(_ row: Int) -> Int { row < reusable ? (first + row) % reusable : row }
         defer {
@@ -651,6 +696,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
                 label.isUserInteractionEnabled = false
                 label.textColor = .secondaryLabel
                 label.textAlignment = .right
+                label.layer.zPosition = 2
                 labels.append(label)
                 addSubview(label)
             }
@@ -661,7 +707,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
                 label.tag = i + 1
                 label.text = String(i + 1)
             }
-            let frame = CGRect(x: 0, y: rect.midY - numberFont.lineHeight / 2,
+            let frame = CGRect(x: left, y: rect.midY - numberFont.lineHeight / 2,
                                width: textContainerInset.left - 6, height: numberFont.lineHeight)
             if label.frame != frame { label.frame = frame }
             used += 1

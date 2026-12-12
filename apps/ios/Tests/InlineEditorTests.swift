@@ -53,7 +53,7 @@ final class InlineEditorTests: XCTestCase {
         await fulfillment(of: [opened], timeout: 3)
         XCTAssertNil(navigation.presentedViewController)
         XCTAssertEqual(file.editingFilePath, "main.swift")
-        let text = try XCTUnwrap(file.view.subviews.compactMap { $0 as? InlineSourceTextView }.first)
+        let text = file.text
         XCTAssertEqual(text.text, "unsent")
         XCTAssertEqual(text.isEditable, writable)
         XCTAssertEqual(text.selectedRange, draft.position?.selection)

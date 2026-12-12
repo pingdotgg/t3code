@@ -23,7 +23,8 @@ final class SourceKeys: UIScrollView {
         var config = UIButton.Configuration.plain()
         config.imagePadding = 8
         resume = UIButton(configuration: config, primaryAction: editor.showKeyboard)
-        bottom = editor.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor)
+        let viewport = editor.columns ?? editor
+        bottom = viewport.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor)
         super.init(frame: .zero)
         isHidden = true
         backgroundColor = .appBackground
@@ -98,9 +99,9 @@ final class SourceKeys: UIScrollView {
         let fill = row.widthAnchor.constraint(equalTo: frameLayoutGuide.widthAnchor)
         fill.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            topAnchor.constraint(equalTo: editor.bottomAnchor),
-            leadingAnchor.constraint(equalTo: editor.leadingAnchor),
-            trailingAnchor.constraint(equalTo: editor.trailingAnchor),
+            topAnchor.constraint(equalTo: viewport.bottomAnchor),
+            leadingAnchor.constraint(equalTo: viewport.leadingAnchor),
+            trailingAnchor.constraint(equalTo: viewport.trailingAnchor),
             heightAnchor.constraint(equalToConstant: 44),
             resume.topAnchor.constraint(equalTo: topAnchor),
             resume.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -165,7 +166,7 @@ final class SourceKeys: UIScrollView {
         // hidden keys slide through the buttons that replaced them.
         if editor.isEditable {
             UIView.performWithoutAnimation {
-                fitKeys(width: editor.bounds.width, file: editor.file)
+                fitKeys(width: editor.columns?.bounds.width ?? editor.bounds.width, file: editor.file)
                 if typing && isHidden { layoutIfNeeded() }
             }
         }

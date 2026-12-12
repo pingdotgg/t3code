@@ -212,5 +212,6 @@
 "Use a reset credit for %@?" = "Use a reset credit for %@?";
 "Using %@" = "Using %@";
 "Warnings on %lld machines" = "Warnings on %lld machines";
+"Wrap code lines" = "Wrap code lines";
 "You opened this file on %@. The server is now on %@." = "You opened this file on %@. The server is now on %@.";
 "Zoom (%lld%%)" = "Zoom (%lld%%)";

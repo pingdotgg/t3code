@@ -2199,6 +2199,7 @@
 "Worktree setup stopped" = "工作树设置已停止";
 "Worktrees" = "工作树";
 "Worktrees and Git" = "工作树和 Git";
+"Wrap code lines" = "代码自动换行";
 "Wrap long titles" = "长标题换行";
 "Wrap to two lines" = "换行至两行";
 "Write guide" = "编写导览";

@@ -291,7 +291,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             let opened = expectation(forNotification: FileRecoveryButton.editorChanged, object: file)
             workspace.showTool(.files, from: chat) { file }
             await fulfillment(of: [opened], timeout: 3)
-            let text = try XCTUnwrap(file.view.subviews.compactMap { $0 as? InlineSourceTextView }.first)
+            let text = file.text
             let reply = chat.timeline.scrollView
             text.selectedRange = NSRange(location: 0, length: 0)
             let action = try XCTUnwrap(SourceFileViewController.insertionAction(from: reply) { "one" })

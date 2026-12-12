@@ -15,6 +15,7 @@ struct GitDiffBookmark: Codable, Sendable {
     let baseRef: String?
     var ignoreWhitespace = false
     var position: Position?
+    var horizontalOffset: CGFloat?
 
     func readingPosition(in files: [GitPatch]) -> (row: Int, fraction: CGFloat)? {
         guard let position, files.count == 1, let file = files.first, !file.isPartial,
@@ -26,7 +27,13 @@ struct GitDiffBookmark: Codable, Sendable {
     }
 }
 
-final class GitDiffViewController: UITableViewController {
+final class GitDiffViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let columns = DiffColumns()
+    var tableView: UITableView { columns.table }
+    private var scrolling: Bool {
+        tableView.isDragging || tableView.isDecelerating || columns.isDragging || columns.isDecelerating
+    }
+
     var revisionLabel: String?
     var onVersionMismatch: (() -> Void)?
     var review: DiffReview?
@@ -58,7 +65,8 @@ final class GitDiffViewController: UITableViewController {
         saved.ignoreWhitespace = ignoreWhitespace
         guard let file = files.first else { return saved }
         guard files.count == 1, !file.isPartial, file.path.utf8.elementsEqual(saved.path.utf8) else { return nil }
-        saved.position = readingPosition.flatMap { anchor in
+        saved.horizontalOffset = columns.contentOffset.x > 0 ? columns.contentOffset.x : nil
+        saved.position = columns.readingPosition.flatMap { anchor in
             guard file.lines.indices.contains(anchor.index.row),
                   let row = file.lines[anchor.index.row...].first(where: { $0.number != nil }),
                   let number = row.number else { return nil }
@@ -101,7 +109,7 @@ final class GitDiffViewController: UITableViewController {
 
     init(title: String, fetch: @escaping @Sendable (Bool) async throws -> [GitPatch]) {
         self.load = fetch
-        super.init(style: .plain)
+        super.init(nibName: nil, bundle: nil)
         self.title = title
     }
 
@@ -114,9 +122,16 @@ final class GitDiffViewController: UITableViewController {
         highlights?.cancel()
     }
 
+    override func loadView() { view = columns }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
+        columns.delegate = self
+        tableView.delegate = self
+        tableView.dataSource = self
+        tableView.contentInsetAdjustmentBehavior = .always
+        setContentScrollView(tableView)
         tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
         tableView.estimatedRowHeight = ceil(fonts.code.lineHeight) + 4
@@ -129,14 +144,17 @@ final class GitDiffViewController: UITableViewController {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFonts),
                                                name: ReadingSizes.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateFonts),
+                                               name: ReadingPreferences.wrappingChanged, object: nil)
         if liveSource != nil {
-            refreshControl = UIRefreshControl()
-            refreshControl?.addTarget(self, action: #selector(fetch), for: .valueChanged)
+            tableView.refreshControl = UIRefreshControl()
+            tableView.refreshControl?.addTarget(self, action: #selector(fetch), for: .valueChanged)
         } else { fetch() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        columns.navigation = navigationController
         guard let liveSource else { return }
         guard let workspace else { fetch(); return }
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
@@ -162,7 +180,7 @@ final class GitDiffViewController: UITableViewController {
             task = nil
             tableView.isUserInteractionEnabled = true
             navigationItem.rightBarButtonItem?.isEnabled = true
-            refreshControl?.endRefreshing()
+            tableView.refreshControl?.endRefreshing()
         }
     }
 
@@ -172,7 +190,7 @@ final class GitDiffViewController: UITableViewController {
     }
 
     private func refreshIfNeeded() {
-        guard needsRefresh, task == nil, !selectingLines, !tableView.isDragging, !tableView.isDecelerating else { return }
+        guard needsRefresh, task == nil, !selectingLines, !scrolling else { return }
         loadPatch(automatic: true)
     }
 
@@ -181,37 +199,13 @@ final class GitDiffViewController: UITableViewController {
         return (code, code.withSize(code.pointSize * 11 / 13))
     }
 
-    private var readingPosition: (index: IndexPath, fraction: CGFloat)? {
-        let top = tableView.contentOffset.y + tableView.adjustedContentInset.top
-        guard top > 0 else { return nil }
-        // A pinned file header can cover several rows. Keep the first readable one in place.
-        for index in tableView.indexPathsForVisibleRows ?? [] {
-            let start = max(top, tableView.headerView(forSection: index.section)?.frame.maxY ?? top)
-            let rect = tableView.rectForRow(at: index)
-            if rect.maxY > start, rect.height > 0 {
-                return (index, max(0, start - rect.minY) / rect.height)
-            }
-        }
-        return nil
-    }
-
     @objc private func updateFonts() {
         let next = lineFonts()
-        guard next.code != fonts.code else { return }
-        let anchor = readingPosition
+        guard next.code != fonts.code || columns.wraps != ReadingPreferences().wrapsCode else { return }
         highlights?.cancel()
         fonts = next
         tableView.estimatedRowHeight = ceil(fonts.code.lineHeight) + 4
-        tableView.reloadData()
-        if let anchor { restore(anchor.index, fraction: anchor.fraction) }
-    }
-
-    private func restore(_ index: IndexPath, fraction: CGFloat) {
-        tableView.scrollToRow(at: index, at: .top, animated: false)
-        tableView.layoutIfNeeded()
-        let bottom = tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom
-        let offset = tableView.rectForRow(at: index).height * fraction
-        tableView.contentOffset.y += min(offset, max(0, bottom - tableView.contentOffset.y))
+        columns.reloadStyle()
     }
 
     private func setDiffAction(_ item: UIBarButtonItem?) {
@@ -240,28 +234,35 @@ final class GitDiffViewController: UITableViewController {
                 let files = try await load(ignoreWhitespace)
                 guard let self, !Task.isCancelled else { return }
                 task = nil
-                refreshControl?.endRefreshing()
+                tableView.refreshControl?.endRefreshing()
                 tableView.isUserInteractionEnabled = true
-                if automatic, tableView.isDragging || tableView.isDecelerating {
+                if automatic, scrolling {
                     needsRefresh = true
                     return
                 }
-                let anchor = readingPosition
+                let anchor = columns.readingPosition
+                let x = bookmark?.horizontalOffset ?? columns.contentOffset.x
                 let previous = self.files
                 highlights?.cancel()
                 self.files = files
+                columns.reset()
                 refreshComments()
                 tableView.reloadData()
                 if let anchor, previous.indices.contains(anchor.index.section),
                    previous[anchor.index.section].lines.indices.contains(anchor.index.row),
                    let section = files.firstIndex(where: { $0.path == previous[anchor.index.section].path }),
                    let row = files[section].row(matching: previous[anchor.index.section].lines[anchor.index.row], near: anchor.index.row) {
-                    restore(IndexPath(row: row, section: section), fraction: anchor.fraction)
+                    columns.restore(IndexPath(row: row, section: section), fraction: anchor.fraction)
                 } else if let file = files.first, let row = initialRow?(file), file.lines.indices.contains(row) {
                     tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: false)
                 } else if let position = bookmark?.readingPosition(in: files) {
-                    restore(IndexPath(row: position.row, section: 0), fraction: position.fraction)
+                    columns.restore(IndexPath(row: position.row, section: 0), fraction: position.fraction)
                 }
+                if x > 0, x.isFinite, !columns.wraps, !files.isEmpty {
+                    tableView.layoutIfNeeded()
+                    columns.contentOffset.x = min(x, max(0, columns.contentSize.width - columns.bounds.width))
+                }
+                bookmark?.horizontalOffset = nil
                 bookmark?.position = nil
                 initialRow = nil
                 if files.isEmpty {
@@ -284,10 +285,11 @@ final class GitDiffViewController: UITableViewController {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 task = nil
-                refreshControl?.endRefreshing()
+                tableView.refreshControl?.endRefreshing()
                 tableView.isUserInteractionEnabled = true
                 highlights?.cancel()
                 files = []
+                columns.reset()
                 tableView.reloadData()
                 setDiffAction(nil)
                 if error is GitCommitFile.Changed, let onVersionMismatch {
@@ -312,6 +314,7 @@ final class GitDiffViewController: UITableViewController {
         if canSelectLines, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
             actions.append(selectLines())
         }
+        if !files.isEmpty { actions.append(ReadingPreferences.wrappingAction) }
         if canIgnoreWhitespace {
             actions.append(
                 UIAction(title: String(localized: "Ignore whitespace"), state: ignoreWhitespace ? .on : .off) {
@@ -334,9 +337,7 @@ final class GitDiffViewController: UITableViewController {
         func jump(_ title: String, _ section: Int, _ row: Int) -> UIAction {
             UIAction(title: title) { [weak self] _ in
                 guard let self, files.indices.contains(section), files[section].lines.indices.contains(row) else { return }
-                tableView.scrollToRow(
-                    at: IndexPath(row: row, section: section), at: .top,
-                    animated: !UIAccessibility.isReduceMotionEnabled)
+                columns.jump(to: IndexPath(row: row, section: section))
             }
         }
         if files.count == 1 {
@@ -348,12 +349,12 @@ final class GitDiffViewController: UITableViewController {
         return files.enumerated().map { jump($1.path, $0, 0) }
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { files.count }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    func numberOfSections(in tableView: UITableView) -> Int { files.count }
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         files[section].lines.count
     }
 
-    override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         let header = tableView.dequeueReusableHeaderFooterView(withIdentifier: "file") as! GitFileHeader
         configure(header, section: section)
         return header
@@ -398,9 +399,9 @@ final class GitDiffViewController: UITableViewController {
         }
     }
 
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "line", for: indexPath) as! GitLineCell
-        cell.display(files[indexPath.section].lines[indexPath.row], fonts: fonts)
+        cell.display(files[indexPath.section].lines[indexPath.row], fonts: fonts, columns: columns)
         configureSelection(cell, at: indexPath)
         return cell
     }
@@ -415,24 +416,25 @@ final class GitDiffViewController: UITableViewController {
     }
 
     // Keep syntax work off the scrolling path. The plain and highlighted lines use the same font.
-    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        (cell as? GitLineCell)?.alignCode()
         highlightVisibleLines()
     }
 
-    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         highlights?.cancel()
         highlights = nil
     }
 
-    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate { highlightVisibleLines(); rememberDiff(); refreshIfNeeded() }
     }
 
-    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff(); refreshIfNeeded() }
-    override func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff(); refreshIfNeeded() }
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff() }
 
     private func highlightVisibleLines() {
-        guard !tableView.isDragging, !tableView.isDecelerating else { return }
+        guard !scrolling else { return }
         highlights?.cancel()
         highlights = Task { [weak self] in
             await Task.yield()
@@ -450,11 +452,11 @@ final class GitDiffViewController: UITableViewController {
         (comments != nil || canQuote) && (files[indexPath.section].lines[indexPath.row].number ?? 0) > 0
     }
 
-    override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+    func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
         canComment(at: indexPath) ? indexPath : nil
     }
 
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard canComment(at: indexPath) else { return }
         let file = files[indexPath.section]
@@ -617,7 +619,7 @@ final class GitDiffViewController: UITableViewController {
         presentWorkspaceSheet(form)
     }
 
-    override func tableView(
+    func tableView(
         _ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
@@ -709,10 +711,102 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
     }
 }
 
+// One horizontal gesture moves all code rows. The table keeps vertical scrolling,
+// file headers, line numbers and comment controls in their original positions.
+final class DiffColumns: CodeColumns {
+    private final class Table: ReadingTableView {
+        override func reloadData() {
+            anchor = nil
+            super.reloadData()
+        }
+
+        override func scrollToRow(at indexPath: IndexPath, at scrollPosition: UITableView.ScrollPosition, animated: Bool) {
+            anchor = nil
+            super.scrollToRow(at: indexPath, at: scrollPosition, animated: animated)
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard !isTracking, !isDecelerating, !hasUncommittedUpdates else {
+                anchor = nil
+                return
+            }
+            keepReadingPosition { $0 is GitLineCell }
+        }
+    }
+
+    let table: UITableView = Table()
+    private(set) var wraps = ReadingPreferences().wrapsCode
+    private var previousX: CGFloat = 0
+
+    init() {
+        super.init(frame: .zero)
+        scrollsToTop = false
+        delaysContentTouches = false
+        contentInsetAdjustmentBehavior = .never
+        addSubview(table)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    var readingPosition: (index: IndexPath, fraction: CGFloat)? {
+        let top = table.contentOffset.y + table.adjustedContentInset.top
+        guard top > 0 else { return nil }
+        // A pinned file header can cover several rows. Keep the first readable one in place.
+        for index in table.indexPathsForVisibleRows ?? [] {
+            let start = max(top, table.headerView(forSection: index.section)?.frame.maxY ?? top)
+            let rect = table.rectForRow(at: index)
+            if rect.maxY > start, rect.height > 0 {
+                return (index, max(0, start - rect.minY) / rect.height)
+            }
+        }
+        return nil
+    }
+
+    func restore(_ index: IndexPath, fraction: CGFloat) {
+        table.scrollToRow(at: index, at: .top, animated: false)
+        table.layoutIfNeeded()
+        let bottom = table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom
+        let offset = table.rectForRow(at: index).height * fraction
+        table.contentOffset.y += min(offset, max(0, bottom - table.contentOffset.y))
+    }
+
+    func jump(to index: IndexPath) {
+        let animate = !UIAccessibility.isReduceMotionEnabled
+        setContentOffset(.zero, animated: animate)
+        table.scrollToRow(at: index, at: .top, animated: animate)
+    }
+
+    func reloadStyle() {
+        let anchor = readingPosition
+        reset()
+        table.reloadData()
+        if let anchor { restore(anchor.index, fraction: anchor.fraction) }
+    }
+
+    func reset() {
+        wraps = ReadingPreferences().wrapsCode
+        contentOffset = .zero
+        contentSize = .zero
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if table.frame != bounds { table.frame = bounds }
+        if previousX != bounds.minX {
+            previousX = bounds.minX
+            for case let line as GitLineCell in table.visibleCells { line.alignCode() }
+        }
+    }
+}
+
 final class GitLineCell: UITableViewCell {
     nonisolated static let previewLimit = 2_048
     private let gutter = UILabel()
     private let code = UILabel()
+    private let clip = UIView()
+    private lazy var fit = code.trailingAnchor.constraint(equalTo: clip.trailingAnchor)
+    private weak var columns: DiffColumns?
     private var revision = 0
     private var indent = 0
     private(set) var needsHighlight = false
@@ -723,24 +817,45 @@ final class GitLineCell: UITableViewCell {
         gutter.textAlignment = .right
         gutter.setContentCompressionResistancePriority(.required, for: .horizontal)
         code.numberOfLines = 0
-        for label in [gutter, code] {
-            label.translatesAutoresizingMaskIntoConstraints = false
-            contentView.addSubview(label)
-        }
+        clip.clipsToBounds = true
+        for view in [gutter, clip, code] { view.translatesAutoresizingMaskIntoConstraints = false }
+        contentView.addSubview(gutter)
+        contentView.addSubview(clip)
+        clip.addSubview(code)
         NSLayoutConstraint.activate([
             gutter.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
             gutter.widthAnchor.constraint(greaterThanOrEqualToConstant: 47),
             gutter.firstBaselineAnchor.constraint(equalTo: code.firstBaselineAnchor),
-            code.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
-            code.leadingAnchor.constraint(equalTo: gutter.trailingAnchor, constant: 8),
-            code.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
-            code.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
+            clip.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
+            clip.leadingAnchor.constraint(equalTo: gutter.trailingAnchor, constant: 8),
+            clip.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
+            clip.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
+            code.topAnchor.constraint(equalTo: clip.topAnchor),
+            code.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            code.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+            code.widthAnchor.constraint(lessThanOrEqualToConstant: CodeColumns.maximumWidth),
         ])
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func display(_ line: GitPatch.Line, fonts: (code: UIFont, gutter: UIFont)) {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let columns, !columns.wraps else { return }
+        let width = ceil(code.bounds.width + bounds.width - clip.bounds.width)
+        if width > columns.contentSize.width { columns.contentSize.width = width }
+        alignCode()
+    }
+
+    func alignCode() {
+        let x = columns?.contentOffset.x ?? 0
+        if clip.bounds.minX != x { clip.bounds.origin.x = x }
+    }
+
+    func display(_ line: GitPatch.Line, fonts: (code: UIFont, gutter: UIFont), columns: DiffColumns) {
+        self.columns = columns
+        fit.isActive = columns.wraps
+        alignCode()
         revision &+= 1
         let color: UIColor
         let sign: String

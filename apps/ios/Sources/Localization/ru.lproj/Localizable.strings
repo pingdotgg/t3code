@@ -2199,6 +2199,7 @@
 "Worktree setup stopped" = "Настройка рабочего дерева остановлена";
 "Worktrees" = "Рабочие деревья";
 "Worktrees and Git" = "Рабочие деревья и Git";
+"Wrap code lines" = "Переносить строки кода";
 "Wrap long titles" = "Переносить длинные заголовки";
 "Wrap to two lines" = "Переносить на две строки";
 "Write guide" = "Создать гид";

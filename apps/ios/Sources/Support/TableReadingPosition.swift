@@ -14,3 +14,31 @@ extension UITableView {
         contentOffset.y = max(-adjustedContentInset.top, min(offset, bottom))
     }
 }
+
+class ReadingTableView: UITableView {
+    var anchor: (path: IndexPath, y: CGFloat, height: CGFloat, viewport: CGSize, atEnd: Bool)?
+
+    func keepReadingPosition(where matches: (UITableViewCell) -> Bool) {
+        let viewport = bounds.inset(by: adjustedContentInset)
+        // Accessibility can measure offscreen rows long after the last snapshot.
+        // UIKit may then animate a second correction past the row being read.
+        if let previous = anchor, previous.viewport.width == viewport.width,
+           previous.height != contentSize.height || (previous.atEnd && previous.viewport.height != viewport.height),
+           previous.path.section < numberOfSections, previous.path.row < numberOfRows(inSection: previous.path.section) {
+            anchor = nil
+            let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
+            // The toolbar reappears after the sidebar. Keep the last row above it.
+            let position = previous.atEnd ? bottom : rectForRow(at: previous.path).minY - previous.y
+            let target = max(-adjustedContentInset.top, min(bottom, position))
+            stopScrollingAndZooming()
+            if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
+        }
+        let area = bounds.inset(by: adjustedContentInset)
+        if !isScrollAnimating, let cell = visibleCells.first(where: { matches($0) && area.contains($0.frame) }),
+           let path = indexPath(for: cell) {
+            anchor = (path, cell.frame.minY - contentOffset.y, contentSize.height, area.size, abs(area.maxY - contentSize.height) < 0.5)
+        } else {
+            anchor = nil
+        }
+    }
+}

@@ -1,5 +1,24 @@
 import UIKit
 
+// Keep edge swipes available for Back, including when the first column is offscreen.
+class CodeColumns: UIScrollView {
+    // Minified files and tabs can otherwise create very wide drawing surfaces.
+    nonisolated static let maximumWidth: CGFloat = 8_192
+    weak var navigation: UINavigationController?
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer, let navigation, navigation.viewControllers.count > 1 {
+            let pan = panGestureRecognizer
+            let start = pan.location(in: self).x - pan.translation(in: self).x
+            let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let leading = rtl ? bounds.maxX - start : start - bounds.minX
+            let dx = pan.velocity(in: self).x
+            if leading <= 32, (rtl ? -dx : dx) > 0 { return false }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}
+
 final class PlainReadingTextView: UITextView {
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)

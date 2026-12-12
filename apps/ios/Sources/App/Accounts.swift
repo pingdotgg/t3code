@@ -251,6 +251,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
         add(.appearance, String(localized: "Appearance"), "textformat.size", terms: [
             String(localized: "Light theme"), String(localized: "Dark theme"), String(localized: "Text size"),
             String(localized: "Code size"), String(localized: "Terminal text size"), String(localized: "Tool calls in chat"),
+            String(localized: "Wrap code lines"),
             String(localized: "Follow text size"), String(localized: "Reset text sizes"), String(localized: "Zen"),
         ] + AppAppearance.Palette.allCases.map(\.title))
         if !words.isEmpty {
