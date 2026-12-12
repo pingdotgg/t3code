@@ -60,6 +60,15 @@ export const isCachedProviderCorrelated = (input: {
   input.cachedProvider.instanceId === input.fallbackProvider.instanceId &&
   input.cachedProvider.driver === input.fallbackProvider.driver;
 
+// Antigravity can remember a successful sign-in, but only the current usage grant and profile
+// determine which email, if any, belongs to its limits.
+export const restoreProviderAuth = (saved: ServerProvider["auth"], current: ServerProvider) => {
+  if (current.driver !== "antigravity") return saved;
+  const { email: _savedEmail, ...auth } = saved;
+  const email = current.usageLimits?.needsUsageAccess ? undefined : current.auth.email;
+  return email ? { ...auth, email } : auth;
+};
+
 export const hydrateCachedProvider = (input: {
   readonly cachedProvider: ServerProvider;
   readonly fallbackProvider: ServerProvider;
@@ -82,7 +91,7 @@ export const hydrateCachedProvider = (input: {
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,
-    auth: input.cachedProvider.auth,
+    auth: restoreProviderAuth(input.cachedProvider.auth, input.fallbackProvider),
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
