@@ -1242,6 +1242,27 @@ describe("pullRequestLinkSubject", () => {
     });
   });
 
+  it("reads a linked comment's direction from its prose, not its inline code", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "استخدم `const user = await fetchUser(id)` هنا",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ kind: "comment", direction: "rtl" });
+  });
+
   it("keeps raw HTML breaks, images and blocks between words in a linked comment's excerpt", () => {
     const url = "https://github.com/acme/app/pull/7#issuecomment-5";
     const excerpt = (body: string) =>
