@@ -1,27 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const SOUND_SECONDS = 0.6;
-
-const audio = { currentTime: 0, started: 0 };
+const audio = { state: "running", sounds: [] as { onended: (() => void) | null }[] };
 
 class FakeAudioContext {
-  state = "running";
   destination = {};
-  get currentTime() {
-    return audio.currentTime;
+  get state() {
+    return audio.state;
   }
   resume() {
+    audio.state = "running";
+    return Promise.resolve();
+  }
+  suspend() {
+    audio.state = "suspended";
     return Promise.resolve();
   }
   decodeAudioData() {
-    return Promise.resolve({ duration: SOUND_SECONDS });
+    return Promise.resolve({});
   }
   createBufferSource() {
     return {
       buffer: null,
+      onended: null,
       connect() {},
       start() {
-        audio.started += 1;
+        audio.sounds.push(this);
       },
     };
   }
@@ -35,8 +38,8 @@ async function loadUnlocked() {
 
 beforeEach(() => {
   vi.resetModules();
-  audio.currentTime = 0;
-  audio.started = 0;
+  audio.state = "running";
+  audio.sounds = [];
   vi.stubGlobal("AudioContext", FakeAudioContext);
   vi.stubGlobal(
     "fetch",
@@ -56,6 +59,22 @@ describe("playNotificationSound", () => {
     await playNotificationSound("completion", () => true);
     await playNotificationSound("input", () => true);
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(audio.started).toBe(2);
+    expect(audio.sounds).toHaveLength(2);
+  });
+
+  it("releases desktop audio after the last chime and plays the next alert without a gesture", async () => {
+    vi.stubGlobal("window", { desktopBridge: {} });
+    const { unlockNotificationAudio, playNotificationSound } = await loadUnlocked();
+    await playNotificationSound("completion", () => true);
+    await playNotificationSound("input", () => true);
+    audio.sounds[0]?.onended?.();
+    expect(audio.state).toBe("running");
+    audio.sounds[1]?.onended?.();
+    expect(audio.state).toBe("suspended");
+    unlockNotificationAudio();
+    expect(audio.state).toBe("suspended");
+    await playNotificationSound("completion", () => true);
+    expect(audio.sounds).toHaveLength(3);
+    expect(audio.state).toBe("running");
   });
 });
