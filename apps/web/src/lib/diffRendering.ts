@@ -590,6 +590,16 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
   color: var(--code-foreground) !important;
 }
 
+/* Pierre mixes number cells less toward their override than rows, which cancels the stronger
+   number tints above. Give them the row ratio so the column stays stronger than its row. */
+[data-diff] :is([data-gutter-buffer], [data-column-number]):is(
+    [data-line-type="change-addition"],
+    [data-line-type="change-deletion"]
+  ) {
+  --mix-light: 88%;
+  --mix-dark: 80%;
+}
+
 /* The library's change-icon colors are tuned for dark canvases; light mode takes the app's darker tokens. */
 [data-change-icon="new"] {
   color: var(
