@@ -267,6 +267,29 @@ describe("wordsHast", () => {
     );
   });
 
+  it("lets only long code and path tokens in table cells break anywhere", () => {
+    const table = (prose: string, value: string) =>
+      `| a | b |\n| --- | --- |\n| ${prose} | ${value} |`;
+
+    expect(wordsHtml(table("x", "`fix/table contract_number_sequences`"))).toContain(
+      '<code data-inline-code="" dir="ltr">fix/table <span data-markdown-wrap-anywhere="">contract_number_sequences</span></code>',
+    );
+    expect(
+      wordsHtml(table("x", "请查看apps/web/src/components/chat/MarkdownTable.tsx，然后重试")),
+    ).toContain(
+      '请查看<span data-markdown-wrap-anywhere="">apps/web/src/components/chat/MarkdownTable.tsx</span>，然后重试',
+    );
+
+    for (const markdown of [
+      table("这个A/B测试在v1.2版本发布后用来描述这一行的含义。", "`fix/table`"),
+      table("Donaudampfschifffahrtsgesellschaftskapitän. Benutzerfreundlichkeit.", "x"),
+      table("x", "https://example.com/a/very/long/path/that/keeps/going"),
+      "Outside tables `contract_number_sequences` stays whole.",
+    ]) {
+      expect(wordsHtml(markdown)).not.toContain("data-markdown-wrap-anywhere");
+    }
+  });
+
   it("gives elements the source positions components read", () => {
     // A wide item's text is parsed again on its own, so its link has no place in the message.
     const markdown = "é [a](u)\n\n- [ ] task\n\n```sh\nls\n```\n\n-      [b](./b.ts)";
