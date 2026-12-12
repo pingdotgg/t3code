@@ -131,6 +131,13 @@ function QuestionText(props: {
   );
 }
 
+// Two caption lines fit the 44 pt controls even at the largest in-app text size.
+const progressLabel = {
+  textRole: "caption",
+  numberOfLines: 1,
+  adjustsFontSizeToFit: true,
+} as const;
+
 export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
@@ -402,10 +409,20 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         />
         <View className="min-w-0 flex-1">
           {answered !== null ? (
-            <Text textRole="footnote" className="text-center" accessibilityLiveRegion="polite">
-              {gt`${{ answered }} of ${{ count }} answered`}
-              {moreBelow ? `\n${gt`Scroll for more`} ↓` : ""}
-            </Text>
+            <>
+              <Text
+                {...progressLabel}
+                className="text-center font-t3-medium"
+                accessibilityLiveRegion="polite"
+              >
+                {gt`${{ answered }} of ${{ count }} answered`}
+              </Text>
+              {moreBelow ? (
+                <Text {...progressLabel} className="text-center text-foreground-secondary">
+                  {gt`Scroll for more`} ↓
+                </Text>
+              ) : null}
+            </>
           ) : (
             <Button
               label={gt`Submit answers`}

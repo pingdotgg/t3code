@@ -57,7 +57,7 @@ import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
-import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import { Markdown, type MarkdownImage, useMarkdownImageLayout } from "../markdown/Markdown.tsx";
 import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
@@ -629,7 +629,7 @@ function InlineResolvedMarkdown(props: {
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths: boolean | undefined;
   readonly onImagePress: (url: string) => void;
-  readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
+  readonly renderImage: (image: MarkdownImage) => React.ReactNode;
 }) {
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
   const onResolved = useCallback((href: string, signedUrl: string | null) => {
@@ -1106,6 +1106,7 @@ function EnvironmentMessageImage(props: {
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
 }) {
+  useMarkdownImageLayout();
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
@@ -1220,6 +1221,7 @@ function DirectMessageImage(props: {
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
 }) {
+  useMarkdownImageLayout();
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
