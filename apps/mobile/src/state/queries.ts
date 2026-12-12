@@ -17,7 +17,6 @@ import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   ProjectId,
-  PullRequestDetail,
   PullRequestRef,
   ThreadPullRequestLink,
   VcsListRefsInput,
@@ -34,18 +33,21 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
-import { PullRequestOperationError, trimAsciiWhitespace } from "@t3tools/contracts";
+import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useMemo, useState } from "react";
 
 import { appAtomRegistry } from "./atom-registry";
+import {
+  summarizeComposerPullRequestDetails,
+  type ComposerPullRequestDetailsSummary,
+} from "./composer-pull-request-details";
 import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
 import { projectEnvironment } from "./projects";
@@ -118,20 +120,11 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
   return debounced;
 }
 
-const EMPTY_PULL_REQUEST_DETAILS_ATOM = Atom.make<{
-  readonly details: ReadonlyArray<PullRequestDetail>;
-  readonly failureCause: Cause.Cause<unknown> | null;
-  readonly isPending: boolean;
-}>({ details: [], failureCause: null, isPending: false }).pipe(
-  Atom.withLabel("mobile:composer-pr-details:empty"),
-);
-
-const isPullRequestOperationError = Schema.is(PullRequestOperationError);
-
-function isPullRequestNotFoundCause(cause: Cause.Cause<unknown>): boolean {
-  const failure = Option.getOrNull(Cause.findErrorOption(cause));
-  return isPullRequestOperationError(failure) && failure.reason === "not-found";
-}
+const EMPTY_PULL_REQUEST_DETAILS_ATOM = Atom.make<ComposerPullRequestDetailsSummary>({
+  details: [],
+  failureCause: null,
+  isPending: false,
+}).pipe(Atom.withLabel("mobile:composer-pr-details:empty"));
 
 const composerPullRequestDetailsAtom = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -139,23 +132,9 @@ const composerPullRequestDetailsAtom = Atom.family((key: string) =>
       readonly environmentId: EnvironmentId;
       readonly input: PullRequestRef;
     }>;
-    const details: PullRequestDetail[] = [];
-    let failureCause: Cause.Cause<unknown> | null = null;
-    let isPending = false;
-    for (const target of targets) {
-      const result = get(composerPullRequests.detail(target));
-      isPending ||= result.waiting;
-      if (
-        result._tag === "Failure" &&
-        failureCause === null &&
-        !isPullRequestNotFoundCause(result.cause)
-      ) {
-        failureCause = result.cause;
-      }
-      const value = AsyncResult.getOrElse(result, () => null);
-      if (value !== null) details.push(value);
-    }
-    return { details, failureCause, isPending };
+    return summarizeComposerPullRequestDetails(
+      targets.map((target) => get(composerPullRequests.detail(target))),
+    );
   }).pipe(Atom.withLabel(`mobile:composer-pr-details:${key}`)),
 );
 

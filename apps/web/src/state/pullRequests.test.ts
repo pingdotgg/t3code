@@ -17,7 +17,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
@@ -60,23 +60,6 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
   },
 }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
-vi.mock("./projects", () => ({
-  environmentProjects: {
-    projectsAtom: Atom.make([]),
-    projectAtom: ({
-      environmentId,
-      projectId,
-    }: {
-      readonly environmentId: string;
-      readonly projectId: string;
-    }) =>
-      Atom.make(
-        projectIdentities.has(`${environmentId}|${projectId}`)
-          ? { repositoryIdentity: projectIdentities.get(`${environmentId}|${projectId}`) ?? null }
-          : null,
-      ),
-  },
-}));
 vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@t3tools/client-runtime/state/pull-requests")>();
@@ -541,6 +524,22 @@ describe("pull request list answers across a reload", () => {
 });
 
 describe("pull request observation host isolation", () => {
+  beforeEach(() => {
+    vi.spyOn(environmentProjects, "projectAtom").mockImplementation(
+      ({ environmentId, projectId }) =>
+        Atom.make(
+          projectIdentities.has(`${environmentId}|${projectId}`)
+            ? ({
+                repositoryIdentity: projectIdentities.get(`${environmentId}|${projectId}`) ?? null,
+              } as EnvironmentProject)
+            : null,
+        ),
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const environmentId = EnvironmentId.make("env-host-isolation");
   const listInput: PullRequestListInput = { state: "all", involvement: "all", limit: 50 };
 
