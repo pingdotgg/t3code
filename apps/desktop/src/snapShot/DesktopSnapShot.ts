@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
 import { pipe } from "effect/Function";
 import {

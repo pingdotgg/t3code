@@ -106,28 +106,31 @@ describe("createTerminalInputWriter", () => {
     await after;
   });
 
-  it.each(["\x03"])("sends %j past a split write and cancels the rest of it", async (control) => {
-    const write = createTerminalInputWriter();
-    const { sent, chunks, sends, send } = heldSend();
-    const large = "p".repeat(140_000);
+  it.each(["\x03", "\x1b[99;5u"])(
+    "sends %j past a split write and cancels the rest of it",
+    async (control) => {
+      const write = createTerminalInputWriter();
+      const { sent, chunks, sends, send } = heldSend();
+      const large = "p".repeat(140_000);
 
-    const pasted = write(large, send);
-    const enter = write("\r", send);
-    const interrupt = write(control, send);
-    void write("next", send);
-    expect(chunks()).toEqual([large.slice(0, 65_536), control]);
-    sent[1]!.settle(true);
-    await interrupt;
-    sent[0]!.settle(true);
-    await sends(3);
-    expect(sent[2]).toMatchObject({ chunk: "", framing: { plainWrite: "abort" } });
-    sent[2]!.settle(true);
-    await pasted;
-    await enter;
-    await sends(4);
-    // The Enter queued for the cancelled paste never follows the interrupt.
-    expect(chunks().slice(3)).toEqual(["next"]);
-  });
+      const pasted = write(large, send);
+      const enter = write("\r", send);
+      const interrupt = write(control, send);
+      void write("next", send);
+      expect(chunks()).toEqual([large.slice(0, 65_536), control]);
+      sent[1]!.settle(true);
+      await interrupt;
+      sent[0]!.settle(true);
+      await sends(3);
+      expect(sent[2]).toMatchObject({ chunk: "", framing: { plainWrite: "abort" } });
+      sent[2]!.settle(true);
+      await pasted;
+      await enter;
+      await sends(4);
+      // The Enter queued for the cancelled paste never follows the interrupt.
+      expect(chunks().slice(3)).toEqual(["next"]);
+    },
+  );
 
   it("drops the rest of a split write after a failed chunk and keeps later input", async () => {
     const write = createTerminalInputWriter();

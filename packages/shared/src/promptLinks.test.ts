@@ -26,6 +26,14 @@ describe("sanitizeLinkedPrompt", () => {
       hiddenCharacters: 0,
     });
   });
+
+  it("keeps the first line's indentation of a multiline prompt", () => {
+    expect(sanitizeLinkedPrompt('\n    if ready:\n        print("go")\n')).toEqual({
+      text: '    if ready:\n        print("go")',
+      hiddenCharacters: 0,
+    });
+    expect(sanitizeLinkedPrompt("  Rate me  ").text).toBe("Rate me");
+  });
 });
 
 const noSourceControl: PromptLinkSourceControl = {
