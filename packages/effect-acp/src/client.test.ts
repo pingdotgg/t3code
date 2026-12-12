@@ -1280,10 +1280,18 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           method: "session/update",
           params: { sessionId: "background", update },
         });
+      const malformed = [
+        {},
+        [{ type: "terminal", terminalId: 42 }],
+        [{ type: "terminal", terminalId: " " }],
+        [{ type: "tool_call", toolCallId: "" }],
+      ];
       yield* Queue.offer(
         input,
         concatBytes([
-          yield* send({ sessionUpdate: "state_update", state: "_custom", background: {} }),
+          ...(yield* Effect.forEach(malformed, (background) =>
+            send({ sessionUpdate: "state_update", state: "_custom", background }),
+          )),
           yield* send({
             sessionUpdate: "state_update",
             state: "running",
@@ -1291,7 +1299,9 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           }),
         ]),
       );
-      assert.deepInclude(yield* Queue.take(updates), { state: "_custom", background: null });
+      for (const _ of malformed) {
+        assert.deepInclude(yield* Queue.take(updates), { state: "_custom", background: null });
+      }
       assert.deepInclude(yield* Queue.take(updates), {
         state: "running",
         background: [{ type: "terminal", terminalId: "term-1" }, { type: "_watch" }],

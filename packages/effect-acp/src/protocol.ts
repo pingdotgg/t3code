@@ -171,14 +171,25 @@ interface AcpOutgoingWriterState {
 
 // ACP v2 beta.1 added a `background` snapshot to every state update; alpha.3 omits it. The spec
 // defaults the field on error, so a bad value reads as "not reported" and never fails the update.
+// A malformed known item, such as a blank or numeric id, invalidates the field like any other error.
+const backgroundWorkId = Schema.String.check(
+  Schema.makeFilter((value: string) => value.trim().length > 0, { expected: "a non-blank id" }),
+);
+const knownBackgroundWorkTypes: ReadonlyArray<string> = ["terminal", "tool_call", "subagent"];
 const decodeBackgroundWork = Schema.decodeUnknownOption(
   Schema.NullOr(
     Schema.Array(
       Schema.Union([
-        Schema.Struct({ type: Schema.Literal("terminal"), terminalId: Schema.String }),
-        Schema.Struct({ type: Schema.Literal("tool_call"), toolCallId: Schema.String }),
-        Schema.Struct({ type: Schema.Literal("subagent"), sessionId: Schema.String }),
-        Schema.Struct({ type: Schema.String }),
+        Schema.Struct({ type: Schema.Literal("terminal"), terminalId: backgroundWorkId }),
+        Schema.Struct({ type: Schema.Literal("tool_call"), toolCallId: backgroundWorkId }),
+        Schema.Struct({ type: Schema.Literal("subagent"), sessionId: backgroundWorkId }),
+        Schema.Struct({
+          type: Schema.String.check(
+            Schema.makeFilter((type: string) => !knownBackgroundWorkTypes.includes(type), {
+              expected: "an unknown background work type",
+            }),
+          ),
+        }),
       ]),
     ),
   ),
