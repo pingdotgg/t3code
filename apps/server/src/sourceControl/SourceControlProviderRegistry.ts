@@ -386,9 +386,16 @@ const make = Effect.gen(function* () {
     get: (kind) =>
       drivers.get(kind).pipe(Effect.map((instance) => instance?.sourceControl ?? null)),
     discoverySpecs: (kind) =>
-      Effect.forEach(kind === undefined ? drivers.kinds : [kind], (kind) => drivers.get(kind)).pipe(
-        Effect.map((instances) => instances.flatMap((instance) => instance?.discovery ?? [])),
-      ),
+      Effect.forEach(kind === undefined ? drivers.kinds : [kind], (itemKind) =>
+        drivers.get(itemKind).pipe(
+          Effect.catchDefect((defect) =>
+            Effect.logWarning("Skipping source control driver during discovery", {
+              kind: itemKind,
+              defect,
+            }).pipe(Effect.as(null)),
+          ),
+        ),
+      ).pipe(Effect.map((instances) => instances.flatMap((instance) => instance?.discovery ?? []))),
   });
 });
 

@@ -47,33 +47,67 @@ export {
 let clientRegistry: SourceControlDefinitionRegistry = builtInSourceControlDefinitions;
 let clientRevision = 0;
 const pluginsByEnvironment = new Map<string, ReadonlyArray<SourceControlClientDefinition>>();
+const environmentRegistries = new Map<string, SourceControlDefinitionRegistry>();
 const listeners = new Set<() => void>();
 
+function makeRegistryWithInstalled(
+  installed: ReadonlyArray<SourceControlDefinition>,
+): SourceControlDefinitionRegistry {
+  if (installed.length === 0) return builtInSourceControlDefinitions;
+  const installedKinds = installed.map(({ kind }) => kind);
+  return makeSourceControlDefinitionRegistry(
+    [...builtInSourceControlDefinitions.definitions, ...installed],
+    {
+      claimChangeRequestUrlsFirst: [
+        ...installedKinds,
+        ...builtInSourceControlOrder.claimChangeRequestUrlsFirst,
+      ],
+      recognizeRemotesIn: [...installedKinds, ...builtInSourceControlOrder.recognizeRemotesIn],
+    },
+  );
+}
+
+function mergeGlobalPluginData(
+  existing: SourceControlClientDefinition,
+  incoming: SourceControlClientDefinition,
+): SourceControlClientDefinition {
+  if (sameData(existing, incoming)) return existing;
+  const patterns = [
+    ...(existing.changeRequestUrlPatterns ?? []),
+    ...(incoming.changeRequestUrlPatterns ?? []),
+  ];
+  const uniquePatterns = patterns.filter(
+    (pattern, index) => patterns.findIndex((other) => sameData(other, pattern)) === index,
+  );
+  return {
+    ...existing,
+    ...(uniquePatterns.length > 0 ? { changeRequestUrlPatterns: uniquePatterns } : {}),
+  };
+}
+
 function rebuildClientRegistry() {
-  const installed: Array<SourceControlDefinition> = [];
-  const seenKinds = new Set<string>();
-  for (const definitions of pluginsByEnvironment.values()) {
+  environmentRegistries.clear();
+  const mergedByKind = new Map<string, SourceControlClientDefinition>();
+  for (const [environmentId, definitions] of pluginsByEnvironment.entries()) {
+    const envInstalled: Array<SourceControlDefinition> = [];
+    const envSeen = new Set<string>();
     for (const data of definitions) {
-      if (seenKinds.has(data.kind)) continue;
-      seenKinds.add(data.kind);
-      installed.push(fromClientSourceControlDefinition(data));
+      if (!envSeen.has(data.kind)) {
+        envSeen.add(data.kind);
+        envInstalled.push(fromClientSourceControlDefinition(data));
+      }
+      const existing = mergedByKind.get(data.kind);
+      mergedByKind.set(
+        data.kind,
+        existing === undefined ? data : mergeGlobalPluginData(existing, data),
+      );
+    }
+    if (envInstalled.length > 0) {
+      environmentRegistries.set(environmentId, makeRegistryWithInstalled(envInstalled));
     }
   }
-  if (installed.length === 0) {
-    clientRegistry = builtInSourceControlDefinitions;
-  } else {
-    const installedKinds = installed.map(({ kind }) => kind);
-    clientRegistry = makeSourceControlDefinitionRegistry(
-      [...builtInSourceControlDefinitions.definitions, ...installed],
-      {
-        claimChangeRequestUrlsFirst: [
-          ...installedKinds,
-          ...builtInSourceControlOrder.claimChangeRequestUrlsFirst,
-        ],
-        recognizeRemotesIn: [...installedKinds, ...builtInSourceControlOrder.recognizeRemotesIn],
-      },
-    );
-  }
+  const installed = [...mergedByKind.values()].map(fromClientSourceControlDefinition);
+  clientRegistry = makeRegistryWithInstalled(installed);
   clientRevision += 1;
   for (const listener of listeners) {
     listener();
@@ -90,6 +124,18 @@ export const sourceControlClients: SourceControlDefinitionRegistry = new Proxy(
     get: (_, key) => Reflect.get(clientRegistry, key),
   },
 );
+
+/**
+ * Resolves the source control registry for `environmentId` (bundled hosts plus that environment's
+ * own installed plugins), falling back to the global registry when `environmentId` is absent or
+ * reports no plugins.
+ */
+export function sourceControlClientsForEnvironment(
+  environmentId?: string | null,
+): SourceControlDefinitionRegistry {
+  if (!environmentId) return sourceControlClients;
+  return environmentRegistries.get(environmentId) ?? sourceControlClients;
+}
 
 export function subscribeSourceControlClients(listener: () => void): () => void {
   listeners.add(listener);

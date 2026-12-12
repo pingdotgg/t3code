@@ -1,16 +1,24 @@
 import * as NodeURL from "node:url";
 
+import { SourceControlClientDefinition } from "@t3tools/contracts";
 import {
   SOURCE_CONTROL_PLUGIN_API_VERSION,
   type SourceControlPlugin,
 } from "@t3tools/source-control-core/server/plugin";
+import {
+  toClientSourceControlDefinition,
+  type SourceControlDefinition,
+} from "@t3tools/source-control-core/shared/definition";
 import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { sourceControlPluginApi } from "./pluginApi.ts";
+
+const decodeClientDefinition = Schema.decodeUnknownOption(SourceControlClientDefinition);
 
 class SourceControlPluginLoadError extends Schema.TaggedError<SourceControlPluginLoadError>()(
   "SourceControlPluginLoadError",
@@ -24,6 +32,38 @@ class SourceControlPluginLoadError extends Schema.TaggedError<SourceControlPlugi
 type PluginFactory = (api: typeof sourceControlPluginApi) => unknown;
 
 const isPluginFactory = (value: unknown): value is PluginFactory => typeof value === "function";
+
+function validateDefinition(
+  definition: Partial<SourceControlDefinition> | undefined,
+): string | null {
+  if (definition === undefined || definition === null || typeof definition !== "object") {
+    return "The plugin definition is missing.";
+  }
+  if (
+    typeof definition.label !== "string" ||
+    typeof definition.pickerLabel !== "string" ||
+    typeof definition.repositoryPathHint !== "string" ||
+    typeof definition.publishDescription !== "string" ||
+    definition.changeRequest === undefined ||
+    definition.changeRequest === null ||
+    typeof definition.changeRequest !== "object" ||
+    !(definition.changeRequestActions instanceof Set) ||
+    typeof definition.parseChangeRequestUrl !== "function" ||
+    typeof definition.changeRequestUrl !== "function" ||
+    typeof definition.recognizeRemote !== "function"
+  ) {
+    return "The plugin definition is incomplete; build it from UNKNOWN_SOURCE_CONTROL_CLIENT or fromClientSourceControlDefinition.";
+  }
+  try {
+    const clientData = toClientSourceControlDefinition(definition as SourceControlDefinition);
+    if (Option.isNone(decodeClientDefinition(clientData))) {
+      return "The plugin definition failed client metadata schema validation.";
+    }
+  } catch {
+    return "The plugin definition could not be serialized for clients.";
+  }
+  return null;
+}
 
 /** Why the plugin in directory `name` cannot load, or null when it can. */
 function rejection(
@@ -42,7 +82,7 @@ function rejection(
   if (plugin.definition?.settings !== undefined) {
     return "Installed plugins cannot declare host settings; configure credentials on the server.";
   }
-  return null;
+  return validateDefinition(plugin.definition);
 }
 
 /**

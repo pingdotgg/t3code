@@ -17,6 +17,7 @@ import {
   getSourceControlClientsRevision,
   removeEnvironmentSourceControlPlugins,
   sourceControlClients,
+  sourceControlClientsForEnvironment,
   sourceControlProviderSummary,
   subscribeSourceControlClients,
   syncEnvironmentSourceControlPlugins,
@@ -281,14 +282,14 @@ describe("dynamic server-delivered source control plugins", () => {
     },
     changeRequestUrlPatterns: [
       {
-        host: "reviews.example.test",
+        host: "reviews.example.test:443",
         repositoryHost: "git.example.test",
         path: "/c/{repository}/+/{number}",
       },
       {
         host: "reviews.example.test",
         repositoryHost: "git.example.test",
-        path: "/r/{number}/{repository}",
+        path: "/r/{number}/{repository}/files",
       },
     ],
     changeRequestUrlTemplate: "https://reviews.example.test/c/{repository}/+/{number}",
@@ -331,17 +332,18 @@ describe("dynamic server-delivered source control plugins", () => {
       });
 
       const parsedNumberFirst = sourceControlClients.parseChangeRequestUrl(
-        "https://reviews.example.test/r/99/Team/Repo",
+        "https://reviews.example.test/r/99/Team/files-tools/files",
       );
       expect(parsedNumberFirst?.definition.kind).toBe("review-hub");
       expect(parsedNumberFirst?.link).toEqual({
         host: "git.example.test",
-        repository: "team/repo",
-        repositoryUrl: "https://git.example.test/Team/Repo",
+        repository: "team/files-tools",
+        repositoryUrl: "https://git.example.test/Team/files-tools",
         number: 99,
       });
 
       for (const bad of [
+        "https://reviews.example.test:8443/c/team/repo/+/42",
         "https://reviews.example.test/c/../secret/+/42",
         "https://reviews.example.test/c/team/repo/+/0",
         "https://reviews.example.test/c/team/repo/+/abc",
@@ -349,6 +351,20 @@ describe("dynamic server-delivered source control plugins", () => {
       ]) {
         expect(sourceControlClients.parseChangeRequestUrl(bad), bad).toBeNull();
       }
+
+      // A second environment with the same plugin kind keeps its own template via environment lookup.
+      syncEnvironmentSourceControlPlugins("env-plugin-b", [
+        {
+          ...reviewHubPlugin,
+          changeRequestUrlTemplate: "https://reviews-b.example.test/c/{repository}/+/{number}",
+        },
+      ]);
+      expect(
+        sourceControlClientsForEnvironment("env-plugin-b")
+          .find("review-hub")
+          ?.changeRequestUrl({ host: "git.example.test", repository: "team/repo", number: 42 }),
+      ).toBe("https://reviews-b.example.test/c/team/repo/+/42");
+      removeEnvironmentSourceControlPlugins("env-plugin-b");
 
       expect(
         sourceControlClients.find("review-hub")?.changeRequestUrl({
@@ -359,8 +375,9 @@ describe("dynamic server-delivered source control plugins", () => {
       ).toBe("https://reviews.example.test/c/team/repo/+/42");
 
       // Re-syncing identical data is a no-op (no extra revision bump).
+      const beforeNoop = revisions.length;
       syncEnvironmentSourceControlPlugins("env-plugin-a", [reviewHubPlugin]);
-      expect(revisions).toHaveLength(1);
+      expect(revisions).toHaveLength(beforeNoop);
 
       // Summary uses cliSignIn.command when unauthenticated.
       const unauthItem: SourceControlProviderDiscoveryItem = {
@@ -382,7 +399,7 @@ describe("dynamic server-delivered source control plugins", () => {
       );
 
       removeEnvironmentSourceControlPlugins("env-plugin-a");
-      expect(revisions).toHaveLength(2);
+      expect(revisions).toHaveLength(beforeNoop + 1);
       expect(sourceControlClients.find("review-hub")).toBeUndefined();
     } finally {
       unsubscribe();

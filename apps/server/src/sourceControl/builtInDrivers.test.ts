@@ -201,6 +201,10 @@ it.effect("loads an installed plugin from the server home like a bundled one", (
     });
     yield* install("example", EXAMPLE_PLUGIN);
     yield* install("misnamed", EXAMPLE_PLUGIN);
+    yield* install(
+      "broken",
+      `export default () => ({ apiVersion: 1, definition: { kind: "broken" }, loadDriver: async () => ({}) });`,
+    );
     const drivers = yield* BuiltInDrivers.make.pipe(
       Effect.provide(ServerConfig.layerTest(home, home)),
     );

@@ -61,18 +61,20 @@ const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 const COMMAND_START =
   "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env|time|nohup|timeout\\s+\\S+)\\s+)*";
 const createCommands = () =>
-  sourceControlDefinitions.definitions.flatMap(({ kind, changeRequestCreateCommand: command }) =>
-    command === undefined
-      ? []
-      : // The subcommand must end its shell word: `gh pr create#x` runs another one.
-        [
-          {
-            kind,
-            command,
-            run: new RegExp(`${COMMAND_START}${command.source}(?=$|[\\s;&|)])`, "gu"),
-          },
-        ],
-  );
+  sourceControlDefinitions.definitions.flatMap(({ kind, changeRequestCreateCommand: command }) => {
+    if (command === undefined) return [];
+    const baseFlags = command.flags.replace(/[gy]/gu, "");
+    const runFlags =
+      baseFlags.includes("u") || baseFlags.includes("v") ? `${baseFlags}g` : `${baseFlags}gu`;
+    // The subcommand must end its shell word: `gh pr create#x` runs another one.
+    return [
+      {
+        kind,
+        command: command.global || command.sticky ? new RegExp(command.source, baseFlags) : command,
+        run: new RegExp(`${COMMAND_START}${command.source}(?=$|[\\s;&|)])`, runFlags),
+      },
+    ];
+  });
 const createCommandCount = (commands: ReturnType<typeof createCommands>, code: string) =>
   commands.reduce((count, { run }) => count + [...code.matchAll(run)].length, 0);
 // A push, directly or through a stack tool, that can start checks on a linked pull request.

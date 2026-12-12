@@ -96,6 +96,7 @@ function LinkPullRequestDialog({
     projects.find(
       (project) => project.environmentId === threadRef.environmentId && project.id === projectId,
     )?.repositoryIdentity,
+    threadRef.environmentId,
   );
   const linking = usePullRequestLinking(threadRef.environmentId);
   const [pending, setPending] = useState(false);
@@ -113,6 +114,7 @@ function LinkPullRequestDialog({
   const resolved = resolveLinkPullRequestInput(
     {
       reference,
+      environmentId: threadRef.environmentId,
       project: ownProject,
       hasProject: (reference) => linking.canLink(reference.url),
     },

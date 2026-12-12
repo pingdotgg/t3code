@@ -154,45 +154,6 @@ describe("all-environment PR list", () => {
     });
   });
 
-  it("reports allProvidersUnsupported only when every provider across environments sets listsPullRequests: false", () => {
-    const unsupportedProvider = {
-      host: "git.example.test",
-      kind: SourceControlProviderKind.make("review-hub"),
-      searchesOnHost: false,
-      listsPullRequests: false,
-      projectCount: 1,
-      configured: false,
-      detail: null,
-    };
-    const supportedProvider = {
-      host: "github.com",
-      kind: SourceControlProviderKind.make("github"),
-      searchesOnHost: true,
-      projectCount: 1,
-      configured: true,
-      detail: null,
-    };
-    const onlyUnsupported = mergeEnvironmentPullRequestPages([
-      {
-        environmentId: cups,
-        pages: pullRequestListHead(null, { ...page([]), providers: [unsupportedProvider] }),
-      },
-    ]);
-    expect(onlyUnsupported.allProvidersUnsupported).toBe(true);
-
-    const mixed = mergeEnvironmentPullRequestPages([
-      {
-        environmentId: cups,
-        pages: pullRequestListHead(null, { ...page([]), providers: [unsupportedProvider] }),
-      },
-      {
-        environmentId: mbp,
-        pages: pullRequestListHead(null, { ...page([]), providers: [supportedProvider] }),
-      },
-    ]);
-    expect(mixed.allProvidersUnsupported).toBe(false);
-  });
-
   it("hydrates checksState from deferred stats even when additions and deletions are zero", () => {
     const rows = [{ ...entry(7, { additions: 0, deletions: 0 }), environmentId: cups }];
     const hydrated = withShownPullRequestStats(rows, [

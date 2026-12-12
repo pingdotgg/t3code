@@ -30,8 +30,12 @@ export function useInstalledSourceControlDefinitions(
 ) {
   const kinds = definitions.map(({ kind }) => kind);
   installedClientDefinitions = definitions.flatMap((definition) => {
-    const decoded = decodeClientDefinition(toClientSourceControlDefinition(definition));
-    return Option.isSome(decoded) ? [decoded.value] : [];
+    try {
+      const decoded = decodeClientDefinition(toClientSourceControlDefinition(definition));
+      return Option.isSome(decoded) ? [decoded.value] : [];
+    } catch {
+      return [];
+    }
   });
   registry = makeSourceControlDefinitionRegistry(
     [...builtInSourceControlDefinitions.definitions, ...definitions],
@@ -52,9 +56,15 @@ export function installedSourceControlClientDefinitions(): ReadonlyArray<SourceC
 
 /** A host CLI command that merges or closes a change request, such as `gh pr merge`. */
 export const isChangeRequestCloseCommand = (command: string) =>
-  sourceControlDefinitions.definitions.some(
-    (definition) => definition.changeRequestCloseCommand?.test(command) === true,
-  );
+  sourceControlDefinitions.definitions.some((definition) => {
+    const close = definition.changeRequestCloseCommand;
+    if (close === undefined) return false;
+    const stateless =
+      close.global || close.sticky
+        ? new RegExp(close.source, close.flags.replace(/[gy]/gu, ""))
+        : close;
+    return stateless.test(command);
+  });
 
 // A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
@@ -86,7 +96,8 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
   const named = new Set<number>();
   for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
-    for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
+    const globalFlags = `${close.flags.replace(/[gy]/gu, "")}g`;
+    for (const match of command.matchAll(new RegExp(close.source, globalFlags))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
       const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
       // Every host's merge and close takes one change request, so any later one is option text.

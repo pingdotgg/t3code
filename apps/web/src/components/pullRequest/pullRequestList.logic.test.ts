@@ -360,35 +360,6 @@ describe("merging the environments' own listings", () => {
     });
     expect(merged?.truncatedEnvironments).toEqual([ENV_1]);
   });
-
-  it("preserves listsPullRequests: false only when every environment reports it for that host", () => {
-    const unsupported = {
-      host: "git.example.test",
-      kind: SourceControlProviderKind.make("review-hub"),
-      searchesOnHost: false,
-      listsPullRequests: false,
-      projectCount: 1,
-      configured: false,
-      detail: null,
-    };
-    const allUnsupported = mergePullRequestLists([
-      [ENV_1, answer({ providers: [unsupported] })],
-      [ENV_2, answer({ providers: [unsupported] })],
-    ]);
-    expect(allUnsupported?.providers[0]?.listsPullRequests).toBe(false);
-
-    const { listsPullRequests: _omitted, ...supported } = unsupported;
-    const supportedOnSecond = mergePullRequestLists([
-      [ENV_1, answer({ providers: [unsupported] })],
-      [
-        ENV_2,
-        answer({
-          providers: [{ ...supported, configured: true }],
-        }),
-      ],
-    ]);
-    expect(supportedOnSecond?.providers[0]?.listsPullRequests).toBeUndefined();
-  });
 });
 
 describe('who "I" am, per server', () => {

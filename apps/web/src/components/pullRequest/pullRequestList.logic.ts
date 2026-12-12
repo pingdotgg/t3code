@@ -578,10 +578,11 @@ export type PullRequestDiffStats = ReadonlyMap<
     readonly additions: number;
     readonly deletions: number;
     readonly checksState?: PullRequestChecksState | undefined;
+    readonly updatedAt?: string | undefined;
   }
 >;
 
-/** New stats queries must not blank existing counts. */
+/** New stats queries must not blank existing counts or overwrite a fresher summary observation. */
 export function mergePullRequestDiffStats(
   previous: PullRequestDiffStats,
   stats: ReadonlyArray<{
@@ -593,15 +594,29 @@ export function mergePullRequestDiffStats(
     readonly additions: number;
     readonly deletions: number;
     readonly checksState?: PullRequestChecksState | null | undefined;
+    readonly updatedAt?: string | undefined;
   }>,
 ): PullRequestDiffStats {
   if (stats.length === 0) return previous;
   const next = new Map(previous);
   for (const stat of stats) {
-    next.set(pullRequestDiffStatKey(stat), {
+    const key = pullRequestDiffStatKey(stat);
+    const existing = next.get(key);
+    const incomingChecks = stat.checksState ?? undefined;
+    const preserveExistingChecks =
+      existing?.updatedAt !== undefined &&
+      (stat.updatedAt === undefined || stat.updatedAt < existing.updatedAt);
+    const checksState = preserveExistingChecks
+      ? existing.checksState
+      : (incomingChecks ?? existing?.checksState);
+    const updatedAt = preserveExistingChecks
+      ? existing.updatedAt
+      : (stat.updatedAt ?? existing?.updatedAt);
+    next.set(key, {
       additions: stat.additions,
       deletions: stat.deletions,
-      ...(stat.checksState == null ? {} : { checksState: stat.checksState }),
+      ...(checksState === undefined ? {} : { checksState }),
+      ...(updatedAt === undefined ? {} : { updatedAt }),
     });
   }
   return next;

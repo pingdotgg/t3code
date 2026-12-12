@@ -909,11 +909,12 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const sourceControlProvider = (cwd: string) => sourceControlProviders.resolve({ cwd });
-  const isReviewPushProvider = (cwd: string) =>
+  const resolveIsReviewPushProvider = (cwd: string) =>
     sourceControlProvider(cwd).pipe(
       Effect.map((provider) => provider.submitCommitForReview !== undefined),
-      Effect.orElseSucceed(() => false),
     );
+  const isReviewPushProvider = (cwd: string) =>
+    resolveIsReviewPushProvider(cwd).pipe(Effect.orElseSucceed(() => false));
   // A pull request URL on a forge's own public host (a TanStack Source PR in a checkout whose
   // origin is GitHub) is read by that forge, not the one the checkout's remotes name.
   const changeRequestProvider = Effect.fn("GitManager.changeRequestProvider")(function* (
@@ -1090,15 +1091,21 @@ export const make = Effect.gen(function* () {
     }
   });
   /** The driver's refusal to start a push whose hooks changed, as the caller's cue to ask again. */
-  const pushHooksUnapproved = (branch: string, cause: GitCommandError) =>
-    isPushHooksUnapproved(cause.cause)
-      ? new GitPushHooksUnapprovedError({
+  const pushHooksUnapproved = (branch: string, error: unknown) => {
+    let current: unknown = error;
+    for (let depth = 0; depth < 4 && current !== null && typeof current === "object"; depth += 1) {
+      if (isPushHooksUnapproved(current)) {
+        return new GitPushHooksUnapprovedError({
           branch,
-          files: cause.cause.files,
-          commands: cause.cause.commands,
-          digest: cause.cause.digest,
-        })
-      : undefined;
+          files: current.files,
+          commands: current.commands,
+          digest: current.digest,
+        });
+      }
+      current = "cause" in current ? current.cause : null;
+    }
+    return undefined;
+  };
   const createPrNeedsPush = Effect.fn("GitManager.createPrNeedsPush")(function* (
     cwd: string,
     status: {
@@ -1779,14 +1786,24 @@ export const make = Effect.gen(function* () {
       return withActivePrLookupGitReads(
         cwd,
         Effect.gen(function* () {
-          const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, details);
+          const reviewPush = details.localBranchExists && (yield* isReviewPushProvider(cwd));
+          const { headContext, lookup } = reviewPush
+            ? {
+                headContext: yield* resolveBranchHeadContext(cwd, {
+                  branch: details.branch,
+                  upstreamRef: null,
+                  ...(details.remoteName !== undefined ? { remoteName: details.remoteName } : {}),
+                }),
+                lookup: true,
+              }
+            : yield* resolveLookupHeadContext(cwd, details);
           if (!lookup) {
             return { latest: null, headContext };
           }
           if (
             details.localBranchExists &&
             (details.upstreamRef === null || headContext.remoteName === null) &&
-            !(yield* isReviewPushProvider(cwd)) &&
+            !reviewPush &&
             (yield* isUnpublishedBranch(cwd, headContext))
           ) {
             return { latest: null, headContext };
@@ -3515,7 +3532,7 @@ export const make = Effect.gen(function* () {
   ) {
     const status = yield* gitCore.statusDetails(input.cwd);
     yield* requireHeadBranch(input, status.branch);
-    const reviewPush = yield* isReviewPushProvider(input.cwd);
+    const reviewPush = yield* resolveIsReviewPushProvider(input.cwd);
     const needsPush = reviewPush ? false : yield* createPrNeedsPush(input.cwd, status);
     if (needsPush && status.branch) {
       yield* ensurePrHeadIsNotBase(
@@ -3564,7 +3581,12 @@ export const make = Effect.gen(function* () {
         () => Effect.succeed({ title: input.title, body: input.body }),
         input.headBranch,
       );
-      if (reviewPush || !status.branch || (push === null && !status.hasUpstream)) {
+      if (reviewPush) {
+        return yield* opened.pipe(
+          Effect.mapError((cause) => pushHooksUnapproved(status.branch ?? "HEAD", cause) ?? cause),
+        );
+      }
+      if (!status.branch || (push === null && !status.hasUpstream)) {
         return yield* opened;
       }
       return yield* opened.pipe(
@@ -3580,7 +3602,8 @@ export const make = Effect.gen(function* () {
       // A push changes the ahead count, and a new PR changes the branch's PR lookup, so
       // both leave cached status stale whatever the PR step does next.
       Effect.onExit((exit) =>
-        push?.status === "pushed" || (Exit.isSuccess(exit) && exit.value.status === "created")
+        push?.status === "pushed" ||
+        (Exit.isSuccess(exit) && (reviewPush || exit.value.status === "created"))
           ? invalidateStatus(input.cwd)
           : Effect.void,
       ),
@@ -4835,7 +4858,7 @@ export const make = Effect.gen(function* () {
         const initialStatus = yield* gitCore.statusDetails(input.cwd);
         const wantsCommit = isCommitAction(input.action);
         const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
-        const reviewPush = wantsPr ? yield* isReviewPushProvider(input.cwd) : false;
+        const reviewPush = wantsPr ? yield* resolveIsReviewPushProvider(input.cwd) : false;
         const wantsPush =
           input.action === "push" ||
           input.action === "commit_push" ||

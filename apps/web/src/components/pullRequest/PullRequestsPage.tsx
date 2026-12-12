@@ -867,7 +867,14 @@ export function PullRequestsPage() {
       deletions: panelSummary.deletions,
     };
     const previous = statsByRow.get(pullRequestDiffStatKey(stat));
-    if (previous?.additions !== stat.additions || previous.deletions !== stat.deletions) {
+    const nextChecks = stat.checksState ?? undefined;
+    if (
+      previous?.additions !== stat.additions ||
+      previous.deletions !== stat.deletions ||
+      (nextChecks !== undefined &&
+        previous.checksState !== nextChecks &&
+        (previous.updatedAt === undefined || stat.updatedAt >= previous.updatedAt))
+    ) {
       setStatsByRow(mergePullRequestDiffStats(statsByRow, [stat]));
     }
   }

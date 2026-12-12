@@ -514,14 +514,19 @@ function isValidRepositoryPath(value: string): boolean {
   return true;
 }
 
+function effectivePort(url: URL): string {
+  if (url.port !== "") return url.port;
+  return url.protocol === "http:" ? "80" : "443";
+}
+
 function matchesPatternHost(url: URL, patternHost: string): boolean {
   const normalized = patternHost.trim().toLowerCase();
   if (normalized.length === 0) return false;
+  const hasExplicitPort = /:\d+$/u.test(normalized);
   try {
     const parsed = new URL(`https://${normalized}`);
-    return parsed.port !== ""
-      ? url.host.toLowerCase() === parsed.host.toLowerCase()
-      : url.hostname.toLowerCase() === parsed.hostname.toLowerCase();
+    if (url.hostname.toLowerCase() !== parsed.hostname.toLowerCase()) return false;
+    return hasExplicitPort ? effectivePort(url) === effectivePort(parsed) : true;
   } catch {
     return false;
   }
@@ -609,14 +614,19 @@ export function parseChangeRequestUrlPattern(
     if (!afterNumber.startsWith(middle)) return null;
     const afterMiddle = afterNumber.slice(middle.length);
     if (suffix.length > 0) {
-      const suffixPos = afterMiddle.indexOf(suffix);
-      if (suffixPos <= 0) return null;
-      const tail = afterMiddle.slice(suffixPos + suffix.length);
-      if (tail.length > 0 && !suffix.endsWith("/") && !tail.startsWith("/")) return null;
-      const candidateRepo = afterMiddle.slice(0, suffixPos);
-      if (!isValidRepositoryPath(candidateRepo)) return null;
-      rawRepository = candidateRepo;
-      number = parsedNumber;
+      let searchFrom = 1;
+      while (searchFrom < afterMiddle.length) {
+        const suffixPos = afterMiddle.indexOf(suffix, searchFrom);
+        if (suffixPos <= 0) break;
+        searchFrom = suffixPos + 1;
+        const tail = afterMiddle.slice(suffixPos + suffix.length);
+        if (tail.length > 0 && !suffix.endsWith("/") && !tail.startsWith("/")) continue;
+        const candidateRepo = afterMiddle.slice(0, suffixPos);
+        if (!isValidRepositoryPath(candidateRepo)) continue;
+        rawRepository = candidateRepo;
+        number = parsedNumber;
+        break;
+      }
     } else {
       const candidateRepo = afterMiddle.replace(/\/+$/u, "");
       if (!isValidRepositoryPath(candidateRepo)) return null;

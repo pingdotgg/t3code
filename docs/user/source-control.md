@@ -107,8 +107,8 @@ export default (t3) => {
   const { Effect } = t3;
   const kind = t3.SourceControlProviderKind.make("review-hub");
   const label = "Review Hub";
-  const definition = t3.Definition.defineSourceControl({
-    ...t3.Definition.UNKNOWN_SOURCE_CONTROL_CLIENT,
+  const definition = t3.Definition.fromClientSourceControlDefinition({
+    ...t3.Definition.toClientSourceControlDefinition(t3.Definition.UNKNOWN_SOURCE_CONTROL_CLIENT),
     kind,
     label,
     pickerLabel: label,
@@ -121,10 +121,6 @@ export default (t3) => {
       },
     ],
     changeRequestUrlTemplate: "https://reviews.example.com/c/{repository}/+/{number}",
-    recognizeRemote: (remote) =>
-      remote.host === "git.example.com"
-        ? { kind, name: label, baseUrl: "https://git.example.com" }
-        : null,
   });
 
   const lookup = async (commit) => {
