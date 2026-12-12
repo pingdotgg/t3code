@@ -413,33 +413,32 @@ export const layer: Layer.Layer<
       return yield* withWorkspaceLock(cwd, effect(capturesBeforeLock ?? capturesSoFar(cwd)));
     });
     // Both callers hold the workspace lock; post-turn captures always probe for recovery.
+    const trackCapture = <A>(
+      cwd: string,
+      capture: Effect.Effect<A, CheckpointStoreError>,
+      baseline: boolean,
+    ) => {
+      const bounded: Effect.Effect<A, CheckpointStoreError | Cause.TimeoutError> = baseline
+        ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET))
+        : capture;
+      return bounded.pipe(
+        Effect.tap(() =>
+          Effect.andThen(Cache.invalidate(captureTimeouts, cwd), noteCapture(cwd, false)),
+        ),
+        Effect.tapError((error) =>
+          error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
+            ? Effect.gen(function* () {
+                const previous = yield* Cache.get(captureTimeouts, cwd);
+                yield* Cache.set(captureTimeouts, cwd, previous + 1);
+                yield* noteCapture(cwd, !baseline);
+              })
+            : Effect.andThen(Cache.invalidate(captureTimeouts, cwd), noteCapture(cwd, false)),
+        ),
+      );
+    };
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
       function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
-        const capture = checkpointStore.captureCheckpoint(input);
-        const bounded: Effect.Effect<
-          CheckpointStore.CheckpointRange | null,
-          CheckpointStoreError | Cause.TimeoutError
-        > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
-        return yield* bounded.pipe(
-          Effect.tap(() =>
-            Effect.andThen(
-              Cache.invalidate(captureTimeouts, input.cwd),
-              noteCapture(input.cwd, false),
-            ),
-          ),
-          Effect.tapError((error) =>
-            error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
-              ? Effect.gen(function* () {
-                  const previous = yield* Cache.get(captureTimeouts, input.cwd);
-                  yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
-                  yield* noteCapture(input.cwd, !baseline);
-                })
-              : Effect.andThen(
-                  Cache.invalidate(captureTimeouts, input.cwd),
-                  noteCapture(input.cwd, false),
-                ),
-          ),
-        );
+        return yield* trackCapture(input.cwd, checkpointStore.captureCheckpoint(input), baseline);
       },
     );
 
@@ -532,6 +531,29 @@ export const layer: Layer.Layer<
           if (copied) return;
 
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
+
+          // A clean folder's snapshot is HEAD's tree, written without staging the workspace.
+          // Only at a repository's top without submodules: those need refs of their own.
+          const { cwd } = input.scope;
+          const cleanHead =
+            (yield* fileSystem
+              .exists(path.join(cwd, ".git"))
+              .pipe(Effect.orElseSucceed(() => false))) &&
+            !(yield* fileSystem
+              .exists(path.join(cwd, ".gitmodules"))
+              .pipe(Effect.orElseSucceed(() => true)))
+              ? yield* checkpointStore.resolveCleanHead(cwd).pipe(
+                  Effect.timeout(BASELINE_CAPTURE_BUDGET),
+                  Effect.orElseSucceed(() => null),
+                )
+              : null;
+          if (cleanHead !== null) {
+            return yield* trackCapture(
+              cwd,
+              checkpointStore.captureHeadCheckpoint({ cwd, checkpointRef, head: cleanHead }),
+              true,
+            );
+          }
 
           yield* captureWorkspaceCheckpoint(
             {
