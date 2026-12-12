@@ -33,6 +33,7 @@ import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 const ROOT_CHECKPOINT_SCOPE_NAME = "root";
@@ -892,6 +893,7 @@ export const layer: Layer.Layer<
                 (checkpointId) =>
                   new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
               );
+        const separateSubmodules = new Set<string>();
         for (const target of input.targets) {
           if (target.checkpoint.status !== "ready") {
             return yield* Effect.flip(
@@ -902,6 +904,17 @@ export const layer: Layer.Layer<
             .hasCheckpointRef({ cwd: target.scope.cwd, checkpointRef: target.checkpoint.ref })
             .pipe(Effect.catch((cause) => Effect.flip(failed(target, cause))));
           if (!exists) return yield* Effect.flip(failed(target, "Checkpoint ref is unavailable."));
+          // The parent must not restore this target before it takes its own backup. Keep
+          // recursion for non-leaves: a clean scope can lack refs for its nested submodules.
+          const cwd = path.resolve(target.scope.cwd);
+          if (
+            input.targets.some(
+              (other) => other !== target && isWithinRoot(path, cwd, other.scope.cwd),
+            ) &&
+            !(yield* checkpointStore.hasHeadGitlinks(cwd).pipe(Effect.orElseSucceed(() => true)))
+          ) {
+            separateSubmodules.add(cwd);
+          }
         }
         const nested = yield* resolveNestedScopePaths(input.scopes);
         const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
@@ -916,6 +929,7 @@ export const layer: Layer.Layer<
                 const excludePaths = nested.get(target.scope.id);
                 const folder = {
                   cwd: target.scope.cwd,
+                  separateSubmodules,
                   ...(excludePaths === undefined ? {} : { excludePaths }),
                 };
                 const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
@@ -983,6 +997,7 @@ export const layer: Layer.Layer<
                     checkpointStore.deleteCheckpointRefs({
                       cwd: snapshot.cwd,
                       checkpointRefs: [snapshot.checkpointRef],
+                      separateSubmodules,
                     }),
                   ).pipe(Effect.ignore),
                 { discard: true },
