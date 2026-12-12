@@ -12,6 +12,15 @@ process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
+// The embedded Apple Watch app ships in preview and production builds. Its
+// asset catalog needs Xcode's watchOS platform (simulator runtime) installed,
+// so local development builds leave it out unless T3CODE_IOS_WATCH_APP=1;
+// T3CODE_IOS_WATCH_APP=0 leaves it out of every variant.
+const watchAppSetting = repoEnv.T3CODE_IOS_WATCH_APP;
+const includeWatchApp =
+  !isIosPersonalTeamBuild &&
+  watchAppSetting !== "0" &&
+  (watchAppSetting === "1" || APP_VARIANT !== "development");
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
@@ -204,6 +213,15 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
         },
       },
     ],
+  },
+];
+
+const watchAppPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
+  "./plugins/withWatchApp.cjs",
+  {
+    bundleIdentifier: `${iosBundleIdentifier}.watchkitapp`,
+    displayName: variant.appName,
+    icon: variant.assets.appIcon,
   },
 ];
 
@@ -465,6 +483,7 @@ const config: ExpoConfig = {
     ["expo-sensors", { motionPermission: false }],
     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
     ...(!isIosPersonalTeamBuild ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
+    ...(includeWatchApp ? [watchAppPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
     "./plugins/withAndroidInputBackground.cjs",
