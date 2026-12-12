@@ -12,14 +12,18 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Where settings live
 
-**Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and **Clean up transcripts**. Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
+In builds with the redesigned Voice settings, **Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and **Clean up transcripts**. Open **Advanced** for microphone, recognition, model, project dictionary, and cleanup options. Settings search opens **Advanced** for you.
 
 ## Set up a local transcription model
 
-The **Model** line downloads the selected model. To pick another, open **Advanced → Models**, filter by language, download a model, and select **Use model** (reuses matching files from Handy or the Hugging Face cache, or link an existing file via **Use existing**—Core ML/ONNX/MLX builds aren't supported).
+In **Settings → Voice → Transcribe with**, choose your computer's environment to transcribe on the computer running the desktop app. It may be labeled **Desktop** or show your computer's name. In a browser, choose the connected environment you want to run the model. The model list becomes available once T3 Code connects to an environment that supports local transcription and loads its models.
 
-- **Advanced → Recognition**: Configure GPU/CPU (**Auto** falls back to CPU once on GPU error), idle unload timeout, and **Streaming transcription** (transcribes while you record so the text is ready sooner; turn it off if your machine falls behind).
-- **Unload now** in **Advanced → Recognition** frees the loaded model from memory while the engine is idle. The model stays downloaded and selected and loads again when you next transcribe.
+- With the **redesigned Voice settings** (introduced in v0.1.16 nightlies), use **Download** on the **Model** row to download and activate the offered model. To browse other models, open **Advanced** and scroll to **Models**.
+- In **v0.1.15**, find the model list directly under **Transcription** after choosing the environment. The **Advanced** toggle there holds engine settings. See the [v0.1.15 voice guide](https://github.com/pingdotgg/t3code/blob/v0.1.15/docs/user/voice-input.md).
+
+In the model list, filter by language, find a model such as Parakeet, select **Download**, then select **Use model** once it is installed if it isn't already active. T3 Code can reuse matching files from Handy or the Hugging Face cache. To link an existing model file, use **Use existing** where available (Core ML/ONNX/MLX builds aren't supported).
+
+In the redesigned settings, use **Advanced → Recognition** to configure GPU/CPU (**Auto** falls back to CPU once on GPU error), idle unload timeout, and **Streaming transcription** (transcribes while you record so the text is ready sooner; turn it off if your machine falls behind). **Unload now** frees the loaded model from memory while the engine is idle. The model stays downloaded and selected and loads again when you next transcribe.
 
 ## Dictate and shortcuts
 
