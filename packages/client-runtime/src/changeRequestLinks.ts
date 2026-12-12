@@ -193,3 +193,16 @@ export function projectCommitUrl(
     }) ?? null
   );
 }
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"]/g, (char) => `&${{ "&": "amp", "<": "lt", ">": "gt", '"': "quot" }[char]};`);
+
+/** A link named by the title, like the host's own copy button, so a chat paste reads as the PR. */
+export function changeRequestTitleLinkHtml(changeRequest: {
+  readonly url: string;
+  readonly title: string;
+  readonly number: number;
+}): string {
+  const text = `${changeRequest.title} #${changeRequest.number}`;
+  return `<a href="${escapeHtml(changeRequest.url)}">${escapeHtml(text)}</a>`;
+}

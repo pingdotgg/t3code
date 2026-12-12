@@ -231,12 +231,12 @@ export function usePullRequestListActions(
               },
             ]
           : []),
+      { id: "copy", title: gt`Copy link`, image: "link" },
       {
         id: "share",
         title: gt`Share…`,
         image: "square.and.arrow.up",
       },
-      { id: "copy", title: gt`Copy link`, image: "link" },
       {
         id: "provider",
         title: openOnProviderLabel(entry.provider, m),
