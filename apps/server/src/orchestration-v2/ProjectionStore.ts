@@ -3849,6 +3849,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const deferWorkMode = normalizeDeferredWorkMode(window.deferWork);
       const deferWorkEnabled = deferWorkMode !== undefined;
       const deferTurnEnabled = deferWorkMode === "turn";
+      const runCanFold = (runId: Statement.Fragment) => sql`(
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs
+          WHERE run_id = ${runId} AND status = 'completed'
+        ) OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_run_attempts
+          WHERE run_id = ${runId} AND status = 'superseded'
+        )
+      )`;
+      const shortRun = (runId: Statement.Fragment) => sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_item_counts AS counts
+        WHERE counts.thread_id = ${threadId} AND counts.run_key = ${runId}
+          AND counts.item_count <= ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+      )`;
       const eligible = sql`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
@@ -3941,7 +3955,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )
                 )`;
       // Resolve anchors separately: repeated CTE expansion exceeds SQLite's subquery limit.
-      const anchors = yield* sql<{ readonly ordinal: number; readonly latest: number | null }>`
+      const anchors = yield* sql<{
+        readonly ordinal: number;
+        readonly latest: number | null;
+        readonly run_count: number;
+        readonly can_fold: number;
+        readonly item_count: number;
+      }>`
                 ${eligible}, run_starts AS (
                   -- A wake (PR watch, task completion) starts its run with a
                   -- notification instead of a user message. Read the first
@@ -4006,19 +4026,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ELSE 0
                   END AS ordinal
                   FROM user_anchors
+                ), run_sizes AS (
+                  SELECT run_key, item_count FROM orchestration_v2_projection_turn_item_counts
+                  WHERE thread_id = ${threadId} AND EXISTS (SELECT 1 FROM user_anchors)
+                  LIMIT ${deferWorkEnabled ? THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 1 : 0}
+                ), totals AS (
+                  SELECT COUNT(*) AS run_count, COALESCE(SUM(item_count), 0) AS item_count FROM run_sizes
                 )
-                SELECT ordinal, (SELECT MAX(ordinal) FROM user_anchors) AS latest FROM boundary
+                SELECT ordinal, (SELECT MAX(ordinal) FROM user_anchors) AS latest, run_count, item_count,
+                  -- Each fold fits in one run. If we hit the count limit, a large run may be unseen.
+                  CASE WHEN run_count > ${THREAD_HISTORY_PAGE_POLICY.maxTurnItems} THEN 1 ELSE EXISTS (
+                    SELECT 1 FROM run_sizes WHERE run_key <> ''
+                      AND item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+                      AND ${runCanFold(sql`run_sizes.run_key`)}
+                  ) END AS can_fold
+                FROM boundary CROSS JOIN totals
               `;
       const boundary = anchors[0]!;
-      // Folding needs whole segments, so the window would walk every item since the boundary.
-      // It stays above the newest `tailRows` rows that are sure to keep their own row. Start at
-      // the latest segment start of each run that reaches that point, clamped to it so runless
-      // rows below stay in the scan.
+      const canFold = boundary.can_fold === 1;
+      // Once enough rows are guaranteed to survive folding, only the segments reaching
+      // that tail need to be read. Keep each such segment whole, including its start.
       const tailRows = Math.max(window.rowLimit, THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT);
-      // The newest rows sure to keep their own row: conversation rows, and every row of the
-      // running run, which folds nothing. More of them than a whole turn may hold means the
-      // window pages from inside the newest turn with the row limit, so the tail shrinks to
-      // that limit. A turn of thousands of rows is then not walked to return the newest few.
+      // Short runs between prompts can fill a page even when conversation rows alone cannot.
+      // Inspect at most two windows for a closer start. A miss leaves the original bound intact.
+      const probeRows = canFold && boundary.run_count > 1 ? tailRows * 2 : 0;
       const tailWorkStart = sql<{
         readonly ordinal: number | null;
         readonly long_turn: number;
@@ -4048,6 +4079,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                             AND type IN ('assistant_message', 'subagent', 'checkpoint')
                             AND EXISTS (
                               SELECT 1 FROM orchestration_v2_projection_turn_items AS work_anchor
+                                -- A thread-wide lookup would rescan older runs for each row.
+                                INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
                               WHERE work_anchor.thread_id = ${threadId}
                                 AND work_anchor.run_id = eligible.run_id
                                 AND work_anchor.status = 'completed'
@@ -4088,12 +4121,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT (
                     SELECT COUNT(*) FROM visible_tail WHERE ordinal >= ${boundary.latest}
                   ) > ${THREAD_HISTORY_PAGE_POLICY.maxTurnItems} AS long_turn
-                ), tail AS (
+                ), conversation_tail AS (
                   SELECT visible_tail.ordinal FROM visible_tail
                   ORDER BY visible_tail.ordinal DESC
                   LIMIT 1 OFFSET (
                     SELECT MAX(CASE WHEN long_turn THEN ${window.rowLimit} ELSE ${tailRows} END, 1) - 1
                     FROM turn
+                  )
+                ), nonfolding_tail AS (
+                  SELECT newest.ordinal FROM (
+                    SELECT ordinal, run_id FROM eligible
+                    WHERE ordinal >= ${boundary.ordinal}
+                    ORDER BY ordinal DESC
+                    LIMIT CASE WHEN (SELECT long_turn FROM turn) THEN 0 ELSE ${probeRows} END
+                  ) AS newest
+                  WHERE newest.run_id IS NULL
+                    OR ${shortRun(sql`newest.run_id`)}
+                    OR NOT ${runCanFold(sql`newest.run_id`)}
+                  ORDER BY newest.ordinal DESC LIMIT 1 OFFSET ${tailRows - 1}
+                ), tail AS (
+                  SELECT MAX(ordinal) AS ordinal FROM (
+                    SELECT ordinal FROM conversation_tail
+                    UNION ALL
+                    SELECT ordinal FROM nonfolding_tail
                   )
                 ), tail_runs AS (
                   SELECT DISTINCT item.run_id
@@ -4101,15 +4151,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE item.ordinal >= tail.ordinal AND item.run_id IS NOT NULL
                 )
                 SELECT MIN(MIN(CASE
-                  -- Only a completed run or a superseded attempt folds work, and folding is
-                  -- what needs the whole segment. Any other run keeps every row.
-                  WHEN (
-                    SELECT status FROM orchestration_v2_projection_runs
-                    WHERE run_id = tail_runs.run_id
-                  ) IS NOT 'completed' AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_run_attempts
-                    WHERE run_id = tail_runs.run_id AND status = 'superseded'
-                  ) THEN tail.ordinal
+                  -- A late reply in a short run cannot extend a page already filled by nonfolding rows.
+                  WHEN tail.ordinal = (SELECT ordinal FROM nonfolding_tail)
+                    AND ${shortRun(sql`tail_runs.run_id`)} THEN tail.ordinal
+                  WHEN NOT ${runCanFold(sql`tail_runs.run_id`)} THEN tail.ordinal
                   ELSE COALESCE(
                     (
                       SELECT start.ordinal FROM eligible AS start
@@ -4126,10 +4171,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 END, tail.ordinal)) AS ordinal, (SELECT long_turn FROM turn) AS long_turn
                 FROM tail LEFT JOIN tail_runs
               `;
-      // A negative or fractional limit makes SQLite's LIMIT disagree with `tailRows`; keep the old start.
+      // Live rows can still affect the page size when nothing folds. Keep the tail check
+      // for large windows unless a negative or fractional LIMIT would disagree with tailRows.
       const tail =
-        deferWorkEnabled &&
-        boundary.latest !== null &&
+        boundary.item_count > THREAD_HISTORY_PAGE_POLICY.maxTurnItems &&
         Number.isSafeInteger(window.rowLimit) &&
         window.rowLimit >= 0
           ? (yield* tailWorkStart)[0]
@@ -4141,7 +4186,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         string,
         NonNullable<OrchestrationV2TurnItem["deferredWork"]>
       >();
-      if (deferTurnEnabled && !longTurn && boundary.latest !== null && window.rowLimit !== 0) {
+      if (deferTurnEnabled && canFold && !longTurn && window.rowLimit !== 0) {
         const candidateRuns = yield* sql<{ readonly run_id: string }>`
           ${eligible}, candidate_runs AS (
             -- Unary plus keeps SQLite off the (thread_id, run_id) index for DISTINCT so it
@@ -4154,22 +4199,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           )
           SELECT candidate.run_id
           FROM candidate_runs AS candidate
-          WHERE EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_turn_items AS anchor
-            WHERE anchor.thread_id = ${threadId}
-              AND anchor.run_id = candidate.run_id
-              AND anchor.status = 'completed'
-              AND anchor.inline_work_output = 0
-              AND anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
-          )
-          AND (
-            SELECT COUNT(*) FROM (
-              SELECT 1 FROM orchestration_v2_projection_turn_items AS member
-              WHERE member.thread_id = ${threadId}
-                AND member.run_id = candidate.run_id
-              LIMIT ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 1}
+          CROSS JOIN orchestration_v2_projection_turn_item_counts AS counts
+            ON counts.thread_id = ${threadId} AND counts.run_key = candidate.run_id
+          WHERE counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items AS anchor
+              WHERE anchor.thread_id = ${threadId}
+                AND anchor.run_id = candidate.run_id
+                AND anchor.status = 'completed'
+                AND anchor.inline_work_output = 0
+                AND anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
             )
-          ) > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
         `;
         const completedRunIds = candidateRuns.map((row) => row.run_id);
         if (completedRunIds.length > 0) {
@@ -4354,11 +4394,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           turnOmittedItemIds = omittedIds;
         }
       }
-      const query = sql`
+      const windowRows = !canFold
+        ? sql`
+                ${eligible}, deferred_work(run_id, first_ordinal, last_ordinal, item_count) AS (
+                  SELECT NULL, NULL, NULL, NULL WHERE 0
+                ), window_items AS NOT MATERIALIZED (
+                  SELECT item_rowid, ordinal, turn_item_id, run_id, type
+                  FROM eligible
+                )`
+        : sql`
                 ${eligible}, blocked_runs AS MATERIALIZED (
                   SELECT DISTINCT run_id FROM orchestration_v2_projection_turn_items
                   WHERE thread_id = ${threadId} AND run_id IS NOT NULL
-                    AND ${deferWorkEnabled ? 1 : 0} = 1
                     -- Only a run that can fold asks whether it is blocked. A live run cannot,
                     -- and this check would read every row it ever wrote.
                     AND run_id IN (
@@ -4378,19 +4425,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND run_id NOT IN (SELECT run_id FROM blocked_runs)
                       THEN 1 ELSE 0 END AS can_defer
                   FROM eligible AS item
-                  WHERE ${deferWorkEnabled ? 1 : 0} = 1
-                    AND ${boundary.latest === null ? 0 : 1} = 1
-                    AND ordinal >= ${workStart}
+                  WHERE ordinal >= ${workStart}
                 ), deferred_work AS (
                   SELECT run_id, segment, attempt_id, MIN(ordinal) AS first_ordinal,
                     MAX(ordinal) AS last_ordinal, COUNT(*) AS item_count
                   FROM work_segments WHERE can_defer = 1
                   GROUP BY run_id, segment, attempt_id HAVING COUNT(*) > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
                 ), window_items AS NOT MATERIALIZED (
-                  SELECT item_rowid, ordinal, turn_item_id, run_id, type
-                  FROM eligible WHERE ${deferWorkEnabled ? 1 : 0} = 0
-                    OR ${boundary.latest === null ? 1 : 0} = 1
-                  UNION ALL
                   SELECT item.item_rowid, item.ordinal, item.turn_item_id, item.run_id, item.type
                   FROM work_segments item LEFT JOIN deferred_work deferred
                     ON deferred.run_id = item.run_id AND deferred.segment = item.segment
@@ -4401,7 +4442,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         ? sql``
                         : sql`AND item.turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(turnOmittedItemIds)}))`
                     }
-                ), latest_user_turn AS (
+                )`;
+      const query = sql`
+                ${windowRows}, latest_user_turn AS (
                   -- Mirrors selectOlderTimelinePage: whole turns while the
                   -- newest user turn fits the turn row budget, otherwise the
                   -- window pages from inside that turn with the row limit.
@@ -4418,7 +4461,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   -- carrying it through the union and sort cost about a second.
                   SELECT item_rowid, ordinal, turn_item_id, run_id, type
                   FROM window_items
-                  WHERE ordinal >= ${boundary.ordinal}
+                  WHERE ordinal >= ${workStart}
                   ORDER BY ordinal DESC, turn_item_id DESC
                   -- Every LIMIT here and in latest_user_turn must stay <= tailRows, or rows below workStart go missing.
                   LIMIT CASE
