@@ -344,10 +344,13 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
-    const capabilities =
-      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
-        ? previousModel.capabilities
-        : retainSelectDefaults(model.capabilities, previousModel.capabilities);
+    const retainCapabilities =
+      provider.driver === ProviderDriverKind.make("antigravity")
+        ? model.capabilities === null
+        : !hasModelCapabilities(model) && hasModelCapabilities(previousModel);
+    const capabilities = retainCapabilities
+      ? previousModel.capabilities
+      : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;
     if (capabilities === model.capabilities && !retainDefault) {
       return model;

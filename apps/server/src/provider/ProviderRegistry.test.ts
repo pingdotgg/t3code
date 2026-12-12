@@ -1865,6 +1865,30 @@ it.layer(
         skills: [],
       } as const satisfies ServerProvider;
 
+      it.effect("retains only confirmed empty thinking options after a restart", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const filePath = yield* fs.makeTempFileScoped();
+          const confirmed = {
+            ...previousProvider.models[0],
+            capabilities: createModelCapabilities({ optionDescriptors: [] }),
+          };
+          const provider = { ...previousProvider, models: [confirmed, previousProvider.models[1]] };
+          const refresh = readProviderStatusCache(filePath).pipe(
+            Effect.map((cached) =>
+              ProviderRegistry.mergeProviderSnapshot(cached, previousProvider),
+            ),
+          );
+
+          yield* writeProviderStatusCache({ filePath, provider });
+          assert.deepStrictEqual((yield* refresh).models, provider.models);
+
+          // Older builds also wrote an empty list for models they had never selected.
+          yield* fs.writeFileString(filePath, JSON.stringify(provider));
+          assert.deepStrictEqual((yield* refresh).models, previousProvider.models);
+        }),
+      );
+
       it("clears models after sign-out, disable, uninstall, or an empty successful refresh", () => {
         const emptyProvider = {
           ...previousProvider,

@@ -82,15 +82,17 @@ type ThinkingConfig = Omit<RawThinkingConfig, "currentValue"> & {
 /** Thinking options each model reported when selected; `null` means it has none. */
 export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
 
-function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
-  const descriptor = config
-    ? acpProviderOptionDescriptors({
-        configOptions: [{ ...config, currentValue: config.currentValue ?? "" }],
-        modeState: undefined,
-      })[0]
-    : undefined;
+function thinkingCapabilities(
+  config: ThinkingConfig | null | undefined,
+): ServerProviderModel["capabilities"] {
+  if (config === undefined) return null;
+  if (config === null) return EMPTY_MODEL_CAPABILITIES;
+  const descriptor = acpProviderOptionDescriptors({
+    configOptions: [{ ...config, currentValue: config.currentValue ?? "" }],
+    modeState: undefined,
+  })[0];
   if (descriptor?.type !== "select") return EMPTY_MODEL_CAPABILITIES;
-  if (config?.currentValue === undefined) {
+  if (config.currentValue === undefined) {
     const { currentValue: _placeholder, ...withoutDefault } = descriptor;
     return createModelCapabilities({ optionDescriptors: [withoutDefault] });
   }
@@ -178,8 +180,8 @@ export function buildAntigravityModelsFromSession(
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
-        // Levels differ per model. The registry keeps cached levels for a model reported without
-        // any, and a cached default for one learned from a live session.
+        // Levels differ per model. Unobserved models report null so the registry keeps cached
+        // levels and MCP passes options through; live sessions keep any cached default.
         capabilities: thinkingCapabilities(observed),
       },
     ];
