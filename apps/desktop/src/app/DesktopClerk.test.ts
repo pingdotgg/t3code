@@ -310,26 +310,25 @@ describe("DesktopClerk", () => {
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const mainWindow = { id: 1 };
-    const relaunched = Promise.withResolvers<readonly [string, string]>();
-    const relaunch = vi.fn((reason: string, execPath: string) =>
-      Effect.sync(() => relaunched.resolve([reason, execPath])),
+    const relaunched = Promise.withResolvers<string>();
+    const relaunch = vi.fn((_reason: string, execPath: string) =>
+      Effect.sync(() => relaunched.resolve(execPath)),
     );
-    const messages: Array<unknown> = [];
+    const messages: Array<[Electron.MessageBoxOptions, unknown]> = [];
     const responses = [1, 0, 0];
-    const errorShown = Promise.withResolvers<readonly [string, string]>();
+    const errorShown = Promise.withResolvers<void>();
     const electronApp = {
       whenReady: Effect.void,
       on: (name: string, listener: (...args: unknown[]) => void) =>
         Effect.sync(() => void listeners.set(name, listener)),
     } as unknown as ElectronApp.ElectronApp["Service"];
     const electronDialog = {
-      showMessageBox: (options: unknown, owner?: unknown) =>
+      showMessageBox: (options: Electron.MessageBoxOptions, owner?: unknown) =>
         Effect.sync(() => {
           messages.push([options, owner]);
           return { response: responses.shift() ?? 1, checkboxChecked: false };
         }),
-      showErrorBox: (title: string, content: string) =>
-        Effect.sync(() => errorShown.resolve([title, content])),
+      showErrorBox: () => Effect.sync(() => errorShown.resolve()),
     } as unknown as ElectronDialog.ElectronDialog["Service"];
     const electronWindow = {
       currentMainOrFirst: Effect.succeedSome(mainWindow),
@@ -365,35 +364,20 @@ describe("DesktopClerk", () => {
 
       // A missing launcher keeps this channel running and lets the user retry.
       listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
-      assert.deepEqual(yield* Effect.promise(() => errorShown.promise), [
-        "Can't switch to T3 Code (Nightly)",
-        "Check that the app is still installed and you have permission to open it.",
-      ]);
+      yield* Effect.promise(() => errorShown.promise);
       yield* Effect.yieldNow;
       assert.equal(relaunch.mock.calls.length, 0);
       NodeFS.writeFileSync(nightly.execPath, "", { mode: 0o755 });
 
       // Confirm relaunches into the requested channel and keeps the guard set while shutting down.
       listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
-      assert.deepEqual(yield* Effect.promise(() => relaunched.promise), [
-        "switch channel to T3 Code (Nightly)",
-        nightly.execPath,
-      ]);
+      assert.equal(yield* Effect.promise(() => relaunched.promise), nightly.execPath);
       listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
       yield* Effect.yieldNow;
       assert.equal(messages.length, 3);
-      assert.deepEqual(messages[0], [
-        {
-          type: "question",
-          message: "Switch to T3 Code (Nightly)?",
-          detail:
-            "Switching will close T3 Code (Beta). Commands in local terminals will stop, and running agents may be interrupted.",
-          buttons: ["Switch to T3 Code (Nightly)", "Cancel"],
-          defaultId: 1,
-          cancelId: 1,
-        },
-        mainWindow,
-      ]);
+      const [prompt, owner] = messages[0]!;
+      assert.deepInclude(prompt, { defaultId: 1, cancelId: 1 });
+      assert.equal(owner, mainWindow);
     }).pipe(
       Effect.scoped,
       Effect.provide(

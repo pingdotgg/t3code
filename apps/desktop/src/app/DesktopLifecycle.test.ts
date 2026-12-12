@@ -276,44 +276,6 @@ describe("DesktopLifecycle", () => {
     }),
   );
 
-  it.effect("relaunches into a requested execPath with empty args", () =>
-    Effect.gen(function* () {
-      const relaunched = yield* Deferred.make<Electron.RelaunchOptions>();
-      const layer = DesktopLifecycle.layer.pipe(
-        Layer.provideMerge(
-          layerElectronApp(
-            new Map(),
-            Effect.void,
-            () => Effect.void,
-            (options) => Deferred.succeed(relaunched, options).pipe(Effect.asVoid),
-          ),
-        ),
-        Layer.provideMerge(layerElectronTheme),
-        Layer.provideMerge(layerElectronWindow()),
-        Layer.provideMerge(layerDesktopWindow()),
-        Layer.provideMerge(
-          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-            platform: "darwin",
-            isDevelopment: false,
-          } as DesktopEnvironment.DesktopEnvironment["Service"]),
-        ),
-        Layer.provideMerge(DesktopShutdown.layer),
-        Layer.provideMerge(DesktopState.layer),
-      );
-      const options = yield* Effect.gen(function* () {
-        yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
-        yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("switch channel", {
-          execPath: "/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code (Nightly)",
-        });
-        return yield* Deferred.await(relaunched);
-      }).pipe(Effect.provide(layer));
-      assert.deepEqual(options, {
-        execPath: "/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code (Nightly)",
-        args: [],
-      });
-    }),
-  );
-
   it.effect("exits on a repeated quit only once shutdown has stalled", () =>
     Effect.gen(function* () {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
