@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cloneUrlForProtocol,
   cloneUrlRepositoryPath,
+  repositoryCloneUrlForProtocol,
   repositoryCloneUrls,
   withoutRemoteUrlCredentials,
 } from "./cloneUrl.ts";
@@ -63,6 +64,17 @@ describe("repositoryCloneUrls", () => {
     expect(repositoryCloneUrls({ ...identity, origin })).toEqual({
       remoteUrl: "git@gh-me:me/repo.git",
     });
+  });
+});
+
+describe("repositoryCloneUrlForProtocol", () => {
+  it("keeps the configured URL's HTTPS form when the resolved one has a custom SSH port", () => {
+    const urls = {
+      remoteUrl: "git@forge:team/repo.git",
+      resolvedRemoteUrl: "ssh://git@ssh.example.org:2222/team/repo.git",
+    };
+    expect(repositoryCloneUrlForProtocol(urls, "ssh")).toBe(urls.resolvedRemoteUrl);
+    expect(repositoryCloneUrlForProtocol(urls, "https")).toBe("https://forge/team/repo.git");
   });
 });
 

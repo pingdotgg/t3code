@@ -74,6 +74,20 @@ export function repositoryCloneUrls(identity: RepositoryIdentity | null | undefi
   return resolvedRemoteUrl === remoteUrl ? { remoteUrl } : { remoteUrl, resolvedRemoteUrl };
 }
 
+/**
+ * The resolved URL in `protocol`, else the configured one: an alias's custom SSH port has no HTTPS
+ * form, while the alias's own name may be a host the target reaches over HTTPS.
+ */
+export function repositoryCloneUrlForProtocol(
+  urls: ReturnType<typeof repositoryCloneUrls>,
+  protocol: CloneProtocol,
+): string | null {
+  return (
+    cloneUrlForProtocol(urls.resolvedRemoteUrl ?? urls.remoteUrl, protocol) ??
+    cloneUrlForProtocol(urls.remoteUrl, protocol)
+  );
+}
+
 export function isScpLikeCloneUrl(url: string): boolean {
   const trimmed = url.trim();
   return !isWindowsDrivePath(trimmed) && SCP_LIKE_URL.test(trimmed);
