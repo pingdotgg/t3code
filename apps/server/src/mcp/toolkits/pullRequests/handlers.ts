@@ -24,10 +24,8 @@ import { PullRequestProviderError } from "@t3tools/source-control-core/server/Pu
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as GitManager from "../../../git/GitManager.ts";
@@ -333,6 +331,12 @@ const localFailureReason = (error: unknown): PullRequestLocalFailure | undefined
   return git === undefined ? undefined : "git-failed";
 };
 
+const REPOSITORY_FAILURES = {
+  WorkspaceFoldersError: "project-unreadable",
+  UntrackedRepositoryError: "repository-not-tracked",
+  MultipleRepositoriesError: "several-repositories",
+} as const;
+
 /** The thread and project lookups fail with a forge error of their own, told apart here. */
 const projectUnreadable = <E>(error: E) =>
   isForgeError(error)
@@ -437,8 +441,6 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager.GitManager;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -491,47 +493,18 @@ const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     repositoryPath: string | undefined,
   ) {
-    const own = thread.worktreePath ?? project.workspaceRoot;
-    const requested = repositoryPath === undefined ? undefined : path.resolve(own, repositoryPath);
-    const untracked = () =>
-      new PullRequestForgeError({
-        local: "repository-not-tracked",
-        detail:
-          "repositoryPath must name a Git repository this thread works in. Nothing was pushed.",
-      });
-    // A repository with no remote also has no identity; its PR must not go to a nested one.
-    const ownIsRepository =
-      project.repositoryIdentity != null ||
-      (yield* fileSystem.exists(path.join(own, ".git")).pipe(Effect.orElseSucceed(() => false)));
-    if (ownIsRepository) {
-      if (requested !== undefined && requested !== path.resolve(own)) return yield* untracked();
-      return own;
-    }
-    const { folders } = yield* workspaceFolders
-      .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
+    return yield* workspaceFolders
+      .repositoryForThread({ project, worktreePath: thread.worktreePath, repositoryPath })
       .pipe(
         Effect.mapError(
           (error) =>
             new PullRequestForgeError({
-              local: "project-unreadable",
+              local: REPOSITORY_FAILURES[error._tag],
               detail: error.message,
               cause: error,
             }),
         ),
       );
-    const repositories = folders.filter((folder) => folder.isGitRepository);
-    if (requested !== undefined) {
-      const selected = repositories.find((folder) => path.resolve(folder.path) === requested);
-      if (!selected) return yield* untracked();
-      return selected.path;
-    }
-    if (repositories.length <= 1) return repositories[0]?.path ?? own;
-    return yield* new PullRequestForgeError({
-      local: "several-repositories",
-      detail: `This project's folder is not a repository and holds several (${repositories
-        .map((folder) => path.relative(own, folder.path))
-        .join(", ")}). Pass repositoryPath to select the checkout to open a PR from.`,
-    });
   });
 
   const dispatchFailure =
