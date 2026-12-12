@@ -227,15 +227,17 @@ export function TimelineMinimap({
               const activeDistance =
                 activeMarkIndex === null ? null : Math.abs(index - activeMarkIndex);
               return (
-                // Compositor-friendly on purpose: in-view state and the hover
-                // fisheye animate constantly (every scroll tick and streaming
-                // update flips a band of strips), so the strip animates only
-                // transform and opacity.
+                // Pills are two borders on a zero-height box: border widths snap to whole
+                // device pixels, so every strip is equally thick under fractional zoom, where
+                // a filled box's edges round per strip. Animates only transform and opacity
+                // because scrolling and the hover fisheye restyle many strips at once.
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
-                    activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
+                    "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 transition-transform duration-150 before:absolute before:inset-x-0 before:top-0 before:h-0 before:rounded-full before:border after:absolute after:inset-x-0 after:top-0 after:h-0 after:rounded-full after:border after:border-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
+                    activeDistance === 0
+                      ? "before:border-muted-foreground/60"
+                      : "before:border-muted-foreground/25",
                     activeDistance === 0
                       ? "scale-x-100"
                       : activeDistance === 1
