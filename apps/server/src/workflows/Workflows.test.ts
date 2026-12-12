@@ -140,7 +140,7 @@ const definitions = (
           if (payload.settle === true) {
             const tried = yield* step.try(
               "settled",
-              { returns: Schema.Number },
+              { returns: Schema.Number, says: (value) => `settled ${value}` },
               Effect.flatMap(
                 Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
                 (left) => (left > 0 ? Effect.fail("the dependency is down") : count("settled")),
@@ -148,10 +148,19 @@ const definitions = (
             );
             return tried.outcome === "done" ? `settled ${tried.value}` : `gave up: ${tried.reason}`;
           }
-          yield* step("before", { returns: Schema.Number, ...once }, count("before"));
+          yield* step(
+            "before",
+            { returns: Schema.Number, ...once, says: (value) => ` **${value}** before ` },
+            count("before"),
+          );
           const attempt = yield* step(
             "flaky",
-            { returns: Schema.Number, ...once },
+            {
+              returns: Schema.Number,
+              ...once,
+              // Workflow files are not type-checked, so `says` can give back any value.
+              says: (value) => value as unknown as string,
+            },
             Effect.flatMap(
               Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
               (left) => (left > 0 ? Effect.fail("the dependency is down") : count("flaky")),
@@ -826,7 +835,11 @@ const sorted = [
     (payload) =>
       step(
         "find",
-        { returns: Schema.Array(Schema.String) },
+        {
+          returns: Schema.Array(Schema.String),
+          // It reverses a copy: what the step returns keeps its order.
+          says: (found) => (found as Array<string>).reverse().join(", "),
+        },
         Effect.map(
           runs({
             workflow: "sorter",
@@ -1198,10 +1211,11 @@ it.effect(
           assert.equal(done.pauses, 0);
           const { steps } = yield* workflows.get(runId);
           assert.deepStrictEqual(
-            steps.map((step) => [step.name, step.status, step.attempts]),
+            steps.map((step) => [step.name, step.status, step.attempts, step.said]),
             [
-              ["before", "completed", 1],
-              ["flaky", "completed", 3],
+              ["before", "completed", 1, "**1** before"],
+              // A `says` that gives no text costs only its words, not the step.
+              ["flaky", "completed", 3, null],
             ],
           );
         }),
@@ -1245,6 +1259,12 @@ it.effect(
           const done = yield* workflows.waitFor(runId, status("completed"));
           assert.equal(done.result, "gave up: the dependency is down");
           assert.equal(done.pauses, 0);
+          // Its words for a failure are the reason, as `says` only formats a value.
+          const { steps } = yield* workflows.get(runId);
+          assert.equal(
+            steps.find((step) => step.name === "settled")?.said,
+            "the dependency is down",
+          );
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

@@ -461,7 +461,7 @@ export class WorkflowStore extends Context.Service<
       runId: string,
       name: string,
       value: Schema.Json,
-      /** What an agent said in closing, when its result is data and not that reply. */
+      /** Words for a person in place of the value: an agent's closing reply, or a step's `says`. */
       said?: string,
     ) => Effect.Effect<void>;
     /** Say something about a step that is under way, such as when its sleep ends. */
