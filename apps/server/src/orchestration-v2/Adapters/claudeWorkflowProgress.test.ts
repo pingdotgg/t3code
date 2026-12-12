@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergeClaudeWorkflowProgress } from "./claudeWorkflowProgress.ts";
+import {
+  failedClaudeWorkflowAttempts,
+  mergeClaudeWorkflowProgress,
+} from "./claudeWorkflowProgress.ts";
 
 const snapshotFrame = (
   entries: ReadonlyArray<Record<string, unknown>>,
@@ -142,5 +145,77 @@ describe("mergeClaudeWorkflowProgress", () => {
       effort: "xhigh",
       speed: "standard",
     });
+  });
+
+  it("marks a failed member stopped on Claude's reason, or once a local Stop took effect", () => {
+    const before = mergeClaudeWorkflowProgress({
+      previous: undefined,
+      message: snapshotFrame([
+        agent({ state: "error", startedAt: 1010 }),
+        agent({ index: 2, startedAt: 1010 }),
+        agent({ index: 3, startedAt: 1010 }),
+      ]),
+    });
+    // Member 2 carries Claude's reason; member 3 comes from a version that sends none.
+    const pending = mergeClaudeWorkflowProgress({
+      previous: before,
+      message: snapshotFrame([
+        agent({ index: 2, state: "error", endedWithRun: "stopped", startedAt: 1010 }),
+        agent({ index: 3, state: "error", startedAt: 1010 }),
+      ]),
+    });
+    expect(pending?.agents.map((member) => member.stopped)).toEqual([undefined, true, undefined]);
+    // The failure seen before the request stays a failure.
+    const accepted = mergeClaudeWorkflowProgress({
+      previous: pending,
+      failedBeforeStop: failedClaudeWorkflowAttempts(before!),
+      message: snapshotFrame([]),
+    });
+    expect(accepted?.agents.map((member) => member.stopped)).toEqual([undefined, true, true]);
+    const retried = mergeClaudeWorkflowProgress({
+      previous: accepted,
+      message: snapshotFrame([agent({ index: 2, attempt: 2, startedAt: 1010 })]),
+    });
+    expect(retried?.agents[1]).toMatchObject({ state: "running", attempt: 2 });
+    expect(retried?.agents[1]).not.toHaveProperty("stopped");
+  });
+
+  it("raises a known member's tool count between snapshots and never lowers it in an attempt", () => {
+    const toolCalls = (entries: ReadonlyArray<Record<string, number>>) => ({
+      type: "system",
+      subtype: "task_progress",
+      task_id: "w1",
+      workflow_agent_tool_calls: entries,
+    });
+    const first = mergeClaudeWorkflowProgress({
+      previous: undefined,
+      message: snapshotFrame([
+        agent({ startedAt: 1010 }),
+        agent({ index: 2, state: "done", toolCalls: 4, startedAt: 1010 }),
+      ]),
+    });
+    const second = mergeClaudeWorkflowProgress({
+      previous: first,
+      message: toolCalls([
+        { index: 1, toolCalls: 3 },
+        { index: 2, toolCalls: 1 },
+        { index: 9, toolCalls: 1 },
+      ]),
+    });
+    expect(second?.agents).toEqual([{ ...first?.agents[0], toolCalls: 3 }, first?.agents[1]]);
+    // A throttled snapshot trails the count; a retry starts over.
+    const snapshotCount = (attempt: number) =>
+      mergeClaudeWorkflowProgress({
+        previous: second,
+        message: snapshotFrame([agent({ attempt, toolCalls: 2, startedAt: 1010 })]),
+      })?.agents[0]?.toolCalls;
+    expect([snapshotCount(1), snapshotCount(2)]).toEqual([3, 2]);
+    // The counts alone do not make an ordinary task a workflow.
+    expect(
+      mergeClaudeWorkflowProgress({
+        previous: undefined,
+        message: toolCalls([{ index: 1, toolCalls: 2 }]),
+      }),
+    ).toBeUndefined();
   });
 });

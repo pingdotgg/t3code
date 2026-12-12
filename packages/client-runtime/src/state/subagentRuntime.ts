@@ -26,7 +26,8 @@ export type RuntimeSubagentStatus =
   | "interrupted";
 
 export interface SubagentUsage {
-  readonly totalTokens: number;
+  /** Absent while a running workflow member has reported tool calls but no tokens yet. */
+  readonly totalTokens?: number;
   readonly inputTokens?: number;
   readonly cachedInputTokens?: number;
   readonly outputTokens?: number;
@@ -73,6 +74,8 @@ export interface RuntimeSubagent {
   readonly phaseIndex: number | null;
   readonly phaseTitle: string | null;
   readonly attempt: number | null;
+  /** A resumed workflow run reused this member's recorded answer; it did not run again. */
+  readonly cached?: boolean | undefined;
   readonly workflowName: string | null;
   readonly phases: ReadonlyArray<SubagentWorkflowPhase>;
   readonly runHandles: SubagentRunHandles | null;
@@ -162,12 +165,25 @@ function workflowUsage(source: {
   readonly toolCalls?: number | undefined;
   readonly durationMs?: number | undefined;
 }): SubagentUsage | null {
-  if (source.totalTokens === undefined) return null;
+  if (
+    source.totalTokens === undefined &&
+    source.toolCalls === undefined &&
+    source.durationMs === undefined
+  ) {
+    return null;
+  }
   return {
-    totalTokens: source.totalTokens,
+    ...(source.totalTokens === undefined ? {} : { totalTokens: source.totalTokens }),
     ...(source.toolCalls === undefined ? {} : { toolUses: source.toolCalls }),
     ...(source.durationMs === undefined ? {} : { durationMs: source.durationMs }),
   };
+}
+
+/** Shown in place of a duration: a member whose answer a resumed run reused never ran in it. */
+export function workflowMemberCachedLabel(resolve: M = mFallback): string {
+  return resolve(
+    msg({ context: "workflow agent whose answer was reused from an earlier run" })`Cached`,
+  );
 }
 
 function isoFromEpochMillis(value: number | undefined): string | null {
@@ -185,7 +201,9 @@ function workflowMembersToRuntime(
         ? coordinator.status
         : agent.state === "queued"
           ? "pending"
-          : agent.state;
+          : agent.stopped === true
+            ? "cancelled"
+            : agent.state;
     const failed = status === "failed";
     const startedAt = isoFromEpochMillis(agent.startedAt);
     const completedAt = isTerminalSubagentStatus(status)
@@ -213,6 +231,7 @@ function workflowMembersToRuntime(
       phaseIndex: agent.phaseIndex ?? null,
       phaseTitle: agent.phaseTitle ?? null,
       attempt: agent.attempt ?? null,
+      ...(agent.cached === true ? { cached: true } : {}),
       phases: [],
       childThreadId: agent.childThreadId ?? null,
       recentActivity: [],

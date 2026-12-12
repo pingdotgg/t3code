@@ -17623,6 +17623,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly model?: string;
     readonly attempt?: number;
     readonly omitResult?: boolean;
+    readonly cached?: boolean;
   }) =>
     claudeSdkFrame({
       type: "system",
@@ -17649,6 +17650,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ...(input.lastProgressAt === undefined ? {} : { lastProgressAt: input.lastProgressAt }),
           ...(input.durationMs === undefined ? {} : { durationMs: input.durationMs }),
           ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+          ...(input.cached === true ? { cached: true } : {}),
           ...(input.state === "done" && input.omitResult !== true
             ? { resultPreview: "A1 excerpt" }
             : {}),
@@ -17775,6 +17777,25 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             : [],
         );
         assert.deepEqual(toolItems, toolName === "Workflow" ? ["running", "completed"] : []);
+        // Between turns Claude still sends tool counts, without a snapshot.
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_progress",
+            task_id: WORKFLOW_TASK_ID,
+            tool_use_id: WORKFLOW_TOOL_USE_ID,
+            description: "Alpha: alpha:one",
+            workflow_agent_tool_calls: [{ index: 1, toolCalls: 3 }],
+            uuid: "00000000-0000-4000-8000-000000001203",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        assert.deepEqual(
+          workflowCoordinatorEvents(harness.events)
+            .at(-1)
+            ?.subagent.workflow?.agents.map((agent) => agent.toolCalls),
+          [3, undefined],
+        );
         yield* harness.offerAndWait(
           workflowNotification({
             uuid: "00000000-0000-4000-8000-000000001202",
@@ -17809,15 +17830,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("stops only a live workflow task and waits for its stopped notification", () =>
+  it.effect.each([
+    ["stopped", "cancelled"],
+    ["failed", "failed"],
+  ] as const)("stops only a live workflow task, whose members end %s", ([notice, status]) =>
     Effect.gen(function* () {
       const stoppedTasks: Array<string> = [];
       let interrupted = false;
       let closed = false;
+      let whilePending: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError> =
+        Effect.void;
       const harness = yield* makeWorkflowHarnessWithOptions({
         stopTask: (taskId) =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             stoppedTasks.push(taskId);
+            return whilePending;
           }),
         interrupt: Effect.sync(() => {
           interrupted = true;
@@ -17874,28 +17901,49 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       );
       assert.deepEqual(stoppedTasks, []);
-      yield* stopTask({ providerThread: harness.providerThread, taskId: WORKFLOW_TASK_ID });
+      // Claude versions that send no stop reason report members as plain failures, here before the
+      // Stop is answered. They are the Stop's only if Claude takes it.
+      whilePending = harness
+        .offerAndWait(
+          workflowSnapshot({ uuid: "00000000-0000-4000-8000-000000001102", state: "error" }),
+        )
+        .pipe(
+          Effect.andThen(
+            notice === "stopped"
+              ? Effect.void
+              : Effect.fail(
+                  new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                    method: "stopTask",
+                    cause: "rejected stop",
+                  }),
+                ),
+          ),
+        );
+      const stop = yield* stopTask({
+        providerThread: harness.providerThread,
+        taskId: WORKFLOW_TASK_ID,
+      }).pipe(Effect.exit);
+      assert.equal(Exit.isSuccess(stop), notice === "stopped");
       assert.deepEqual(stoppedTasks, [WORKFLOW_TASK_ID]);
       assert.isFalse(interrupted);
       assert.isFalse(closed);
       assert.equal(workflowCoordinatorEvents(harness.events).at(-1)?.subagent.status, "running");
       yield* harness.offerAndWait(
-        workflowNotification({
-          uuid: "00000000-0000-4000-8000-000000001101",
-          status: "stopped",
-        }),
+        workflowNotification({ uuid: "00000000-0000-4000-8000-000000001101", status: notice }),
       );
-      member = yield* Queue.take(harness.subagentReceipts);
-      while (!member.subagent.nativeTaskRef?.nativeId?.endsWith(":agent:2")) {
-        member = yield* Queue.take(harness.subagentReceipts);
-      }
-      assert.equal(workflowCoordinatorEvents(harness.events).at(-1)?.subagent.status, "cancelled");
-      for (const index of [1, 2]) {
-        assert.equal(
-          workflowMemberEvents(harness.events, index).at(-1)?.subagent.status,
-          "cancelled",
-        );
-      }
+      yield* harness.until(
+        () =>
+          workflowCoordinatorEvents(harness.events).at(-1)?.subagent.status === status &&
+          workflowMemberEvents(harness.events, 2).at(-1)?.subagent.status === status,
+      );
+      assert.equal(workflowMemberEvents(harness.events, 1).at(-1)?.subagent.status, status);
+      // Clients read the members from the coordinator, not from the member records.
+      assert.deepEqual(
+        workflowCoordinatorEvents(harness.events)
+          .at(-1)
+          ?.subagent.workflow?.agents.map((agent) => agent.stopped),
+        notice === "stopped" ? [true, true] : [undefined, undefined],
+      );
       assert.isTrue(
         Exit.isFailure(
           yield* stopTask({
@@ -18706,6 +18754,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           session_id: WAKE_NATIVE_SESSION,
         }),
       );
+      assert.equal(
+        workflowCoordinatorEvents(harness.events).at(-1)?.subagent.workflow?.agents[0]?.toolCalls,
+        2,
+      );
       yield* TestClock.adjust("10 seconds");
       yield* harness.until(
         () => memberThreadItems(harness.events, threadId).length >= itemsBefore + 2,
@@ -18716,6 +18768,93 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ["command running: ", "command completed: hello"],
       );
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("gives a resumed run's reused answer its own message, without the earlier work", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWorkflowHarness;
+      NodeFS.writeFileSync(
+        NodePath.join(harness.transcriptDir, "agent-a1.jsonl"),
+        memberTranscript,
+      );
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-workflow-reused-answer"),
+          text: "Run the alpha workflow, then resume it.",
+          attachments: [],
+        }),
+      );
+      const launch = (cached: boolean) => [
+        workflowToolUse,
+        workflowTaskStarted,
+        workflowLaunchAck(harness.transcriptDir),
+        workflowSnapshot({
+          uuid: "00000000-0000-4000-8000-000000001395",
+          state: "done",
+          secondState: "start",
+          cached,
+        }),
+      ];
+      for (const frame of launch(false)) yield* harness.offerAndWait(frame);
+      // A resumed run is a new task that reports the earlier run's agent id and transcript.
+      const resumed = (frame: SDKMessage) =>
+        claudeSdkFrame(
+          JSON.parse(
+            JSON.stringify(frame)
+              .replaceAll(WORKFLOW_TASK_ID, "task-workflow-resumed")
+              .replaceAll(WORKFLOW_TOOL_USE_ID, "toolu-workflow-resumed")
+              .replaceAll("-8000-0000", "-8000-0001"),
+          ),
+        );
+      for (const frame of launch(true)) yield* harness.offerAndWait(resumed(frame));
+      const memberThreads = () => [
+        ...new Set(
+          workflowMemberEvents(harness.events, 1).map((event) => event.subagent.childThreadId),
+        ),
+      ];
+      const replies = () =>
+        memberThreads().map((threadId) => threadMessages(harness.events, threadId).at(-1)?.message);
+      yield* harness.until(() => replies()[1]?.role === "assistant");
+      assert.deepEqual(
+        replies().map((reply) => reply?.text),
+        ["A1 found README.md", "A1 found README.md"],
+      );
+      assert.notEqual(replies()[0]?.id, replies()[1]?.id);
+      assert.deepEqual(
+        latestMemberThreadItems(harness.events, memberThreads()[1]).map(describeItem),
+        ["user_message", "assistant_message"],
+      );
+      // Claude writes one message's blocks as separate lines; a block read later extends the reply.
+      NodeFS.appendFileSync(
+        NodePath.join(harness.transcriptDir, "agent-a1.jsonl"),
+        memberAssistantLine("line-reply-more", "msg_a1_reply", [
+          { type: "text", text: "and LICENSE" },
+        ]),
+      );
+      yield* harness.offerAndWait(
+        resumed(
+          workflowSnapshot({
+            uuid: "00000000-0000-4000-8000-000000001396",
+            state: "done",
+            secondState: "start",
+            cached: true,
+          }),
+        ),
+      );
+      assert.equal(replies()[1]?.text, "A1 found README.md\nand LICENSE");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("reads a settled workflow member's transcript to its end past the read cap", () =>
