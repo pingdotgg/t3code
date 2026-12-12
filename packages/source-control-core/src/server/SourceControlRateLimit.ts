@@ -31,8 +31,13 @@ interface RateLimitKey {
   readonly host: string;
 }
 
-interface RateLimitLease extends RateLimitKey {
-  readonly lease: number;
+export interface Lease {
+  readonly generation: number;
+  readonly bypassedPause: boolean;
+}
+
+interface RateLimitRequest extends RateLimitKey {
+  readonly lease: Lease;
 }
 
 interface RateLimitEntry {
@@ -64,11 +69,11 @@ export class SourceControlRateLimit extends Context.Service<
     readonly check: (
       key: RateLimitKey,
       options?: { readonly allowPaused: boolean },
-    ) => Effect.Effect<number, SourceControlRateLimitPausedError>;
+    ) => Effect.Effect<Lease, SourceControlRateLimitPausedError>;
     readonly recordRateLimit: (
-      input: RateLimitLease & { readonly retryAt?: number | undefined },
+      input: RateLimitRequest & { readonly retryAt?: number | undefined },
     ) => Effect.Effect<void>;
-    readonly recordSuccess: (input: RateLimitLease) => Effect.Effect<void>;
+    readonly recordSuccess: (input: RateLimitRequest) => Effect.Effect<void>;
   }
 >()("@t3tools/source-control-core/server/SourceControlRateLimit") {}
 
@@ -105,14 +110,15 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const key = normalizedKey(input, yield* CredentialScope);
     const entry = (yield* Ref.get(entries)).get(key);
-    if (entry !== undefined && entry.retryAt > now && options?.allowPaused !== true) {
+    const paused = entry !== undefined && entry.retryAt > now;
+    if (paused && options?.allowPaused !== true) {
       return yield* new SourceControlRateLimitPausedError({
         provider: input.provider,
         host: input.host.trim().toLowerCase(),
         retryAt: entry.retryAt,
       });
     }
-    return entry?.generation ?? 0;
+    return { generation: entry?.generation ?? 0, bypassedPause: paused };
   });
 
   const recordRateLimit: SourceControlRateLimit["Service"]["recordRateLimit"] = Effect.fn(
@@ -122,33 +128,26 @@ export const make = Effect.gen(function* () {
     const key = normalizedKey(input, yield* CredentialScope);
     yield* Ref.update(entries, (current) => {
       const previous = current.get(key);
-      if (previous !== undefined && previous.generation > input.lease) {
-        if (previous.retryAt <= now && (input.retryAt === undefined || input.retryAt <= now)) {
-          return current;
-        }
-        const retryAt =
-          input.retryAt !== undefined && input.retryAt > previous.retryAt
-            ? input.retryAt
-            : previous.retryAt;
-        if (retryAt === previous.retryAt) return current;
+      const reset = input.retryAt !== undefined && input.retryAt > now ? input.retryAt : undefined;
+      if (previous !== undefined && previous.generation > input.lease.generation) {
+        if (reset === undefined || reset <= previous.retryAt) return current;
         const next = new Map(current);
-        next.set(key, { ...previous, retryAt });
+        next.set(key, { ...previous, retryAt: reset });
         return next;
       }
 
-      const attempt = (previous?.attempt ?? 0) + 1;
-      const proposedRetryAt =
-        input.retryAt !== undefined && input.retryAt > now
-          ? input.retryAt
-          : now + fallbackCooldownMs(attempt);
-      const retryAt =
-        previous !== undefined && previous.retryAt > now
-          ? Math.max(previous.retryAt, proposedRetryAt)
-          : proposedRetryAt;
+      // An interactive read that bypassed a pause can finish after it expired. Only a new
+      // deadline from the host should delay the background retry in that case.
+      const paused = previous !== undefined && previous.retryAt > now;
+      if (input.lease.bypassedPause && !paused && reset === undefined) return current;
+      const attempt = paused ? previous.attempt : (previous?.attempt ?? 0) + 1;
+      const retryAt = paused
+        ? Math.max(previous.retryAt, reset ?? previous.retryAt)
+        : (reset ?? now + fallbackCooldownMs(attempt));
       const next = new Map(current);
       next.set(key, {
         attempt,
-        generation: Math.max(previous?.generation ?? 0, input.lease) + 1,
+        generation: input.lease.generation + 1,
         retryAt,
       });
       return next;
@@ -162,7 +161,11 @@ export const make = Effect.gen(function* () {
     const key = normalizedKey(input, yield* CredentialScope);
     yield* Ref.update(entries, (current) => {
       const previous = current.get(key);
-      if (previous === undefined || previous.generation !== input.lease || previous.retryAt > now) {
+      if (
+        previous === undefined ||
+        previous.generation !== input.lease.generation ||
+        previous.retryAt > now
+      ) {
         return current;
       }
       const next = new Map(current);

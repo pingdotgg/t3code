@@ -405,7 +405,7 @@ export const make = Effect.gen(function* () {
 
     // Settlement annotates the request span with status and rate-limit attributes.
     const settle = Effect.fnUntraced(function* (
-      lease: number,
+      lease: SourceControlRateLimit.Lease,
       answer: GitHubAnswer<A>,
       held: ChosenCredential,
     ) {
