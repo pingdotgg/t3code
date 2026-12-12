@@ -6037,9 +6037,55 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("fails a stalled 429 provider retry as a usage limit and stops the Codex turn", () =>
+  const exhaustedAllowance = {
+    limitId: "codex",
+    primary: { usedPercent: 100, resetsAt: 2000100000, windowDurationMins: 300 },
+  };
+  const allowanceResetAt = "2033-05-19T07:20:00.000Z";
+  it.effect.each([
+    { name: "account-unavailable", account: null, expectedClass: "provider_error" },
+    {
+      name: "expired-snapshot",
+      account: null,
+      snapshot: {
+        ...exhaustedAllowance,
+        primary: { ...exhaustedAllowance.primary, resetsAt: 300 },
+      },
+      expectedClass: "provider_error",
+    },
+    {
+      name: "exhausted-account",
+      account: exhaustedAllowance,
+      expectedClass: "usage_limit",
+      resetAt: allowanceResetAt,
+    },
+    {
+      name: "quota-message",
+      details: "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
+      expectedClass: "usage_limit",
+      resetAt: DateTime.formatIso(
+        DateTime.makeZonedUnsafe(
+          { year: 2033, month: 11, day: 11, hour: 15, minute: 38 },
+          { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+        ),
+      ),
+    },
+    {
+      name: "retry-exhaustion",
+      account: null,
+      code: "responseTooManyFailedAttempts",
+      expectedClass: "usage_limit",
+    },
+  ] as const)("stops a stalled 429 retry ($name)", (testCase) =>
     Effect.gen(function* () {
-      const scenario = "codex-provider-retry-stall";
+      const scenario = `codex-provider-retry-stall-${testCase.name}`;
+      const code = "code" in testCase ? testCase.code : "responseStreamDisconnected";
+      const details =
+        "details" in testCase
+          ? testCase.details
+          : "exceeded retry limit, last status: 429 Too Many Requests";
+      const readsAccount = "account" in testCase;
+      const interruptId = readsAccount ? 5 : 4;
       const nativeThreadId = `native-${scenario}-thread`;
       const nativeTurnId = `native-${scenario}-turn`;
       const retryNotice = (attempt: number) => ({
@@ -6053,8 +6099,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             willRetry: true,
             error: {
               message: `Reconnecting... ${attempt}/5`,
-              additionalDetails: "exceeded retry limit, last status: 429 Too Many Requests",
-              codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+              additionalDetails: details,
+              codexErrorInfo: { [code]: { httpStatusCode: 429 } },
             },
           },
         },
@@ -6064,18 +6110,46 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         entries: [
           ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
           retryNotice(1),
+          ...("snapshot" in testCase
+            ? [
+                {
+                  type: "emit_inbound" as const,
+                  label: "account/rateLimits/updated",
+                  frame: {
+                    method: "account/rateLimits/updated",
+                    params: { rateLimits: testCase.snapshot },
+                  },
+                },
+              ]
+            : []),
           // A later notice in the same retry window must not push the deadline back.
           { ...retryNotice(2), afterMs: 5 * 60 * 1000 },
+          ...(readsAccount
+            ? [
+                {
+                  type: "expect_outbound" as const,
+                  label: "account/rateLimits/read",
+                  frame: { id: 4, method: "account/rateLimits/read", params: null },
+                },
+                {
+                  type: "emit_inbound" as const,
+                  label: "account/rateLimits/read",
+                  frame: testCase.account
+                    ? { id: 4, result: { rateLimits: testCase.account } }
+                    : { id: 4, error: { code: -32600, message: "Not signed in." } },
+                },
+              ]
+            : []),
           {
             type: "expect_outbound",
             label: "turn/interrupt",
             frame: {
-              id: 4,
+              id: interruptId,
               method: "turn/interrupt",
               params: { threadId: nativeThreadId, turnId: nativeTurnId },
             },
           },
-          { type: "emit_inbound", label: "turn/interrupt", frame: { id: 4, result: {} } },
+          { type: "emit_inbound", label: "turn/interrupt", frame: { id: interruptId, result: {} } },
           {
             type: "emit_inbound",
             label: "turn/completed",
@@ -6091,14 +6165,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       const retryShown = yield* Deferred.make<void>();
       const interruptSent = yield* Deferred.make<void>();
+      const accountRead = yield* Deferred.make<void>();
       const harness = yield* makeCodexReplayHarness(
         transcript,
         (event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "error"
             ? Deferred.succeed(retryShown, undefined)
             : Effect.void,
-        (method) =>
-          method === "turn/interrupt" ? Deferred.succeed(interruptSent, undefined) : Effect.void,
+        (method) => {
+          if (method === "turn/interrupt") return Deferred.succeed(interruptSent, undefined);
+          if (method === "account/rateLimits/read") return Deferred.succeed(accountRead, undefined);
+          return Effect.void;
+        },
       );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({
@@ -6115,14 +6193,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* TestClock.adjust("1 minute");
       yield* harness.firstTerminal;
       yield* Deferred.await(interruptSent);
+      assert.equal(yield* Deferred.isDone(accountRead), readsAccount);
       const terminal = harness.terminalEvents()[0];
       assert.equal(terminal?.status, "failed");
       if (terminal?.status !== "failed") return;
-      assert.equal(terminal.failure.class, "usage_limit");
-      assert.equal(terminal.failure.code, "responseStreamDisconnected");
+      assert.equal(
+        terminal.failure.resetAt ?? null,
+        "resetAt" in testCase ? testCase.resetAt : null,
+      );
+      assert.equal(terminal.failure.class, testCase.expectedClass);
+      assert.equal(terminal.failure.retryable, false);
+      assert.equal(terminal.failure.code, code);
       assert.equal(
         terminal.failure.message,
-        "exceeded retry limit, last status: 429 Too Many Requests",
+        testCase.expectedClass === "usage_limit"
+          ? details
+          : `The provider rate-limited the request and the retry timed out.\n${details}`,
       );
       assert.equal(terminal.retry?.attempt, 2);
       assert.equal(terminal.threadDisposition, "reusable");

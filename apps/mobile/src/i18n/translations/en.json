@@ -3132,6 +3132,7 @@
   "c067130b3f0daf9d": ["Forget ", ["title"]],
   "7fd64dbb5d3ef423": "Cloud provider",
   "bd9f90b23eb90dc2": "Use your own API key",
+  "3d73d849ff490318": "Enable dictation",
   "f524249a7d244eac": "Transcribe on",
   "d794ec1b0592d85a": "This device",
   "b9ae8ebd3b9b0fa2": "Audio stays on this device and is transcribed here.",
@@ -3589,7 +3590,7 @@
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Earlier steps are not shown.",
   "31534e5a9b2104e4": "No transcript yet.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Runs on its own"],
+  "80495e728ff94d05": [["statusLabel"], ". It runs on its own and cannot take messages."],
   "5de8bd442d1af980": "Work",
   "43d4ed1d0f0b2b36": "Open parent",
   "79439ef13d052933": "Queue paused",
@@ -3631,7 +3632,6 @@
     " The text ends with:"
   ],
   "1da0581ed9634ac7": "This connection cannot respond to approvals.",
-  "c7fbdfe4a3bb4ac9": "User input needed",
   "a42873ec14e92426": [
     [
       "count",
@@ -3642,7 +3642,7 @@
       }
     ]
   ],
-  "dbee4a379a014b98": "Fill in the pending answers",
+  "65ad422d24f5314e": "Select all that apply",
   "ae12c2b2be63ee1b": "Or type a custom answer",
   "3e6dabf84db3ba18": "Submit answers",
   "fab1b6c87b210073": "Dismiss without answering",
@@ -12414,35 +12414,7 @@
     ]
   ],
   "14e81fc5c0d311d9": "Collapse user input",
-  "4a498d0b15b91d52": "User input needed",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " question"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " questions"
-        ]
-      },
-      "t": "p"
-    }
-  },
-  "a5ab121035166e53": "Fill in the pending answers",
+  "d6b5637818cf8693": "Select all that apply",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
   "24072b0c95f5549b": [
     "Cloning ",
@@ -12458,13 +12430,6 @@
     " subagent, ",
     ["statusLabel"],
     ". It runs on its own and cannot take messages."
-  ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Runs on its own"
   ],
   "3c7d6219554ab7dc": "Too many attachments.",
   "7a107d22578ec4fd": [["label"], " reference in ", ["source"]],
@@ -12822,7 +12787,6 @@
   "a94f4f487f873c7c": "Draft",
   "79e1c2414afe8ab5": "Sends on reconnect",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "dcdf040dcbb09692": "Retry workspace preparation",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
@@ -13873,6 +13837,15 @@
     "% used by now"
   ],
   "675ace56292fd9f2": "Filter by project",
+  "291741e84bb0c0fd": "Resize image attachments",
+  "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
+  "4daec1de835dc173": "attachments",
+  "5af6e43fb2e80520": "resize image attachments",
+  "5875fe560386f2e8": "image resizing",
+  "dc0b6c3b3e9d9c2c": "downscale",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "full resolution",
+  "d54b1c23533a3a4c": "original size",
   "7a101aceb8045610": [
     [
       "count",
@@ -13893,6 +13866,14 @@
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
   "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "652e3e4292197762": "Only when a thread needs you",
+  "c484a6192b725afd": "Approvals, questions and failures. Finished turns stay quiet.",
+  "733b1f24386eec96": "Couldn't update notifications",
+  "4c4d9a8e710982ea": [
+    "Your choice is saved, but this device could not reach ",
+    ["product"],
+    ". It will apply the next time you open the app."
+  ],
   "c582e63ceef6b938": "Gate script (optional)",
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
@@ -13916,5 +13897,6 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remove from queue",
-  "a8edc9a3b31cf829": "Remove from queue?"
+  "a8edc9a3b31cf829": "Remove from queue?",
+  "eaf3beb8101eccd9": "None selected"
 }

@@ -221,7 +221,9 @@ function serializeQuoteBody(quote: Element, inTableCell: boolean): string {
     if (child.nodeType === Node.ELEMENT_NODE && (child as Element).hasAttribute(ALERT_LABEL)) {
       continue;
     }
-    content += serializeNode(child, inTableCell);
+    const next = serializeNode(child, inTableCell);
+    if (next && content && !content.endsWith("\n") && startsLine(child)) content += "\n\n";
+    content += next;
   }
   if (!inTableCell) content = escapeBlockStarts(content);
   return outsideCode(content, (prose) => prose.replace(/\n{3,}/g, "\n\n")).trim();

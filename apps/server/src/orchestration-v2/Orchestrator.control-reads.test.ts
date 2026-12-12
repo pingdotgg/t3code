@@ -1950,7 +1950,7 @@ it.effect.each([false])("rejects thread.create for an existing id (deleted: %s)"
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("starts, finishes and follows up a task without reading the parent's history", () =>
+it.effect("records a new thread and delegates work without reading the parent's history", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -2026,9 +2026,10 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
       });
     }
 
-    // Keep the statements of the task start, finish and follow-up, not of the recovery around them.
-    const taskSpans = [
+    // Exclude the recovery work around these operations.
+    const measuredSpans = [
       "orchestrationV2.dispatch.delegatedTaskRequest",
+      "orchestrationV2.dispatch.createdThreadRecord",
       "Orchestrator.finalizeAppOwnedSubagent",
       "test.followUp",
     ];
@@ -2041,7 +2042,7 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
           Option.isSome(parent) && parent.value._tag === "Span";
           parent = parent.value.parent
         ) {
-          if (taskSpans.includes(parent.value.name)) {
+          if (measuredSpans.includes(parent.value.name)) {
             statements.push(statement.compile());
             break;
           }
@@ -2078,6 +2079,22 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
       [spawnPoint?.providerThreadRef, spawnPoint?.providerTurnRef],
       [nativeRef("native:parent"), nativeRef("native:parent:turn")],
     );
+    const recorded = yield* orchestrator
+      .dispatch({
+        type: "thread.created.record",
+        commandId: CommandId.make("record-created-thread"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        targetThreadId: childThreadId,
+        targetRunId: child.runs[0]!.id,
+      })
+      .pipe(recordStatements);
+    assert.deepInclude(recorded.storedEvents[0]?.event.payload, {
+      type: "thread_created",
+      providerTurnId,
+      targetRunId: child.runs[0]!.id,
+    });
 
     // The run listener skips reconcile commands, so the recovery below finishes the task here.
     yield* eventSink.write({
@@ -2140,9 +2157,8 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
       [parentRun.id, providerTurnId],
     );
 
-    // Start, finish and follow-up read the task's own records and the run it binds to, so their VM
-    // steps, which are deterministic, must stay flat on a copy with a long parent history. Left out:
-    // the counts that number the task and its wake, which walk one index.
+    // SQLite VM steps must stay flat as parent history grows. Exclude the counts that number
+    // the task and its wake, which walk one index.
     const copyPath = "file:/delegated-task-reads?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(copyPath);
     yield* sql`VACUUM INTO ${copyPath}`;

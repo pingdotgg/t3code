@@ -26,6 +26,7 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
@@ -84,6 +85,7 @@ export function useComposerAttachmentActions(props: {
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach photo or video")),
@@ -108,6 +110,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerFiles({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         maxBytes,
+        resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach file")),
@@ -122,7 +125,10 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     return withDraftOperation(key, async (signal) => {
       try {
-        const result = await convertPastedImagesToAttachments({ uris });
+        const result = await convertPastedImagesToAttachments({
+          uris,
+          resizeImages: await loadResizeImageAttachments(),
+        });
         const rejected = await append(key, signal, result.attachments, insertion);
         report(m(msg("Could not paste images")), result.error, rejected);
         if (signal.aborted) return false;
@@ -171,6 +177,7 @@ export function useComposerAttachmentActions(props: {
       const result = await convertPastedImagesToAttachments({
         uris: [file.uri],
         previewNames: [file.name],
+        resizeImages: await loadResizeImageAttachments(),
       }).finally(file.dispose);
       const rejected = await append(key, signal, result.attachments, insertion);
       if (!signal.aborted)
