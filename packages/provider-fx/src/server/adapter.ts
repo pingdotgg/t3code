@@ -10,9 +10,10 @@ import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
@@ -187,6 +188,57 @@ function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUp
   };
 }
 
+const FX_UNCERTAIN_COMPACTION_MESSAGE =
+  "Compaction could not confirm saved context. Reopen the session before retrying.";
+
+/** Safe, fixed compaction and credential messages returned by `fx acp`. */
+const FX_COMPACTION_FAILURE_MESSAGES = new Set([
+  "No context to compact.",
+  "Compaction blocked by hook.",
+  "Compaction cannot steer a running turn",
+  FX_UNCERTAIN_COMPACTION_MESSAGE,
+  "Context is too large to compact. Choose a model with a larger context window.",
+  "Compaction was not started. Check authentication.",
+  "Compaction failed.",
+]);
+
+const FX_AUTH_FAILURE_MESSAGES = new Set([
+  "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY.",
+  "fx needs a Codex subscription login for this model. Run fx login codex.",
+  "fx needs a Grok subscription login for this model. Run fx login grok.",
+  "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.",
+  "Sign in with Google again: run fx login google.",
+  "Your saved Google sign-in is damaged. Run fx login google to sign in again.",
+]);
+
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
+function isFxUncertainCompactionError(cause: unknown): boolean {
+  return isAcpRequestError(cause) && cause.errorMessage === FX_UNCERTAIN_COMPACTION_MESSAGE;
+}
+
+export function fxPromptFailure(cause: unknown) {
+  if (isAcpRequestError(cause)) {
+    if (FX_AUTH_FAILURE_MESSAGES.has(cause.errorMessage)) {
+      return makeProviderFailure({
+        cause,
+        message: cause.errorMessage,
+        code: String(cause.code),
+        class: "permission_error",
+      });
+    }
+    if (FX_COMPACTION_FAILURE_MESSAGES.has(cause.errorMessage)) {
+      return makeProviderFailure({
+        cause,
+        message: cause.errorMessage,
+        code: String(cause.code),
+        class: cause.code === -32600 ? "validation_error" : "provider_error",
+      });
+    }
+  }
+  return makeProviderFailure({ cause, class: "provider_error" });
+}
+
 export interface FxAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
   readonly settings: FxSettings;
@@ -240,6 +292,9 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     lockSessionModeToPolicy: true,
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
+    compactViaAdvertisedCommand: true,
+    promptFailure: fxPromptFailure,
+    restartRuntimeAfterPromptError: isFxUncertainCompactionError,
     extractSubagentUpdate: extractFxSubagentUpdate,
     isCancelledToolCall: fxToolCallWasCancelled,
     steersWithPrompt: fxSteersWithPrompt,

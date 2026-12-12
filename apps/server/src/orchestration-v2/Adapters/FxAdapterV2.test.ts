@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
@@ -17,11 +17,17 @@ import { FxSettings } from "@t3tools/provider-fx/settings";
 import { FX_DRIVER_KIND, makeFxAdapterV2 } from "@t3tools/provider-fx/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  ProviderAdapterTurnStartError,
+  ProviderAdapterV2RuntimePolicy,
+  ProviderCompactionUnsupportedError,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -408,6 +414,222 @@ describe("FxAdapterV2", () => {
         outbound("session/prompt"),
         answer("session/prompt", { stopReason: "end_turn" }),
       ],
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  const runFxCompactionReplay = Effect.fn("runFxCompactionReplay")(function* (input: {
+    readonly scenario: string;
+    readonly advertised: boolean;
+    readonly promptFrames: ReadonlyArray<Frame>;
+  }) {
+    const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const replayDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: `t3-fx-${input.scenario}-`,
+    });
+    const statusPath = path.join(replayDir, "status.json");
+    const frames: Array<Frame> = [
+      ...initialize,
+      outbound("session/new"),
+      answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
+      {
+        type: "emit_inbound",
+        label: "available_commands_update",
+        frame: {
+          kind: "notification",
+          method: "session/update",
+          params: {
+            sessionId: SESSION_ID,
+            update: {
+              sessionUpdate: "available_commands_update",
+              availableCommands: input.advertised
+                ? [{ name: "compact", description: "Summarize context into a fresh window" }]
+                : [],
+            },
+          },
+        },
+      },
+      ...setConfig(
+        "mode",
+        "full-access",
+        fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES }),
+      ),
+      ...input.promptFrames,
+    ];
+    const transcript = yield* decodeAcpReplayTranscript(
+      {
+        provider: FX_DRIVER_KIND,
+        protocol: ACP_PROTOCOL,
+        version: "1",
+        scenario: input.scenario,
+        entries: frames as never,
+      },
+      FX_DRIVER_KIND,
+    );
+    const instanceId = ProviderInstanceId.make(`fx-${input.scenario}`);
+    const adapter = yield* makeFxAdapterV2({
+      instanceId,
+      settings: ENABLED_FX_SETTINGS,
+      environment: {},
+      selfInvocation: yield* resolveSelfInvocation(),
+      defaultChoice: () => Effect.succeed({ backend: "gateway", model: FX_DEFAULT_MODEL }),
+      makeRuntime: makeAcpReplayRuntime({
+        transcript,
+        statusPath,
+        scriptPath: yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
+        ),
+        childProcessSpawner,
+        fileSystem,
+      }),
+    });
+    const threadId = ThreadId.make(`thread-fx-${input.scenario}`);
+    const modelSelection = {
+      instanceId,
+      model: "default",
+      options: [{ id: "effort", value: "xhigh" }],
+    };
+    const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: replayDir,
+    });
+    const outcome = yield* Effect.gen(function* () {
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`provider-session-fx-${input.scenario}`),
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.isDefined(session.compactThread);
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      const startExit = yield* Effect.exit(
+        session.compactThread!({
+          appThread: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make(`project:${threadId}`),
+            title: "fx compaction test",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: runtimePolicy.runtimeMode,
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThread.id,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make(`attempt:${threadId}:1`),
+          rootNodeId: NodeId.make(`node:${threadId}:1`),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(`message:${threadId}:1`),
+            text: "/compact",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        }),
+      );
+      if (Exit.isFailure(startExit)) return { startExit, events: [] as const };
+      const events = yield* session.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      return { startExit, events: Array.from(events) };
+    }).pipe(Effect.scoped);
+    yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+    return outcome;
+  });
+
+  it.effect.each([
+    { advertised: true, scenario: "compact-advertised" },
+    { advertised: false, scenario: "compact-unadvertised" },
+  ])(
+    "runs /compact only when fx advertises it (advertised=$advertised)",
+    ({ advertised, scenario }) =>
+      Effect.gen(function* () {
+        const { startExit, events } = yield* runFxCompactionReplay({
+          scenario,
+          advertised,
+          promptFrames: advertised
+            ? [
+                outbound("session/prompt", {
+                  sessionId: SESSION_ID,
+                  prompt: [{ type: "text", text: "/compact" }],
+                }),
+                answer("session/prompt", { stopReason: "end_turn" }),
+              ]
+            : [],
+        });
+        if (advertised) {
+          assert.isTrue(Exit.isSuccess(startExit));
+          assert.isTrue(
+            events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "compaction" &&
+                event.turnItem.status === "completed",
+            ),
+          );
+        } else {
+          if (!Exit.isFailure(startExit)) {
+            assert.fail("expected compaction to fail when fx does not advertise /compact");
+          }
+          const error = Cause.squash(startExit.cause);
+          assert.instanceOf(error, ProviderAdapterTurnStartError);
+          assert.instanceOf(error.cause, ProviderCompactionUnsupportedError);
+        }
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("surfaces actionable fx compaction errors instead of generic provider failures", () =>
+    Effect.gen(function* () {
+      const { startExit, events } = yield* runFxCompactionReplay({
+        scenario: "compact-noop",
+        advertised: true,
+        promptFrames: [
+          outbound("session/prompt", {
+            sessionId: SESSION_ID,
+            prompt: [{ type: "text", text: "/compact" }],
+          }),
+          {
+            type: "emit_inbound",
+            label: "session/prompt.error",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              error: { code: -32600, message: "No context to compact." },
+            },
+          },
+        ],
+      });
+      assert.isTrue(Exit.isSuccess(startExit));
+      const terminal = events.find((event) => event.type === "turn.terminal");
+      assert.isDefined(terminal);
+      assert.equal(terminal!.status, "failed");
+      assert.equal(terminal!.failure?.message, "No context to compact.");
     }).pipe(Effect.provide(testLayer)),
   );
 });

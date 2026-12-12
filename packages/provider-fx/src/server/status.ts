@@ -28,6 +28,7 @@ import {
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
+  COMPACT_SLASH_COMMAND,
   type CommandResult,
   isCommandMissingCause,
   nonEmptyTrimmed,
@@ -118,23 +119,30 @@ const snapshot = (
   settings: FxSettings,
   checkedAt: string,
   probe: ProviderProbeResult,
-  defaultModel?: string,
-  backends: ReadonlyArray<FxBackendProbe> = [],
-  fullAccess = false,
-): ServerProviderDraft => ({
-  ...buildServerProvider({
-    driver: FX_DRIVER_KIND,
-    presentation: fxPresentation(fullAccess),
-    enabled: settings.enabled,
-    checkedAt,
-    models: fxModels(settings, defaultModel, backends),
-    probe,
-  }),
-  ...(backends.length > 0 ? { subProviders: fxSubProviders(backends) } : {}),
-  // Every `fx acp` session is saved under `~/.fx` and ACP has no session
-  // delete, so a throwaway text-generation session would stay on disk.
-  supportsTextGeneration: false,
-});
+  details?: {
+    readonly defaultModel?: string | undefined;
+    readonly backends?: ReadonlyArray<FxBackendProbe> | undefined;
+    readonly fullAccess?: boolean | undefined;
+    readonly supportsCompact?: boolean | undefined;
+  },
+): ServerProviderDraft => {
+  const backends = details?.backends ?? [];
+  return {
+    ...buildServerProvider({
+      driver: FX_DRIVER_KIND,
+      presentation: fxPresentation(details?.fullAccess ?? false),
+      enabled: settings.enabled,
+      checkedAt,
+      models: fxModels(settings, details?.defaultModel, backends),
+      ...(details?.supportsCompact ? { slashCommands: [COMPACT_SLASH_COMMAND] } : {}),
+      probe,
+    }),
+    ...(backends.length > 0 ? { subProviders: fxSubProviders(backends) } : {}),
+    // Every `fx acp` session is saved under `~/.fx` and ACP has no session
+    // delete, so a throwaway text-generation session would stay on disk.
+    supportsTextGeneration: false,
+  };
+};
 
 export const buildInitialFxProviderSnapshot = (
   settings: FxSettings,
@@ -211,6 +219,7 @@ const FxStatus = Schema.fromJsonString(
     model: Schema.optional(Schema.String),
     model_source: Schema.optional(Schema.String),
     modes: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String }))),
+    commands: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
   }),
 );
 const decodeFxStatus = Schema.decodeUnknownOption(FxStatus);
@@ -407,9 +416,12 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     settings,
     checkedAt,
     { installed: true, version, auth, ...probe },
-    defaultModel,
-    backends,
-    status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
+    {
+      defaultModel,
+      backends,
+      fullAccess: status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
+      supportsCompact: status?.commands?.some((command) => command.name === "compact") ?? false,
+    },
   );
 });
 
