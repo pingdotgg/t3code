@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a synchronous hash for the cache key and file name.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous hash for the cache key and file name.
 import * as NodeCrypto from "node:crypto";
 
 import type {

@@ -1,8 +1,8 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import { SpeechSynthesisError, type SpeechSynthesisRequest } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -32,7 +32,7 @@ const withSource = (
     Layer.provide(Layer.mock(CloudSpeech.CloudSpeech)({ stream: () => source })),
     Layer.provide(Layer.mock(LocalSpeechSynthesis.LocalSpeechSynthesis)({})),
     Layer.provide(Layer.mock(SpeechAligner.SpeechAligner)(aligner)),
-    Layer.provide(SecureRandom.layerWebCrypto),
+    Layer.provide(NodeCrypto.layerSecureRandom),
   );
 
 const audio = (stream: Stream.Stream<Uint8Array> | undefined) =>
