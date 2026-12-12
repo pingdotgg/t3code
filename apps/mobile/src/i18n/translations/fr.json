@@ -14166,5 +14166,6 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "d8100bea0fea8b37": "Ce code d’appairage a expiré, a déjà été utilisé ou n’est pas valide. Créez un nouveau code d’appairage et réessayez."
 }

@@ -378,6 +378,37 @@ export function mapRemoteEnvironmentError(
 }
 
 /**
+ * A pairing code the host refuses without naming a session or DPoP cause was not redeemable: it
+ * expired, was already used, or never existed. The host does not say which, so it cannot be
+ * used to probe for live codes; the client knows it sent a pairing code and says so.
+ */
+export function mapPairingCodeExchangeError(
+  error: RemoteEnvironmentAuthError,
+): ConnectionAttemptError {
+  if (
+    error._tag === "EnvironmentAuthInvalidError" &&
+    error.reason === "invalid_credential" &&
+    error.credentialFailureReason === undefined &&
+    error.dpopFailureReason === undefined
+  ) {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(
+        msg(
+          "This pairing code has expired, was already used, or is not valid. Create a new pairing code and try again.",
+        ),
+      ),
+      traceId: error.traceId,
+      hop: "server",
+      via: "direct",
+    });
+  }
+  return error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason !== undefined
+    ? mapRemoteDpopEnvironmentError(error, "direct")
+    : mapRemoteEnvironmentError(error);
+}
+
+/**
  * An older environment server reports a DPoP clock failure as the same generic
  * invalid-credential response as other failures, so keep the compatibility hint
  * cautious when the server omits the category.
