@@ -62,6 +62,27 @@ describe("browser target resolver", () => {
     );
   });
 
+  it("routes a *.localhost preview to a remote environment but keeps its name on this machine", async () => {
+    const { resolveDiscoveredServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
+    expect(resolveReachableExternalServerUrl(environmentId, "http://app.localhost:1355/")).toBe(
+      "http://192.168.1.25:1355/",
+    );
+    // The environment's own browser resolves the name and needs it for hostname routing.
+    expect(resolveDiscoveredServerUrl(environmentId, "http://app.localhost:1355/")).toBe(
+      "http://app.localhost:1355/",
+    );
+    // Hostname-routing proxies need the preview's own *.localhost name, not the environment's.
+    for (const httpBaseUrl of ["http://t3.localhost:3773", "http://127.0.0.1:3773"]) {
+      readPreparedConnection.mockReturnValue({ httpBaseUrl });
+      expect(resolveReachableExternalServerUrl(environmentId, "http://app.localhost:1355/")).toBe(
+        "http://app.localhost:1355/",
+      );
+    }
+  });
+
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
     // WSL NAT advertises a distro IP, but loopback-bound servers only answer on localhost.
     const { resolveDiscoveredServerUrl, resolveExternalServerUrl } =
