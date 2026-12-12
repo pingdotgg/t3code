@@ -11,6 +11,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
+  antigravityAuthMethodId,
   antigravityPermissionDisposition,
   antigravityServesT3Code,
   antigravitySessionMeta,
@@ -63,6 +64,28 @@ describe("antigravityServesT3Code", () => {
     ["1.5.1", true],
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesT3Code(version)).toBe(serves);
+  });
+});
+
+describe("antigravityAuthMethodId", () => {
+  const advertising = (...ids: ReadonlyArray<string>) =>
+    ({
+      protocolVersion: 1,
+      authMethods: ids.map((id) => ({ id, name: id })),
+    }) satisfies EffectAcpSchema.InitializeResponse;
+
+  it("signs Gemini Enterprise in through Google once the runtime drops oauth-business", () => {
+    const current = advertising("oauth-personal", "gemini-api-key", "agent-platform");
+    expect(antigravityAuthMethodId("oauth-business", current)).toBe("oauth-personal");
+    expect(antigravityAuthMethodId("agent-platform", current)).toBe("agent-platform");
+  });
+
+  it("keeps oauth-business on runtimes that still advertise it", () => {
+    const legacy = advertising("oauth-personal", "oauth-business", "gemini-api-key");
+    expect(antigravityAuthMethodId("oauth-business", legacy)).toBe("oauth-business");
+    expect(antigravityAuthMethodId("oauth-business", { protocolVersion: 1 })).toBe(
+      "oauth-business",
+    );
   });
 });
 
