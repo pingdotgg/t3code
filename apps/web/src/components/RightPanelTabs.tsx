@@ -1285,6 +1285,7 @@ function RightPanelTab(
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
+        "forced-colors:data-[active-tab=true]:bg-[Highlight]! forced-colors:data-selected-tab:bg-[Highlight]!",
         isDragging && "relative z-10",
       )}
     >
