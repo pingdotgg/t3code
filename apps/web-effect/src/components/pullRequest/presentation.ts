@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import type {
@@ -242,7 +243,7 @@ export function LabelChip<M>(
     .class(options.wide === true ? "max-w-48" : "max-w-40")
     .attr("title", label.description ?? undefined)
     .children(
-      h.span.class("truncate").children(label.name),
+      h.span.class("truncate").attr("dir", textDirection(label.name)).children(label.name),
       label.description ? h.span.class("sr-only").children(`: ${label.description}`) : null,
       more > 0 ? h.span.class("shrink-0", options.moreClass ?? "").children(`+${more}`) : null,
     );
