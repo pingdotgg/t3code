@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./shared/pluginProtocol": {
+      "types": "./src/shared/pluginProtocol.ts",
+      "import": "./src/shared/pluginProtocol.ts"
+    },
     "./shared/definition": {
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"

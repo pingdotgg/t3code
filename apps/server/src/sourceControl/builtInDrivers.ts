@@ -13,6 +13,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
+import { ServerConfig } from "../config.ts";
+import { readInstalledPlugins } from "./installedPlugins.ts";
 import * as ServerSourceControlHost from "./ServerSourceControlHost.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
@@ -125,7 +127,9 @@ export const make = Effect.gen(function* () {
     const flag = FLAGGED_DRIVERS[kind];
     return load === undefined || (flag !== undefined && !flags[flag]) ? [] : [{ kind, load }];
   });
-  return yield* makeFromRegistrations(registrations);
+  const { baseDir } = yield* ServerConfig;
+  const installed = yield* readInstalledPlugins(baseDir);
+  return yield* makeFromRegistrations([...registrations, ...installed]);
 });
 
 export const layer = Layer.effect(SourceControlDrivers, make).pipe(

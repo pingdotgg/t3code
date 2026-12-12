@@ -909,6 +909,17 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const sourceControlProvider = (cwd: string) => sourceControlProviders.resolve({ cwd });
+  const requireReviewCreation = Effect.fn("GitManager.requireReviewCreation")(function* (
+    cwd: string,
+  ) {
+    if ((yield* sourceControlProvider(cwd)).reviewLookupOnly) {
+      return yield* new GitManagerError({
+        cwd,
+        operation: "createPullRequest",
+        detail: "This source control plugin supports review lookup only.",
+      });
+    }
+  });
   // A pull request URL on a forge's own public host (a TanStack Source PR in a checkout whose
   // origin is GitHub) is read by that forge, not the one the checkout's remotes name.
   const changeRequestProvider = Effect.fn("GitManager.changeRequestProvider")(function* (
@@ -1775,21 +1786,30 @@ export const make = Effect.gen(function* () {
         cwd,
         Effect.gen(function* () {
           const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, details);
-          if (!lookup) {
-            return { latest: null, headContext };
-          }
-          if (
+          const unpublished =
+            lookup &&
             details.localBranchExists &&
             (details.upstreamRef === null || headContext.remoteName === null) &&
-            (yield* isUnpublishedBranch(cwd, headContext))
-          ) {
+            (yield* isUnpublishedBranch(cwd, headContext));
+          const localLookup =
+            details.localBranchExists &&
+            (!lookup || unpublished || headContext.headBranch !== branch)
+              ? yield* branchChangeRequestProvider(cwd, headContext.remoteName)
+              : null;
+          if ((!lookup || unpublished) && !localLookup?.reviewLookupOnly) {
             return { latest: null, headContext };
           }
           const shared = yield* prLookupGitReads;
           if (isActivePrLookupGitReads(shared, cwd)) {
             shared.queriedProvider = true;
           }
-          const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
+          const latest = localLookup?.reviewLookupOnly
+            ? ((yield* localLookup.listChangeRequests({
+                cwd,
+                headSelector: branch,
+                state: "all",
+              })).map(toPullRequestInfo)[0] ?? null)
+            : yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
           if (latest !== null) yield* noteLookupState(latest);
           return { latest, headContext };
         }),
@@ -3550,6 +3570,7 @@ export const make = Effect.gen(function* () {
       request.headBranch === undefined
         ? request
         : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
+    yield* requireReviewCreation(input.cwd);
     const opening =
       input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
     const opened = yield* input.pushHooks === undefined
@@ -4743,6 +4764,7 @@ export const make = Effect.gen(function* () {
             (!initialStatus.hasUpstream || (yield* createPrNeedsPush(input.cwd, initialStatus))));
         const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
 
+        if (wantsPr) yield* requireReviewCreation(input.cwd);
         if (input.featureBranch && !wantsCommit) {
           return yield* new GitManagerError({
             operation: "runStackedAction",

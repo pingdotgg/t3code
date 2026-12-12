@@ -1,4 +1,4 @@
-// Run with: node packages/source-control-github/scripts/measure-pr-preview.ts owner/repo 123 456 [--repeats=N]
+// Run with: node source-control-plugins/github/scripts/measure-pr-preview.ts owner/repo 123 456 [--repeats=N]
 // With --repeats, `elapsedMs` is the median, rows add `minMs` (fastest sample) and `repeats`, and
 // request counts and `points` are totals across all samples.
 
@@ -36,7 +36,7 @@ if (
   repeats < 1
 ) {
   throw new Error(
-    "Usage: node packages/source-control-github/scripts/measure-pr-preview.ts owner/repo number... [--repeats=N]",
+    "Usage: node source-control-plugins/github/scripts/measure-pr-preview.ts owner/repo number... [--repeats=N]",
   );
 }
 

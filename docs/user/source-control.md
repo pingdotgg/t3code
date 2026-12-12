@@ -93,3 +93,49 @@ Open **Issues** from the sidebar utility row or **Open issues** in the command p
 - **GitHub verification fails**: Upgrade `gh` to 2.81.0+ or save a token in Settings.
 - **Push fails**: Check Git SSH/HTTPS credentials separately from API auth.
 - **Fork PR badge missing**: Set upstream with `git branch --set-upstream-to=<remote>/<branch>`.
+
+## Add a source control plugin
+
+On the machine running T3 Code, create a directory under `~/.t3/plugins/source-control/` (or `<T3CODE_HOME>/plugins/source-control/` when using a custom server home). Each plugin has a directory named for its ID and two files. Install only code you trust: the server runs the plugin with the server account's permissions.
+
+For example, create `example/plugin.json`:
+
+```json
+{
+  "apiVersion": 1,
+  "id": "example",
+  "label": "Example reviews",
+  "hosts": ["git.example.test"]
+}
+```
+
+Create `example/index.mjs` alongside it. Version 1 handles one `lookupReview` request per invocation. The server sends JSON on standard input with the API version, operation, host, repository path, branch, and commit SHA. Write one JSON review or `null` to standard output. Exit with a nonzero status if the lookup fails. This example calls an organization's review service:
+
+```js
+import { json } from "node:stream/consumers";
+
+const request = await json(process.stdin);
+const url = new URL("https://reviews.example.test/api/by-commit");
+url.searchParams.set("repository", request.repository);
+url.searchParams.set("commit", request.commit);
+const response = await fetch(url);
+if (response.status === 404) {
+  console.log("null");
+} else {
+  if (!response.ok) throw new Error(`Review lookup failed (${response.status})`);
+  const review = await response.json();
+  console.log(
+    JSON.stringify({
+      number: review.id,
+      title: review.title,
+      baseBranch: review.target,
+      url: review.webUrl,
+      state: review.state,
+    }),
+  );
+}
+```
+
+Return a positive integer review number, a title, a target branch, an HTTP(S) link, and a state of `open`, `closed`, or `merged`. The response limit is 64 KiB and each lookup has 10 seconds. Configure any credentials on the server. Host matching uses exact lowercase hostnames, including the port for HTTP remotes. Give each plugin its own ID and hosts.
+
+Restart the server and open **Settings → Source control & issues** on a connected client to see the plugin. Open the checkout to look up the current branch's review. To uninstall, remove the plugin directory and restart the server.

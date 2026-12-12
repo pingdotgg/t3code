@@ -74,6 +74,7 @@ export function buildMenuItems(
     gitStatus.aheadCount > 0 &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
   const canCreatePr =
+    !gitStatus.sourceControlProvider?.reviewLookupOnly &&
     !isBusy &&
     hasBranch &&
     !hasOpenPr &&
@@ -180,7 +181,7 @@ export function resolveQuickAction(
         action: "commit",
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || gitStatus.sourceControlProvider?.reviewLookupOnly) {
       return {
         label: resolve(msg("Commit & push")),
         disabled: false,
@@ -237,7 +238,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || gitStatus.sourceControlProvider?.reviewLookupOnly) {
       return {
         label: resolve(msg({ context: "verb, git action" })`Push`),
         disabled: false,
@@ -271,7 +272,7 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || gitStatus.sourceControlProvider?.reviewLookupOnly) {
       return {
         label: resolve(msg({ context: "verb, git action" })`Push`),
         disabled: false,
@@ -295,7 +296,11 @@ export function resolveQuickAction(
     };
   }
 
-  if (hasDefaultBranchDelta && !isDefaultBranch) {
+  if (
+    hasDefaultBranchDelta &&
+    !isDefaultBranch &&
+    !gitStatus.sourceControlProvider?.reviewLookupOnly
+  ) {
     return {
       label: resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
       disabled: false,

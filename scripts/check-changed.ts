@@ -612,7 +612,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const graphql = [
     "apps/server",
     "packages/issue-tracker-linear",
-    "packages/source-control-github",
+    "source-control-plugins/github",
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
   // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
   // packages they depend on.

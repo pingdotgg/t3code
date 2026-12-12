@@ -363,7 +363,7 @@ export default defineConfig({
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
       "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
+      "source-control-plugins/github/schema/**",
       "apps/server/schema/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
@@ -398,7 +398,7 @@ export default defineConfig({
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
       "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
+      "source-control-plugins/github/schema/**",
       "apps/server/schema/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
@@ -592,7 +592,7 @@ export default defineConfig({
         rules: { "t3code/no-frame-waits-in-browser-tests": "error" },
       },
       {
-        files: ["apps/**/src/**", "packages/**/src/**"],
+        files: ["apps/**/src/**", "packages/**/src/**", "source-control-plugins/*/src/**"],
         rules: { "t3code/no-dom-test-environment": "error" },
       },
       {
@@ -677,7 +677,10 @@ export default defineConfig({
       {
         // The server and every client load a forge's shared definition, so a UI runtime
         // imported there would break the server; client-only forge code goes in `src/client/`.
-        files: ["packages/source-control-*/src/shared/**"],
+        files: [
+          "packages/source-control-*/src/shared/**",
+          "source-control-plugins/*/src/shared/**",
+        ],
         rules: {
           "eslint/no-restricted-imports": [
             "error",
@@ -712,7 +715,11 @@ export default defineConfig({
         },
       },
       {
-        files: ["apps/server/src/**", "packages/source-control-*/src/server/**"],
+        files: [
+          "apps/server/src/**",
+          "packages/source-control-*/src/server/**",
+          "source-control-plugins/*/src/server/**",
+        ],
         rules: {
           "eslint/no-restricted-imports": [
             "error",
@@ -777,7 +784,7 @@ export default defineConfig({
         rules: { "t3code/max-settings-description-length": "error" },
       },
       {
-        files: ["apps/*/src/**", "packages/*/src/**"],
+        files: ["apps/*/src/**", "packages/*/src/**", "source-control-plugins/*/src/**"],
         excludeFiles: [
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**",
@@ -899,7 +906,12 @@ export default defineConfig({
         rules: { "t3code/no-manual-memo": ["error", { allowMemoHooks: true }] },
       },
       {
-        files: ["apps/web/src/**", "apps/mobile/src/**", "packages/*/src/**"],
+        files: [
+          "apps/web/src/**",
+          "apps/mobile/src/**",
+          "packages/*/src/**",
+          "source-control-plugins/*/src/**",
+        ],
         rules: { "t3code/no-unreasoned-state-sync": "error" },
       },
       {

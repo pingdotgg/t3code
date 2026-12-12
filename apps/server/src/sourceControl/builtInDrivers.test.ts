@@ -1,3 +1,6 @@
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ServerConfig from "../config.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,18 +15,24 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import { FetchHttpClient } from "effect/http";
 
+import {
+  probeSourceControlProvider,
+  refineUnknownRemoteProvider,
+} from "@t3tools/source-control-core/server/discovery";
+import { SourceControlHost } from "@t3tools/source-control-core/server/SourceControlHost";
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
 const kind = SourceControlProviderKind.make;
-const layerTest = Layer.mergeAll(
+const sharedTestLayers = Layer.mergeAll(
   NodeServices.layer,
   FetchHttpClient.layer,
   NodeCrypto.layer,
-  TestSourceControlHost.layer(),
   SourceControlRateLimit.layer,
   FeatureFlags.layerTest(),
 );
+
+const layerTest = Layer.merge(sharedTestLayers, TestSourceControlHost.layer());
 
 function setup() {
   const built: string[] = [];
@@ -59,7 +68,10 @@ it.effect(
     const { built, closed, failing, registration } = setup();
     return Effect.gen(function* () {
       const scope = yield* Scope.make();
-      const builtIns = yield* BuiltInDrivers.make.pipe(Effect.provideService(Scope.Scope, scope));
+      const builtIns = yield* BuiltInDrivers.make.pipe(
+        Effect.provide(ServerConfig.layerTest("/tmp", { prefix: "driver-registry-" })),
+        Effect.provideService(Scope.Scope, scope),
+      );
       assert.deepStrictEqual(
         builtIns.kinds,
         sourceControlDefinitions.definitions
@@ -106,4 +118,70 @@ it.effect(
       assert.deepStrictEqual(closed.sort(), ["example", "gitlab"]);
     }).pipe(Effect.provide(layerTest));
   },
+);
+
+it.effect("discovers an installed adapter and reads a review through its subprocess protocol", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const directory = path.join(home, "plugins", "source-control", "example");
+    yield* fs.makeDirectory(directory, { recursive: true });
+    yield* fs.writeFileString(
+      path.join(directory, "plugin.json"),
+      '{"apiVersion":1,"id":"example","label":"Example reviews","hosts":["git.example.test"]}',
+    );
+    yield* fs.writeFileString(
+      path.join(directory, "index.mjs"),
+      `
+      import { json } from "node:stream/consumers";
+      const input = await json(process.stdin);
+      if (input.apiVersion !== 1 || input.operation !== "lookupReview" || input.commit !== "abc123" || input.branch !== "topic" || input.repository !== "team/repo") process.exit(1);
+      console.log(JSON.stringify({number:7,title:"Example review",url:"https://git.example.test/reviews/7",baseBranch:"main",state:"open"}));
+    `,
+    );
+    const drivers = yield* BuiltInDrivers.make.pipe(
+      Effect.provide(ServerConfig.layerTest(home, home)),
+    );
+    const plugin = yield* drivers.get(kind("example"));
+    assert.ok(plugin);
+    const { process } = yield* SourceControlHost;
+    const item = yield* probeSourceControlProvider({ spec: plugin.discovery, cwd: home, process });
+    assert.strictEqual(item.reviewLookupOnly, true);
+    const remoteUrl = "git@git.example.test:team/repo.git";
+    const context = {
+      remoteName: "origin",
+      remoteUrl,
+      provider: {
+        kind: kind("unknown"),
+        name: "git.example.test",
+        baseUrl: "https://git.example.test",
+      },
+    };
+    const { provider: info } = yield* refineUnknownRemoteProvider({
+      specs: [plugin.discovery],
+      cwd: home,
+      context,
+      process,
+    });
+    assert.strictEqual(info?.kind, "example");
+    assert.deepStrictEqual(
+      (yield* plugin.sourceControl.listChangeRequests({
+        cwd: home,
+        context,
+        headSelector: "topic",
+        state: "open",
+      })).map(({ number, title, url }) => ({ number, title, url })),
+      [{ number: 7, title: "Example review", url: "https://git.example.test/reviews/7" }],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        sharedTestLayers,
+        TestSourceControlHost.layerWithRealGit({
+          git: { resolveCommit: () => Effect.succeed({ commitSha: "abc123" }) },
+        }),
+      ),
+    ),
+  ),
 );
