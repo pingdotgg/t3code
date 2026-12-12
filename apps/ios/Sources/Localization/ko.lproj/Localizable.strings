@@ -118,6 +118,8 @@
 "Running subagents" = "실행 중인 하위 에이전트";
 "Same height" = "같은 높이";
 "Share PR data with other enabled environments." = "사용하도록 설정된 다른 환경과 PR 데이터를 공유합니다.";
+"Long lines shortened" = "긴 줄이 생략됨";
+"View as text" = "텍스트로 보기";
 "Show full line" = "전체 줄 보기";
 "Skills & MCP" = "스킬 및 MCP";
 "Skip code blocks" = "코드 블록 건너뛰기";

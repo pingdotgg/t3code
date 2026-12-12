@@ -280,7 +280,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 let following = columns.search?.following == true
                 highlights?.cancel()
                 self.files = files
-                if !files.isEmpty { onPartialChange?(files.contains(where: \.isPartial)) }
+                if !files.isEmpty { onPartialChange?(files.contains(where: \.partialReview)) }
                 columns.reset()
                 refreshComments()
                 tableView.reloadData()
@@ -363,7 +363,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 [weak self] _ in self?.findInPatch()
             })
         }
-        if !versions.isEmpty, let file = files.first, files.count == 1 {
+        if let file = files.first, files.count == 1, !versions.isEmpty || file.textForLongLines != nil {
             var choices = versionActions(for: file)
             if canOpen(file) {
                 choices.append(UIAction(title: String(localized: "Open working file"), image: UIImage(systemName: "doc")) {
@@ -463,8 +463,10 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private func configure(_ header: GitFileHeader, section: Int) {
         let file = files[section]
         let version = versions.first { $0.matches(file) }
-        let action = version?.title ?? (canOpen(file) ? String(localized: "Open working file") : nil)
-        header.display(file, revision: comparesStaging ? stagingLabel(section) : revisionLabel,
+        let action = file.textForLongLines != nil ? String(localized: "View as text") :
+            version?.title ?? (canOpen(file) ? String(localized: "Open working file") : nil)
+        let revision = comparesStaging ? stagingLabel(section) : revisionLabel
+        header.display(file, revision: revision,
                        openTitle: selectingLines ? nil : action, instruction: selectionPrompt, staging: stagingAction(for: file),
                        showFullPath: parent is GitCommitReview) { [weak self, weak header] in
             guard let self, files.indices.contains(section) else { return }
@@ -474,12 +476,31 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 fetch()
                 return
             }
-            if let version, version.matches(files[section]) {
+            if let text = files[section].textForLongLines {
+                showText(text, title: files[section].path, revision: revision, partial: files[section].isPartial)
+            } else if let version, version.matches(files[section]) {
                 show(version, line: visibleLine(in: section, parent: version.parent))
             } else {
                 open(files[section], line: visibleLine(in: section))
             }
         }
+    }
+
+    private func showText(_ text: Substring, title: String, revision: String?, partial: Bool = false) {
+        let reader = GitTextReader()
+        reader.workspace = workspace
+        reader.display(String(text))
+        let warning = partial ? String(localized: "Partial diff") : nil
+        reader.title = [warning, revision, visibleApprovalText(title)].compactMap { $0 }.joined(separator: " · ")
+        if let source = navigationController?.topViewController?.navigationItem {
+            if #available(iOS 26, *) { reader.navigationItem.attributedSubtitle = source.attributedSubtitle }
+            else { reader.navigationItem.prompt = source.prompt }
+        }
+        reader.navigationItem.rightBarButtonItem = reader.searchButton
+        if let search = columns.search, !search.isHidden, search.searchQuery() != nil {
+            reader.find.show(restoring: search.input)
+        }
+        navigationController?.pushViewController(reader, animated: true)
     }
 
     private func show(_ version: GitFileVersion, line: Int?) {
@@ -783,12 +804,11 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                     UIPasteboard.general.string = String(line.text)
                 }
             ]
-            if line.text.utf8.count > GitLineCell.previewLimit,
-               line.text.prefix(GitLineCell.previewLimit).endIndex != line.text.endIndex {
+            if line.shortened {
                 actions.insert(UIAction(title: String(localized: "Show full line"), image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
                     guard let self, self.revision == revision else { return }
-                    let page = AgentTextController(title: file.location(for: line), text: String(line.text))
-                    navigationController?.pushViewController(page, animated: true)
+                    let context = comparesStaging ? stagingLabel(indexPath.section) : revisionLabel
+                    showText(line.text, title: file.location(for: line), revision: context)
                 }, at: 0)
             }
             if allowComment {
@@ -822,6 +842,10 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             return UIMenu(children: actions)
         }
     }
+}
+
+final class GitTextReader: OutputReaderController {
+    var workspace: WorkspaceFiles?
 }
 
 private final class GitFileHeader: UITableViewHeaderFooterView {
@@ -871,15 +895,16 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
         config.buttonSize = .small
         let counts = file.isPartial || file.isSource ? nil : "+\(file.additions)  −\(file.deletions)"
         let action = canExpand ? String(localized: "Load more") : openTitle
-        let warning = file.isPartial ? String(localized: "Partial diff") : nil
+        let warning = file.isPartial ? String(localized: "Partial diff") :
+            file.textForLongLines != nil ? String(localized: "Long lines shortened") : nil
         let name = showFullPath ? revision : previous + file.path
         config.title = instruction ?? [name, counts].compactMap { $0 }.joined(separator: "   ")
         let context = showFullPath ? visibleApprovalText(file.path) : instruction == nil ? revision : file.path
         let detail = [warning, context, action].compactMap { $0 }
         config.subtitle = detail.isEmpty ? nil : detail.joined(separator: " · ")
-        config.subtitleLineBreakMode = file.isPartial || showFullPath ? .byWordWrapping : .byTruncatingMiddle
+        config.subtitleLineBreakMode = file.partialReview || showFullPath ? .byWordWrapping : .byTruncatingMiddle
         config.titleLineBreakMode = instruction == nil && !showFullPath ? .byTruncatingMiddle : .byWordWrapping
-        if file.isPartial {
+        if file.partialReview {
             config.image = UIImage(systemName: "exclamationmark.triangle")
             config.imageColorTransformer = UIConfigurationColorTransformer { _ in .warningInk }
         } else if canOpen { config.image = UIImage(systemName: "arrow.up.forward.square") }
@@ -887,7 +912,9 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
         config.baseForegroundColor = action != nil ? .tintColor : instruction == nil && !showFullPath ? .secondaryLabel : .label
         button.configuration = config
         button.isUserInteractionEnabled = action != nil
-        button.accessibilityIdentifier = canExpand ? "diff.expand" : canOpen ? "diff.openFile" : nil
+        if canExpand { button.accessibilityIdentifier = "diff.expand" }
+        else if canOpen { button.accessibilityIdentifier = file.textForLongLines != nil ? "diff.text" : "diff.openFile" }
+        else { button.accessibilityIdentifier = nil }
         button.accessibilityLabel = action.map { $0 + ", " + file.path } ?? config.title
         button.accessibilityValue = action != nil
             ? [warning, revision, counts].compactMap { $0 }.joined(separator: ", ") : config.subtitle
@@ -1110,7 +1137,6 @@ final class DiffColumns: CodeColumns {
 }
 
 final class GitLineCell: UITableViewCell {
-    nonisolated static let previewLimit = 2_048
     private let gutter = UILabel()
     private let code = UILabel()
     private let clip = UIView()
@@ -1180,7 +1206,7 @@ final class GitLineCell: UITableViewCell {
     }
 
     nonisolated static func preview(_ line: GitPatch.Line) -> (text: String, indent: Int, clipped: Bool) {
-        let preview = line.text.prefix(previewLimit)
+        let preview = line.text.prefix(GitPatch.Line.previewLimit)
         let clipped = preview.endIndex != line.text.endIndex
         let body = preview.utf8.contains(9) ? preview.replacingOccurrences(of: "\t", with: "    ") : String(preview)
         let source = preview.isEmpty ? " " : clipped ? body + " …" : body

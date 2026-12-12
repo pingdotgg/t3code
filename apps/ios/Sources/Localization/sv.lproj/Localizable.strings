@@ -118,6 +118,8 @@
 "Running subagents" = "Körande subagenter";
 "Same height" = "Samma höjd";
 "Share PR data with other enabled environments." = "Dela PR-data med andra aktiverade miljöer.";
+"Long lines shortened" = "Långa rader har kortats";
+"View as text" = "Visa som text";
 "Show full line" = "Visa hela raden";
 "Skills & MCP" = "Färdigheter och MCP";
 "Skip code blocks" = "Hoppa över kodblock";

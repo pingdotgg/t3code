@@ -51,6 +51,7 @@ struct GitFileVersion: Sendable {
             file.lines = rows.enumerated().map { index, body in
                 .init(kind: .context, text: body, oldPosition: index + 1, newPosition: index + 1)
             }
+            file.keepLongLines(in: text[...])
             return [file]
         }
         page.revisionLabel = String(sha.prefix(8)) + " · " + String(localized: "Read only")

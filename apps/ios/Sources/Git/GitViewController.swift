@@ -708,7 +708,7 @@ extension GitViewController {
         }
         patch.revisionLabel = change.stage ? String(localized: "Working files") : String(localized: "Staged changes")
         let label = change.stage ? String(localized: "Stage file") : String(localized: "Unstage file")
-        let partial = review.patches.contains(where: \.isPartial)
+        let partial = review.patches.contains(where: \.partialReview)
         let notice = partial ? String(localized: "Partial diff. Review the full change in Terminal.")
             : String(localized: "The file on disk stays unchanged.")
         page.setAction(label, notice: notice, informational: !partial) { [weak page, weak self, weak diff] in

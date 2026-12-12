@@ -118,6 +118,8 @@
 "Running subagents" = "実行中のサブエージェント";
 "Same height" = "同じ高さ";
 "Share PR data with other enabled environments." = "有効になっている他の環境と PR のデータを共有します。";
+"Long lines shortened" = "長い行を省略しています";
+"View as text" = "テキストで表示";
 "Show full line" = "行全体を表示";
 "Skills & MCP" = "スキルとMCP";
 "Skip code blocks" = "コードブロックをスキップ";

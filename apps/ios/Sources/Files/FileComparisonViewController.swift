@@ -322,7 +322,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
             // A differing suffix may be past the Git cell's preview limit.
             var rest = text[...]
             repeat {
-                let part = rest.prefix(GitLineCell.previewLimit)
+                let part = rest.prefix(GitPatch.Line.previewLimit)
                 rows.append(.line(number, side, source, String(part)))
                 rest = rest[part.endIndex...]
             } while !rest.isEmpty

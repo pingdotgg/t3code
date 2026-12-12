@@ -4,6 +4,7 @@ import Foundation
 struct GitPatch: Sendable {
     struct Line: Sendable {
         enum Kind { case header, context, addition, deletion, note }
+        static let previewLimit = 2_048
         let kind: Kind
         let text: Substring
         // A partial hunk needs both cursors, even on a row that consumes only one side.
@@ -14,6 +15,9 @@ struct GitPatch: Sendable {
         var oldNumber: Int? { kind == .deletion || kind == .context ? oldPosition : nil }
         var newNumber: Int? { kind == .addition || kind == .context ? newPosition : nil }
         var number: Int? { newNumber ?? oldNumber }
+        var shortened: Bool {
+            text.utf8.count > Self.previewLimit && text.prefix(Self.previewLimit).endIndex != text.endIndex
+        }
     }
 
     struct WordComparison: Sendable {
@@ -65,6 +69,13 @@ struct GitPatch: Sendable {
     var isSource = false
     var isPartial = false
     var canExpand = false
+    private(set) var textForLongLines: Substring?
+    var partialReview: Bool { isPartial || textForLongLines != nil }
+
+    // Keep the exact text for Find, including any differences past the cell limit.
+    mutating func keepLongLines(in source: Substring) {
+        if lines.contains(where: \.shortened) { textForLongLines = source }
+    }
 
     func comparison(at row: Int) -> WordComparison? {
         let line = lines[row]
@@ -216,11 +227,13 @@ struct GitPatch: Sendable {
         var inHunk = false
         var nextDeletion: Int?
         let prefix = folder.isEmpty || folder == "." ? "" : folder + "/"
-        func finish() {
+        var fileStart = diff.startIndex
+        func finish(at end: String.Index) {
             guard !file.lines.isEmpty else { return }
             file.previousPath = file.previousPath.flatMap { $0 == file.path ? nil : prefix + $0 }
             file.path = prefix + file.path
             file.isPartial = partial
+            file.keepLongLines(in: diff[fileStart..<end])
             files.append(file)
         }
 
@@ -228,7 +241,8 @@ struct GitPatch: Sendable {
         let end = partial ? (diff.lastIndex { $0 == "\n" || $0 == "\r\n" } ?? diff.startIndex) : diff.endIndex
         for line in diff[..<end].split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
             if line.hasPrefix("diff --git ") {
-                finish()
+                finish(at: line.startIndex)
+                fileStart = line.startIndex
                 inHunk = false
                 let paths = line.dropFirst(11)
                 let quoted = paths.range(of: " \"b/", options: .backwards).map {
@@ -287,7 +301,7 @@ struct GitPatch: Sendable {
         if partial {
             file.lines.append(.init(kind: .note, text: Substring(String(localized: "The server returned a partial diff."))))
         }
-        finish()
+        finish(at: end)
         return files
     }
 

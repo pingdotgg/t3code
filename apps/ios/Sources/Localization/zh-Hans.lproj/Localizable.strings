@@ -118,6 +118,8 @@
 "Running subagents" = "运行中的子代理";
 "Same height" = "相同高度";
 "Share PR data with other enabled environments." = "与其他已启用的环境共享 PR 数据。";
+"Long lines shortened" = "长行已截短";
+"View as text" = "以文本形式查看";
 "Show full line" = "显示整行";
 "Skills & MCP" = "技能与 MCP";
 "Skip code blocks" = "跳过代码块";

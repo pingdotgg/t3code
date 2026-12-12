@@ -393,7 +393,9 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         case let git as GitViewController: detail = git.repositoryName
         default:
             let files = (page as? FileCopyViewController)?.files
-                ?? (page as? GitReviewViewController)?.workspace ?? (page as? GitDiffViewController)?.workspace
+                ?? (page as? GitReviewViewController)?.workspace
+                ?? (page as? GitDiffViewController)?.workspace
+                ?? (page as? GitTextReader)?.workspace
             detail = files.map { checkoutName(rpc: $0.rpc, directory: $0.cwd) }
         }
         let location = detail.map { "\(machine) · \($0)" } ?? machine

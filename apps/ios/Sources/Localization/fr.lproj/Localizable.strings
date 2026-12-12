@@ -118,6 +118,8 @@
 "Running subagents" = "Sous-agents en cours";
 "Same height" = "Même hauteur";
 "Share PR data with other enabled environments." = "Partage les données des PR avec les autres environnements activés.";
+"Long lines shortened" = "Lignes longues raccourcies";
+"View as text" = "Afficher en texte brut";
 "Show full line" = "Afficher la ligne entière";
 "Skills & MCP" = "Skills et MCP";
 "Skip code blocks" = "Ignorer les blocs de code";
