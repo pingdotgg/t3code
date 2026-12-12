@@ -1,3 +1,4 @@
+import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { ProjectId, WS_METHODS } from "@t3tools/contracts";
@@ -80,4 +81,60 @@ it("starting without a project moves focus to the newly mounted No project trigg
     expect(document.activeElement).toBe(trigger);
   });
   await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
+});
+
+it("opens project settings from the hover gear without retargeting the draft", async () => {
+  const otherProjectId = ProjectId.make("project-other");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: otherProjectId, title: "Other Project" }],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const draftId = DraftId.make("draft-project-settings-gear");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
+  expect(trigger).not.toBeNull();
+  await userEvent.click(trigger!);
+
+  const otherOption = page.getByRole("option", { name: /Other Project/ });
+  await expect.element(otherOption).toBeVisible();
+
+  const settingsButton = document.querySelector<HTMLButtonElement>(
+    'button[title="Project settings for Other Project"]',
+  );
+  expect(settingsButton).not.toBeNull();
+  expect(getComputedStyle(settingsButton!).visibility).toBe("hidden");
+
+  await userEvent.hover(otherOption);
+  await vi.waitFor(() => {
+    expect(getComputedStyle(settingsButton!).visibility).toBe("visible");
+  });
+
+  await userEvent.click(settingsButton!);
+
+  await vi.waitFor(() => {
+    expect(router.state.location.pathname).toBe("/settings/projects");
+    expect((router.state.location.search as { project?: string }).project).toBe(
+      `${ENVIRONMENT_ID}:/workspace/Other Project`,
+    );
+  });
+  expect(useComposerDraftStore.getState().getDraftSession(draftId)?.projectId).toBe(PROJECT_ID);
+  expect(
+    useComposerDraftStore
+      .getState()
+      .getDraftSessionByProjectRef(scopeProjectRef(ENVIRONMENT_ID, otherProjectId)),
+  ).toBeNull();
 });

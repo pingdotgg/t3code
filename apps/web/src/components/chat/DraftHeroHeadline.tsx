@@ -1,4 +1,5 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
+import { useNavigate } from "@tanstack/react-router";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import {
@@ -11,9 +12,14 @@ import {
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
+import { FolderPlusIcon, ListTreeIcon, SettingsIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  useRef,
+  useState,
+} from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -34,12 +40,14 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
+  getSidebarProjectSettingsKey,
   projectGroupsSpanEnvironments,
   type SidebarProjectPickerEntry,
   type SidebarProjectSnapshot,
 } from "~/sidebarProjectGrouping";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
@@ -55,7 +63,7 @@ import {
 } from "../ui/combobox";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
@@ -81,6 +89,7 @@ export function DraftHeroHeadline({
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
+  const navigate = useNavigate();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { environments } = useEnvironments();
@@ -185,6 +194,20 @@ export function DraftHeroHeadline({
     return true;
   };
 
+  const openProjectSettings = (projectGroup: SidebarProjectSnapshot) => {
+    void navigate({
+      to: "/projects/$projectKey",
+      params: {
+        projectKey: getSidebarProjectSettingsKey(
+          projectGroup,
+          projectGroupingSettings,
+          projects,
+          activeProjectRef ?? undefined,
+        ),
+      },
+    });
+  };
+
   const projectSelector = shouldShowProjectMenu ? (
     <DraftHeroProjectPicker
       pickableGroups={pickableGroups}
@@ -198,6 +221,7 @@ export function DraftHeroHeadline({
       keybindings={keybindings}
       scratchWorkspaceRootFor={scratchWorkspaceRootFor}
       onSelectProject={selectProject}
+      onOpenProjectSettings={openProjectSettings}
       onOpenAddProject={openAddProject}
     />
   ) : (
@@ -293,6 +317,7 @@ function DraftHeroProjectPicker({
   keybindings,
   scratchWorkspaceRootFor,
   onSelectProject,
+  onOpenProjectSettings,
   onOpenAddProject,
 }: {
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
@@ -306,6 +331,7 @@ function DraftHeroProjectPicker({
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly scratchWorkspaceRootFor: (environmentId: EnvironmentId) => string | null;
   readonly onSelectProject: (project: SidebarProjectPickerEntry["targetProject"]) => void;
+  readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
 }) {
   const gt = useGT();
@@ -319,6 +345,8 @@ function DraftHeroProjectPicker({
   const baseFilter = ComboboxPrimitive.useFilter();
   const combobox = useVirtualizedCombobox();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
+  const suppressNextSelectionRef = useRef(false);
 
   const projectPickerEntries = hasPopupContent
     ? buildSidebarProjectPickerEntries({
@@ -335,6 +363,8 @@ function DraftHeroProjectPicker({
           !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)),
       )
     : [];
+  const hasPinnableProjects =
+    hasPopupContent && menuEntries.some(({ group }) => canPinProjectGroup(group));
   // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
   // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
@@ -370,6 +400,19 @@ function DraftHeroProjectPicker({
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
 
+  const handleProjectSettings = (
+    event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
+    projectGroup: SidebarProjectSnapshot,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    suppressNextSelectionRef.current = true;
+    combobox.clearHighlight();
+    setPickerOpen(false);
+    setPickerQuery("");
+    onOpenProjectSettings(projectGroup);
+  };
+
   const commitSelection = (key: string) => {
     setPickerOpen(false);
     setPickerQuery("");
@@ -390,6 +433,7 @@ function DraftHeroProjectPicker({
     primaryEnvironmentId,
     environmentMachineById,
     pinShortcutLabel,
+    hasPinnableProjects,
     pickableGroups,
   };
 
@@ -406,7 +450,10 @@ function DraftHeroProjectPicker({
       }}
       onOpenChange={(open) => {
         setPickerOpen(open);
-        if (open) setPopupMounted(true);
+        if (open) {
+          suppressNextSelectionRef.current = false;
+          setPopupMounted(true);
+        }
         setPickerQuery("");
         if (!open) combobox.clearHighlight();
       }}
@@ -415,6 +462,10 @@ function DraftHeroProjectPicker({
       }}
       value={selectedKey}
       onValueChange={(key) => {
+        if (suppressNextSelectionRef.current) {
+          suppressNextSelectionRef.current = false;
+          return;
+        }
         if (!key) return;
         commitSelection(key);
       }}
@@ -448,14 +499,22 @@ function DraftHeroProjectPicker({
           value={pickerQuery}
           onChange={(event) => setPickerQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+              return;
+            }
             const highlighted = combobox.getHighlightedKey();
             const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
             if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
               event.preventDefault();
               event.stopPropagation();
               toggleProjectGroupPin(group);
+              return;
             }
+            if (event.ctrlKey || event.altKey || event.metaKey) return;
+            if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
+              return;
+            }
+            if (group) handleProjectSettings(event, group);
           }}
         />
         <ComboboxEmpty>
@@ -469,6 +528,23 @@ function DraftHeroProjectPicker({
           searchQuery={pickerQuery}
           renderItem={(key, index) => {
             const label = labelForKey(key);
+            if (key === ADD_PROJECT_VALUE) {
+              return (
+                <ComboboxItem
+                  key={key}
+                  index={index}
+                  aria-posinset={index + 1}
+                  aria-setsize={filteredKeys.length}
+                  hideIndicator
+                  value={key}
+                >
+                  <FolderPlusIcon className="size-4 shrink-0" />
+                  <span className="min-w-0 truncate text-sm">{label}</span>
+                  {/* Keeps "Add project" as tall as the project rows. */}
+                  <span className="ml-auto size-7 shrink-0 sm:size-6" />
+                </ComboboxItem>
+              );
+            }
             const entry = projectEntryByKey.get(key);
             return (
               <ComboboxItem
@@ -478,10 +554,11 @@ function DraftHeroProjectPicker({
                 aria-setsize={filteredKeys.length}
                 hideIndicator
                 value={key}
+                onContextMenu={(event) => {
+                  if (entry) handleProjectSettings(event, entry.group);
+                }}
               >
-                {key === ADD_PROJECT_VALUE ? (
-                  <FolderPlusIcon className="size-4 shrink-0" />
-                ) : entry ? (
+                {entry ? (
                   <ProjectFavicon
                     project={entry.group}
                     fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
@@ -489,25 +566,48 @@ function DraftHeroProjectPicker({
                     defer
                   />
                 ) : null}
-                <SharedTooltipTrigger
-                  render={<span className="min-w-0 flex-1 text-sm" />}
-                  label={label}
-                >
-                  <DraftProjectName value={label} />
+                <SharedTooltipTrigger render={<span className="min-w-0 text-sm" />} label={label}>
+                  <DraftProjectName value={label} singleLine />
                 </SharedTooltipTrigger>
-                {entry && canPinProjectGroup(entry.group) ? (
-                  <ProjectPinButton
-                    name={entry.group.displayName}
-                    pinned={entry.group.pinned}
-                    shortcutLabel={pinShortcutLabel}
-                    onToggle={() => toggleProjectGroupPin(entry.group)}
-                  />
-                ) : null}
                 {entry && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={entry.group}
                     primaryEnvironmentId={primaryEnvironmentId}
                     machineByEnvironmentId={environmentMachineById}
+                  />
+                ) : null}
+                {entry ? (
+                  <ProjectRowActions
+                    reservePinSlot={hasPinnableProjects}
+                    pin={
+                      canPinProjectGroup(entry.group) ? (
+                        <ProjectPinButton
+                          name={entry.group.displayName}
+                          pinned={entry.group.pinned}
+                          shortcutLabel={pinShortcutLabel}
+                          onToggle={() => toggleProjectGroupPin(entry.group)}
+                        />
+                      ) : null
+                    }
+                    settings={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        title={gt`Project settings for ${{ project: entry.group.displayName }}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onPointerUp={(event) => event.stopPropagation()}
+                        onMouseDown={(event) => event.preventDefault()}
+                        // Base UI combobox items commit on mouseup when a pointer drags onto the row.
+                        onMouseUp={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          handleProjectSettings(event, entry.group);
+                        }}
+                      >
+                        <SettingsIcon className="size-3.5" />
+                      </Button>
+                    }
                   />
                 ) : null}
               </ComboboxItem>
