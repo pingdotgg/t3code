@@ -51,10 +51,12 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
+  const deferStatus = links && links.length > 1 && links.some((link) => link.tracker === "forgejo");
   const issuesSupported = useAtomValue(
     environmentPresentations.serverConfigsAtom,
     (configs) =>
       Boolean(links?.length) &&
+      !deferStatus &&
       configs.get(environmentId)?.environment.capabilities.issues === true,
   );
   const aggregate =

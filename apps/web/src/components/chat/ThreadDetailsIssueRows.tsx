@@ -33,18 +33,24 @@ function LinkedIssueRow({
   threadRef,
   compact,
   mountScope,
+  loadDetail,
   onOpen,
 }: {
   link: ThreadIssueLink;
   threadRef: ScopedThreadRef;
   compact: boolean;
   mountScope: "thread-details" | "linked-items" | "sidebar-tooltip";
+  loadDetail: boolean;
   onOpen: (() => void) | undefined;
 }) {
   const gt = useGT();
   const locale = useLocale();
   const configs = useServerConfigs();
-  const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
+  const detail = useLinkedIssueDetail(
+    threadRef.environmentId,
+    loadDetail ? link : undefined,
+    mountScope,
+  );
   const trackerPresentation = issueTrackerPresentation(link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
@@ -216,6 +222,7 @@ export function ThreadDetailsIssueRows({
       threadRef={threadRef}
       compact={compact}
       mountScope={mountScope}
+      loadDetail={links.length === 1 || link.tracker !== "forgejo"}
       onOpen={onOpen}
     />
   );
