@@ -496,3 +496,18 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     ]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
+
+// Some providers' firewalls refuse a literal 127.0.0.1 in the query (Typeform answers 403).
+it.effect("sends the browser back to a localhost loopback address", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "forms",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const { authorizationUrl } = yield* oauth.start(server);
+    const redirect = new URL(new URL(authorizationUrl).searchParams.get("redirect_uri")!);
+    assert.strictEqual(redirect.hostname, "localhost");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);

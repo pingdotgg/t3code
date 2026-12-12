@@ -239,7 +239,7 @@ function McpSignIn(props: {
       />
       {url !== null ? (
         <RequestField
-          placeholder="http://127.0.0.1:…/callback?code=…"
+          placeholder="http://localhost:…/callback?code=…"
           editable={!busy}
           onChange={(text) => {
             callbackUrl.current = text;

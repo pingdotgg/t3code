@@ -158,7 +158,7 @@ export function McpSignInSheet(props: {
         {url !== null ? (
           <TextInput
             accessibilityLabel={gt`Address of the page your browser opened`}
-            placeholder="http://127.0.0.1:…/callback?code=…"
+            placeholder="http://localhost:…/callback?code=…"
             value={callbackUrl}
             onChangeText={setCallbackUrl}
             editable={!busy}

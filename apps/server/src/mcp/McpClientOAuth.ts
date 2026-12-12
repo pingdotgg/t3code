@@ -498,11 +498,13 @@ const make = Effect.gen(function* () {
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
     }
-    // Nothing listens here: the user pastes back the address the browser was sent to.
-    const port = yield* random.intBetween(20_000, 60_000);
-    const redirectUri = `http://127.0.0.1:${port}/callback`;
     const registered =
       server.transport.type === "http" ? server.transport.oauth?.clientId : undefined;
+    // Nothing listens here: the user pastes back the address the browser was sent to.
+    // Clients we register get localhost: some firewalls refuse a literal 127.0.0.1 (Typeform
+    // answers 403). Configured clients keep 127.0.0.1, the loopback address users registered.
+    const port = yield* random.intBetween(20_000, 60_000);
+    const redirectUri = `http://${registered === undefined ? "localhost" : "127.0.0.1"}:${port}/callback`;
     let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
     if (registered !== undefined) {
       if (!configuredIssuerAllowed(server, discovery.issuer)) return yield* refuseTrust(server);
