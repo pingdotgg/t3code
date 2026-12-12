@@ -367,26 +367,41 @@ describe("makeRevisionedAssetUrlFamily", () => {
   it("keeps the URL while the file is unchanged and swaps it once the file changes", () => {
     const { mount, settle, url } = setup(minted(0, "file-a"));
 
+    // An open viewer switches revision by reading the new node before it lets go of the old one.
     const first = mount("mutation-1");
     settle("file-a");
-    first();
 
     const unchanged = mount("mutation-2");
+    first();
     settle("file-a");
     expect(url("mutation-2")).toBe("/a/0");
-    unchanged();
 
     // The query now holds /a/3; a later revision must still keep the URL on screen.
     const stillUnchanged = mount("mutation-3");
+    unchanged();
     expect(url("mutation-3")).toBe("/a/0");
     settle("file-a");
     expect(url("mutation-3")).toBe("/a/0");
-    stillUnchanged();
 
     const edited = mount("mutation-4");
+    stillUnchanged();
     settle("file-b");
     expect(url("mutation-4")).toBe("/a/5");
     edited();
+  });
+
+  it("releases the shown URL once the last reader closes", () => {
+    const { mount, settle, url } = setup(minted(0, "file-a"));
+
+    const viewer = mount("mutation-1");
+    settle("file-a");
+    expect(url("mutation-1")).toBe("/a/0");
+    viewer();
+
+    // The query now holds /a/2. With every reader gone, nothing may still pin /a/0.
+    const reopened = mount("mutation-1");
+    expect(url("mutation-1")).toBe("/a/2");
+    reopened();
   });
 
   it("hands a path the contract would reject to the server instead of throwing", () => {
