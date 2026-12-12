@@ -30,7 +30,15 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
   readonly rect: BrowserSurfaceRect | null;
   readonly hiddenSize: HostedBrowserWebviewSize;
 }): HostedBrowserWebviewWrapperStyle {
-  const { active, cornerRadius = 0, hiddenSize, rect, renderingActive, serverDriven = false, zIndex = 30 } = input;
+  const {
+    active,
+    cornerRadius = 0,
+    hiddenSize,
+    rect,
+    renderingActive,
+    serverDriven = false,
+    zIndex = 30,
+  } = input;
   if (active && rect) {
     return {
       left: rect.x,

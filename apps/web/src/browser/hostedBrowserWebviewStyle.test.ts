@@ -5,15 +5,18 @@ import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewS
 const hiddenSize = { width: 1280, height: 800 };
 
 describe("resolveHostedBrowserWebviewWrapperStyle", () => {
-  it("keeps a capture-active guest drawn but unseen behind translucent themes", () => {
-    const style = resolveHostedBrowserWebviewWrapperStyle({
-      active: false,
-      renderingActive: true,
-      rect: null,
-      hiddenSize,
-    });
-    expect(style).toMatchObject({ left: 0, top: 0, zIndex: -1, visibility: "visible" });
-    expect(style.opacity).toBeGreaterThan(0);
-    expect(style.opacity).toBeLessThan(0.05);
-  });
+  it.each([{ renderingActive: true }, { renderingActive: false, serverDriven: true }])(
+    "keeps a capture-active or server-driven guest drawn but unseen behind translucent themes (%j)",
+    (capture) => {
+      const style = resolveHostedBrowserWebviewWrapperStyle({
+        active: false,
+        ...capture,
+        rect: null,
+        hiddenSize,
+      });
+      expect(style).toMatchObject({ left: 0, top: 0, zIndex: -1, visibility: "visible" });
+      expect(style.opacity).toBeGreaterThan(0);
+      expect(style.opacity).toBeLessThan(0.05);
+    },
+  );
 });

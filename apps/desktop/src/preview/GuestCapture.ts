@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - Electron CDP callbacks run outside the Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Electron CDP callbacks run outside the Effect runtime.
 // Electron captures cannot be cancelled when the caller times out or its paint probe fails.
 const pendingNativeCaptures = new WeakMap<
   Electron.WebContents,
