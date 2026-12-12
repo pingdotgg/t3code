@@ -136,6 +136,11 @@ const STREAMING_CHOICES: ReadonlyArray<Choice<ResponseStreamingMode>> = [
     title: msg("Finished paragraphs"),
     description: msg("Show each paragraph or code block as it completes."),
   },
+  {
+    value: "smooth",
+    title: msg("Stream text"),
+    description: msg("Show text as it arrives, even within a paragraph or code block."),
+  },
 ];
 
 const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
