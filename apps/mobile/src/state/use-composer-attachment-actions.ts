@@ -32,6 +32,8 @@ export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
   readonly serverConfig: ServerConfig | null | undefined;
   readonly locked?: boolean;
+  /** A queued message being edited keeps its attachments outside the draft. */
+  readonly existingAttachmentNames?: ReadonlyArray<string>;
 }) {
   const reservedNames = useRef(new Map<string, Set<string>>());
   const capabilities = props.serverConfig?.environment.capabilities;
@@ -185,6 +187,7 @@ export function useComposerAttachmentActions(props: {
     reservedNames.current.set(key, names);
     const name = nextPastedTextFileName([
       ...names,
+      ...(props.existingAttachmentNames ?? []),
       ...getComposerDraftSnapshot(key).attachments.map((attachment) => attachment.name),
     ]);
     names.add(name);

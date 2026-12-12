@@ -2385,6 +2385,7 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "6bcab932555ed08c": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "e16a9dad2a2b646f": "Verbinde eine Umgebung, um ihre Betas auszuprobieren.",
   "115808deb6cce3ae": "Beta: Agenten-Feedback",
@@ -4474,6 +4475,11 @@
     "Die Richtlinie von ",
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
+  ],
+  "7f077a6f7a5a8548": [
+    "Kontext vorbereiten, während der Agent mit ",
+    ["providers"],
+    " arbeitet. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
   ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
@@ -8282,6 +8288,7 @@
   "8863b8ff85b21afd": "Die Sprachtranskription ist nicht verfügbar.",
   "2f7255bb3a8f19cc": "Für die Spracheingabe ist Mikrofonzugriff erforderlich.",
   "9f7fb2408b2b8d4c": "Die Sprachaufnahme konnte nicht gestartet werden.",
+  "a5f87c8cf33a6fcb": "Kein Mikrofon gefunden.",
   "1772cf06f647b1bf": "Die Sprachaufnahme wurde unterbrochen.",
   "5b8c82da953a2290": "Die Spracheingabe wurde beendet, als die App in den Hintergrund wechselte.",
   "1d14864a4e15c953": "Die Sprachaufnahme konnte nicht abgeschlossen werden.",
@@ -11341,8 +11348,6 @@
   "52df2c66071357de": "Threads nach Projekt filtern",
   "e0b74d6b4e32d3af": "Thread-Filter zurücksetzen",
   "f046283284b14165": "Öffnet die Umgebungseinstellungen",
-  "c690eb4cecfe1ee0": "Threads aus allen Umgebungen anzeigen",
-  "95777969dc4e701b": "Threads aus allen Projekten anzeigen",
   "c9490daa2b447b64": "Entwurf verwerfen?",
   "002002033d8524aa": ["„", ["title"], "“ wird entfernt."],
   "1abf6226cbbaa6cb": "Verwerfen",
@@ -12266,6 +12271,7 @@
   "b97458947ebf9019": "in host-ordner klonen",
   "a9030c9eba6d00fd": "rechner verknüpfen",
   "1760c55a7a195c2c": "klon-cache",
+  "356b52cd742988fa": "komprimierung im hintergrund",
   "e35396ecf826c594": "Geteilte Inhalte konnten nicht importiert werden",
   "e081de9587c0d7b0": "Die geteilten Inhalte konnten nicht gespeichert werden.",
   "d7bbfa130e6339e5": "Import abbrechen",
@@ -14157,6 +14163,7 @@
     },
     " % sollten jetzt verbraucht sein"
   ],
+  "675ace56292fd9f2": "Nach Projekt filtern",
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
   ],
@@ -14178,5 +14185,24 @@
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "1957ad8996a70911": [
+    "In Warteschlange (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "gesperrt",
+        "mergeable": "bereit zum Mergen",
+        "other": "wartet auf Prüfungen",
+        "queued": "wartet",
+        "unmergeable": "Merge nicht möglich"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
+  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?"
 }
