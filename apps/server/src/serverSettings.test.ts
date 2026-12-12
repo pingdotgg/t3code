@@ -2042,6 +2042,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     const codex = ProviderDriverKind.make("codex");
     const cursor = ProviderDriverKind.make("cursor");
     const bedrock = { name: "CLAUDE_CODE_USE_BEDROCK", value: "1", sensitive: false };
+    const codexGateway = {
+      name: "OPENAI_BASE_URL",
+      value: "https://gateway.example",
+      sensitive: false,
+    };
     const policy: ManagedPolicyDocument = {
       schemaVersion: 1,
       organization: "Example Corp",
@@ -2054,7 +2059,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               environment: [{ name: bedrock.name, value: bedrock.value }],
               binaryPath: "/opt/claude/bin/claude",
             },
-            [codex]: { locked: false, launchArgs: "-c model_provider=gateway" },
+            [codex]: {
+              locked: false,
+              launchArgs: "-c model_provider=gateway",
+              environment: [{ name: codexGateway.name, value: codexGateway.value }],
+            },
           },
         },
       },
@@ -2246,15 +2255,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         });
         assert.isUndefined(stored.providerInstances[codexId]);
 
-        // Unlocked fields are the user's to override.
+        // Unlocked fields are the user's to override, including setting them back to policy defaults.
+        const customCodexEnv = { ...codexGateway, value: "https://personal.example" };
         yield* service.updateProviderInstance({
           operation: "upsert",
           instanceId: codexId,
-          instance: { driver: codex, config: { launchArgs: "--mine" } },
+          instance: {
+            driver: codex,
+            config: { launchArgs: "--mine" },
+            environment: [customCodexEnv],
+          },
         });
         assert.deepEqual((yield* service.getSettings).providerInstances[codexId]?.config, {
           launchArgs: "--mine",
         });
+        assert.deepEqual((yield* service.getSettings).providerInstances[codexId]?.environment, [
+          customCodexEnv,
+        ]);
+        yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: codexId,
+          instance: {
+            driver: codex,
+            config: { launchArgs: "-c model_provider=gateway" },
+            environment: [codexGateway],
+          },
+        });
+        const updatedCodex = (yield* service.getSettings).providerInstances[codexId];
+        assert.deepEqual(updatedCodex?.config, { launchArgs: "-c model_provider=gateway" });
+        assert.deepEqual(updatedCodex?.environment, [codexGateway]);
+        const updatedStored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(updatedStored.providerInstances[codexId]?.config, {
+          launchArgs: "-c model_provider=gateway",
+        });
+        assert.deepEqual(updatedStored.providerInstances[codexId]?.environment, [codexGateway]);
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
   },

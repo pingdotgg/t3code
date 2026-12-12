@@ -458,11 +458,15 @@ export function makeManagedProviders(
     }
     let environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> = next.environment ?? [];
     for (const variable of pinned) {
+      const locked = rule.environment === "locked";
       const sent = environment.find(
         (existing) => variableKey(existing.name) === variableKey(variable.name),
       );
       const kept = storedVariable(variable.name);
-      if ((sent !== undefined && echoed(sent)) || sameVariable(sent, kept)) {
+      if (
+        ((locked || kept === undefined) && sent !== undefined && echoed(sent)) ||
+        sameVariable(sent, kept)
+      ) {
         // Put the user's own entries back where it was sent, or drop the echoed policy value.
         const storedEntries = (stored?.environment ?? []).filter(
           (existing) => variableKey(existing.name) === variableKey(variable.name),
@@ -474,7 +478,7 @@ export function makeManagedProviders(
           restored = true;
           return storedEntries;
         });
-      } else if (rule.environment === "locked") {
+      } else if (locked) {
         return {
           _tag: "Locked",
           path: `providerInstances.${instanceId}.environment.${variable.name}`,
@@ -503,16 +507,17 @@ export function makeManagedProviders(
     const config = { ...configRecord(next) };
     const harmless = PIN_BYPASS_FIELDS.get(next.driver) ?? {};
     for (const field of [...rule.config, ...rule.fill]) {
+      const locked = rule.config.includes(field);
       const value = configValue(next, field);
       const storedValue = configValue(stored, field);
       if (
-        sameValue(value, pinnedValue(rule.pin, field)) ||
+        ((locked || storedValue === undefined) && sameValue(value, pinnedValue(rule.pin, field))) ||
         sameValue(value, storedValue) ||
         (field in harmless && sameValue(value, harmless[field]))
       ) {
         if (storedValue === undefined) delete config[field];
         else config[field] = configRecord(stored)[field];
-      } else if (rule.config.includes(field)) {
+      } else if (locked) {
         return { _tag: "Locked", path: `providerInstances.${instanceId}.config.${field}` };
       }
     }
