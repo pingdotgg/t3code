@@ -232,7 +232,7 @@ export function normalizedReviewState(reviewState: string | null) {
 }
 
 export function pullRequestReviewSummary(
-  pr: Pick<PullRequestDetail, "reviewers">,
+  pr: Pick<PullRequestDetail, "reviewers" | "reviewDecision">,
   activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
   resolve: MessageResolver = m,
 ) {
@@ -268,15 +268,19 @@ export function pullRequestReviewSummary(
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,
   );
-  if (requested.length)
+  // The host's own decision, where it gives one, outranks what the reviews alone suggest.
+  const decision =
+    pr.reviewDecision ??
+    (requested.length ? "changes-requested" : approved.length ? "approved" : null);
+  if (decision === "changes-requested")
     return {
       title: resolve(msg("Changes requested")),
       count: resolve(
         msg`${plural(
-          { count: requested.length },
+          { count: Math.max(requested.length, 1) },
           {
-            one: part`${{ count: requested.length }} reviewer`,
-            other: part`${{ count: requested.length }} reviewers`,
+            one: part`${{ count: Math.max(requested.length, 1) }} reviewer`,
+            other: part`${{ count: Math.max(requested.length, 1) }} reviewers`,
           },
         )}`,
       ),
@@ -284,7 +288,7 @@ export function pullRequestReviewSummary(
       tint: "accent-danger-foreground",
       reviews,
     } as const;
-  if (approved.length)
+  if (decision === "approved")
     return {
       title:
         approved.length === 1 && approved[0]?.author
@@ -292,10 +296,10 @@ export function pullRequestReviewSummary(
           : resolve(msg("Reviews approved")),
       count: resolve(
         msg`${plural(
-          { count: approved.length },
+          { count: Math.max(approved.length, 1) },
           {
-            one: part`${{ count: approved.length }} approved`,
-            other: part`${{ count: approved.length }} approved`,
+            one: part`${{ count: Math.max(approved.length, 1) }} approved`,
+            other: part`${{ count: Math.max(approved.length, 1) }} approved`,
           },
         )}`,
       ),
@@ -304,7 +308,7 @@ export function pullRequestReviewSummary(
       reviews,
     } as const;
   const commented = reviews.filter((review) => review.reviewState === "COMMENTED");
-  if (commented.length && !pr.reviewers.length)
+  if (decision !== "review-required" && commented.length && !pr.reviewers.length)
     return {
       title: resolve(msg("Reviews")),
       count: resolve(
