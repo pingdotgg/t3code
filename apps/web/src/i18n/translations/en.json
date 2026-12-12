@@ -11122,24 +11122,28 @@
   "7ffdc90d566b326e": "Your message changed, so it wasn't sent.",
   "58d838478a049933": "An approval is already being answered, so your message wasn't sent.",
   "1d68310f4882ee9a": "Another approval arrived, so your message wasn't sent.",
-  "553b48357ec73911": [
+  "af923d121ff4b5fd": [
     [
       "count",
       "plural",
       {
         "one": [
           "Prompt is ",
-          ["excess"],
-          " character over the ",
+          ["length"],
+          " characters, over the ",
           ["limit"],
-          "-character limit. Shorten or split it before sending."
+          "-character limit. Remove ",
+          ["excess"],
+          " character or split it before sending."
         ],
         "other": [
           "Prompt is ",
-          ["excess"],
-          " characters over the ",
+          ["length"],
+          " characters, over the ",
           ["limit"],
-          "-character limit. Shorten or split it before sending."
+          "-character limit. Remove ",
+          ["excess"],
+          " characters or split it before sending."
         ]
       }
     ]

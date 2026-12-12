@@ -12294,38 +12294,46 @@
   "7ffdc90d566b326e": "Twoja wiadomość zmieniła się, więc nie została wysłana.",
   "58d838478a049933": "Zatwierdzenie jest już obsadzone odpowiedzią, więc Twoja wiadomość nie została wysłana.",
   "1d68310f4882ee9a": "Pojawiło się inne zatwierdzenie, więc Twoja wiadomość nie została wysłana.",
-  "553b48357ec73911": [
+  "af923d121ff4b5fd": [
     [
       "count",
       "plural",
       {
         "few": [
-          "Prompt przekracza limit ",
+          "Długość promptu (",
+          ["length"],
+          ") przekracza limit ",
           ["limit"],
-          " znaków o ",
+          " znaków. Usuń ",
           ["excess"],
-          " znaki. Skróć go lub podziel przed wysłaniem."
+          " znaki lub podziel go przed wysłaniem."
         ],
         "many": [
-          "Prompt przekracza limit ",
+          "Długość promptu (",
+          ["length"],
+          ") przekracza limit ",
           ["limit"],
-          " znaków o ",
+          " znaków. Usuń ",
           ["excess"],
-          " znaków. Skróć go lub podziel przed wysłaniem."
+          " znaków lub podziel go przed wysłaniem."
         ],
         "one": [
-          "Prompt przekracza limit ",
+          "Długość promptu (",
+          ["length"],
+          ") przekracza limit ",
           ["limit"],
-          " znaków o ",
+          " znaków. Usuń ",
           ["excess"],
-          " znak. Skróć go lub podziel przed wysłaniem."
+          " znak lub podziel go przed wysłaniem."
         ],
         "other": [
-          "Prompt przekracza limit ",
+          "Długość promptu (",
+          ["length"],
+          ") przekracza limit ",
           ["limit"],
-          " znaków o ",
+          " znaków. Usuń ",
           ["excess"],
-          " znaków. Skróć go lub podziel przed wysłaniem."
+          " znaków lub podziel go przed wysłaniem."
         ]
       }
     ]

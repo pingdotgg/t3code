@@ -11323,24 +11323,28 @@
   "7ffdc90d566b326e": "Sua mensagem mudou, então não foi enviada.",
   "58d838478a049933": "Uma aprovação já está sendo respondida, então sua mensagem não foi enviada.",
   "1d68310f4882ee9a": "Chegou outra aprovação, então sua mensagem não foi enviada.",
-  "553b48357ec73911": [
+  "af923d121ff4b5fd": [
     [
       "count",
       "plural",
       {
         "one": [
           "O prompt tem ",
-          ["excess"],
-          " caractere acima do limite de ",
+          ["length"],
+          " caracteres, acima do limite de ",
           ["limit"],
-          ". Encurte ou divida antes de enviar."
+          ". Remova ",
+          ["excess"],
+          " caractere ou divida antes de enviar."
         ],
         "other": [
           "O prompt tem ",
-          ["excess"],
-          " caracteres acima do limite de ",
+          ["length"],
+          " caracteres, acima do limite de ",
           ["limit"],
-          ". Encurte ou divida antes de enviar."
+          ". Remova ",
+          ["excess"],
+          " caracteres ou divida antes de enviar."
         ]
       }
     ]

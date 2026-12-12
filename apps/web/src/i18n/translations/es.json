@@ -11283,24 +11283,28 @@
   "7ffdc90d566b326e": "Tu mensaje cambió, así que no se envió.",
   "58d838478a049933": "Ya se está respondiendo a una aprobación, así que tu mensaje no se envió.",
   "1d68310f4882ee9a": "Llegó otra aprobación, así que tu mensaje no se envió.",
-  "553b48357ec73911": [
+  "af923d121ff4b5fd": [
     [
       "count",
       "plural",
       {
         "one": [
-          "El prompt supera en ",
-          ["excess"],
-          " carácter el límite de ",
+          "El prompt tiene ",
+          ["length"],
+          " caracteres y supera el límite de ",
           ["limit"],
-          " caracteres. Acórtalo o divídelo antes de enviarlo."
+          " caracteres. Quita ",
+          ["excess"],
+          " carácter o divídelo antes de enviarlo."
         ],
         "other": [
-          "El prompt supera en ",
-          ["excess"],
-          " caracteres el límite de ",
+          "El prompt tiene ",
+          ["length"],
+          " caracteres y supera el límite de ",
           ["limit"],
-          " caracteres. Acórtalo o divídelo antes de enviarlo."
+          " caracteres. Quita ",
+          ["excess"],
+          " caracteres o divídelo antes de enviarlo."
         ]
       }
     ]

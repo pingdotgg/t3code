@@ -11248,24 +11248,28 @@
   "7ffdc90d566b326e": "Ditt meddelande ändrades, så det skickades inte.",
   "58d838478a049933": "Ett godkännande håller redan på att besvaras, så ditt meddelande skickades inte.",
   "1d68310f4882ee9a": "Ett annat godkännande kom in, så ditt meddelande skickades inte.",
-  "553b48357ec73911": [
+  "af923d121ff4b5fd": [
     [
       "count",
       "plural",
       {
         "one": [
           "Prompten är ",
-          ["excess"],
-          " tecken över gränsen på ",
+          ["length"],
+          " tecken, över gränsen på ",
           ["limit"],
-          " tecken. Korta ned eller dela upp den innan du skickar."
+          " tecken. Ta bort ",
+          ["excess"],
+          " tecken eller dela upp den innan du skickar."
         ],
         "other": [
           "Prompten är ",
-          ["excess"],
-          " tecken över gränsen på ",
+          ["length"],
+          " tecken, över gränsen på ",
           ["limit"],
-          " tecken. Korta ned eller dela upp den innan du skickar."
+          " tecken. Ta bort ",
+          ["excess"],
+          " tecken eller dela upp den innan du skickar."
         ]
       }
     ]

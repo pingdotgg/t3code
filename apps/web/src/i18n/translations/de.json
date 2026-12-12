@@ -11418,24 +11418,28 @@
   "7ffdc90d566b326e": "Deine Nachricht hat sich geändert und wurde daher nicht gesendet.",
   "58d838478a049933": "Eine Genehmigung wird bereits beantwortet, daher wurde deine Nachricht nicht gesendet.",
   "1d68310f4882ee9a": "Eine weitere Genehmigung ist eingegangen, daher wurde deine Nachricht nicht gesendet.",
-  "553b48357ec73911": [
+  "af923d121ff4b5fd": [
     [
       "count",
       "plural",
       {
         "one": [
-          "Der Prompt liegt ",
-          ["excess"],
-          " Zeichen über dem Limit von ",
+          "Der Prompt hat ",
+          ["length"],
+          " Zeichen und liegt damit über dem Limit von ",
           ["limit"],
-          " Zeichen. Kürze oder teile ihn vor dem Senden."
+          " Zeichen. Entferne ",
+          ["excess"],
+          " Zeichen oder teile ihn vor dem Senden."
         ],
         "other": [
-          "Der Prompt liegt ",
-          ["excess"],
-          " Zeichen über dem Limit von ",
+          "Der Prompt hat ",
+          ["length"],
+          " Zeichen und liegt damit über dem Limit von ",
           ["limit"],
-          " Zeichen. Kürze oder teile ihn vor dem Senden."
+          " Zeichen. Entferne ",
+          ["excess"],
+          " Zeichen oder teile ihn vor dem Senden."
         ]
       }
     ]

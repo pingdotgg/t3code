@@ -11360,24 +11360,28 @@
   "7ffdc90d566b326e": "Votre message a changé, il n’a donc pas été envoyé.",
   "58d838478a049933": "Une réponse à une approbation est déjà en cours, votre message n’a donc pas été envoyé.",
   "1d68310f4882ee9a": "Une autre approbation est arrivée, votre message n’a donc pas été envoyé.",
-  "553b48357ec73911": [
+  "af923d121ff4b5fd": [
     [
       "count",
       "plural",
       {
         "one": [
-          "Le prompt dépasse de ",
-          ["excess"],
-          " caractère la limite de ",
+          "Le prompt compte ",
+          ["length"],
+          " caractères, au-delà de la limite de ",
           ["limit"],
-          " caractères. Raccourcissez-le ou divisez-le avant l’envoi."
+          " caractères. Supprimez ",
+          ["excess"],
+          " caractère ou divisez-le avant l’envoi."
         ],
         "other": [
-          "Le prompt dépasse de ",
-          ["excess"],
-          " caractères la limite de ",
+          "Le prompt compte ",
+          ["length"],
+          " caractères, au-delà de la limite de ",
           ["limit"],
-          " caractères. Raccourcissez-le ou divisez-le avant l’envoi."
+          " caractères. Supprimez ",
+          ["excess"],
+          " caractères ou divisez-le avant l’envoi."
         ]
       }
     ]
