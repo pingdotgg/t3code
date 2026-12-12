@@ -1345,11 +1345,23 @@ describe("MessagesTimeline automation prompts", () => {
 
     await click(row);
     expect(screen.text()).toContain("Label every new issue and close duplicates.");
+    expect(screen.button(/^Automation/).textContent).toContain("Nightly triage");
     const link = [...screen.container.querySelectorAll("a")].find(
       (anchor) => anchor.textContent === "Open automation",
     );
     expect(link?.getAttribute("href")).toContain(`taskId=${TASK_ID}`);
     expect(screen.buttons(/copy/i)).not.toHaveLength(0);
+  });
+
+  it("falls back to the prompt's first line without a task title", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      message(AUTOMATION_PROMPT, { scheduledTaskId: TASK_ID }),
+    ]);
+    expect(screen.button(/^Automation/).textContent).toContain("Triage the inbox");
+
+    await click(screen.button(/^Automation/));
+    expect(screen.button(/^Automation/).textContent).not.toContain("Triage the inbox");
   });
 });
 
@@ -1387,6 +1399,7 @@ describe("MessagesTimeline agent messages", () => {
 
     await click(row);
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
+    expect(screen.button(/^Agent/).textContent).not.toContain("Review finished");
     await click(screen.button("Open thread"));
     expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
 

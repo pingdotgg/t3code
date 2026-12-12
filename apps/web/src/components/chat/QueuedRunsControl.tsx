@@ -615,7 +615,7 @@ function QueuedMessage(props: {
           icon: CalendarClockIcon,
           label: gt`Automation`,
           fitLabel: true,
-          summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
+          summary: taskTitle ?? (expanded ? "" : (summaryText.split(/\r?\n/, 1)[0] ?? "")),
         }
       : attribution === "agent"
         ? {
@@ -624,7 +624,7 @@ function QueuedMessage(props: {
               senderTitle ||
               gt({ context: "fallback name of the agent that sent a message" })`Agent`,
             fitLabel: !senderTitle,
-            summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+            summary: expanded ? "" : (summaryText.split(/\r?\n/).find((line) => line.trim()) ?? ""),
           }
         : null;
   const bodyVisible = fold === null || expanded;
