@@ -53,9 +53,12 @@ export function planClaudeSkillDispatch(
   }
   promptWithInlineSlashes = `${promptWithInlineSlashes}${prompt.slice(cursor)}`.trimEnd();
 
+  const trailing = prompt.slice(last.end);
+  // Claude splits slash command names on whitespace, so separate immediate punctuation from `/name`.
+  const commandSeparator = trailing.length > 0 && !/^\s/.test(trailing) ? " " : "";
   return {
     leadingText:
       prompt.slice(0, last.start).trim().length > 0 ? promptWithInlineSlashes : undefined,
-    commandText: `/${last.name}${prompt.slice(last.end)}`.trimEnd(),
+    commandText: `/${last.name}${commandSeparator}${trailing}`.trimEnd(),
   };
 }

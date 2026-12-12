@@ -12,7 +12,10 @@ const { registry, phaseAtom, configAtom, runAttachmentUploadCycle } = vi.hoisted
 }));
 
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
-vi.mock("../platform/native.ts", () => ({ randomUUID: () => "id", t3Platform: () => ({}) }));
+vi.mock("../platform/native.ts", () => ({
+  randomUUID: () => "id",
+  t3Platform: () => ({ writeCacheFile: async () => {} }),
+}));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
 vi.mock("../connection/runtime.ts", () => ({ connectionAtomRuntime: {} }));
@@ -77,4 +80,52 @@ it("uploads a picked attachment once, after its environment has reconnected", as
   atoms.set(config, serverConfig);
   atoms.set(phase, "connected");
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("sends a folded paste as pasted text, and a picked file without a source", async () => {
+  vi.resetModules();
+  const serverConfig = {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  };
+  registry.current = AtomRegistry.make();
+  phaseAtom.current = Atom.make("reconnecting").pipe(Atom.keepAlive);
+  configAtom.current = Atom.make(serverConfig).pipe(Atom.keepAlive);
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
+  );
+  const { addPastedTextAttachment, readDraftAttachments, uploadAttachmentsForSend } =
+    await import("./composerAttachments.ts");
+  const environmentId = EnvironmentId.make("env");
+
+  await addPastedTextAttachment({ key: "draft", environmentId, text: "a long paste" });
+  const result = await uploadAttachmentsForSend(environmentId, [
+    ...readDraftAttachments("draft"),
+    {
+      id: "picked",
+      kind: "file",
+      path: "composer-attachments/notes.txt",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      width: 0,
+      height: 0,
+      thumbnailPath: "",
+    },
+  ]);
+
+  expect(result._tag === "Ready" && result.references).toEqual([
+    expect.objectContaining({ type: "file", source: { _tag: "pasted-text" } }),
+    expect.not.objectContaining({ source: expect.anything() }),
+  ]);
+
+  // A queued message being edited keeps its attachments outside the draft.
+  await addPastedTextAttachment({
+    key: "queued-edit",
+    environmentId,
+    text: "a long paste",
+    existingAttachmentNames: ["pasted-text.txt"],
+  });
+  expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
+    "pasted-text-2.txt",
+  ]);
 });

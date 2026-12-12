@@ -20,16 +20,18 @@ import {
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import {
-  assistantCitationNavigation,
   assistantCitationRoute,
+  openAssistantCitation,
 } from "../../lib/assistantCitationNavigation";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   AssistantCitationCommentEditor,
-  type AssistantCitationCommentDictation,
+  type AssistantCitationCommentEditorHandle,
+  type AssistantCitationSpeechTarget,
 } from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
@@ -49,7 +51,7 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
         return;
       }
       event.preventDefault();
-      void navigate(assistantCitationNavigation(citation, sourceThread));
+      openAssistantCitation(navigate, citation, sourceThread);
     },
   };
 }
@@ -190,6 +192,7 @@ export function AssistantCitationChip({
   commentEditor?: {
     open: boolean;
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+    speechTarget?: AssistantCitationSpeechTarget | undefined;
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
     onSave: (comment: string) => boolean;
@@ -199,11 +202,12 @@ export function AssistantCitationChip({
   };
 }) {
   const gt = useGT();
+  const view = useOwnerWindow();
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const draftCommentRef = useRef<string | null>(null);
-  const dictationRef = useRef<AssistantCitationCommentDictation>(null);
+  const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [unavailableSourceAnchor, setUnavailableSourceAnchor] =
     useState<AssistantCitationSourceAnchor | null>(null);
@@ -225,12 +229,15 @@ export function AssistantCitationChip({
   };
   // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
   const settleDraftOnClose = (reason: string): boolean => {
-    const finishing =
-      reason !== "escape-key" &&
-      dictationRef.current?.finish((comment) => {
-        draftCommentRef.current = comment;
-        if (settleDraft(reason)) commentEditor?.onOpenChange(false);
-      });
+    if (reason === "escape-key") {
+      if (editorRef.current?.confirmDiscard()) return false;
+      editorRef.current?.cancelDictation();
+      return settleDraft(reason);
+    }
+    const finishing = editorRef.current?.finish((comment) => {
+      draftCommentRef.current = comment;
+      if (settleDraft(reason)) commentEditor?.onOpenChange(false);
+    });
     return !finishing && settleDraft(reason);
   };
   // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
@@ -240,14 +247,29 @@ export function AssistantCitationChip({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
     if (!commentOpen || sourceAnchor === unavailableSourceAnchor) return;
-    const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(document, citation);
+    const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(view.document, citation);
     if (!anchor) return;
-    return observeAssistantCitationCommentSource({
+    const stopObserving = observeAssistantCitationCommentSource({
       anchor,
       citation,
       onUnavailable: onSourceUnavailable,
     });
-  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
+    if (!sourceAnchor) return stopObserving;
+    // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
+    const { range, viewport } = sourceAnchor;
+    const checkInView = () => {
+      const rects = range.getClientRects();
+      const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) onSourceUnavailable();
+    };
+    checkInView();
+    viewport.addEventListener("scroll", checkInView, { capture: true, passive: true });
+    return () => {
+      viewport.removeEventListener("scroll", checkInView, { capture: true });
+      stopObserving();
+    };
+  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor, view]);
   const popupAnchor = activeSourceAnchor
     ? {
         contextElement: activeSourceAnchor.source,
@@ -346,7 +368,8 @@ export function AssistantCitationChip({
                 key={serializeAssistantCitation(citation)}
                 citation={citation}
                 inputRef={commentInputRef}
-                dictationRef={dictationRef}
+                editorRef={editorRef}
+                speechTarget={commentEditor.speechTarget}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;

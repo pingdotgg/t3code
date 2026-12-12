@@ -77,7 +77,7 @@ export const make = Effect.gen(function* () {
     const scope = yield* Scope.fork(serverScope);
     const instance = yield* driver.make.pipe(
       Scope.provide(scope),
-      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
+      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
     loaded.set(kind, instance);
     return instance;
