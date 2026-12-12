@@ -3015,15 +3015,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.modelSelection,
         queuedRun.modelSelection,
       );
-      // The picker may already have moved ahead of the native conversation.
-      const switchFromActiveProvider =
-        followsCurrent &&
+      const activeProviderDiffers =
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
+      // The picker may already have moved ahead of the native conversation.
+      const switchFromActiveProvider = followsCurrent && activeProviderDiffers;
       // Another provider is handed what ran since it last saw the thread, so a provider switch
       // reads the whole history before planning the handoff.
       if (
-        switchFromActiveProvider ||
+        activeProviderDiffers ||
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
       ) {
@@ -3156,7 +3156,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         needsFullContext &&
         contextBoundary === 0 &&
         (coveredRuns.length > 0 ||
-          (switchFromActiveProvider && pendingForkTransferForThread(projection) === undefined))
+          (activeProviderDiffers && pendingForkTransferForThread(projection) === undefined))
           ? yield* readInheritedItems(projection.thread)
           : [];
       const hasHandoffHistory = coveredRuns.length > 0 || inheritedItems.length > 0;

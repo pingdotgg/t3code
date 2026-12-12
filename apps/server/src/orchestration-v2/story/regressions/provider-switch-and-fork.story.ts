@@ -238,4 +238,53 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect(
+    "preserves inherited parent history when a queued explicit-model provider switch starts after rewinding all local side-chat turns",
+    () => {
+      const parent = Thread.ref("side-chat-queued-rewind-parent");
+      const side = Thread.ref("side-chat-queued-rewind-child");
+      return story(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "first side question")),
+        Story.call(codex.forkThread, { threadId: side }),
+        Story.succeed(codex.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*first side question/,
+        ),
+
+        // Queue a follow-up with an explicit Claude model selection while Codex is still running.
+        Story.when(
+          Thread.queue(side, "queued explicit claude question", { modelSelection: claudeModel }),
+        ),
+
+        // Stop Codex (holding the queue) and rewind all local turns, leaving the explicit-model
+        // queued run intact.
+        Story.when(Thread.stop(side)),
+        Story.call(codex.interruptTurn, { threadId: side }),
+        Story.succeed(codex.interruptTurn),
+        Story.emit(Provider.turnInterrupted(side)),
+        Story.when(Thread.rollback(side, 0, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: side }),
+        Story.succeed(codex.rollbackThread),
+
+        // Starting the held explicit-model queued run must still hand over inherited parent history
+        // and side-chat framing.
+        Story.when(Thread.startQueued(side)),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          side,
+          /PARENT_DECISION_ALPHA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*queued explicit claude question/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(side)),
+      );
+    },
+  );
 });
