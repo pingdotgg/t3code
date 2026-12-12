@@ -308,6 +308,17 @@ describe("ForkUpdaterService", () => {
           yield* service.check();
           assert.lengthOf(recording.launches, count + 1);
           assert.deepEqual(recording.launches.at(-1)?.args, ["--prepare", "--local"]);
+          for (const status of ["preparing", "installing"]) {
+            yield* snapshot({ status });
+            const before = recording.launches.length;
+            yield* service.check();
+            assert.lengthOf(recording.launches, before);
+            yield* TestClock.adjust("5 minutes");
+            yield* service.check();
+            yield* service.check();
+            assert.lengthOf(recording.launches, before + 1);
+            assert.deepEqual(recording.launches.at(-1)?.args, ["--prepare", "--local"]);
+          }
           assert.lengthOf(recording.bashCommands, 0);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

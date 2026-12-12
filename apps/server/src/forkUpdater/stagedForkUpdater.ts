@@ -79,6 +79,7 @@ export function stagedController(
   git: (cwd: string, args: string[]) => Effect.Effect<string | null>,
 ) {
   let pending: { key: string; before: ForkUpdaterStaged | null; at: number } | undefined;
+  let busyObservation: { snapshot: ForkUpdaterStaged; at: number } | undefined;
   let unknownFetch: { runId: string; candidate: string } | undefined;
   return Effect.fnUntraced(function* (
     config: ForkUpdaterConfig,
@@ -150,6 +151,9 @@ export function stagedController(
       : base;
     const before = status;
     const now = yield* Clock.currentTimeMillis;
+    if (!busy) busyObservation = undefined;
+    else if (!busyObservation || !sameStaged(busyObservation.snapshot, status))
+      busyObservation = { snapshot: status, at: now };
     if (
       pending &&
       (pending.key !== candidate ||
@@ -170,7 +174,12 @@ export function stagedController(
         args = ["--prepare", ...(local ? ["--local"] : []), "--retry"];
       else return yield* fail("Action not allowed for staged updater status");
     } else {
-      if (busy || candidate === installed || (same && status?.status !== "installed")) return next;
+      if (busyObservation) {
+        // The runner lock makes this a no-op during a healthy long-running stage.
+        // After a crash, the same command resumes preparation or reconciles the swap.
+        if (now - busyObservation.at < 5 * 60_000) return next;
+        busyObservation.at = now;
+      } else if (candidate === installed || (same && status?.status !== "installed")) return next;
       args = ["--prepare", ...(local ? ["--local"] : [])];
     }
     if (pending) return next;
