@@ -2,6 +2,7 @@ package expo.modules.t3agentnotifications
 
 import android.app.NotificationChannel
 import android.app.Notification
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,6 +12,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -18,6 +20,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import java.security.MessageDigest
+import java.util.UUID
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -41,6 +44,14 @@ class AgentActivityExpiryReceiver : BroadcastReceiver() {
   }
 }
 
+class AgentAlertOpenActivity : Activity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    AgentNotifications.openAlert(this, intent)
+    finish()
+  }
+}
+
 /** Handles data pushes natively so delivery does not depend on a running JS bridge. */
 object AgentNotifications {
   private const val STORE = "t3-agent-notifications"
@@ -49,6 +60,10 @@ object AgentNotifications {
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
+  private const val ALERT_SUMMARY_TAG = "$ALERT_TAG-summary:$ALERT_TAG"
+  private const val ALERT_SUMMARY_ID = 0
+  private const val ALERT_INSTANCE = "expo.modules.t3agentnotifications.alertInstance"
+  private const val LAST_ALERT_POST = "lastAlertPost"
   private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
@@ -86,6 +101,7 @@ object AgentNotifications {
     cancelActivity(context)
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
+    manager.cancel(ALERT_SUMMARY_TAG, ALERT_SUMMARY_ID)
     manager.activeNotifications.filter {
       it.tag == ACTIVITY_TAG || it.tag == ALERT_TAG ||
         it.tag?.startsWith(ALERT_THREAD_TAG) == true ||
@@ -193,18 +209,54 @@ object AgentNotifications {
     // The tag carries the whole group, since distinct groups can share a String hash.
     val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
     val id = if (threadGroup != null) 0 else alertId.hashCode()
-    val group = threadGroup ?: ALERT_TAG
+    val instance = UUID.randomUUID().toString()
     val notification = base(context, ALERT_CHANNEL)
       .setContentTitle(title).setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-      .setAutoCancel(true)
-      .setGroup(group)
+      .setGroup(ALERT_TAG)
+      .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
       .setContentIntent(
-        contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
+        contentIntent(
+          context,
+          scheme,
+          data["alert_path"],
+          (threadGroup ?: alertId).hashCode(),
+          instance
+        ),
       )
+      .addExtras(Bundle().apply { putString(ALERT_INSTANCE, instance) })
       .build()
-    manager(context).notify(tag, id, notification)
-    postGroupSummary(context, scheme, group, data)
+    val manager = manager(context)
+    context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+      .edit().putString(LAST_ALERT_POST, instance).apply()
+    manager.notify(tag, id, notification)
+    postAlertSummary(context, manager, instance)
+  }
+
+  internal fun openAlert(context: Context, intent: Intent) {
+    val uri = intent.data ?: return
+    val instance = intent.getStringExtra(ALERT_INSTANCE) ?: return
+    dismissOpenedAlert(context, instance)
+    launchIntent(context, uri)?.let(context::startActivity)
+  }
+
+  @Synchronized
+  private fun dismissOpenedAlert(context: Context, instance: String) {
+    val manager = manager(context)
+    val group = manager.activeNotifications.filter { it.notification.group == ALERT_TAG }
+    val children = group.filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+    val tapped = children.firstOrNull {
+      it.notification.extras.getString(ALERT_INSTANCE) == instance
+    } ?: return
+    val latest = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+      .getString(LAST_ALERT_POST, null)
+    // A newer alert can still be queued. Its summary is submitted after its child.
+    val latestIsVisible = latest != null && group.any {
+      it.notification.extras.getString(ALERT_INSTANCE) == latest
+    }
+    if (!latestIsVisible) return
+    manager.cancel(tapped.tag, tapped.id)
+    if (children.size == 1) manager.cancel(ALERT_SUMMARY_TAG, ALERT_SUMMARY_ID)
   }
 
   // updated_at is when the relay read the thread's current state, so unlike the turn's own
@@ -227,31 +279,18 @@ object AgentNotifications {
     return !late
   }
 
-  private fun postGroupSummary(
-    context: Context,
-    scheme: String,
-    group: String,
-    data: Map<String, String>
-  ) {
-    val children = manager(context).activeNotifications.filter {
-      it.tag == ALERT_TAG && it.notification.group == group
-    }
-    if (children.size <= 1) return
-    val style = NotificationCompat.InboxStyle()
-    children.forEach {
-      style.addLine(it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
-    }
+  private fun postAlertSummary(context: Context, manager: NotificationManager, instance: String) {
     val summary = base(context, ALERT_CHANNEL)
-      .setContentTitle(data["alert_title"].orEmpty().take(120))
-      .setContentText(data["alert_body"].orEmpty().take(608))
-      .setStyle(style)
-      .setGroup(group)
+      .setContentTitle("Agent alerts")
+      .setContentText("Agent updates")
+      .setGroup(ALERT_TAG)
       .setGroupSummary(true)
+      .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+      .setDefaults(0)
       .setSilent(true)
-      .setAutoCancel(true)
-      .setContentIntent(contentIntent(context, scheme, data["alert_path"], 0))
+      .addExtras(Bundle().apply { putString(ALERT_INSTANCE, instance) })
       .build()
-    manager(context).notify("$ALERT_TAG-summary:$group", 0, summary)
+    manager.notify(ALERT_SUMMARY_TAG, ALERT_SUMMARY_ID, summary)
   }
 
   /**
@@ -424,14 +463,23 @@ object AgentNotifications {
     context: Context,
     scheme: String,
     path: String?,
-    id: Int
+    id: Int,
+    alertInstance: String? = null
   ): PendingIntent? {
     val threadPath = path?.takeIf { it.startsWith("/threads/") }
     val route = threadPath?.takeUnless { it.contains('?') || it.contains('#') } ?: "/"
-    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-      ?: return null
-    intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse("$scheme:/$route"))
-      .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    val uri = Uri.parse("$scheme:/$route")
+    val launcher = launchIntent(context, uri) ?: return null
+    // App-owned dismissal keeps SystemUI from cancelling a newer child or its summary.
+    val intent = if (alertInstance == null) {
+      launcher
+    } else {
+      Intent(context, AgentAlertOpenActivity::class.java)
+        .setData(uri)
+        .addCategory("$ALERT_INSTANCE.$alertInstance")
+        .putExtra(ALERT_INSTANCE, alertInstance)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
     return PendingIntent.getActivity(
       context,
       id,
@@ -439,4 +487,9 @@ object AgentNotifications {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
   }
+
+  private fun launchIntent(context: Context, uri: Uri): Intent? =
+    context.packageManager.getLaunchIntentForPackage(context.packageName)
+      ?.setAction(Intent.ACTION_VIEW)?.setData(uri)
+      ?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 }
