@@ -215,6 +215,14 @@ export function ChatCanvas({
     setCardPaintedRevision(toggleRevision);
   }
   const gliding = toggleRevision !== null && toggleRevision !== settledRevision;
+  const laneThreadKeyRef = useRef(threadKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the browser's lane transitions on a thread switch; one begun on the last thread would carry on past it
+  useLayoutEffect(() => {
+    if (laneThreadKeyRef.current === threadKey) return;
+    laneThreadKeyRef.current = threadKey;
+    const canvas = elementRef.current;
+    if (canvas) for (const transition of laneTransitions(canvas)) transition.cancel();
+  }, [threadKey]);
   const holdingForCard = gliding && detailsCardInlineOpen && cardPaintedRevision !== toggleRevision;
   const laneLayout = holdingForCard
     ? resolveChatCanvasModel({
