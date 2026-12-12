@@ -110,7 +110,13 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
+import { countLineBreaks } from "./fullFileText";
+import {
+  PreviewPositionKey,
+  previewPositionKey,
+  renderedMarkdownPositions,
+  sourcePreviewPositions,
+} from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
   type FileCommentAnnotationEntry,
@@ -656,241 +662,529 @@ interface FileRevealState {
   scrollTop: number;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
+  /** Target line handed off from rendered Markdown until scrollToLine finishes. */
+  pendingSyncLine: number | null;
+  syncInFlight: boolean;
+  /** Line and offset where a rendered-to-source sync landed, to avoid round-trip drift. */
+  syncedLine: number | null;
+  syncedScrollTop: number | null;
+  userScrolledSinceSync: boolean;
+  cancelSyncInputWatch: (() => void) | null;
   /** Where CodeView settled on the revealed line, while the view is still there. */
   revealedScrollTop: number | null;
 }
 
-const codeScrollPositions = createPositionMemory<number>();
+interface SourcePositionHandle {
+  readonly getContents: () => string | undefined;
+  readonly getNumericScrollAnchor: (
+    localViewportTop: number,
+  ) => { readonly lineNumber: number } | undefined;
+  readonly cancelScroll: () => void;
+}
+
+function sourcePositionHandle<LAnnotation>(
+  instance: FileInstance<LAnnotation, undefined>,
+): SourcePositionHandle {
+  return {
+    getContents: () => instance.file?.contents,
+    getNumericScrollAnchor: (localViewportTop) =>
+      instance instanceof VirtualizedFile
+        ? instance.getNumericScrollAnchor(localViewportTop)
+        : undefined,
+    cancelScroll: () => {
+      if (instance instanceof VirtualizedFile) instance.cancelScroll();
+    },
+  };
+}
+
+function resolveTopVisibleSourceLine(
+  fileContainer: HTMLElement,
+  scrollContainer: HTMLElement,
+  handle: SourcePositionHandle,
+): number | null {
+  if (scrollContainer.scrollTop <= 0) return 1;
+  if (fileContainer.isConnected && scrollContainer.isConnected) {
+    const root = fileContainer.shadowRoot ?? fileContainer;
+    const viewportTop = scrollContainer.getBoundingClientRect().top;
+    for (const row of root.querySelectorAll<HTMLElement>("[data-line]")) {
+      const rect = row.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > viewportTop + 1) {
+        const line = Number(row.getAttribute("data-line"));
+        if (Number.isInteger(line) && line >= 1) return line;
+      }
+    }
+  }
+  const anchor = handle.getNumericScrollAnchor(scrollContainer.scrollTop);
+  if (anchor && anchor.lineNumber >= 1) return anchor.lineNumber;
+  const contents = handle.getContents();
+  if (contents === undefined) return null;
+  const totalLines = 1 + countLineBreaks(contents);
+  const ratio = scrollContainer.scrollTop / Math.max(1, scrollContainer.scrollHeight);
+  return Math.min(totalLines, Math.max(1, Math.floor(1 + ratio * totalLines)));
+}
+
+interface ActiveSourceView {
+  readonly fileContainer: HTMLElement;
+  readonly scrollContainer: HTMLElement;
+  readonly handle: SourcePositionHandle;
+  readonly state: FileRevealState;
+  readonly relativePath: string;
+  readonly positionKey: string | null;
+}
+
+function saveSourceScrollPosition(view: ActiveSourceView, restorePending: boolean): void {
+  const { fileContainer, scrollContainer, handle, state, relativePath, positionKey } = view;
+  const currentScrollTop = scrollContainer.scrollTop;
+  if (restorePending && currentScrollTop === 0) return;
+
+  if (
+    state.syncedScrollTop !== null &&
+    Math.abs(currentScrollTop - state.syncedScrollTop) <= REVEAL_GUARD_TOLERANCE_PX
+  ) {
+    return;
+  }
+
+  const topLine = isMarkdownPreviewFile(relativePath)
+    ? resolveTopVisibleSourceLine(fileContainer, scrollContainer, handle)
+    : null;
+  if (!state.userScrolledSinceSync) {
+    const syncLine = state.syncedLine ?? state.pendingSyncLine;
+    if (syncLine !== null && topLine !== null && Math.abs(topLine - syncLine) <= 2) {
+      return;
+    }
+  }
+
+  state.scrollTop = currentScrollTop;
+  sourcePreviewPositions.set(positionKey, {
+    kind: "offset",
+    scrollTop: currentScrollTop,
+  });
+  if (topLine !== null) {
+    renderedMarkdownPositions.set(positionKey, { kind: "line", line: topLine });
+  }
+}
+
+function watchSyncUserScroll(scrollContainer: HTMLElement, state: FileRevealState): void {
+  state.cancelSyncInputWatch?.();
+  state.userScrolledSinceSync = false;
+  const markScrolled = () => {
+    state.userScrolledSinceSync = true;
+    cleanup();
+  };
+  const cleanup = () => {
+    scrollContainer.removeEventListener("wheel", markScrolled);
+    scrollContainer.removeEventListener("touchstart", markScrolled);
+    scrollContainer.removeEventListener("pointerdown", markScrolled, true);
+    scrollContainer.removeEventListener("keydown", markScrolled, true);
+    if (state.cancelSyncInputWatch === cleanup) state.cancelSyncInputWatch = null;
+  };
+  scrollContainer.addEventListener("wheel", markScrolled, { passive: true });
+  scrollContainer.addEventListener("touchstart", markScrolled, { passive: true });
+  scrollContainer.addEventListener("pointerdown", markScrolled, { passive: true, capture: true });
+  scrollContainer.addEventListener("keydown", markScrolled, true);
+  state.cancelSyncInputWatch = cleanup;
+}
 
 function useFileLineReveal(
   relativePath: string | null,
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
-): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
+): {
+  readonly onPostRender: (
+    scroller: "virtualizer" | "codeView",
+    complete?: boolean,
+  ) => FilePostRender;
+  readonly capturePosition: () => void;
+} {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
+  const activeViewRef = useRef<ActiveSourceView | null>(null);
 
-  return (scroller, complete) => (fileContainer, instance, phase) => {
-    if (relativePath === null) return;
+  const capturePosition = () => {
+    const view = activeViewRef.current;
+    if (!view || !view.scrollContainer.isConnected) return;
+    const { state, handle } = view;
+    // Leaving source explicitly consumes any settled line reveal so a later Markdown handoff wins.
+    state.revealedScrollTop = null;
+    const restorePending =
+      state.restoreFrameId !== null || state.pendingSyncLine !== null || state.syncInFlight;
+    if (state.syncInFlight) {
+      state.syncInFlight = false;
+      handle.cancelScroll();
+    }
+    saveSourceScrollPosition(view, restorePending);
+  };
 
-    const stateKey = positionKey ?? relativePath;
-    const existingState = revealStatesByPath.get(stateKey);
-    const state: FileRevealState = existingState ?? {
-      frameId: null,
-      cancelGuard: null,
-      handledRequestId: null,
-      latestRequestId: null,
-      scrollTop: codeScrollPositions.get(positionKey) ?? 0,
-      scrollContainer: null,
-      restoreFrameId: null,
-      revealedScrollTop: null,
-    };
-    if (!existingState) revealStatesByPath.set(stateKey, state);
+  const onPostRender =
+    (scroller: "virtualizer" | "codeView", complete?: boolean): FilePostRender =>
+    (fileContainer, instance, phase) => {
+      if (relativePath === null) return;
 
-    const cancelPendingReveal = () => {
-      if (state.frameId !== null) {
-        cancelAnimationFrame(state.frameId);
-        state.frameId = null;
+      const stateKey = positionKey ?? relativePath;
+      const existingState = revealStatesByPath.get(stateKey);
+      const savedOnInit = sourcePreviewPositions.get(positionKey);
+      const state: FileRevealState = existingState ?? {
+        frameId: null,
+        cancelGuard: null,
+        handledRequestId: null,
+        latestRequestId: null,
+        scrollTop: savedOnInit?.kind === "offset" ? savedOnInit.scrollTop : 0,
+        scrollContainer: null,
+        restoreFrameId: null,
+        pendingSyncLine: null,
+        syncInFlight: false,
+        syncedLine: null,
+        syncedScrollTop: null,
+        userScrolledSinceSync: false,
+        cancelSyncInputWatch: null,
+        revealedScrollTop: null,
+      };
+      if (!existingState) revealStatesByPath.set(stateKey, state);
+
+      const handle = sourcePositionHandle(instance);
+      const cancelPendingReveal = () => {
+        if (state.frameId !== null) {
+          cancelAnimationFrame(state.frameId);
+          state.frameId = null;
+        }
+        state.cancelGuard?.();
+        state.cancelSyncInputWatch?.();
+        if (state.restoreFrameId !== null) {
+          cancelAnimationFrame(state.restoreFrameId);
+          state.restoreFrameId = null;
+        }
+        if (state.syncInFlight) {
+          state.syncInFlight = false;
+          handle.cancelScroll();
+        }
+      };
+
+      const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
+
+      if (phase === "unmount") {
+        // A view torn down while still at 0 before its restore ran never showed the saved position.
+        const restorePending =
+          state.restoreFrameId !== null || state.pendingSyncLine !== null || state.syncInFlight;
+        cancelPendingReveal();
+        if (scrollContainer) {
+          saveSourceScrollPosition(
+            { fileContainer, scrollContainer, handle, state, relativePath, positionKey },
+            restorePending,
+          );
+        }
+        if (activeViewRef.current?.fileContainer === fileContainer) {
+          activeViewRef.current = null;
+        }
+        // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
+        // the line. Starting the worker pool rebuilds the viewer right after its first render.
+        if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
+          state.handledRequestId = null;
+        }
+        state.revealedScrollTop = null;
+        state.syncedLine = null;
+        state.syncedScrollTop = null;
+        state.userScrolledSinceSync = false;
+        state.pendingSyncLine = null;
+        state.scrollContainer = null;
+        return;
       }
-      state.cancelGuard?.();
-      if (state.restoreFrameId !== null) {
-        cancelAnimationFrame(state.restoreFrameId);
-        state.restoreFrameId = null;
+
+      if (scrollContainer) {
+        activeViewRef.current = {
+          fileContainer,
+          scrollContainer,
+          handle,
+          state,
+          relativePath,
+          positionKey,
+        };
       }
-    };
 
-    const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
+      const contents = instance.file?.contents;
+      const targetLine = resolveRevealLine(contents, revealLine, complete);
+      updateFileLinkReveal(fileContainer, targetLine);
 
-    if (phase === "unmount") {
-      // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const restorePending = state.restoreFrameId !== null;
-      cancelPendingReveal();
-      if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-      codeScrollPositions.set(positionKey, state.scrollTop);
-      // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
-      // the line. Starting the worker pool rebuilds the viewer right after its first render.
-      if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
+      if (!(instance instanceof VirtualizedFile)) return;
+
+      if (state.latestRequestId !== revealRequestId) {
+        cancelPendingReveal();
+        state.pendingSyncLine = null;
+        state.syncedLine = null;
+        state.syncedScrollTop = null;
+        state.userScrolledSinceSync = false;
+        state.latestRequestId = revealRequestId;
         state.handledRequestId = null;
       }
-      state.revealedScrollTop = null;
-      state.scrollContainer = null;
-      return;
-    }
 
-    const contents = instance.file?.contents;
-    const targetLine = resolveRevealLine(contents, revealLine, complete);
-    updateFileLinkReveal(fileContainer, targetLine);
+      if (scrollContainer && state.scrollContainer !== scrollContainer) {
+        state.scrollContainer = scrollContainer;
+        state.syncedLine = null;
+        state.syncedScrollTop = null;
+        state.userScrolledSinceSync = false;
+        state.pendingSyncLine = null;
+        const savedPosition =
+          sourcePreviewPositions.get(positionKey) ??
+          (state.scrollTop > 0
+            ? { kind: "offset" as const, scrollTop: state.scrollTop }
+            : undefined);
+        // A pending line reveal owns the scroll position.
+        if (
+          savedPosition !== undefined &&
+          (revealLine === null || state.handledRequestId === revealRequestId)
+        ) {
+          if (savedPosition.kind === "offset") {
+            const savedScrollTop = savedPosition.scrollTop;
+            if (savedScrollTop > 0) {
+              const restoreScroll = (attempt: number) => {
+                state.restoreFrameId = requestAnimationFrame(() => {
+                  state.restoreFrameId = null;
+                  if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
+                  // Wait for the virtualizer to size the file so the offset is not clamped.
+                  const fits =
+                    scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
+                  if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
+                    scrollContainer.scrollTop = savedScrollTop;
+                    return;
+                  }
+                  restoreScroll(attempt + 1);
+                });
+              };
+              restoreScroll(0);
+            }
+          } else if (savedPosition.line > 1) {
+            state.pendingSyncLine = savedPosition.line;
+          } else {
+            state.scrollTop = 0;
+            state.syncedLine = 1;
+            state.syncedScrollTop = 0;
+            watchSyncUserScroll(scrollContainer, state);
+          }
+        }
+      }
 
-    if (!(instance instanceof VirtualizedFile)) return;
-
-    if (state.latestRequestId !== revealRequestId) {
-      cancelPendingReveal();
-      state.latestRequestId = revealRequestId;
-      state.handledRequestId = null;
-    }
-
-    if (scrollContainer && state.scrollContainer !== scrollContainer) {
-      state.scrollContainer = scrollContainer;
-      const savedScrollTop = state.scrollTop;
-      // A pending line reveal owns the scroll position.
       if (
-        savedScrollTop > 0 &&
+        state.pendingSyncLine !== null &&
+        !state.syncInFlight &&
+        state.restoreFrameId === null &&
+        scrollContainer &&
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
-        const restoreScroll = (attempt: number) => {
-          state.restoreFrameId = requestAnimationFrame(() => {
-            state.restoreFrameId = null;
-            if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
-            // Wait for the virtualizer to size the file so the offset is not clamped.
-            const fits =
-              scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
-            if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
-              scrollContainer.scrollTop = savedScrollTop;
-              return;
-            }
-            restoreScroll(attempt + 1);
-          });
-        };
-        restoreScroll(0);
+        const syncLine = state.pendingSyncLine;
+        if (resolveRevealLine(contents, syncLine, complete) !== null) {
+          const scheduleSync = (attempt: number) => {
+            state.restoreFrameId = requestAnimationFrame(() => {
+              state.restoreFrameId = null;
+              if (
+                !fileContainer.isConnected ||
+                !scrollContainer.isConnected ||
+                state.pendingSyncLine !== syncLine
+              ) {
+                return;
+              }
+              if (scrollContainer.scrollTop !== 0) {
+                state.pendingSyncLine = null;
+                return;
+              }
+              const currentContents = instance.file?.contents;
+              const resolved = resolveRevealLine(currentContents, syncLine, complete);
+              if (resolved === null && currentContents !== undefined && complete === false) return;
+              const linePosition = resolved === null ? null : instance.getLinePosition(resolved);
+              if (resolved === null || !linePosition) {
+                if (attempt < REVEAL_MAX_ATTEMPTS) scheduleSync(attempt + 1);
+                else state.pendingSyncLine = null;
+                return;
+              }
+              if (scroller === "virtualizer") {
+                const expectedHeight = Math.ceil(
+                  Math.max(instance.height, scrollContainer.clientHeight),
+                );
+                fileContainer.style.minHeight = `${expectedHeight}px`;
+                const scrollContainerRect = scrollContainer.getBoundingClientRect();
+                const fileTop =
+                  scrollContainer.scrollTop +
+                  fileContainer.getBoundingClientRect().top -
+                  scrollContainerRect.top;
+                const desiredTop = Math.max(0, fileTop + linePosition.top);
+                const maxScrollTop = Math.max(
+                  0,
+                  scrollContainer.scrollHeight - scrollContainer.clientHeight,
+                );
+                const layoutReady =
+                  instance.height > 0 &&
+                  scrollContainer.clientHeight > 0 &&
+                  scrollContainer.scrollHeight >= expectedHeight;
+                if (
+                  maxScrollTop < desiredTop &&
+                  (!layoutReady || complete === false) &&
+                  attempt < REVEAL_MAX_ATTEMPTS
+                ) {
+                  scheduleSync(attempt + 1);
+                  return;
+                }
+                scrollContainer.scrollTop = Math.min(desiredTop, maxScrollTop);
+                state.pendingSyncLine = null;
+                state.syncedLine = resolved;
+                state.syncedScrollTop = scrollContainer.scrollTop;
+                watchSyncUserScroll(scrollContainer, state);
+                return;
+              }
+              state.syncInFlight = true;
+              state.syncedLine = resolved;
+              watchSyncUserScroll(scrollContainer, state);
+              instance.scrollToLine(resolved, "start", (result) => {
+                state.syncInFlight = false;
+                if (state.pendingSyncLine !== syncLine) return;
+                state.pendingSyncLine = null;
+                if (result === "settled") {
+                  state.syncedScrollTop = scrollContainer.scrollTop;
+                }
+              });
+            });
+          };
+          scheduleSync(0);
+        }
       }
-    }
 
-    if (revealLine === null) {
-      fileContainer.style.minHeight = "";
-      return;
-    }
+      if (revealLine === null) {
+        if (state.pendingSyncLine === null && !state.syncInFlight) {
+          fileContainer.style.minHeight = "";
+        }
+        return;
+      }
 
-    if (!scrollContainer) return;
-    // CodeView's file element is the mounted window of rows, which the viewer sizes and places.
-    if (scroller === "virtualizer") {
-      fileContainer.style.minHeight = `${Math.ceil(
-        Math.max(instance.height, scrollContainer.clientHeight),
-      )}px`;
-    }
+      if (!scrollContainer) return;
+      // CodeView's file element is the mounted window of rows, which the viewer sizes and places.
+      if (scroller === "virtualizer") {
+        fileContainer.style.minHeight = `${Math.ceil(
+          Math.max(instance.height, scrollContainer.clientHeight),
+        )}px`;
+      }
 
-    if (state.handledRequestId === revealRequestId || state.frameId !== null) {
-      return;
-    }
-    if (targetLine === null && contents !== undefined && complete === false) return;
+      if (state.handledRequestId === revealRequestId || state.frameId !== null) {
+        return;
+      }
+      if (targetLine === null && contents !== undefined && complete === false) return;
 
-    const resolveScrollTarget = (line: number): number | null => {
-      const linePosition = instance.getLinePosition(line);
-      if (!linePosition) return null;
+      const resolveScrollTarget = (line: number): number | null => {
+        const linePosition = instance.getLinePosition(line);
+        if (!linePosition) return null;
 
-      const scrollContainerRect = scrollContainer.getBoundingClientRect();
-      const fileTop =
-        scrollContainer.scrollTop +
-        fileContainer.getBoundingClientRect().top -
-        scrollContainerRect.top;
-      const root = fileContainer.shadowRoot ?? fileContainer;
-      const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
-      const renderedLineRect = renderedLineElement?.getBoundingClientRect();
+        const scrollContainerRect = scrollContainer.getBoundingClientRect();
+        const fileTop =
+          scrollContainer.scrollTop +
+          fileContainer.getBoundingClientRect().top -
+          scrollContainerRect.top;
+        const root = fileContainer.shadowRoot ?? fileContainer;
+        const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
+        const renderedLineRect = renderedLineElement?.getBoundingClientRect();
 
-      return resolveCenteredFileLineScrollTop({
-        scrollTop: scrollContainer.scrollTop,
-        scrollHeight: scrollContainer.scrollHeight,
-        viewportTop: scrollContainerRect.top,
-        viewportHeight: scrollContainer.clientHeight,
-        fileTop,
-        estimatedLine: linePosition,
-        ...(renderedLineRect && renderedLineRect.height > 0
-          ? {
-              renderedLine: {
-                top: renderedLineRect.top,
-                height: renderedLineRect.height,
-              },
-            }
-          : {}),
-      });
-    };
+        return resolveCenteredFileLineScrollTop({
+          scrollTop: scrollContainer.scrollTop,
+          scrollHeight: scrollContainer.scrollHeight,
+          viewportTop: scrollContainerRect.top,
+          viewportHeight: scrollContainer.clientHeight,
+          fileTop,
+          estimatedLine: linePosition,
+          ...(renderedLineRect && renderedLineRect.height > 0
+            ? {
+                renderedLine: {
+                  top: renderedLineRect.top,
+                  height: renderedLineRect.height,
+                },
+              }
+            : {}),
+        });
+      };
 
-    const guardScrollTarget = (line: number) => {
-      let framesLeft = REVEAL_GUARD_FRAMES;
-      let guardFrameId: number | null = null;
-      const view = scrollContainer.ownerDocument.defaultView ?? window;
-      const cancelGuard = () => {
-        if (guardFrameId !== null) {
-          cancelAnimationFrame(guardFrameId);
+      const guardScrollTarget = (line: number) => {
+        let framesLeft = REVEAL_GUARD_FRAMES;
+        let guardFrameId: number | null = null;
+        const view = scrollContainer.ownerDocument.defaultView ?? window;
+        const cancelGuard = () => {
+          if (guardFrameId !== null) {
+            cancelAnimationFrame(guardFrameId);
+            guardFrameId = null;
+          }
+          scrollContainer.removeEventListener("wheel", cancelGuard);
+          scrollContainer.removeEventListener("touchstart", cancelGuard);
+          scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
+          view.removeEventListener("keydown", cancelGuard, true);
+          if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
+        };
+        scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
+        scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
+        // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
+        // guard.
+        scrollContainer.addEventListener("pointerdown", cancelGuard, {
+          passive: true,
+          capture: true,
+        });
+        view.addEventListener("keydown", cancelGuard, true);
+        const holdTarget = () => {
           guardFrameId = null;
-        }
-        scrollContainer.removeEventListener("wheel", cancelGuard);
-        scrollContainer.removeEventListener("touchstart", cancelGuard);
-        scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
-        view.removeEventListener("keydown", cancelGuard, true);
-        if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
-      };
-      scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
-      scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
-      // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
-      // guard.
-      scrollContainer.addEventListener("pointerdown", cancelGuard, {
-        passive: true,
-        capture: true,
-      });
-      view.addEventListener("keydown", cancelGuard, true);
-      const holdTarget = () => {
-        guardFrameId = null;
-        framesLeft -= 1;
-        if (framesLeft <= 0 || !scrollContainer.isConnected) {
-          cancelGuard();
-          return;
-        }
-        // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
-        const targetTop =
-          scroller === "codeView" &&
-          !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
-            ? null
-            : resolveScrollTarget(line);
-        if (
-          targetTop !== null &&
-          Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
-        ) {
-          scrollContainer.scrollTop = targetTop;
-        }
-        if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+          framesLeft -= 1;
+          if (framesLeft <= 0 || !scrollContainer.isConnected) {
+            cancelGuard();
+            return;
+          }
+          // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
+          const targetTop =
+            scroller === "codeView" &&
+            !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
+              ? null
+              : resolveScrollTarget(line);
+          if (
+            targetTop !== null &&
+            Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
+          ) {
+            scrollContainer.scrollTop = targetTop;
+          }
+          if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+          guardFrameId = requestAnimationFrame(holdTarget);
+        };
         guardFrameId = requestAnimationFrame(holdTarget);
+        state.cancelGuard = cancelGuard;
       };
-      guardFrameId = requestAnimationFrame(holdTarget);
-      state.cancelGuard = cancelGuard;
+
+      const scheduleReveal = (attempt: number) => {
+        state.frameId = requestAnimationFrame(() => {
+          state.frameId = null;
+          if (state.latestRequestId !== revealRequestId || !fileContainer.isConnected) {
+            return;
+          }
+
+          // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
+          // handled.
+          const currentContents = instance.file?.contents;
+          const line = resolveRevealLine(currentContents, revealLine, complete);
+          if (line === null && currentContents !== undefined && complete === false) return;
+          const targetTop = line === null ? null : resolveScrollTarget(line);
+          if (line === null || targetTop === null) {
+            if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
+            return;
+          }
+          updateFileLinkReveal(fileContainer, line);
+
+          state.handledRequestId = revealRequestId;
+          if (scroller === "codeView") {
+            // That window's geometry cannot place the line, so the viewer scrolls to it.
+            // It centers its estimate of the line, and rows it mounts on arrival can still move it.
+            instance.scrollToLine(line, "center", (result) => {
+              if (result !== "settled") return;
+              state.revealedScrollTop = scrollContainer.scrollTop;
+              guardScrollTarget(line);
+            });
+            return;
+          }
+          scrollContainer.scrollTop = targetTop;
+          guardScrollTarget(line);
+        });
+      };
+
+      scheduleReveal(0);
     };
 
-    const scheduleReveal = (attempt: number) => {
-      state.frameId = requestAnimationFrame(() => {
-        state.frameId = null;
-        if (state.latestRequestId !== revealRequestId || !fileContainer.isConnected) {
-          return;
-        }
-
-        // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
-        // handled.
-        const currentContents = instance.file?.contents;
-        const line = resolveRevealLine(currentContents, revealLine, complete);
-        if (line === null && currentContents !== undefined && complete === false) return;
-        const targetTop = line === null ? null : resolveScrollTarget(line);
-        if (line === null || targetTop === null) {
-          if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
-          return;
-        }
-        updateFileLinkReveal(fileContainer, line);
-
-        state.handledRequestId = revealRequestId;
-        if (scroller === "codeView") {
-          // That window's geometry cannot place the line, so the viewer scrolls to it.
-          // It centers its estimate of the line, and rows it mounts on arrival can still move it.
-          instance.scrollToLine(line, "center", (result) => {
-            if (result !== "settled") return;
-            state.revealedScrollTop = scrollContainer.scrollTop;
-            guardScrollTarget(line);
-          });
-          return;
-        }
-        scrollContainer.scrollTop = targetTop;
-        guardScrollTarget(line);
-      });
-    };
-
-    scheduleReveal(0);
-  };
+  return { onPostRender, capturePosition };
 }
 
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
@@ -1255,6 +1549,7 @@ function RenderedMarkdownSurface({
   workspaceMutationId,
   readOnly,
   onPendingChange,
+  capturePositionRef,
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
@@ -1268,6 +1563,7 @@ function RenderedMarkdownSurface({
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
+  capturePositionRef: RefObject<(() => void) | null>;
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
@@ -1291,6 +1587,7 @@ function RenderedMarkdownSurface({
       threadRef={threadRef}
       workspaceMutationId={workspaceMutationId}
       onTaskListChange={onTaskListChange}
+      capturePositionRef={capturePositionRef}
     />
   );
 }
@@ -1631,7 +1928,9 @@ function FilePreviewPanelContent({
       ? () => downloadFile(cwd, absolutePath)
       : null;
   const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
+  const { onPostRender: fileLineReveal, capturePosition: captureSourcePosition } =
+    useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
+  const captureRenderedPositionRef = useRef<(() => void) | null>(null);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -1787,6 +2086,11 @@ function FilePreviewPanelContent({
               pressed={rendered}
               onPress={() => {
                 const pressed = !rendered;
+                // Record the live reading position before React renders the incoming view.
+                if (renderedMode === "markdown") {
+                  if (pressed) captureSourcePosition();
+                  else captureRenderedPositionRef.current?.();
+                }
                 setRenderedPreferred(pressed);
                 setHandledReveal(
                   pressed && relativePath !== null
@@ -1953,6 +2257,7 @@ function FilePreviewPanelContent({
               name={relativePath}
               delimiter={renderTable ? tableDelimiter : null}
               markdownCwd={renderMarkdown ? cwd : null}
+              captureMarkdownPositionRef={captureRenderedPositionRef}
               copyContents={copyLargeText}
               preview={file.data?.contents ?? ""}
               sizeBytes={file.data?.byteLength ?? 0}
@@ -2036,6 +2341,7 @@ function FilePreviewPanelContent({
                   file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
                 }
                 onPendingChange={handlePendingChange}
+                capturePositionRef={captureRenderedPositionRef}
               />
             ) : tableDelimiter && renderTable ? (
               <DelimitedTablePreview
@@ -2101,6 +2407,7 @@ function FilePreviewPanelContent({
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onOpenFilePreview={(path) => {
+                  if (path === relativePath && !rendered) captureSourcePosition();
                   setRenderMarkdownPreferred(true);
                   onOpenFile(path);
                 }}
@@ -2230,6 +2537,7 @@ export function WorkspaceLargeTextPreview(props: {
   delimiter: "," | "\t" | null;
   /** Renders the file as Markdown resolving links against this workspace; null shows source. */
   markdownCwd: string | null;
+  captureMarkdownPositionRef?: RefObject<(() => void) | null>;
   copyContents: RefObject<(() => Promise<string>) | null>;
   /** The first megabyte already read, shown until the whole file arrives. */
   preview: string;
@@ -2293,6 +2601,7 @@ export function WorkspaceLargeTextPreview(props: {
       sizeBytes={props.sizeBytes}
       delimiter={props.delimiter}
       markdownCwd={props.markdownCwd}
+      captureMarkdownPositionRef={props.captureMarkdownPositionRef}
       threadRef={props.threadRef}
       isLocalFile={isLocalFile}
       workspaceMutationId={assetRevision}
