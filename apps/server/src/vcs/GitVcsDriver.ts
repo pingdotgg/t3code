@@ -747,6 +747,12 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
     }),
 );
 
+const checkpointSubject = (input: {
+  readonly checkpointRef: string;
+  readonly captureKey?: string;
+}) =>
+  `t3 checkpoint ref=${input.checkpointRef}${input.captureKey === undefined ? "" : ` capture=${input.captureKey}`}`;
+
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
@@ -1074,17 +1080,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ...(env !== undefined ? { env } : {}),
     }).pipe(Effect.map((result) => result.exitCode === 0));
 
-  const resolveCheckpointCommit = (cwd: string, checkpointRef: string) =>
+  const resolveCheckpointRevision = (cwd: string, revision: string) =>
     execute({
       operation: "GitVcsDriver.checkpoints.resolveCheckpointCommit",
       cwd,
-      args: ["rev-parse", "--verify", "--quiet", `${checkpointRef}^{commit}`],
+      args: ["rev-parse", "--verify", "--quiet", revision],
       env: { LC_ALL: "C" },
       allowNonZeroExit: true,
     }).pipe(
       Effect.flatMap((result) => {
-        // --quiet reports an absent ref as exit 1 with no error; an unreadable object also exits 1
-        // but reports an error line.
+        // --quiet exits 1 for an absent ref. An error line signals a failed read instead.
         if (result.exitCode === 1 && !hasStderrLine(result.stderr, ["error:", "fatal:"])) {
           return Effect.succeed(null);
         }
@@ -1103,6 +1108,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         return Effect.succeed(commit.length > 0 ? commit : null);
       }),
     );
+
+  const resolveCheckpointCommit = (cwd: string, checkpointRef: string) =>
+    resolveCheckpointRevision(cwd, `${checkpointRef}^{commit}`);
 
   // Git reports relative paths from the physical cwd, which can differ from a symlink.
   const resolveGitCommonDir = Effect.fn("GitVcsDriver.resolveGitCommonDir")(function* (
@@ -1177,6 +1185,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const result = yield* execute({
       operation: "GitVcsDriver.checkpoints.listSubmodules",
       cwd,
+      outputMode: "error",
       args: ["submodule", "foreach", "--quiet", 'printf "%s\\0" "$displaypath"'],
     });
     return result.stdout
@@ -1360,6 +1369,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & { readonly rebuildIndex?: true };
   // Annotated: the body captures submodules through `checkpoints`, which closes the inference loop.
   const capture: {
+    readonly submodules: (
+      input: CaptureInput,
+      topLevel: string | undefined,
+    ) => Effect.Effect<void, VcsError>;
     readonly once: (
       input: CaptureInput,
     ) => Effect.Effect<
@@ -2044,7 +2057,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
+        const message = `${checkpointSubject(input)}${
           headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
         }`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
@@ -2168,6 +2181,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         );
 
+        // A keyed ref proves the entire capture finished, including the submodules it restores.
+        if (input.captureKey !== undefined) yield* capture.submodules(input, topLevel);
         yield* execute({
           operation,
           cwd: input.cwd,
@@ -2192,13 +2207,32 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         } satisfies VcsDriver.VcsCheckpointRange;
       }).pipe(Effect.ensuring(cleanupTempIndex));
 
+      if (input.captureKey === undefined) yield* capture.submodules(input, topLevel);
+      return range;
+    }, Effect.scoped),
+
+    submodules: Effect.fn("GitVcsDriver.checkpoints.submodules")(function* (input, topLevel) {
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
       const hasSubmodules =
         topLevel === undefined ||
         (yield* fileSystem
           .exists(path.join(topLevel, ".gitmodules"))
           .pipe(Effect.orElseSucceed(() => true)));
-      if (!hasSubmodules) return range;
+      if (!hasSubmodules) return;
+      if (input.captureKey !== undefined) {
+        for (const cwd of yield* listSubmodules(input.cwd)) {
+          const child = {
+            cwd,
+            checkpointRef: input.checkpointRef,
+            captureKey: input.captureKey,
+            retry: input.retry === true,
+          };
+          // The child ref can survive a crash before the parent ref is published.
+          if (child.retry && (yield* checkpoints.hasCheckpointRef(child))) continue;
+          yield* checkpoints.captureCheckpoint(child);
+        }
+        return;
+      }
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
@@ -2225,8 +2259,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           Effect.logWarning("submodule checkpoint capture failed", { cwd: input.cwd, cause }),
         ),
       );
-      return range;
-    }, Effect.scoped),
+    }),
   };
 
   const checkpoints: VcsDriver.VcsCheckpointOps = {
@@ -2291,7 +2324,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-p",
             input.head,
             "-m",
-            `t3 checkpoint ref=${input.checkpointRef}${
+            `${checkpointSubject(input)}${
               headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
             }`,
           ],
@@ -2308,10 +2341,30 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       },
     ),
 
-    hasCheckpointRef: (input) =>
-      resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
-        Effect.map((commit) => commit !== null),
-      ),
+    hasCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.hasCheckpointRef")(function* (input) {
+      if (input.captureKey === undefined) {
+        return (yield* resolveCheckpointCommit(input.cwd, input.checkpointRef)) !== null;
+      }
+      // rev-parse --quiet ref^{commit} can silently report an unavailable object as an absent ref.
+      // Resolve the ref first so log fails the replay instead of letting it overwrite that ref.
+      const oid = yield* resolveCheckpointRevision(input.cwd, input.checkpointRef);
+      if (oid === null) return false;
+      const result = yield* execute({
+        operation: "GitVcsDriver.checkpoints.hasCheckpointRef",
+        cwd: input.cwd,
+        args: [
+          "-c",
+          "log.showSignature=false",
+          "log",
+          "--no-walk",
+          "--format=%s",
+          `${oid}^{commit}`,
+          "--",
+        ],
+        outputMode: "error",
+      });
+      return result.stdout.trimEnd() === checkpointSubject(input);
+    }),
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);

@@ -14,6 +14,8 @@ import * as VcsProcess from "./VcsProcess.ts";
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 
 export interface VcsCaptureCheckpointInput {
+  readonly captureKey?: string;
+  readonly retry?: boolean;
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
@@ -41,6 +43,7 @@ export interface VcsCheckpointRange {
 }
 
 export interface VcsCaptureHeadCheckpointInput {
+  readonly captureKey?: string;
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   /** A commit `resolveCleanHead` returned for this folder. */
@@ -107,7 +110,7 @@ export interface VcsCheckpointOps {
     input: VcsCaptureHeadCheckpointInput,
   ) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
-    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
+    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead"> & { readonly captureKey?: string },
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying

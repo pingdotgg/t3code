@@ -1880,6 +1880,11 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     yield* addSubmodule(library, nested, "nested");
     const root = yield* makeRepository("t3-submodule-root-");
     yield* addSubmodule(root, library, "library");
+    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/submodules");
+    const beforeInit = { cwd: root, checkpointRef, captureKey: "before-init" };
+    // The nested module has no checkout until update --init.
+    yield* driver.checkpoints.captureCheckpoint(beforeInit);
+    assert.isTrue(yield* driver.checkpoints.hasCheckpointRef(beforeInit));
     yield* git(root, [
       "-c",
       "protocol.file.allow=always",
@@ -1891,9 +1896,26 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     const files = ["file.txt", "library/file.txt", "library/nested/file.txt"].map((file) =>
       path.join(root, file),
     );
-    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/submodules");
+    const keyed = { cwd: root, checkpointRef, captureKey: "turn" };
     yield* fileSystem.writeFileString(files[1]!, "captured\n");
-    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
+
+    yield* fileSystem.writeFileString(path.join(root, ".gitmodules"), "[bad\n");
+    yield* Effect.flip(driver.checkpoints.captureCheckpoint(keyed));
+    assert.isTrue(yield* driver.checkpoints.hasCheckpointRef(beforeInit));
+    yield* git(root, ["restore", ".gitmodules"]);
+
+    const child = path.join(root, "library", "nested");
+    const attributes = path.join(child, ".gitattributes");
+    yield* fileSystem.writeFileString(files[2]!, "nested turn\n");
+    yield* fileSystem.writeFileString(attributes, "file.txt filter=reject\n");
+    yield* git(child, ["config", "filter.reject.clean", "false"]);
+    yield* git(child, ["config", "filter.reject.required", "true"]);
+    yield* Effect.flip(driver.checkpoints.captureCheckpoint(keyed));
+    assert.isTrue(yield* driver.checkpoints.hasCheckpointRef(beforeInit));
+    yield* fileSystem.remove(attributes);
+
+    yield* driver.checkpoints.captureCheckpoint(keyed);
+    assert.isTrue(yield* driver.checkpoints.hasCheckpointRef(keyed));
     // The root ref alone would not carry the submodules' own refs.
     const copyRef = CheckpointRef.make("refs/t3/checkpoints/submodules-copy");
     assert.isFalse(
@@ -1927,6 +1949,12 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
     );
 
+    // Simulate a restart after the nested ref was saved but before either parent published.
+    for (const cwd of [root, path.join(root, "library")]) {
+      yield* git(cwd, ["update-ref", "-d", checkpointRef]);
+    }
+    yield* driver.checkpoints.captureCheckpoint({ ...keyed, retry: true });
+
     for (const file of files) {
       yield* fileSystem.writeFileString(file, "changed\n");
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
@@ -1941,7 +1969,7 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
 
     assert.deepStrictEqual(
       yield* Effect.forEach(files, (file) => fileSystem.readFileString(file)),
-      ["original\n", "captured\n", "original\n"],
+      ["original\n", "captured\n", "nested turn\n"],
     );
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
 
