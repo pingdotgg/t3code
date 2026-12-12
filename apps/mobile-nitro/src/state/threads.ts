@@ -2,8 +2,13 @@ import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  createSteadyShellAtoms,
+  type EnvironmentProject,
+} from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -11,6 +16,7 @@ import {
   createEnvironmentThreadStateAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
+  resolveListedAncestorThreadRef,
 } from "@t3tools/client-runtime/state/threads";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -25,20 +31,50 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
+import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
-export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
-  environmentThreads.stateAtom,
+
+/**
+ * New threads still in the outbox, by scoped key. The server has not created them, and a thread
+ * subscription retries "not found" every 250 ms, so their detail waits until delivery.
+ */
+const NO_UNDELIVERED_THREADS: ReadonlySet<string> = new Set<string>();
+export const undeliveredThreadKeysAtom = Atom.make(NO_UNDELIVERED_THREADS).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:undelivered-thread-keys"),
 );
 
-const threadFamilies = createThreadFamilyAtoms(connectionAtomRuntime, environmentShell.stateAtom);
+type ThreadStateResult = Atom.Type<ReturnType<typeof environmentThreads.stateAtom>>;
+const UNDELIVERED_THREAD_STATE: ThreadStateResult = AsyncResult.initial(true);
+const deliveredThreadStateAtom = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key)!;
+  return Atom.make((get): ThreadStateResult =>
+    get(undeliveredThreadKeysAtom).has(key)
+      ? UNDELIVERED_THREAD_STATE
+      : get(environmentThreads.stateAtom(ref.environmentId, ref.threadId)),
+  );
+});
+
+/** `environmentThreads.stateAtom`, held back while the outbox has not delivered the thread. */
+export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
+
+export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
+
+export const threadFamilies = createThreadFamilyAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
@@ -54,8 +90,127 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
+  threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
+
+// Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
+let foregroundReturns = 0;
+const foregroundReturnsAtom = Atom.make((get) => {
+  const returned = createForegroundReturnTracker(currentAppState());
+  get.addFinalizer(
+    onAppStateChange((state) => {
+      if (!returned(state)) return;
+      foregroundReturns += 1;
+      get.setSelf(foregroundReturns);
+    }),
+  );
+  return foregroundReturns;
+}).pipe(Atom.keepAlive, Atom.withLabel("nitro:foreground-returns"));
+
+/**
+ * `flag` is true from the first mount of `mount` until its last unmount. The registry drops an
+ * unmounted atom one task later, so a view that hands over to another in one commit keeps it true.
+ */
+function mountedFlag(label: string) {
+  const flag = Atom.make(false).pipe(Atom.keepAlive, Atom.withLabel(label));
+  const mount = Atom.make((get) => {
+    const { registry } = get;
+    registry.set(flag, true);
+    // `get` is closed before finalizers run, so it cannot clear the flag.
+    get.addFinalizer(() => registry.set(flag, false));
+    return null;
+  }).pipe(Atom.withLabel(`${label}-mount`));
+  return { flag, mount };
+}
+const threadListOnScreen = mountedFlag("nitro:thread-list-on-screen");
+const liveThreadRowView = mountedFlag("nitro:live-thread-row-view");
+const noViewAtom = Atom.make(null).pipe(Atom.keepAlive, Atom.withLabel("nitro:no-view"));
+
+const steadyShells = createSteadyShellAtoms({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  snapshotAtom: threadEnvironment.snapshotAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
+  rowActionsAtom: threadEnvironment.rowActionsAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
+  foregroundAtom: foregroundReturnsAtom,
+  onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
+});
+
+/**
+ * True while lists show older rows than the client holds. After the app returns or an
+ * environment reconnects, rows wait so that a list changes in one update, and once more for
+ * environments that miss it, not once per environment. Requests and removals do not wait.
+ */
+export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
+/** Environments whose listed rows may be out of date, after a short delay; see client-runtime. */
+export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironmentIdsAtom;
+/** The same, for hosts checking in rather than retrying: the header's syncing status. */
+export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
+/** The environment's socket has not answered since the app came back. */
+export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
+/** The environments `steadyShellsHoldingAtom` holds rows for. */
+export const steadyShellsHoldingEnvironmentIdsAtom = steadyShells.holdingEnvironmentIdsAtom;
+
+/** Shows every environment's latest rows now, for an action that plans from the list. */
+export function showLatestThreadRows() {
+  appAtomRegistry.update(steadyShells.latestRequestsAtom, (count) => count + 1);
+}
+
+/**
+ * Marks a thread list on screen. While none is, rows show as they come, so a list the user
+ * returns to shows the latest rows.
+ */
+export function useThreadListOnScreen(visible: boolean) {
+  useAtomMount(visible ? threadListOnScreen.mount : noViewAtom);
+}
+
+/**
+ * For a view that plans from the server's rows (Arrange): while it is mounted, rows show as they
+ * come, as with no list on screen. A replay still waits until its environment is live.
+ */
+export function useLiveThreadRows() {
+  useAtomMount(liveThreadRowView.mount);
+}
+
+const NULL_ROW_KEY_ATOM = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:sidebar-row-thread-key:none"),
+);
+
+// Atom family keeps phone portrait unsubscribed and skips re-renders on unrelated shell updates.
+const sidebarRowThreadKeyAtom = Atom.family((openThreadKey: string) =>
+  Atom.make((get): string | null => {
+    const openThreadRef = parseScopedThreadKey(openThreadKey);
+    if (openThreadRef === null) return openThreadKey;
+    const rowRef = resolveListedAncestorThreadRef(
+      openThreadRef,
+      get(environmentThreadShells.quietThreadShellsAtom),
+    );
+    return scopedThreadKey(rowRef);
+  }),
+);
+
+/** An open subagent, side chat or delegated task has no row; its listed ancestor's row is selected. */
+export function useSidebarRowThreadKey(openThreadKey: string | null): string | null {
+  return useAtomValue(
+    openThreadKey === null ? NULL_ROW_KEY_ATOM : sidebarRowThreadKeyAtom(openThreadKey),
+  );
+}
+
+/** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */
+export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  snapshotAtom: steadyShells.snapshotAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
+  threadFamilyAtom: threadFamilies.familyAtom,
+  hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+}).navigationThreadShellsAtom;
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
@@ -155,12 +310,14 @@ export function sendMessage(
     readonly freshContext?: boolean;
     /** apps/mobile's compact-before-send: `/compact` the idle thread's history, then send. */
     readonly compactFirst?: boolean;
+    /** The model the composer shows; without it, the composer's pick. */
+    readonly modelSelection?: ModelSelection | null;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
-  const pick = settings.modelSelection;
+  const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
@@ -256,5 +413,5 @@ export function warmThread(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }): () => void {
-  return appAtomRegistry.mount(environmentThreads.stateAtom(input.environmentId, input.threadId));
+  return appAtomRegistry.mount(threadStateAtom(input.environmentId, input.threadId));
 }

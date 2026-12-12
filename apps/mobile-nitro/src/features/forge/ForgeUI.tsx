@@ -114,7 +114,7 @@ export function LabelPills(props: {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
               {label.name}
             </Text>
           </View>
@@ -172,7 +172,9 @@ export function TextButton(props: {
       <Text
         fontSize={15}
         fontWeight="semibold"
-        color={props.busy === true ? theme.tertiary : (props.color ?? theme.primary)}
+        color={
+          props.busy === true ? theme.tertiary : (props.color ?? theme.secondaryButtonForeground)
+        }
       >
         {props.busy === true ? m(msg("Loading…")) : props.label}
       </Text>

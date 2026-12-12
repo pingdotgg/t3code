@@ -1,9 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A loopback fake of Cursor's backend drives the real SDK.
+// oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { InteractionUpdate } from "@cursor/sdk";
+import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import {
   CheckpointId,
@@ -48,6 +49,10 @@ import {
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
+
+const layerTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
 const cursorBackendUrl = await vi.hoisted(async () => {
@@ -312,12 +317,7 @@ describe("CursorAdapterV2", () => {
           "read-open": "completed",
           "shell-exit-1": "failed",
         });
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-        ),
-      ),
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect.each([
@@ -592,12 +592,7 @@ describe("CursorAdapterV2", () => {
         assert.deepInclude(completedTurn.providerTurn.turnTokenUsage, usage);
         assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
       }
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
@@ -741,12 +736,7 @@ describe("CursorAdapterV2", () => {
       );
       assert.deepEqual(summarizeRequests, [false, true]);
       assert.notInclude(JSON.stringify(compactionEvents), "Summary of the conversation so far");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("marks failed turns as promptDropped only when Cursor did not checkpoint the run", () =>
@@ -890,12 +880,7 @@ describe("CursorAdapterV2", () => {
         runtime.nativeTurnKept!({ providerThread, nativeTurnId });
       assert.isFalse(yield* kept("native-cursor-run-1"));
       assert.isTrue(yield* kept("native-cursor-run-2"));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("sends T3 instructions to each Cursor conversation that lacks them", () =>
@@ -923,7 +908,7 @@ describe("CursorAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
           browserToolsAvailable: true,
-          capabilities: new Set(device ? ["device"] : []),
+          capabilities: new Set(device ? ["device", "preview"] : []),
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1104,12 +1089,14 @@ describe("CursorAdapterV2", () => {
         return {
           orchestration: sent.includes("## T3 Code orchestration"),
           devices: sent.includes("## T3 Code devices"),
+          browser: sent.includes("## T3 Code browser"),
           runtime: sent.includes("<runtime_info>"),
         };
       });
       const told = (orchestration: boolean, devices: boolean, runtime: boolean) => ({
         orchestration,
         devices,
+        browser: devices,
         runtime,
       });
 
@@ -1257,12 +1244,7 @@ describe("CursorAdapterV2", () => {
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("carries a dropped prompt forward, and resumes a checkpointed one natively", () =>
@@ -1535,12 +1517,7 @@ describe("CursorAdapterV2", () => {
         "as gemini-4-neon",
         "native resume after compaction must not mark invalidated runtime instructions delivered",
       );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("projects Cursor directory trees and lint diagnostics as file search results", () =>
@@ -2017,12 +1994,7 @@ describe("CursorAdapterV2", () => {
           },
         ],
       );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("streams Cursor Task updates into the child thread before the task completes", () =>
@@ -2098,12 +2070,7 @@ describe("CursorAdapterV2", () => {
           { type: "assistant_message", text: "The name is fixture." },
         ],
       );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("fills a Cursor Task child from its saved steps where live updates fell short", () =>
@@ -2179,12 +2146,7 @@ describe("CursorAdapterV2", () => {
         "Read saved.json": "completed",
         "Saved answer.": "completed",
       });
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   const asciiShellChunks = Array.from(
@@ -2339,12 +2301,7 @@ describe("CursorAdapterV2", () => {
         )
         .at(-1);
       assert.equal(output, expected);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect(
@@ -2609,12 +2566,65 @@ describe("CursorAdapterV2", () => {
             },
           ],
         );
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-ancestor-rules-" });
+      const workspace = path.join(home, "repo");
+      const rules = path.join(home, ".cursor", "rules");
+      yield* fileSystem.makeDirectory(workspace);
+      yield* fileSystem.makeDirectory(rules, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(home, "AGENTS.md"), "Ancestor markdown fixture.");
+      yield* fileSystem.writeFileString(
+        path.join(rules, "always.mdc"),
+        "---\nalwaysApply: true\n---\nAncestor Cursor fixture.",
+      );
+      if (symlinksSupported) {
+        const outside = path.join(home, "unrelated.mdc");
+        yield* fileSystem.writeFileString(
+          outside,
+          "---\nalwaysApply: true\n---\nUnrelated fixture.",
+        );
+        yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
+      }
+      const backend = yield* fakeCursorBackend;
+      yield* scopedProcessEnv({
+        HOME: home,
+        USERPROFILE: home,
+        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+      });
+      const agent = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          Agent.create(
+            makeCursorAgentOptions({
+              apiKey: "synthetic-cursor-api-key",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("cursor"),
+                model: "composer-2",
+              },
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: workspace,
+              },
+              threadId: ThreadId.make("cursor-ancestor-rules-thread"),
+              platform: "linux",
+            }),
+          ),
         ),
-      ),
+        (agent) => Effect.sync(() => agent.close()),
+      );
+      yield* Effect.promise(() => agent.send("What is 17 + 25?"));
+
+      const context = yield* Deferred.await(backend.requestContext);
+      assert.isTrue(context.includes("Ancestor markdown fixture."));
+      assert.isTrue(context.includes("Ancestor Cursor fixture."));
+      assert.isFalse(context.includes("Unrelated fixture."));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.live("opens a model added to the account after its workspace already ran an agent", () =>
@@ -3135,12 +3145,7 @@ describe("CursorAdapterV2", () => {
         );
         yield* fileSystem.remove(path.join(home, ".cursor", "mcp.json"));
         assert.deepEqual(yield* loadServers(), {});
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-        ),
-      ),
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect(
@@ -3340,12 +3345,7 @@ describe("CursorAdapterV2", () => {
           providerTurnId,
         });
         assert.equal(cancelled, 1);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-        ),
-      ),
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>
@@ -3494,12 +3494,7 @@ describe("CursorAdapterV2", () => {
         Stream.runCollect,
       );
       assert.lengthOf(gone, 1);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });
 
@@ -3663,10 +3658,7 @@ const scopedProcessEnv = (values: Record<string, string>) =>
 // Loopback stand-in for Cursor's backend: it asks the local SDK runtime for its request
 // context over RunSSE and decodes the RequestContext the SDK appends back (agent.v1 protos).
 const fakeCursorBackend = Effect.gen(function* () {
-  const requestContext = yield* Deferred.make<{
-    readonly commitAttributionMessage: string | undefined;
-    readonly prAttributionMessage: string | undefined;
-  }>();
+  const requestContext = yield* Deferred.make<Buffer>();
   const requestContextExec = protoField(
     2,
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
@@ -3702,10 +3694,7 @@ const fakeCursorBackend = Effect.gen(function* () {
               requestContext,
               context === undefined
                 ? Effect.die(new Error("RequestContextSuccess carried no RequestContext"))
-                : Effect.succeed({
-                    commitAttributionMessage: protoGet(context, 26)?.toString(),
-                    prAttributionMessage: protoGet(context, 27)?.toString(),
-                  }),
+                : Effect.succeed(context),
             );
           }
           response.setHeader("content-type", "application/proto");

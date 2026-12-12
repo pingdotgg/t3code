@@ -43,7 +43,7 @@ import {
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { MessageResolver } from "../../i18n/messages";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { AppState, Platform, Pressable, TextInput as RNTextInput, View } from "react-native";
@@ -595,7 +595,10 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
     },
     disabled: saving,
   });
-  const preventRemove = hasChanges || saving;
+  const discardDictation = voiceInput.discard;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shared recorder must release this draft when its editor closes or changes environments
+  useEffect(() => discardDictation, [discardDictation]);
+  const preventRemove = hasChanges || saving || voiceInput.isBusy;
   usePreventRemove(preventRemove, ({ data }) => {
     if (saved.current) {
       navigation.dispatch(data.action);
@@ -611,7 +614,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
         text: gt`Discard changes`,
         style: "destructive",
         onPress: () => {
-          if (voiceInput.isBusy) voiceInput.cancel();
+          discardDictation();
           discardScheduledTaskEditor();
           navigation.dispatch(data.action);
         },
@@ -803,6 +806,7 @@ function TaskForm({
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
@@ -896,6 +900,7 @@ function TaskForm({
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
+      ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: draft.task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -1025,53 +1030,58 @@ function TaskForm({
           />
         </SettingsSection>
 
-        <SettingsSection
-          title={gt`Destination`}
-          footer={
-            draft.threadMode === "new_thread"
-              ? gt`Each run starts a new thread.`
-              : draft.threadMode === "continue"
-                ? draft.threadId === null
-                  ? gt`Runs continue one conversation. The first run starts the thread. Deleting it also deletes this task.`
-                  : gt`Runs continue one conversation. Deleting it also deletes this task.`
-                : draft.threadId === null
-                  ? gt`Runs share one thread, each in a fresh session without earlier runs' context. The first run starts the thread. Deleting it also deletes this task.`
-                  : gt`Runs share one thread, each in a fresh session without earlier runs' context. Deleting it also deletes this task.`
-          }
-        >
-          {offersThreadModes ? (
-            <SelectRow
-              label={gt`Runs go to`}
-              value={m(THREAD_MODE_LABELS[draft.threadMode])}
-              actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                (mode) => ({
-                  id: mode,
-                  title: m(THREAD_MODE_LABELS[mode]),
-                  state: draft.threadMode === mode ? "on" : undefined,
-                }),
-              )}
-              onSelect={(id) => {
-                if (id === "new_thread")
-                  setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
-                else if (id === "continue" || id === "fresh_session")
-                  setDraft((current) => ({ ...current, threadMode: id }));
-              }}
-            />
-          ) : null}
-          {!offersThreadModes || draft.threadMode !== "new_thread" ? (
-            <PickerRow
-              label={gt`Thread`}
-              borderTop={offersThreadModes}
-              value={
-                draft.threadId === null && draft.threadMode !== "new_thread"
-                  ? gt`Started by the first run`
-                  : destinationLabel
-              }
-              onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
-              disabled={!draft.projectId || saving || dictationPending || environmentUnavailable}
-            />
-          ) : null}
-        </SettingsSection>
+        {offersThreadModes || draft.threadMode !== "new_thread" ? (
+          <SettingsSection
+            title={gt`Destination`}
+            footer={
+              draft.threadMode === "new_thread"
+                ? gt`Each run starts a new thread.`
+                : draft.threadMode === "continue"
+                  ? draft.threadId === null
+                    ? gt`Runs continue one conversation. The first run starts the thread. Deleting it also deletes this task.`
+                    : gt`Runs continue one conversation. Deleting it also deletes this task.`
+                  : draft.threadId === null
+                    ? gt`Runs share one thread, each in a fresh session without earlier runs' context. The first run starts the thread. Deleting it also deletes this task.`
+                    : gt`Runs share one thread, each in a fresh session without earlier runs' context. Deleting it also deletes this task.`
+            }
+          >
+            {offersThreadModes ? (
+              <SelectRow
+                label={gt`Runs go to`}
+                value={m(THREAD_MODE_LABELS[draft.threadMode])}
+                actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
+                  (mode) => ({
+                    id: mode,
+                    title: m(THREAD_MODE_LABELS[mode]),
+                    state: draft.threadMode === mode ? "on" : undefined,
+                  }),
+                )}
+                onSelect={(id) => {
+                  if (id === "new_thread")
+                    setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
+                  else if (id === "continue" || id === "fresh_session")
+                    setDraft((current) => ({ ...current, threadMode: id }));
+                }}
+              />
+            ) : null}
+            {draft.threadMode !== "new_thread" ? (
+              <PickerRow
+                label={gt`Thread`}
+                borderTop={offersThreadModes}
+                value={destinationLabel}
+                onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
+                // Without thread modes there is no way back to a new thread each run, so stay read-only.
+                disabled={
+                  !offersThreadModes ||
+                  !draft.projectId ||
+                  saving ||
+                  dictationPending ||
+                  environmentUnavailable
+                }
+              />
+            ) : null}
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection title={gt`Workspace`}>
           <SelectRow
@@ -1437,6 +1447,22 @@ function TaskForm({
               ) : null}
             </>
           )}
+          {offersGateScripts && draft.schedule.mode !== "webhook" ? (
+            <>
+              <FormField
+                label={gt`Gate script (optional)`}
+                value={draft.gateScript}
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
+                placeholder='test -n "$(git status --porcelain)"'
+                disabled={saving}
+                borderTop
+                onChange={(gateScript) => setDraft((current) => ({ ...current, gateScript }))}
+              />
+              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+                <T>Runs before each scheduled run. The agent starts only if it exits 0.</T>
+              </Text>
+            </>
+          ) : null}
           <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
             <Text textRole="body" className="min-w-0 flex-1 text-foreground">
               {gt({ context: "switch label, whether the task runs" })`Enabled`}

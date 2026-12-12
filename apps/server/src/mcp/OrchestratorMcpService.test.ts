@@ -1515,9 +1515,14 @@ describe("OrchestratorMcpService provider resolution", () => {
           hasReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
           getThreadRecords: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId ? parentProjection([task]) : childProjection,
+            ),
+          getProjectThreadRecords: (input) =>
+            Effect.succeed(
+              input.threadId === parentThreadId ? parentProjection([task]) : childProjection,
             ),
           getThreadEventSequence: () => Effect.succeed(0),
           delegatedTaskResultPending: () => Effect.succeed(false),
@@ -1572,8 +1577,40 @@ describe("OrchestratorMcpService provider resolution", () => {
           completionWake: "always",
         });
 
-        yield* service.waitForThread(scope, { threadId: parentThreadId, ...budget });
-        assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
+        if (scenario.timeoutMs === undefined) {
+          yield* service.waitForThread(scope, { threadId: parentThreadId });
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
+        } else {
+          const overCap = yield* service
+            .waitForThread(scope, { threadId: parentThreadId, timeoutMs: scenario.timeoutMs })
+            .pipe(Effect.flip);
+          assert.equal(overCap.code, "invalid_request");
+          assert.include(overCap.message, "45000");
+          const nonPositive = yield* service
+            .waitForThread(scope, { threadId: parentThreadId, timeoutMs: 0 })
+            .pipe(Effect.flip);
+          assert.equal(nonPositive.code, "invalid_request");
+          assert.include(nonPositive.message, "45000");
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), []);
+
+          yield* service.waitForThread(scope, {
+            threadId: parentThreadId,
+            timeoutMs: scenario.budgetMs,
+          });
+          // Older linked peers still send 50 s slices and stay compatible.
+          yield* service.waitForThread(
+            {
+              ...scope,
+              thread: undefined,
+              client: { sessionId: "peer", label: "peer", access: "auto", linked: true },
+            },
+            { threadId: parentThreadId, timeoutMs: 50_000 },
+          );
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [
+            scenario.budgetMs,
+            scenario.budgetMs,
+          ]);
+        }
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
@@ -1948,7 +1985,12 @@ describe("OrchestratorMcpService provider resolution", () => {
           driver: ProviderDriverKind.make("opencode"),
         }),
         models: [
-          ...opencodeSlugs.map((slug) => model(slug, { isLegacy: slug === "oc/m03" })),
+          ...opencodeSlugs.map((slug) =>
+            model(slug, {
+              isLegacy: slug === "oc/m03",
+              ...(slug === "oc/m10" ? { aliases: ["oc/m10-previous"] } : {}),
+            }),
+          ),
           model("oc-custom", { isCustom: true }),
         ],
       },
@@ -1974,7 +2016,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ServerSettings.layerTest({
                   favorites: [
                     { provider: codexInstanceId, model: "gpt-4" },
-                    { provider: opencodeInstanceId, model: "oc/m10" },
+                    { provider: opencodeInstanceId, model: "oc/m10-previous" },
                   ],
                   providerModelPreferences: {
                     [opencodeInstanceId]: { hiddenModels: ["oc/m02"], modelOrder: ["oc/m12"] },
@@ -2060,6 +2102,24 @@ describe("OrchestratorMcpService provider resolution", () => {
           models: ["gpt-5"],
           omitted: 0,
         });
+      }),
+    );
+
+    it.effect("search matches accents written precomposed or with combining marks", () =>
+      Effect.gen(function* () {
+        // The name is decomposed (NFD); searches arrive in either form, or as an unaccented prefix.
+        const [codex, opencode] = catalog;
+        const providers = [
+          { ...codex!, models: [...codex!.models, model("gpt-7", { name: "Cafe\u0301" })] },
+          opencode!,
+        ];
+        for (const search of ["cafe", "caf\u00e9", "CAFE\u0301"]) {
+          assert.deepEqual(listing(yield* capabilitiesWith(search, providers))[0], {
+            id: codexInstanceId,
+            models: ["gpt-7"],
+            omitted: 0,
+          });
+        }
       }),
     );
 
@@ -2172,6 +2232,62 @@ describe("OrchestratorMcpService provider resolution", () => {
           );
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
       }),
+  );
+
+  it.effect("re-probes a signed-out provider before reporting it unable to run a child task", () =>
+    Effect.gen(function* () {
+      const piInstanceId = ProviderInstanceId.make("pi");
+      const pi = providerSnapshot({
+        instanceId: piInstanceId,
+        driver: ProviderDriverKind.make("pi"),
+        model: "pi-model",
+      });
+      const codex = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+      });
+      let providers: ReadonlyArray<ServerProvider> = [
+        codex,
+        { ...pi, status: "warning", auth: { status: "unauthenticated" } },
+      ];
+      const refreshedInstances: Array<ProviderInstanceId> = [];
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(parentProjection([])),
+        }),
+        ServerSettings.layerTest({
+          providerInstances: {
+            [piInstanceId]: { driver: ProviderDriverKind.make("pi"), enabled: true },
+          },
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.sync(() => providers),
+          refreshInstance: (instanceId) =>
+            Effect.sync(() => {
+              refreshedInstances.push(instanceId);
+              providers = [codex, pi];
+              return providers;
+            }),
+        }),
+        adapterRegistryLayer([codexInstanceId, piInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const capabilities = yield* service.capabilities(scope);
+        const entry = capabilities.providers.find(
+          (provider) => provider.providerInstanceId === piInstanceId,
+        );
+        assert.equal(entry?.canRunChildTask, true);
+        assert.deepEqual(refreshedInstances, [piInstanceId]);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+    }),
   );
 
   // docs/user/multi-repo-projects.md: each repository branches from the thread's base branch.
@@ -2783,6 +2899,11 @@ describe("OrchestratorMcpService provider resolution", () => {
               expected: "a".repeat(80),
             },
             {
+              // Segmenter splits the Myanmar vowel sign ာ off its letter, so the letter goes too.
+              prompt: `${"a".repeat(76)}\u1000\u102c and more work.`,
+              expected: `${"a".repeat(76)}...`,
+            },
+            {
               title: "Auth review",
               prompt: "Review the auth flow\nmore",
               expected: "Auth review",
@@ -2852,6 +2973,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     (placement) =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("codex");
+        const options = [{ id: "reasoningEffort", value: "medium" }];
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
           {
             instanceId: codexInstanceId,
@@ -2958,7 +3080,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             threadId: parentThreadId,
             projectId,
             title: "MCP parent",
-            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4", options },
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
@@ -2994,6 +3116,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(task?.status, "running");
           assert.equal(task?.title, "Review change");
           if (placement === "remote") assert.equal(task?.remoteChild?.title, "Review change");
+          // Local and linked tasks both report the options they were launched with.
+          assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);
           assert.equal(
             task?.completionWake,
             "always",
@@ -3382,6 +3506,26 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
 
+    it.effect("lists tasks without their prompts unless one task is named", () =>
+      Effect.gen(function* () {
+        const upserted = yield* Ref.make(0);
+        const named = task({});
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(service([named], null, upserted)),
+        );
+        const listed = yield* mcp.listScheduledTasks(supervisedClient, { projectId });
+        assert.deepEqual(
+          listed.tasks.map((summary) => [summary.scheduledTaskId, summary.prompt]),
+          [[named.id, undefined]],
+        );
+        const one = yield* mcp.listScheduledTasks(supervisedClient, {
+          projectId,
+          scheduledTaskId: named.id,
+        });
+        assert.equal(one.tasks[0]?.prompt, named.prompt);
+      }),
+    );
+
     it.effect("returns a webhook URL when creating a task, not when updating it", () =>
       Effect.gen(function* () {
         const upserted = yield* Ref.make(0);
@@ -3725,6 +3869,56 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { instanceId: peerId, model: inherited.model, options: override },
           },
           {
+            name: "change provider without a model skips hidden models and follows the user's order",
+            settings: {
+              providerModelPreferences: {
+                [peerId]: {
+                  hiddenModels: [inherited.model],
+                  modelOrder: ["removed", "removed", inherited.model, "peer-third"],
+                },
+              },
+            },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: "peer-third" },
+          },
+          {
+            name: "change provider without a model falls back to the first listed model when every model is hidden",
+            settings: {
+              providerModelPreferences: {
+                [peerId]: {
+                  hiddenModels: [inherited.model, "peer-second", "peer-third"],
+                  modelOrder: [],
+                },
+              },
+            },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: inherited.model },
+          },
+          {
+            name: "a retry resolves the default from the provider's own order, not the user's star",
+            retry: true,
+            settings: { favorites: [{ provider: peerId, model: "peer-third" }] },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: inherited.model },
+          },
+          {
+            name: "a retry is not refused for options its model no longer accepts",
+            retry: true,
+            target: { model: "ultracode-model", options: { effort: "low" } },
+            expected: { instanceId: codexInstanceId, model: "ultracode-model" },
+          },
+          {
+            name: "change provider without a model prefers the user's top starred model",
+            settings: {
+              favorites: [{ provider: peerId, model: "peer-second-previous" }],
+              providerModelPreferences: {
+                [peerId]: { hiddenModels: [inherited.model], modelOrder: ["peer-third"] },
+              },
+            },
+            target: { providerInstanceId: peerId },
+            expected: { instanceId: peerId, model: "peer-second" },
+          },
+          {
             name: "Antigravity model with a thinking suffix",
             target: { providerInstanceId: antigravityId, model: "gemini-4-neon-high" },
             expected: {
@@ -3780,7 +3974,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              hasReceipt: () => Effect.succeed(false),
+              hasReceipt: () => Effect.succeed("retry" in testCase),
               assertProviderInstanceEnabled: () => Effect.void,
               getThreadRecords: (threadId) =>
                 Effect.succeed(
@@ -3800,7 +3994,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   } as never;
                 }),
             }),
-            ServerSettings.layerTest(),
+            ServerSettings.layerTest("settings" in testCase ? testCase.settings : {}),
             providerRegistryLayer([
               {
                 ...providerSnapshot({
@@ -3837,7 +4031,16 @@ describe("OrchestratorMcpService provider resolution", () => {
                   },
                 ],
               },
-              providerSnapshot({ instanceId: peerId, driver, model: inherited.model }),
+              {
+                ...providerSnapshot({ instanceId: peerId, driver, model: inherited.model }),
+                models: [inherited.model, "peer-second", "peer-third"].map((model) => ({
+                  slug: model,
+                  name: model,
+                  isCustom: false,
+                  capabilities: null,
+                  ...(model === "peer-second" ? { aliases: ["peer-second-previous"] } : {}),
+                })),
+              },
               {
                 ...providerSnapshot({
                   instanceId: antigravityId,
@@ -4032,7 +4235,6 @@ describe("OrchestratorMcpService thread lookup", () => {
     client: { sessionId: "thread-lookup", label: "Claude Code", access: "full-access" },
     capabilities: new Set(["orchestration"]),
     issuedAt: 1,
-    linkedEnvironments: false,
   };
   const service = (
     shells: ReadonlyArray<OrchestrationV2ThreadShell>,

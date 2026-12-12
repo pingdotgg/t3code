@@ -7,14 +7,17 @@ import {
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
 } from "@t3tools/client-runtime/source-control-clients";
 import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import * as Schema from "effect/Schema";
+import type { AsyncResult } from "effect/reactivity";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   GitCommandError,
@@ -473,6 +476,22 @@ export function latestPullRequestReviewOutcomes(
   return [...latest.values()].filter((entry) => entry.outcome !== "dismissed");
 }
 
+export function resolvePullRequestViewerReview(input: {
+  readonly viewer: string | undefined;
+  readonly author: PullRequestActor | null;
+  readonly state: PullRequestState;
+  readonly isDraft: boolean;
+  readonly canApprove: boolean;
+  readonly outcomes: ReadonlyArray<PullRequestReviewOutcomeEntry>;
+}): "approve" | "approved" | null {
+  if (input.state !== "open" || input.isDraft || !input.canApprove) return null;
+  const viewer = input.viewer?.toLowerCase();
+  // Logins are case-insensitive on every host we support.
+  if (viewer === undefined || input.author?.login.toLowerCase() === viewer) return null;
+  const own = input.outcomes.find((entry) => entry.actor?.login.toLowerCase() === viewer);
+  return own?.outcome === "approved" && !own.stale ? "approved" : "approve";
+}
+
 export interface PullRequestTimelineEvent {
   readonly id: string;
   readonly at: string;
@@ -535,9 +554,14 @@ export function groupPullRequestTimelineConversations(
   return rows;
 }
 
+/** Drops surrounding blank lines but keeps leading spaces: four of them open an indented code block on the host. */
+export function trimCommentBody(body: string): string {
+  return body.replace(/^\s*\n/u, "").trimEnd();
+}
+
 /** Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. */
 export function visibleBody(body: string): string | null {
-  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : body.trim();
+  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : trimCommentBody(body);
 }
 
 function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineEvent {
@@ -720,20 +744,32 @@ export type PullRequestLinkSubject =
 
 const LINK_EXCERPT_LENGTH = 280;
 
-/** The words of a markdown body, without markup, HTML or images, for a short preview. */
-function markdownExcerpt(body: string): string | null {
+/** The words of a markdown body, without markup, HTML tags or images, for a short preview. */
+function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   const words: string[] = [];
-  const visit = (node: Nodes) => {
-    if (node.type === "text") words.push(node.value);
-    if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
-      words.push(" ");
-    if (node.type === "element" && node.tagName === "pre") return;
+  // Raw HTML stays in the tree, so a `<br>`, `<img>` or block tag between words still parts them.
+  // A loop, not recursion: raw HTML can nest deeper than the call stack. A string is a separator.
+  const pending: Array<{ node: Nodes; inCode: boolean } | string> = [
+    { node: markdownTree(body), inCode: false },
+  ];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (typeof next === "string") {
+      words.push(next);
+      continue;
+    }
+    const { node, inCode } = next;
+    if (node.type === "text") {
+      words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
+    }
+    const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
+    if (block || (node.type === "element" && node.tagName === "img")) words.push(" ");
+    if (node.type === "element" && node.tagName === "pre") continue;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (
       node.type === "element" &&
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
-      return;
+      continue;
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
@@ -744,9 +780,14 @@ function markdownExcerpt(body: string): string | null {
         }
       }
     }
-    if ("children" in node) for (const child of node.children) visit(child);
-  };
-  visit(markdownTree(body, { skipHtml: true }));
+    const code = inCode || (node.type === "element" && node.tagName === "code");
+    if (block) pending.push(" ");
+    if ("children" in node) {
+      for (let index = node.children.length - 1; index >= 0; index--) {
+        pending.push({ node: node.children[index]!, inCode: code });
+      }
+    }
+  }
   const text = words.join("").replace(/\s+/gu, " ").trim();
   if (text === "") return null;
   if (text.length <= LINK_EXCERPT_LENGTH) return text;
@@ -787,7 +828,11 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    excerpt: markdownExcerpt(found.body),
+    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
+    excerpt: markdownExcerpt(
+      found.body,
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
+    ),
   };
 }
 
@@ -1795,6 +1840,40 @@ export function resolveDisplayedPullRequestDetail(input: {
   return link !== undefined && (link.authority ?? link.host) === input.reference.host.toLowerCase()
     ? input.cached
     : null;
+}
+
+export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
+
+export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {
+  return tab !== "guide";
+}
+
+export function shouldLoadPullRequestActivity(input: {
+  readonly activeTab: PullRequestActivityTab;
+  readonly mountedTabs?: ReadonlySet<PullRequestActivityTab> | null;
+  readonly activityIntent?: boolean;
+  readonly backgroundThread?: boolean;
+  readonly hasTimelineReveal?: boolean;
+}): boolean {
+  if (input.backgroundThread === true) return false;
+  if (input.hasTimelineReveal === true || input.activityIntent === true) return true;
+  if (pullRequestTabUsesActivity(input.activeTab)) return true;
+  if (input.mountedTabs != null) {
+    for (const mounted of input.mountedTabs) {
+      if (pullRequestTabUsesActivity(mounted)) return true;
+    }
+  }
+  return false;
+}
+
+export function shouldRefreshPullRequestActivityRead(
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  staleTimeMs: number,
+  now = Date.now(),
+): boolean {
+  if (result.waiting) return false;
+  if (result._tag === "Failure") return true;
+  return result._tag === "Success" && now - result.timestamp >= staleTimeMs;
 }
 
 const OBSERVATION_STAMPS = new Set(["observedAt", "readAt"]);

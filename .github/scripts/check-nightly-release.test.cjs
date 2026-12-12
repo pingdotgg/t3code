@@ -3,6 +3,7 @@ const test = require("node:test");
 const {
   assertCommitOnDefaultBranch,
   assertReleaseSource,
+  assertNightlyOrder,
   shouldReleaseNightly,
 } = require("./check-nightly-release.cjs");
 
@@ -106,16 +107,16 @@ function fixture({ releases = [nightly(7)], pages = [releases], comparisonStatus
   };
 }
 
-test("uses publication time, not release order or the tagged commit date", async () => {
+test("a recent retry of an older nightly still starts the six-hour gap", async () => {
   const { options } = fixture({
-    releases: [nightly(10), nightly(1), nightly(20, { tagName: "nightly-v0.9.0" })],
+    releases: [nightly(10), nightly(1, { tagName: "v1.0.1-nightly.20260905.99" })],
   });
   assert.equal(await shouldReleaseNightly(options), false);
 });
 
 test("compares against the newest nightly across pages once the gap has passed", async () => {
   const { options, calls } = fixture({
-    pages: [[nightly(10, { tagName: "v1.0.1-nightly.20260905.100" })], [nightly(8)]],
+    pages: [[nightly(8, { tagName: "v1.0.1-nightly.20260905.99" })], [nightly(10)]],
   });
   assert.equal(await shouldReleaseNightly(options), true);
   assert.deepEqual(
@@ -146,7 +147,7 @@ function nightlyCommitFixture({ releases, pages, commitSha = "abc123" }) {
 test("stable releases resolve the commit of the newest published nightly", async () => {
   const { options, refs } = nightlyCommitFixture({
     releases: [
-      nightly(10, { tagName: "v1.0.1-nightly.20260905.100" }),
+      nightly(0, { tagName: "v1.0.1-nightly.20260905.100" }),
       nightly(1, { tagName: "v1.0.1-nightly.20260905.123" }),
       nightly(0, { tagName: "v1.0.0" }),
       nightly(0, { isDraft: true, tagName: "v1.0.1-nightly.20260905.999" }),
@@ -161,7 +162,7 @@ test("stable releases resolve the commit of the newest published nightly", async
   assert.deepEqual(refs, ["v1.0.1-nightly.20260905.123"]);
 });
 
-const { readNightlyUpdateFeed } = require("./check-nightly-release.cjs");
+const { readNightlyPointer, readNightlyUpdateFeed } = require("./check-nightly-release.cjs");
 
 // GitHub percent-encodes tag names in the feed, and any tag in the repository takes a slot.
 const atomEntry = (tag) =>
@@ -170,22 +171,76 @@ const atomFeed = (tags) => new Response(`<feed>${tags.map(atomEntry).join("")}</
 const NEWEST = "v1.0.1-nightly.20260905.123";
 const OLDER = "v1.0.1-nightly.20260905.100";
 
-// `feed` is one response for every read, or a list read in order whose last entry repeats.
+test("an older run cannot replace a shipped nightly, even on a different day", async () => {
+  const { options } = fixture();
+  await assert.rejects(
+    assertNightlyOrder({ ...options, tag: "v1.0.1-nightly.20260906.100" }),
+    /A newer nightly already shipped/,
+  );
+  await assertNightlyOrder({ ...options, tag: NEWEST });
+
+  const inverted = fixture({
+    releases: [
+      nightly(2, { tagName: NEWEST }),
+      nightly(1, { tagName: "v1.0.1-nightly.20260906.100" }),
+    ],
+  });
+  await assert.rejects(
+    assertNightlyOrder({ ...inverted.options, tag: "v1.0.1-nightly.20260907.110" }),
+    new RegExp(`A newer nightly already shipped: ${NEWEST}`),
+  );
+  await assertNightlyOrder({ ...inverted.options, tag: "v1.0.1-nightly.20260907.124" });
+});
+
 function updateFeedFixture({ feed, pointer }) {
   const { options } = fixture({
-    releases: [nightly(1), nightly(0, { tagName: "v1.0.2-preview.1" })],
+    releases: [
+      nightly(1),
+      nightly(0, { tagName: OLDER }),
+      nightly(0, { tagName: "v1.0.2-preview.1" }),
+    ],
   });
-  const feeds = [feed].flat();
-  options.fetch = async (url) =>
-    url === "https://github.com/example/app/releases.atom"
-      ? (feeds.length > 1 ? feeds.shift() : feeds[0]).clone()
-      : url === "https://github.com/example/app/releases/download/update-feed/nightly.json"
-        ? pointer
-        : assert.fail(`unexpected fetch ${url}`);
+  const pointers = [pointer].flat();
+  options.fetch = async (url) => {
+    if (url === "https://github.com/example/app/releases.atom") return feed;
+    assert.equal(url, "https://github.com/example/app/releases/download/update-feed/nightly.json");
+    const response = pointers.length > 1 ? pointers.shift() : pointers[0];
+    return response instanceof Response ? response.clone() : response;
+  };
   options.sleeps = [];
   options.sleep = async (ms) => void options.sleeps.push(ms);
   return options;
 }
+
+test("update feed check reads the pointer again after a stray error status", async () => {
+  const options = updateFeedFixture({
+    feed: atomFeed([NEWEST]),
+    // `Response` refuses a status above 599, which GitHub has sent.
+    pointer: [{ ok: false, status: 618 }, Response.json({ tag_name: NEWEST })],
+  });
+  const { pointerTag } = await readNightlyUpdateFeed(options);
+  assert.equal(pointerTag, NEWEST);
+  assert.deepEqual(options.sleeps, [10_000]);
+});
+
+test("pointer verification retries until the repaired tag is served and fails if it stays stale", async () => {
+  const recovered = updateFeedFixture({
+    feed: atomFeed([NEWEST]),
+    pointer: [Response.json({ tag_name: OLDER }), Response.json({ tag_name: NEWEST })],
+  });
+  assert.equal(await readNightlyPointer({ ...recovered, expectedTag: NEWEST }), NEWEST);
+  assert.deepEqual(recovered.sleeps, [10_000]);
+
+  const stuck = updateFeedFixture({
+    feed: atomFeed([NEWEST]),
+    pointer: Response.json({ tag_name: OLDER }),
+  });
+  await assert.rejects(
+    readNightlyPointer({ ...stuck, expectedTag: NEWEST }),
+    new RegExp(`Expected nightly\\.json to offer ${NEWEST}, got ${OLDER}`),
+  );
+  assert.deepEqual(stuck.sleeps, [10_000, 10_000]);
+});
 
 const missing = () => new Response("Not Found", { status: 404 });
 // HTTP 200, then the connection drops before the body arrives.

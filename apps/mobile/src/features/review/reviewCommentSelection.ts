@@ -4,15 +4,18 @@ import * as Schema from "effect/Schema";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import {
   collectComposerContextReferences,
+  formatComposerContextReference,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
 import {
+  buildReviewCommentContextRecord,
   formatReviewCommentContext,
+  relocateReviewComment,
   type ReviewCommentTarget as SharedReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 
-import type { ReviewRenderableLineRow } from "./reviewModel";
+import type { ReviewRenderableFile, ReviewRenderableLineRow } from "./reviewModel";
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -149,6 +152,15 @@ export function startReviewCommentRange(
   setSelection({ scope, target: null, pending });
 }
 
+/** Selects an anchor line immediately as both the pending range start and active single-line target. */
+export function selectReviewCommentAnchor(
+  scope: ReviewCommentSelectionScope,
+  pending: PendingReviewCommentRange,
+  target: ReviewCommentTarget,
+) {
+  setSelection({ scope, target, pending });
+}
+
 export function clearReviewCommentTarget() {
   setSelection(EMPTY_SELECTION);
 }
@@ -232,6 +244,20 @@ export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResol
       );
 }
 
+const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
+  ["File comment", msg("File comment")],
+  ["File excerpt", msg("File excerpt")],
+  ["Review guide", msg("Review guide")],
+]);
+
+/** A stored review comment `sectionTitle` in the UI language; the record itself stays English. */
+export function reviewCommentSectionText(sectionTitle: string, resolve: MessageResolver): string {
+  const known = REVIEW_SECTION_TITLES.get(sectionTitle);
+  if (known !== undefined) return resolve(known);
+  const number = /^PR #(\d+) review$/u.exec(sectionTitle)?.[1];
+  return number === undefined ? sectionTitle : resolve(msg`PR #${{ number }} review`);
+}
+
 /** A review comment chip's stored "app.ts +3 to +5" label with its range in the UI language. */
 export function reviewCommentChipLabel(
   label: string,
@@ -279,12 +305,11 @@ function parseReviewInlineComment(
 
 const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
 
-/** Parses only the generated block, so markup in the note cannot end it or open its fence. */
+/** Builds a bounded context record directly, so markup in the note cannot end a block or fence. */
 export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment: string) {
-  const draft = upgradeLegacyContextMessage(formatReviewCommentContext(target, ""));
-  const record = { ...draft.records[0], text: comment.trim() };
+  const record = buildReviewCommentContextRecord(target, comment);
   return isReviewCommentContextRecord(record)
-    ? { text: draft.text, records: [record] }
+    ? { text: formatComposerContextReference(record), records: [record] }
     : upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
 }
 export function parseReviewInlineComments(
@@ -344,6 +369,39 @@ export function parseReviewInlineComments(
     });
   }
   return comments;
+}
+
+/**
+ * The draft with its queued comments on `sectionId` moved onto the lines they quote in `files`,
+ * chips included, or null when none moved.
+ */
+export function relocateDraftReviewComments(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+  sectionId: string,
+  files: ReadonlyArray<ReviewRenderableFile>,
+): { text: string; context: OrchestrationMessageContext } | null {
+  if (!context) return null;
+  const moved = new Map<string, ReviewCommentContextRecord>();
+  const records = context.records.map((record) => {
+    if (record.kind !== "review-comment" || "payload" in record || record.sectionId !== sectionId) {
+      return record;
+    }
+    const file = files.find((candidate) => candidate.path === record.filePath);
+    const lines = file?.rows.filter((row): row is ReviewRenderableLineRow => row.kind === "line");
+    const relocated = lines && relocateReviewComment(record, lines);
+    if (!relocated) return record;
+    moved.set(record.contextId, relocated);
+    return relocated;
+  });
+  if (moved.size === 0) return null;
+  return {
+    text: replaceComposerContextReferences(text, (reference) => {
+      const record = moved.get(reference.contextId);
+      return record ? formatComposerContextReference(record) : reference.source;
+    }),
+    context: { ...context, records },
+  };
 }
 
 export function parseReviewCommentMessageSegments(
