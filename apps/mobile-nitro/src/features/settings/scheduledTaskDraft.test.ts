@@ -3,6 +3,7 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  EnvironmentId,
   ProviderInstanceId,
   type ScheduledTask,
   ScheduledTaskId,
@@ -16,14 +17,45 @@ import {
   editDraft,
   hasScheduledTaskDraftChanges,
   moveDraftToThread,
+  rebaseScheduledTaskEditorSession,
   scheduledTaskDefaultModel,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
+import { scheduleFromDraft } from "./scheduledTaskForm.ts";
 
 const projectA = ProjectId.make("project-a");
 const projectB = ProjectId.make("project-b");
 const thread1 = ThreadId.make("thread-1");
 const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+
+const task = {
+  id: ScheduledTaskId.make("task"),
+  title: "Review issues",
+  prompt: "Review open issues",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 60_000 },
+  projectId: projectA,
+  threadId: thread1,
+  threadMode: "continue",
+  workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
+  modelSelection: selection,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  createdBy: "user",
+  creationSource: "mobile",
+  createdAt: "2026-09-17T00:00:00.000Z",
+  updatedAt: "2026-09-17T00:00:00.000Z",
+  nextRunAt: null,
+  lastRunAt: null,
+  lastRunStatus: "never",
+  lastRunError: null,
+  runCount: 0,
+} satisfies ScheduledTask;
+
+function editorSession(saved: ScheduledTask) {
+  const draft = editDraft(saved);
+  return { key: "session", environmentId: EnvironmentId.make("env"), draft, base: draft };
+}
 
 describe("scheduledTaskDraft", () => {
   it("defaults new drafts to a new worktree starting from origin in full-access mode", () => {
@@ -68,29 +100,6 @@ describe("scheduledTaskDraft", () => {
   });
 
   it("restores the saved thread and checkout when the project changes back", () => {
-    const task = {
-      id: ScheduledTaskId.make("task"),
-      title: "Review issues",
-      prompt: "Review open issues",
-      enabled: true,
-      schedule: { type: "interval", everyMs: 60_000 },
-      projectId: projectA,
-      threadId: thread1,
-      threadMode: "continue",
-      workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
-      modelSelection: selection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      createdBy: "user",
-      creationSource: "mobile",
-      createdAt: "2026-09-17T00:00:00.000Z",
-      updatedAt: "2026-09-17T00:00:00.000Z",
-      nextRunAt: null,
-      lastRunAt: null,
-      lastRunStatus: "never",
-      lastRunError: null,
-      runCount: 0,
-    } satisfies ScheduledTask;
     const moved = changeDraftProject(editDraft(task), projectB);
     expect(moved).toMatchObject({ threadId: null, checkoutPath: "" });
     expect(changeDraftProject(moved, projectA)).toMatchObject({
@@ -146,5 +155,74 @@ describe("scheduledTaskDraft", () => {
     expect(
       hasScheduledTaskDraftChanges(initial, { ...initial, runtimeMode: "approval-required" }),
     ).toBe(true);
+  });
+
+  it("keeps what the user changed when the task is updated elsewhere", () => {
+    const opened = editorSession({ ...task, threadId: null });
+    const edited = {
+      ...opened,
+      draft: { ...opened.draft, prompt: "Check all open tickets", enabled: false },
+    };
+    const paused = rebaseScheduledTaskEditorSession(edited, {
+      ...task,
+      enabled: false,
+      title: "Triage",
+    });
+    expect(paused.draft).toMatchObject({
+      prompt: "Check all open tickets",
+      title: "Triage",
+      enabled: false,
+      threadId: thread1,
+    });
+    // The server reaching the user's value and leaving it again does not undo their choice.
+    expect(rebaseScheduledTaskEditorSession(paused, task).draft).toMatchObject({
+      prompt: "Check all open tickets",
+      title: "Review issues",
+      enabled: false,
+    });
+  });
+
+  it("keeps a checkout saved elsewhere out of a project chosen here", () => {
+    const rooted = {
+      ...task,
+      threadId: null,
+      threadMode: "new_thread",
+      workspaceStrategy: { type: "root" },
+    } satisfies ScheduledTask;
+    const opened = editorSession(rooted);
+    const rebased = rebaseScheduledTaskEditorSession(
+      { ...opened, draft: changeDraftProject(opened.draft, projectB) },
+      { ...rooted, workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" } },
+    );
+    expect(rebased.draft).toMatchObject({
+      projectId: projectB,
+      workspace: "root",
+      checkoutPath: "",
+    });
+  });
+
+  it("takes a webhook limit saved elsewhere while its filters are being edited", () => {
+    const webhook = {
+      ...task,
+      schedule: {
+        type: "webhook",
+        signature: null,
+        filters: [{ path: "body.action", op: "equals", value: "opened" }],
+      },
+    } satisfies ScheduledTask;
+    const opened = editorSession(webhook);
+    const filters = opened.draft.schedule.filters.map((filter) => ({
+      ...filter,
+      value: "reopened",
+    }));
+    const rebased = rebaseScheduledTaskEditorSession(
+      { ...opened, draft: { ...opened.draft, schedule: { ...opened.draft.schedule, filters } } },
+      { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5 } },
+    );
+    expect(rebased.draft.schedule).toMatchObject({ maxDeliveryAgeMinutes: "5", filters });
+    expect(scheduleFromDraft(rebased.draft.schedule)).toMatchObject({
+      maxDeliveryAgeMinutes: 5,
+      filters: [{ path: "body.action", op: "equals", value: "reopened" }],
+    });
   });
 });

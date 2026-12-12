@@ -11113,6 +11113,16 @@
   "3a02a2fef4bc8115": "Activité",
   "2e3883e61e916493": "image",
   "ba2e438fdf4bed98": "Appels d’outils",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent actif"],
+        "other": [["count"], " agents actifs"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Script de configuration",
   "573cc24c455d486e": [
     "La configuration en arrière-plan est toujours en cours : ",
@@ -23423,6 +23433,10 @@
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
   "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "291741e84bb0c0fd": "Redimensionner les images jointes",
+  "0385e3e3daecde0e": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils. Enregistré sur cet appareil.",
+  "1665f300c7036112": "Réinitialiser le redimensionnement des images jointes par défaut",
+  "299583213d216715": "redimensionner réduire 2000px original pleine résolution photo capture envoi éditeur",
   "ade31d8f3cd4a6ba": [
     "Copier le lien ",
     [
@@ -23538,6 +23552,7 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
+  "eaf3beb8101eccd9": "Aucune sélection",
   "67a10643fda05f80": [
     "Exécutez ",
     ["command"],

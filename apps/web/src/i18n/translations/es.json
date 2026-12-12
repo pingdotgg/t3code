@@ -11036,6 +11036,16 @@
   "3a02a2fef4bc8115": "Actividad",
   "2e3883e61e916493": "imagen",
   "ba2e438fdf4bed98": "Llamadas a herramientas",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente activo"],
+        "other": [["count"], " agentes activos"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Script de configuración",
   "573cc24c455d486e": [
     "La configuración en segundo plano aún se está ejecutando: ",
@@ -23316,6 +23326,10 @@
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "291741e84bb0c0fd": "Redimensionar imágenes adjuntas",
+  "0385e3e3daecde0e": "Escala las imágenes adjuntas a un máximo de 2000px en el lado más largo. Desactívalo para conservar las dimensiones originales hasta 10 MB; algunos proveedores rechazan imágenes muy grandes en hilos largos. Se guarda en este dispositivo.",
+  "1665f300c7036112": "Restablecer el redimensionamiento de imágenes adjuntas al valor predeterminado",
+  "299583213d216715": "redimensionar escalar reducir 2000px original resolución completa foto captura subir editor",
   "ade31d8f3cd4a6ba": [
     "Copiar enlace de ",
     [
@@ -23431,6 +23445,7 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
   "67a10643fda05f80": [
     "Ejecuta ",
     ["command"],

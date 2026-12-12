@@ -3157,6 +3157,7 @@
   "c067130b3f0daf9d": ["Glöm ", ["title"]],
   "7fd64dbb5d3ef423": "Molnleverantör",
   "bd9f90b23eb90dc2": "Använd din egen API-nyckel",
+  "3d73d849ff490318": "Aktivera diktering",
   "f524249a7d244eac": "Transkribera på",
   "d794ec1b0592d85a": "Den här enheten",
   "b9ae8ebd3b9b0fa2": "Ljudet stannar på den här enheten och transkriberas här.",
@@ -3614,7 +3615,10 @@
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Tidigare steg visas inte.",
   "31534e5a9b2104e4": "Ingen transkription än.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Körs självständigt"],
+  "80495e728ff94d05": [
+    ["statusLabel"],
+    ". Den körs på egen hand och kan inte ta emot meddelanden."
+  ],
   "5de8bd442d1af980": "Arbete",
   "43d4ed1d0f0b2b36": "Öppna överordnad",
   "79439ef13d052933": "Kön är pausad",
@@ -3657,7 +3661,6 @@
     " Texten slutar med:"
   ],
   "1da0581ed9634ac7": "Den här anslutningen kan inte svara på godkännanden.",
-  "c7fbdfe4a3bb4ac9": "Användarindata krävs",
   "a42873ec14e92426": [
     [
       "count",
@@ -3668,7 +3671,7 @@
       }
     ]
   ],
-  "dbee4a379a014b98": "Fyll i de väntande svaren",
+  "65ad422d24f5314e": "Välj alla som stämmer",
   "ae12c2b2be63ee1b": "Eller skriv ett eget svar",
   "3e6dabf84db3ba18": "Skicka svar",
   "fab1b6c87b210073": "Stäng utan att svara",
@@ -12503,35 +12506,7 @@
     ]
   ],
   "14e81fc5c0d311d9": "Fäll ihop användarindata",
-  "4a498d0b15b91d52": "Användarindata krävs",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " fråga"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " frågor"
-        ]
-      },
-      "t": "p"
-    }
-  },
-  "a5ab121035166e53": "Fyll i de väntande svaren",
+  "d6b5637818cf8693": "Välj alla som stämmer",
   "545e67cafc32dc6b": "Den här anslutningen kan inte skicka svar.",
   "24072b0c95f5549b": [
     "Klonar ",
@@ -12548,13 +12523,6 @@
     ", ",
     ["statusLabel"],
     ". Den körs på egen hand och kan inte ta emot meddelanden."
-  ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Körs på egen hand"
   ],
   "3c7d6219554ab7dc": "För många bilagor.",
   "7a107d22578ec4fd": ["Referens för ", ["label"], " i ", ["source"]],
@@ -12911,7 +12879,6 @@
   "a94f4f487f873c7c": "Utkast",
   "79e1c2414afe8ab5": "Skickas vid återanslutning",
   "b0ee53f27b5d15c8": ["Ny tråd på ", ["branch"]],
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Leverantörshanterad agent",
   "dcdf040dcbb09692": "Försök förbereda arbetsytan igen",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
@@ -13954,6 +13921,15 @@
     " % använt vid det här laget"
   ],
   "675ace56292fd9f2": "Filtrera efter projekt",
+  "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
+  "602d54948e55dfc7": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar.",
+  "4daec1de835dc173": "bilagor",
+  "5af6e43fb2e80520": "ändra storlek på bifogade bilder",
+  "5875fe560386f2e8": "bildskalning",
+  "dc0b6c3b3e9d9c2c": "förminska",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "full upplösning",
+  "d54b1c23533a3a4c": "originalstorlek",
   "7a101aceb8045610": [
     [
       "count",
@@ -13974,6 +13950,14 @@
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
   "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "652e3e4292197762": "Bara när en tråd behöver dig",
+  "c484a6192b725afd": "Godkännanden, frågor och fel. Avslutade turer förblir tysta.",
+  "733b1f24386eec96": "Det gick inte att uppdatera aviseringar",
+  "4c4d9a8e710982ea": [
+    "Ditt val är sparat, men enheten kunde inte nå ",
+    ["product"],
+    ". Det tillämpas nästa gång du öppnar appen."
+  ],
   "c582e63ceef6b938": "Kontrollskript (valfritt)",
   "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
@@ -13998,6 +13982,7 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
+  "eaf3beb8101eccd9": "Inget valt",
   "de84a064881edbb9": "Listning av pull requests är inte tillgänglig här",
   "27bb5f889a8c8212": "Värdintegrationerna för dina valda projekt listar inte pull requests ännu. Pull requests länkade till grenar eller trådar fungerar fortfarande.",
   "67a10643fda05f80": ["Kör ", ["command"], " på den valda servern och skanna sedan igen."]
