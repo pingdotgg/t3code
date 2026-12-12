@@ -376,12 +376,8 @@ const cleanupFixture = (
           Effect.gen(function* () {
             gitInspections++;
             if (input.args[0] === "status") statusCommands++;
-            // Before Git's own clean check: inside `git worktree remove`, or on
-            // Windows the same status check the removal makes before deleting.
-            if (
-              editBeforeRemoval &&
-              (input.args.includes("remove") || input.args.includes("--porcelain"))
-            )
+            // Inject the edit after cleanup's inspections, just before removal checks status.
+            if (editBeforeRemoval && input.args.includes("--porcelain"))
               yield* fs.writeFileString(`${worktree}/tracked.txt`, "late edit\n");
             return yield* git.execute(input);
           }),
@@ -917,7 +913,8 @@ const submoduleCleanupFixture = () =>
 it.live("removes a task folder's clean worktrees and keeps the one with uncommitted work", () =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } =
+        yield* cleanupFixture();
       const trackedRepository = Effect.fnUntraced(function* (name: string) {
         const folder = `${repo}/dist/${name}`;
         yield* fs.makeDirectory(folder, { recursive: true });
@@ -1000,9 +997,21 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
-      yield* command(`${root}/dist/api`, ["checkout", "--", "tracked.txt"]);
+      const checkout = `${root}/dist/api`;
+      yield* command(checkout, ["checkout", "--", "tracked.txt"]);
+      setPolicy("tracked-changes");
+      yield* fs.writeFileString(`${checkout}/notes.txt`, "untracked\n");
+      yield* command(api.path, ["worktree", "lock", checkout]);
+      const locked = yield* service.runNow;
+      expect(locked.entries.find((entry) => entry.path === checkout)).toMatchObject({
+        outcome: "kept",
+        reason: expect.stringContaining("locked working tree"),
+      });
+      expect(yield* fs.readFileString(`${checkout}/notes.txt`)).toBe("untracked\n");
+      yield* command(api.path, ["worktree", "unlock", checkout]);
+
       // Git deletes the checkout, then fails on metadata it cannot delete.
-      const adminDir = (yield* command(`${root}/dist/api`, [
+      const adminDir = (yield* command(checkout, [
         "rev-parse",
         "--absolute-git-dir",
       ])).stdout.trim();
@@ -3076,21 +3085,21 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.live("preserves tracked edits written after the final status check", () =>
+  it.live("keeps all files when a late tracked edit blocks removal", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const fixture = yield* cleanupFixture();
-        fixture.setPolicy("tracked-changes");
-        fixture.editBeforeRemoval();
-        yield* fixture.fs.writeFileString(`${fixture.worktree}/notes.txt`, "untracked\n");
-        const report = yield* fixture.service.runNow;
+        const { service, fs, worktree, setPolicy, editBeforeRemoval } = yield* cleanupFixture();
+        setPolicy("tracked-changes");
+        editBeforeRemoval();
+        yield* fs.writeFileString(`${worktree}/notes.txt`, "untracked\n");
+        yield* fs.writeFileString(`${worktree}/.env`, "ignored\n");
+        const report = yield* service.runNow;
         expect(report.entries[0]).toMatchObject({ outcome: "failed", bytes: null, files: null });
         expect(report.bytesFreed).toBe(0);
         expect(report.entries[0]?.reason).toContain("contains modified or untracked files");
-        expect(yield* fixture.fs.readFileString(`${fixture.worktree}/tracked.txt`)).toBe(
-          "late edit\n",
-        );
-        expect(yield* fixture.fs.exists(`${fixture.worktree}/notes.txt`)).toBe(false);
+        expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("late edit\n");
+        expect(yield* fs.readFileString(`${worktree}/notes.txt`)).toBe("untracked\n");
+        expect(yield* fs.readFileString(`${worktree}/.env`)).toBe("ignored\n");
       }),
     ),
   );
@@ -3219,13 +3228,13 @@ describe("storage cleanup reports and local file policies", () => {
     ),
   );
   it.live(
-    "removes a tracked-changes worktree when git clean removes over 1 MB of path output",
+    "removes a tracked-changes worktree even when listing untracked paths would exceed 1 MB",
     () =>
       runCleanupTest(
         Effect.gen(function* () {
           const { service, fs, worktree, command, setPolicy } = yield* cleanupFixture();
           setPolicy("tracked-changes");
-          // Commit one file in a deep directory so git clean prints every untracked file individually.
+          // A tracked sibling makes normal status list each untracked path individually.
           const deepDir = [
             "deep",
             "a".repeat(180),
