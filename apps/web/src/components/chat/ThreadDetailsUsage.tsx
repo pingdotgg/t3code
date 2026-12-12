@@ -387,6 +387,7 @@ export function UsageRow({
   tooltip,
   muted = false,
   opensUsage = false,
+  tooltipSide = "left",
 }: {
   readonly label: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
@@ -401,6 +402,8 @@ export function UsageRow({
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
   readonly opensUsage?: boolean;
+  /** Left clears the details card's edge; side-by-side rows open above so they don't cover their neighbours. */
+  readonly tooltipSide?: "left" | "top";
 }) {
   const gt = useGT();
   const descriptionId = useId();
@@ -484,7 +487,7 @@ export function UsageRow({
         ) : null}
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
-      <TooltipPopup side="left" sideOffset={16}>
+      <TooltipPopup side={tooltipSide} sideOffset={tooltipSide === "left" ? 16 : 4}>
         <div className="flex flex-col gap-0.5">
           {tooltip}
           {opensUsage ? <span className="text-muted-foreground">{gt`Open usage`}</span> : null}
