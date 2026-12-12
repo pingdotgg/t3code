@@ -796,6 +796,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./draft-hero-heading": {
+      "types": "./src/draftHeroHeading.ts",
+      "default": "./src/draftHeroHeading.ts"
     }
   },
   "scripts": {
