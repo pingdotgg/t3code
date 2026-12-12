@@ -1180,6 +1180,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  // Strict snap confinement blocks the hidden ~/.t3 profile, so a snap agy cannot start sessions.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "falls back to the managed runtime when the PATH agy is a snap",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-agy-snap-test-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        // Mirrors /snap/bin/agy -> antigravity-cli -> /usr/bin/snap.
+        const snapBin = path.join(baseDir, "snap", "bin");
+        const usrBin = path.join(baseDir, "usr", "bin");
+        yield* fs.makeDirectory(snapBin, { recursive: true });
+        yield* fs.makeDirectory(usrBin, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(usrBin, "snap"),
+          "#!/bin/sh\ncase \"$1\" in\n--version) printf '1.5.24\\n';;\nacp) exit 0;;\n*) exit 1;;\nesac\n",
+          { mode: 0o755 },
+        );
+        yield* fs.symlink(path.join(usrBin, "snap"), path.join(snapBin, "antigravity-cli"));
+        yield* fs.symlink("antigravity-cli", path.join(snapBin, "agy"));
+        const { installation } = yield* makeHarness({
+          baseDir,
+          platform: "linux",
+          previous: true,
+        });
+
+        expect(yield* installation.resolve(undefined, { PATH: snapBin })).toMatchObject({
+          source: "managed",
+          version: previousVersion,
+        });
+      }),
+  );
+
   // process.env enumeration costs O(N) getenv scans per key, so each copy is O(N²) in its size.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "does not copy the process environment once per PATH entry when resolving PATH agy",
