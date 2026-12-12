@@ -8118,6 +8118,8 @@
   "06a6837ef2355d03": "Checking saved environments on this device.",
   "476fd625ccf17b09": "No environments connected",
   "e5739bec88e46560": "Add an environment to load projects and start coding sessions.",
+  "7e508daf99f898ca": "Paused by Focus",
+  "50fd1e47651413b9": "Change or turn off your Focus filter to reconnect your environments.",
   "b0a2aea74890dbd9": "Environment unavailable",
   "a1b1ad7638c27b05": "The saved environment is offline. Check the URL or start the environment, then retry.",
   "4232ec1946495fe2": "Loading threads",

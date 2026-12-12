@@ -43,6 +43,7 @@ function environment(
     isRelayManaged: false,
     isEnabled,
     isPinned: false,
+    isPausedByFocus: false,
     connectionState,
     connectionError: null,
     connectionErrorTraceId: null,
