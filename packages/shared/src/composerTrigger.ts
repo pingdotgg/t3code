@@ -88,13 +88,13 @@ export function isPathWord(
 // News style writes millions, billions and trillions as `$40mn`, `£1.2bn` and `$3tn`.
 const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
 const CURRENCY_AMOUNT_QUERY = new RegExp(
-  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?[+%]?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?)*~"'«“‘‹’”»›…]*$`,
+  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[A-Za-z]*|%)?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?)*~"'«“‘‹’”»›…]*$`,
   "u",
 );
 
 /**
  * `$5`, `€9.99` and `$10k` are money, not skills, as are prices as prose writes them
- * (`$5-10`, `$1,000+`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
+ * (`$5-10`, `$1,000+`, `$5+tax`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
  * one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't flash.
  */
 function isCurrencyAmountQuery(query: string): boolean {
@@ -139,9 +139,10 @@ export function detectComposerSkillTrigger(token: string, tokenStart: number, cu
   };
 }
 
-// File chips also start right after full-width punctuation, as in `请看，@src`.
+// File chips also start right after full-width punctuation, as in `请看，@src`, so a later
+// `，@` begins the next mention while full-width marks inside a file name stay in the query.
 const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@(\S*)$`,
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
   "u",
 );
 

@@ -1,3 +1,4 @@
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import {
@@ -35,6 +36,7 @@ import {
 } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
+  const m = useMessages();
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -85,6 +87,12 @@ export function SettingsLabsRouteScreen() {
           icon="text.bubble"
           setting="promptSuggestionsEnabled"
           description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tap the insert button beside send to fill it in. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+        />
+        <MachineBetaSection
+          title={gt`Background compaction`}
+          icon="arrow.down.right.and.arrow.up.left"
+          setting="backgroundCompactionEnabled"
+          description={m(backgroundCompactionDescription)}
         />
         <AgentFeedbackSection />
       </ScrollView>
@@ -305,7 +313,8 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "promptSuggestionsEnabled"
-  | "threadGroupsEnabled";
+  | "threadGroupsEnabled"
+  | "backgroundCompactionEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -408,9 +417,9 @@ function MachineBetaSection({
   const supported = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" &&
-      (capability === undefined
-        ? environment.serverConfig !== null
-        : environment.serverConfig?.environment.capabilities[capability] === true),
+      environment.serverConfig != null &&
+      (capability === undefined ||
+        environment.serverConfig.environment.capabilities[capability] === true),
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {

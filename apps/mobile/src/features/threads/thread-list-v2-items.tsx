@@ -1544,13 +1544,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
-  const titleMenuItems = useMemo<MenuAction[]>(
+  const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
-      {
-        id: "rename",
-        title: gt({ context: "verb, thread action" })`Rename`,
-        image: "square.and.pencil",
-      },
+      ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
+        ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
+        : []),
       ...buildThreadTitleRegenerationMenuItems(
         {
           supported: props.titleRegenerationSupported,
@@ -1558,8 +1556,47 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         },
         m,
       ),
-      ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
-        ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
+    ],
+    [
+      gt,
+      m,
+      props.titleRegenerationSupported,
+      thread.latestRun,
+      thread.runtime,
+      isRegeneratingTitle,
+    ],
+  );
+  const menuActions = useMemo<MenuAction[]>(() => {
+    const localized = (action: UnresolvedMenuAction): MenuAction => ({
+      ...action,
+      title: m(action.title),
+    });
+    const quickTail: MenuAction[] = [
+      ...(onStartMultiSelect
+        ? [
+            {
+              id: "select",
+              title: gt({ context: "verb, enters multi-select mode for threads" })`Select`,
+              image: "checkmark.circle",
+            },
+          ]
+        : []),
+      {
+        id: "rename",
+        title: gt({ context: "verb, thread action" })`Rename`,
+        image: "square.and.pencil",
+      },
+    ];
+    const organizeBase: MenuAction[] = [
+      ...(canMoveWorkspace
+        ? [
+            {
+              id: "move-workspace",
+              title: gt`Move to project…`,
+              image: "folder",
+              attributes: { disabled: !threadCanArchive(thread.runtime) },
+            } satisfies MenuAction,
+          ]
         : []),
       ...(canTurnIntoProject
         ? [
@@ -1571,34 +1608,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             } satisfies MenuAction,
           ]
         : []),
-    ],
-    [
-      canTurnIntoProject,
-      gt,
-      m,
-      props.titleRegenerationSupported,
-      thread.latestRun,
-      thread.runtime,
-      isRegeneratingTitle,
-    ],
-  );
-  const menuActions = useMemo<MenuAction[]>(() => {
-    const nested = Platform.OS === "ios";
-    const localized = (action: UnresolvedMenuAction): MenuAction => ({
-      ...action,
-      title: m(action.title),
-    });
-    const direct: MenuAction[] = [
-      ...(onStartMultiSelect
-        ? [
-            {
-              id: "select",
-              title: gt({ context: "verb, enters multi-select mode for threads" })`Select`,
-              image: "checkmark.circle",
-            },
-          ]
-        : []),
-      ...(thread.branch && !lifecycleOnly
+      ...(thread.branch
         ? [
             {
               id: "new-thread-on-branch",
@@ -1607,21 +1617,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             },
           ]
         : []),
-      { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
-      { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
-      ...(canShareWithGuest
-        ? [{ id: "share-guest", title: gt`Share with guest`, image: "person.badge.plus" }]
-        : []),
-      ...(canMoveWorkspace
-        ? [
-            {
-              id: "move-workspace",
-              title: gt`Move to project…`,
-              image: "folder",
-              attributes: { disabled: !threadCanArchive(thread.runtime) },
-            } satisfies MenuAction,
-          ]
-        : []),
+    ];
+    const handOffActions: MenuAction[] = [
       ...(canContinueElsewhere
         ? [
             {
@@ -1633,24 +1630,35 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             } satisfies MenuAction,
           ]
         : []),
+      ...(canShareWithGuest
+        ? [{ id: "share-guest", title: gt`Share with guest`, image: "person.badge.plus" }]
+        : []),
     ];
     // A chat whose cloud machine is gone can only be settled, unsettled, or deleted.
     if (lifecycleOnly) {
-      return [...direct, ...(canUnsettle ? SLIM_MENU_ACTIONS : CARD_MENU_ACTIONS).map(localized)];
+      return [
+        ...quickTail.filter((action) => action.id === "select"),
+        ...(canUnsettle ? SLIM_MENU_ACTIONS : CARD_MENU_ACTIONS).map(localized),
+      ];
     }
+    const copyActions: MenuAction[] = [
+      { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
+      { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
+    ];
+    const archiveAction = localized(LEGACY_MENU_ACTIONS[0]!);
+    const shared = {
+      secondary: secondaryMetaItems,
+      handOff: handOffActions,
+    };
+    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
     if (snoozedRow) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
-          direct: [...direct, localized(SNOOZED_MENU_ACTIONS[0]!)],
-          reorder: [],
-          pin: [],
-          secondary: [
-            ...titleMenuItems,
-            ...autoSettleMenuItems,
-            localized(LEGACY_MENU_ACTIONS[0]!),
-            localized(SNOOZED_MENU_ACTIONS[1]!),
-          ],
+          ...shared,
+          direct: [localized(SNOOZED_MENU_ACTIONS[0]!), ...quickTail],
+          organize: organizeBase,
+          trailing: trailingWithArchive,
+          destructive: [localized(SNOOZED_MENU_ACTIONS[1]!)],
         },
         m,
       );
@@ -1658,11 +1666,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (!props.settlementSupported) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
-          direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!)],
-          reorder: reorderMenuItems,
-          pin: pinMenuItems,
-          secondary: [...titleMenuItems, localized(LEGACY_MENU_ACTIONS[1]!)],
+          ...shared,
+          direct: [archiveAction, ...pinMenuItems, ...quickTail],
+          organize: [...organizeBase, ...reorderMenuItems],
+          trailing: copyActions,
+          destructive: [localized(LEGACY_MENU_ACTIONS[1]!)],
         },
         m,
       );
@@ -1670,27 +1678,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (canUnsettle) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
-          direct: [...direct, localized(SLIM_MENU_ACTIONS[0]!)],
-          reorder: reorderMenuItems.filter(
-            (action) => action.id !== "move-up" && action.id !== "move-down",
-          ),
-          pin: pinMenuItems,
-          secondary: [
-            ...titleMenuItems,
-            ...autoSettleMenuItems,
-            localized(LEGACY_MENU_ACTIONS[0]!),
-            localized(SLIM_MENU_ACTIONS[1]!),
+          ...shared,
+          direct: [localized(SLIM_MENU_ACTIONS[0]!), ...pinMenuItems, ...quickTail],
+          organize: [
+            ...organizeBase,
+            ...reorderMenuItems.filter(
+              (action) => action.id !== "move-up" && action.id !== "move-down",
+            ),
           ],
+          trailing: trailingWithArchive,
+          destructive: [localized(SLIM_MENU_ACTIONS[1]!)],
         },
         m,
       );
     }
     return layoutThreadListV2RowMenuActions(
       {
-        nested,
+        ...shared,
         direct: [
-          ...direct,
           localized(CARD_MENU_ACTIONS[0]!),
           ...(swipeActions.secondary === "snooze"
             ? [
@@ -1702,15 +1707,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 },
               ]
             : []),
+          ...pinMenuItems,
+          ...quickTail,
         ],
-        reorder: reorderMenuItems,
-        pin: pinMenuItems,
-        secondary: [
-          ...titleMenuItems,
-          ...autoSettleMenuItems,
-          localized(LEGACY_MENU_ACTIONS[0]!),
-          localized(CARD_MENU_ACTIONS[1]!),
-        ],
+        organize: [...organizeBase, ...reorderMenuItems],
+        trailing: trailingWithArchive,
+        destructive: [localized(CARD_MENU_ACTIONS[1]!)],
       },
       m,
     );
@@ -1719,6 +1721,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
+    canTurnIntoProject,
     onStartMultiSelect,
     thread.runtime,
     canUnsettle,
@@ -1726,13 +1729,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     pinMenuItems,
     props.settlementSupported,
     reorderMenuItems,
+    secondaryMetaItems,
     snoozePresetActions,
     snoozedRow,
     gt,
     m,
     swipeActions.secondary,
     thread.branch,
-    titleMenuItems,
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {

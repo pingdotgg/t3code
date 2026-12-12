@@ -1026,15 +1026,15 @@
     "Queda un",
     " ",
     {
-      "t": "Text",
-      "i": 1,
       "c": [
         {
           "i": 2,
           "v": "v"
         },
         " %"
-      ]
+      ],
+      "i": 1,
+      "t": "Text"
     }
   ],
   "15fbf832826c8bb5": ["Cambiar a ", ["mode"]],
@@ -1189,6 +1189,23 @@
   "19457e00ddb1a4bb": "solicitó cambios",
   "19525502f7f9d83d": "Causa",
   "195408eb265c7db4": "Cerrar archivos",
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ],
   "195f45e34fcbb18e": "Solo icono",
   "1968340fef77df87": "Resuelta",
   "19706e06b349f9c3": "No se muestran los pasos anteriores.",
@@ -2102,9 +2119,9 @@
   "28494052dfb4647a": [
     "Toca ",
     {
-      "t": "Text",
+      "c": "+",
       "i": 1,
-      "c": "+"
+      "t": "Text"
     },
     " para añadir uno."
   ],
@@ -2803,6 +2820,7 @@
   "3554fbab5a8480ce": "Se necesita aprobación",
   "355c1fda8a1cc178": "No se pudo poner la tarea en cola",
   "355f11d151598dc4": "Obtener las capacidades de orquestación",
+  "356b52cd742988fa": "compactación en segundo plano",
   "356ec2ce33231586": "El invitado ve el hilo tal como lo ves tú, incluidas la salida de los comandos y el razonamiento del agente. Cada mensaje que envía queda en espera hasta que lo revises.",
   "357ace21164fa023": ["Usar ", ["provider"]],
   "357e12a1c75e47a0": ["Grabando ", ["time"]],
@@ -3566,6 +3584,7 @@
     ]
   ],
   "41b67c1c5549c994": ["Actualiza y reinicia ", ["product"], " en esta máquina."],
+  "41c31c6ea26aba37": "Organizar",
   "41cad1acff9b5f6e": ["Buscar, o ", ["example"]],
   "41d68be383b90306": "Merge no disponible",
   "41eefa9664feb838": "Haz una pregunta aparte",
@@ -4797,15 +4816,15 @@
   "5b811fe10c8da6b8": "Aún no disponible",
   "5b846858b8f65524": [
     {
-      "t": "Text",
-      "i": 1,
       "c": [
         {
           "i": 2,
           "v": "v"
         },
         "%"
-      ]
+      ],
+      "i": 1,
+      "t": "Text"
     },
     " ",
     "usado"
@@ -5398,6 +5417,7 @@
   "674a06a6b0479a5a": "Mostrar u ocultar barra lateral",
   "6753deea17e91bf5": "Uso compartido de ChatGPT",
   "675a7f43fe2f3eea": "Renombrar",
+  "675ace56292fd9f2": "Filtrar por proyecto",
   "67a361bd7daa857e": "rama",
   "67addbaea3b64653": ["¿Quitar el checkout \"", ["label"], "\"?"],
   "67b15904fced4288": [
@@ -6834,6 +6854,11 @@
       }
     ]
   ],
+  "7f077a6f7a5a8548": [
+    "Prepara el contexto mientras el agente trabaja con ",
+    ["providers"],
+    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+  ],
   "7f1fbbeca06af652": [["host"], " no está vinculado a tu cuenta de T3 Connect"],
   "7f209eb6bb209579": "Rutas",
   "7f259835c8818a22": "Introduce una URL",
@@ -8069,17 +8094,17 @@
   "926484cbb3c88023": "Esta issue está fuera del ámbito de todos los proyectos, así que aquí es de solo lectura.",
   "928d3424675dfce4": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " aprobó",
       "i": 3,
-      "c": " aprobó"
+      "t": "Text"
     }
   ],
   "9291d0f6e8eeb956": "Fototeca",
@@ -8286,7 +8311,6 @@
       }
     ]
   ],
-  "95777969dc4e701b": "Mostrar hilos de todos los proyectos",
   "95893f3af79e8bf9": ["Modelo de ", ["provider"], " no disponible"],
   "958ec4f90d68fdc9": "Falló la acción de control de versiones.",
   "95954cda3130bded": "Envía los comentarios de aprobación sin adjuntos ni contexto añadido.",
@@ -8507,8 +8531,6 @@
       "v": "v"
     },
     {
-      "t": "Text",
-      "i": 2,
       "c": [
         " ",
         "de ",
@@ -8516,7 +8538,9 @@
           "i": 3,
           "v": "v"
         }
-      ]
+      ],
+      "i": 2,
+      "t": "Text"
     }
   ],
   "98c8a37e64c214c8": "Esta conexión no puede clonar proyectos.",
@@ -8632,12 +8656,12 @@
     },
     " ",
     {
-      "t": "Text",
-      "i": 2,
       "c": {
         "i": 3,
         "v": "v"
-      }
+      },
+      "i": 2,
+      "t": "Text"
     },
     " ",
     "(",
@@ -9363,6 +9387,7 @@
   "a5f0bcfda41e0b8c": "Reanudar lectura",
   "a5f1381358ff85c4": "Poca memoria",
   "a5f8407d3022c4c2": "Código",
+  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
   "a603eec21fd47433": "Ajustar a la pantalla",
   "a61622d82b10ffb3": "remota",
   "a6376c1c3cd384eb": "Abrir adjunto",
@@ -9508,6 +9533,7 @@
   "a8d56811af708de0": "Copiar ruta relativa",
   "a8d5b7e60b3d2e75": "Notas de esta parada",
   "a8d5b9d8311f2ff6": "El archivo comprimido descomprimido supera el límite de tamaño o de tasa de compresión de la vista previa.",
+  "a8edc9a3b31cf829": "¿Quitar de la cola?",
   "a8ee96b0bd7d584c": "Un momento.",
   "a8f24103897e078c": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
   "a8fc51f0b2663813": "Hilo pospuesto",
@@ -10656,6 +10682,7 @@
   ],
   "bfb9a8421ee70d25": ["Elegir entorno, ", ["label"], ", conectado"],
   "bfe15d7f26aa7012": "Listar ramas del espacio de trabajo",
+  "bfe8496c33b2169d": "Compactación en segundo plano",
   "bfea440b9c1f4c9d": "Guardar cambios",
   "bfea4e1c08096661": "Guardando vídeo…",
   "bff148052d4f9ff3": ["En ", ["label"], " a través de ", ["via"]],
@@ -10715,20 +10742,18 @@
   "c10c63f28bc019af": "No se pudieron restaurar los mensajes en cola.",
   "c13537d20c3ff6a9": ["Mostrar los detalles de conexión de ", ["title"]],
   "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
     "d": {
       "b": {
         "one": {
-          "t": "C2",
-          "i": 2,
           "c": [
             {
               "i": 3,
               "v": "v"
             },
             " pregunta"
-          ]
+          ],
+          "i": 2,
+          "t": "C2"
         },
         "other": [
           {
@@ -10739,7 +10764,9 @@
         ]
       },
       "t": "p"
-    }
+    },
+    "i": 1,
+    "t": "Plural"
   },
   "c147bd28217fd690": "Servidor",
   "c14ef1651db95d7f": "Abrir hilo",
@@ -11018,7 +11045,6 @@
   "c6839141901ad51e": "Navegación",
   "c68cec0232ee1b47": "Layout",
   "c68e969fff89a16e": "Esta solicitud de equipo ya se gestionó.",
-  "c690eb4cecfe1ee0": "Mostrar hilos de todos los entornos",
   "c692c133fd042255": "Desconectar",
   "c697fb7652f28276": "Ninguna issue ni solicitud de cambios coincide",
   "c6a62a801b7b9054": "¿Hacer push a la rama predeterminada?",
@@ -11079,6 +11105,7 @@
   ],
   "c85fea5acd874ee4": "Keep",
   "c86301c5839b837a": "Continue one thread",
+  "c868b348e6b2f4b0": "Quitar de la cola",
   "c86bded629290a45": [
     [
       "count",
@@ -11353,6 +11380,7 @@
   "cdae9f90f1045877": "El micrófono del coche",
   "cdaf8495788f5c45": "Acción de Git en curso.",
   "cdb305d7c5065a39": "Hilo",
+  "cdba86ce40c29852": "Transferir",
   "cdc0f1dd80a50702": "Sin resolver",
   "cddc988a3dec56bf": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota.",
   "ce1b5bbd4fb7b003": "Revisiones",
@@ -11749,7 +11777,6 @@
   "d43bc620c41b02e2": ["Modelo local · ", ["size"]],
   "d4471bc42477dbff": "Se buscó en la web",
   "d45c9b60b0f0ab3d": "No se pudo activar el dictado en la nube",
-  "d45dc451f6f567a2": "Organizar",
   "d468c34ed4d4c170": ["preguntado ", ["time"]],
   "d475e4e108c9d838": [
     "Trabajar en la ",
@@ -11833,21 +11860,21 @@
   "d5e292bd317ce0f5": ["T3 Code en ", ["host"], " envió una respuesta inesperada"],
   "d5fc26bc0e251a53": "No hay nada ejecutándose en segundo plano.",
   "d600a23042aca16a": {
-    "t": "Select",
-    "i": 1,
     "d": {
       "b": {
-        "singular": "Una pestaña abierta",
         "other": [
           {
             "i": 2,
             "v": "v"
           },
           " pestañas abiertas"
-        ]
+        ],
+        "singular": "Una pestaña abierta"
       },
       "t": "s"
-    }
+    },
+    "i": 1,
+    "t": "Select"
   },
   "d614e1263207ab30": [
     [
@@ -12025,17 +12052,17 @@
   "d8c2d73904ed6464": "Empezó a escribir guías de revisión",
   "d8c589a7b99420a2": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " comentó",
       "i": 3,
-      "c": " comentó"
+      "t": "Text"
     }
   ],
   "d8d33036a2394ac1": "Aquí aparecen las pull requests de los proyectos de los entornos seleccionados.",
@@ -12378,21 +12405,21 @@
   "de1ce76602af2a2d": "Otra cuenta",
   "de336a36ed3702e1": "Se aplica al cuadro de mensaje cuando hay un teclado físico conectado.",
   "de3efe0728808a78": {
-    "t": "Select",
-    "i": 1,
     "d": {
       "b": {
-        "singular": "Un dispositivo abierto",
         "other": [
           {
             "i": 2,
             "v": "v"
           },
           " dispositivos abiertos"
-        ]
+        ],
+        "singular": "Un dispositivo abierto"
       },
       "t": "s"
-    }
+    },
+    "i": 1,
+    "t": "Select"
   },
   "de4527462589ccca": ["No hay hilos en ", ["project"]],
   "de47f523169f904e": "Elige el origen de la cita",
@@ -12683,17 +12710,17 @@
   "e2255e49d1938b75": "Este servidor no admite archivos adjuntos.",
   "e22ef57cbb035e7f": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " solicitó cambios",
       "i": 3,
-      "c": " solicitó cambios"
+      "t": "Text"
     }
   ],
   "e23b66ef9bf17fd7": "La voz en el dispositivo está ocupada. Espera a que termine y reintenta el dictado.",
@@ -12983,17 +13010,17 @@
   "e81ec06986c421be": "Buscar etiquetas…",
   "e8209ed8444d2a47": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " inició una conversación",
       "i": 3,
-      "c": " inició una conversación"
+      "t": "Text"
     }
   ],
   "e821adbeb7085e2f": "Más tarde",

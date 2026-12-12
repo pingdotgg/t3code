@@ -19,7 +19,7 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
   }
 }
 
-const DIFF_WORKER_IDLE_TTL_MS = 30_000;
+const DIFF_WORKER_IDLE_TTL_MS = 120_000;
 // Highlights WASM lexers saturate rendering at 2-3 workers; each worker carries its own V8 + WASM heap.
 function resolveDiffWorkerPoolSize() {
   const cores =

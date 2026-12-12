@@ -2,6 +2,7 @@ import { doctorCommand } from "./cli/doctor.ts";
 import { policyCommand } from "./cli/policy.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -50,6 +51,7 @@ export const layerCliRuntime = Layer.mergeAll(
   layerNodeServices,
   NodeCrypto.layer,
   NetService.layer,
+  FetchHttpClient.layer,
 );
 
 const connectPublicConfigMissingMessage =

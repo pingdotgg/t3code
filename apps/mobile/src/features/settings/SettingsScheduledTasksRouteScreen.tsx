@@ -1050,7 +1050,7 @@ function TaskForm({
           />
         </SettingsSection>
 
-        {cloud ? null : (
+        {!cloud && (offersThreadModes || draft.threadMode !== "new_thread") ? (
           <SettingsSection
             title={gt`Destination`}
             footer={
@@ -1084,21 +1084,24 @@ function TaskForm({
                 }}
               />
             ) : null}
-            {!offersThreadModes || draft.threadMode !== "new_thread" ? (
+            {draft.threadMode !== "new_thread" ? (
               <PickerRow
                 label={gt`Thread`}
                 borderTop={offersThreadModes}
-                value={
-                  draft.threadId === null && draft.threadMode !== "new_thread"
-                    ? gt`Started by the first run`
-                    : destinationLabel
-                }
+                value={destinationLabel}
                 onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
-                disabled={!draft.projectId || saving || dictationPending || environmentUnavailable}
+                // Without thread modes there is no way back to a new thread each run, so stay read-only.
+                disabled={
+                  !offersThreadModes ||
+                  !draft.projectId ||
+                  saving ||
+                  dictationPending ||
+                  environmentUnavailable
+                }
               />
             ) : null}
           </SettingsSection>
-        )}
+        ) : null}
 
         <SettingsSection title={gt`Workspace`}>
           {selectableTargets.length > 1 || cloud ? (

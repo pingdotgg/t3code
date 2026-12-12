@@ -1042,15 +1042,15 @@
   "15dd6ee655517763": "Impossible de reprendre la lecture.",
   "15e5138588b1ae1d": [
     {
-      "t": "Text",
-      "i": 1,
       "c": [
         {
           "i": 2,
           "v": "v"
         },
         " %"
-      ]
+      ],
+      "i": 1,
+      "t": "Text"
     },
     " ",
     "restants"
@@ -1207,6 +1207,23 @@
   "19457e00ddb1a4bb": "a demandé des modifications",
   "19525502f7f9d83d": "Cause",
   "195408eb265c7db4": "Fermer les fichiers",
+  "1957ad8996a70911": [
+    "En file d’attente (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "verrouillée",
+        "mergeable": "prête à fusionner",
+        "other": "en attente des vérifications",
+        "queued": "en attente",
+        "unmergeable": "fusion impossible"
+      }
+    ],
+    ")"
+  ],
   "195f45e34fcbb18e": "Icône seule",
   "1968340fef77df87": "Résolue",
   "19706e06b349f9c3": "Les étapes précédentes ne sont pas affichées.",
@@ -2118,9 +2135,9 @@
   "28494052dfb4647a": [
     "Touchez ",
     {
-      "t": "Text",
+      "c": "+",
       "i": 1,
-      "c": "+"
+      "t": "Text"
     },
     " pour en ajouter un."
   ],
@@ -2811,6 +2828,7 @@
   "3554fbab5a8480ce": "Approbation requise",
   "355c1fda8a1cc178": "Impossible de mettre la tâche en file d’attente",
   "355f11d151598dc4": "Récupérer les capacités d’orchestration",
+  "356b52cd742988fa": "compactage en arrière-plan",
   "356ec2ce33231586": "L'invité voit le fil comme vous, y compris les sorties des commandes et le raisonnement de l'agent. Chaque message qu'il envoie attend votre intervention.",
   "357ace21164fa023": ["Utiliser ", ["provider"]],
   "357e12a1c75e47a0": ["Enregistrement ", ["time"]],
@@ -3581,6 +3599,7 @@
     ]
   ],
   "41b67c1c5549c994": ["Mettez à jour et redémarrez ", ["product"], " sur cette machine."],
+  "41c31c6ea26aba37": "Organiser",
   "41cad1acff9b5f6e": ["Rechercher, ou ", ["example"]],
   "41d68be383b90306": "Fusion indisponible",
   "41eefa9664feb838": "Poser une question annexe",
@@ -4820,15 +4839,15 @@
   "5b811fe10c8da6b8": "Pas encore disponible",
   "5b846858b8f65524": [
     {
-      "t": "Text",
-      "i": 1,
       "c": [
         {
           "i": 2,
           "v": "v"
         },
         "%"
-      ]
+      ],
+      "i": 1,
+      "t": "Text"
     },
     " ",
     "utilisés"
@@ -5420,6 +5439,7 @@
   "674a06a6b0479a5a": "Afficher/masquer la barre latérale",
   "6753deea17e91bf5": "Utilisation partagée ChatGPT",
   "675a7f43fe2f3eea": "Renommer",
+  "675ace56292fd9f2": "Filtrer par projet",
   "67a361bd7daa857e": "branche",
   "67addbaea3b64653": ["Retirer le checkout « ", ["label"], " » ?"],
   "67b15904fced4288": [
@@ -6868,6 +6888,11 @@
       }
     ]
   ],
+  "7f077a6f7a5a8548": [
+    "Prépare le contexte pendant que l’agent travaille avec ",
+    ["providers"],
+    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+  ],
   "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
   "7f209eb6bb209579": "Routes",
   "7f259835c8818a22": "Saisissez une URL",
@@ -8100,17 +8125,17 @@
   "926484cbb3c88023": "Ce ticket est hors du périmètre de chaque projet ; il est donc en lecture seule ici.",
   "928d3424675dfce4": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " a approuvé",
       "i": 3,
-      "c": " a approuvé"
+      "t": "Text"
     }
   ],
   "9291d0f6e8eeb956": "Photothèque",
@@ -8317,7 +8342,6 @@
       }
     ]
   ],
-  "95777969dc4e701b": "Afficher les fils de tous les projets",
   "95893f3af79e8bf9": ["Modèle ", ["provider"], " indisponible"],
   "958ec4f90d68fdc9": "Échec de l’action de gestion de versions.",
   "95954cda3130bded": "Envoyez votre réponse à l’approbation sans pièces jointes ni contexte ajouté.",
@@ -8538,8 +8562,6 @@
       "v": "v"
     },
     {
-      "t": "Text",
-      "i": 2,
       "c": [
         " ",
         "sur ",
@@ -8547,7 +8569,9 @@
           "i": 3,
           "v": "v"
         }
-      ]
+      ],
+      "i": 2,
+      "t": "Text"
     }
   ],
   "98c8a37e64c214c8": "Cette connexion ne peut pas cloner de projets.",
@@ -8663,12 +8687,12 @@
     },
     " ",
     {
-      "t": "Text",
-      "i": 2,
       "c": {
         "i": 3,
         "v": "v"
-      }
+      },
+      "i": 2,
+      "t": "Text"
     },
     " ",
     "(",
@@ -9393,6 +9417,7 @@
   "a5f0bcfda41e0b8c": "Reprendre la lecture",
   "a5f1381358ff85c4": "Mémoire insuffisante",
   "a5f8407d3022c4c2": "Code",
+  "a5f87c8cf33a6fcb": "Aucun microphone trouvé.",
   "a603eec21fd47433": "Ajuster à l’écran",
   "a61622d82b10ffb3": "distante",
   "a6376c1c3cd384eb": "Ouvrir la pièce jointe",
@@ -9542,6 +9567,7 @@
   "a8d56811af708de0": "Copier le chemin relatif",
   "a8d5b7e60b3d2e75": "Notes sur cette étape",
   "a8d5b9d8311f2ff6": "L’archive décompressée dépasse la taille ou le taux de compression autorisés pour l’aperçu.",
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
   "a8ee96b0bd7d584c": "Un instant.",
   "a8f24103897e078c": ["Vous pouvez joindre jusqu’à ", ["max"], " pièces jointes par message."],
   "a8fc51f0b2663813": "Fil reporté",
@@ -10672,6 +10698,7 @@
   ],
   "bfb9a8421ee70d25": ["Choisir l’environnement, ", ["label"], ", connecté"],
   "bfe15d7f26aa7012": "Lister les branches de l’espace de travail",
+  "bfe8496c33b2169d": "Compactage en arrière-plan",
   "bfea440b9c1f4c9d": "Enregistrer les modifications",
   "bfea4e1c08096661": "Enregistrement de la vidéo…",
   "bff148052d4f9ff3": ["Sur ", ["label"], " via ", ["via"]],
@@ -10731,20 +10758,18 @@
   "c10c63f28bc019af": "Impossible de restaurer les messages en file d’attente.",
   "c13537d20c3ff6a9": ["Afficher les détails de connexion de ", ["title"]],
   "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
     "d": {
       "b": {
         "one": {
-          "t": "C2",
-          "i": 2,
           "c": [
             {
               "i": 3,
               "v": "v"
             },
             " question"
-          ]
+          ],
+          "i": 2,
+          "t": "C2"
         },
         "other": [
           {
@@ -10755,7 +10780,9 @@
         ]
       },
       "t": "p"
-    }
+    },
+    "i": 1,
+    "t": "Plural"
   },
   "c147bd28217fd690": "Serveur",
   "c14ef1651db95d7f": "Ouvrir le fil",
@@ -11037,7 +11064,6 @@
   "c6839141901ad51e": "Navigation",
   "c68cec0232ee1b47": "Layout",
   "c68e969fff89a16e": "Cette demande de machine a déjà été traitée.",
-  "c690eb4cecfe1ee0": "Afficher les fils de tous les environnements",
   "c692c133fd042255": "Déconnecter",
   "c697fb7652f28276": "Aucun ticket ni aucune demande de modification correspondant",
   "c6a62a801b7b9054": "Pousser sur la branche par défaut ?",
@@ -11102,6 +11128,7 @@
   ],
   "c85fea5acd874ee4": "Keep",
   "c86301c5839b837a": "Continue one thread",
+  "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "c86bded629290a45": [
     [
       "count",
@@ -11376,6 +11403,7 @@
   "cdae9f90f1045877": "Le microphone de la voiture",
   "cdaf8495788f5c45": "Action Git en cours.",
   "cdb305d7c5065a39": "Fil",
+  "cdba86ce40c29852": "Transférer",
   "cdc0f1dd80a50702": "Non résolu",
   "cddc988a3dec56bf": "Utilise le dernier commit de la branche distante suivie par la branche de base, même si son nom diffère. Sinon, utilise la branche du même nom sur origin. Utilise votre branche locale si cette branche distante n’existe pas.",
   "ce1b5bbd4fb7b003": "Revues",
@@ -11770,7 +11798,6 @@
   "d43bc620c41b02e2": ["Modèle local · ", ["size"]],
   "d4471bc42477dbff": "Recherche web effectuée",
   "d45c9b60b0f0ab3d": "Impossible d’activer la dictée dans le cloud",
-  "d45dc451f6f567a2": "Organiser",
   "d468c34ed4d4c170": ["demandé ", ["time"]],
   "d475e4e108c9d838": [
     "Travailler sur la ",
@@ -11854,21 +11881,21 @@
   "d5e292bd317ce0f5": ["T3 Code sur ", ["host"], " a envoyé une réponse inattendue"],
   "d5fc26bc0e251a53": "Rien ne s’exécute en arrière-plan.",
   "d600a23042aca16a": {
-    "t": "Select",
-    "i": 1,
     "d": {
       "b": {
-        "singular": "Un onglet ouvert",
         "other": [
           {
             "i": 2,
             "v": "v"
           },
           " onglets ouverts"
-        ]
+        ],
+        "singular": "Un onglet ouvert"
       },
       "t": "s"
-    }
+    },
+    "i": 1,
+    "t": "Select"
   },
   "d614e1263207ab30": [
     [
@@ -12048,17 +12075,17 @@
   "d8c2d73904ed6464": "Rédaction des guides de revue lancée",
   "d8c589a7b99420a2": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " a commenté",
       "i": 3,
-      "c": " a commenté"
+      "t": "Text"
     }
   ],
   "d8d33036a2394ac1": "Les pull requests des projets des environnements sélectionnés apparaissent ici.",
@@ -12405,21 +12432,21 @@
   "de1ce76602af2a2d": "Autre compte",
   "de336a36ed3702e1": "S’applique à la zone de saisie quand un clavier physique est connecté.",
   "de3efe0728808a78": {
-    "t": "Select",
-    "i": 1,
     "d": {
       "b": {
-        "singular": "Un appareil ouvert",
         "other": [
           {
             "i": 2,
             "v": "v"
           },
           " appareils ouverts"
-        ]
+        ],
+        "singular": "Un appareil ouvert"
       },
       "t": "s"
-    }
+    },
+    "i": 1,
+    "t": "Select"
   },
   "de4527462589ccca": ["Aucun fil dans ", ["project"]],
   "de47f523169f904e": "Choisir la source de la citation",
@@ -12711,17 +12738,17 @@
   "e2255e49d1938b75": "Ce serveur ne prend pas en charge les pièces jointes.",
   "e22ef57cbb035e7f": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " a demandé des modifications",
       "i": 3,
-      "c": " a demandé des modifications"
+      "t": "Text"
     }
   ],
   "e23b66ef9bf17fd7": "La reconnaissance vocale sur l’appareil est occupée. Attendez qu’elle termine, puis relancez la dictée.",
@@ -13011,17 +13038,17 @@
   "e81ec06986c421be": "Rechercher des libellés…",
   "e8209ed8444d2a47": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " a lancé une discussion",
       "i": 3,
-      "c": " a lancé une discussion"
+      "t": "Text"
     }
   ],
   "e821adbeb7085e2f": "Plus tard",
