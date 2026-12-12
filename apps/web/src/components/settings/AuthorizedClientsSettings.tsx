@@ -753,6 +753,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                 value={pairingLabel}
                 onChange={(event) => setPairingLabel(event.target.value)}
                 placeholder={gt("e.g. Living room iPad")}
+                dir="auto"
                 disabled={isCreatingPairingLink}
                 autoFocus
                 onKeyDown={(event) => {
