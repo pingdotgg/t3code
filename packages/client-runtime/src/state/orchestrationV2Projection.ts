@@ -22,6 +22,7 @@ import {
 import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
+  withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
@@ -446,18 +447,10 @@ export function applyOrchestrationV2ProjectionEvent(
     case "provider-turn.updated":
       return {
         ...base,
-        providerTurns: upsertEntity(base.providerTurns, {
-          ...event.payload,
-          ...((event.payload.tokenUsage ??
-            base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage) ===
-          undefined
-            ? {}
-            : {
-                tokenUsage:
-                  event.payload.tokenUsage ??
-                  base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage,
-              }),
-        }),
+        providerTurns: upsertEntity(
+          base.providerTurns,
+          withPreviousProviderTurnUsage(base.providerTurns, event.payload),
+        ),
       };
     case "runtime-request.updated":
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
