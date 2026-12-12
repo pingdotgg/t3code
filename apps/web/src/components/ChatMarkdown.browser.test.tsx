@@ -798,6 +798,28 @@ describe("ChatMarkdown model mentions", () => {
 });
 
 describe("ChatMarkdown inline code selection", () => {
+  it("selects a whole single-token inline code span on double-click, otherwise only a word", async () => {
+    setup();
+    await using screen = await renderText(
+      "Open `https://emby.example.com`.\n\nRun `migration-gate --dry-run` first.\n\n```txt\nfenced-block word\n```",
+    );
+    await userEvent.dblClick(screen.getByText("https://emby.example.com"), {
+      position: { x: 12, y: 8 },
+    });
+    expect(window.getSelection()?.toString()).toBe("https://emby.example.com");
+
+    window.getSelection()?.removeAllRanges();
+    await userEvent.dblClick(screen.getByText("migration-gate --dry-run"), {
+      position: { x: 12, y: 8 },
+    });
+    expect(window.getSelection()?.toString()).toBe("migration");
+
+    window.getSelection()?.removeAllRanges();
+    const fenced = screen.container.querySelector("pre code")!;
+    await userEvent.dblClick(fenced, { position: { x: 4, y: 4 } });
+    expect(window.getSelection()?.toString()).toBe("fenced");
+  });
+
   it("selects the whole line on triple-click beside a favicon link or a file chip", async () => {
     setup();
     await using screen = await renderText(
