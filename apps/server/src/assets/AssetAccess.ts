@@ -60,7 +60,7 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
+import { hasWindowsDriveRoot, toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { extractIcnsPng } from "./icns.ts";
@@ -343,6 +343,11 @@ const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(funct
   return (yield* isServerInternalPath(canonicalFile)) ? null : canonicalFile;
 });
 
+// path.relative and path.join drop the ./ in POSIX names like ./C:/index.html.
+// Restore it only for paths already known to be workspace-relative.
+const explicitWorkspacePath = (path: Path.Path, value: string) =>
+  path.sep === "/" && hasWindowsDriveRoot(value) ? `./${value}` : value;
+
 const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWorkspaceFile")(
   function* (input: {
     readonly workspaceRoot: string;
@@ -353,8 +358,13 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
     readonly previewEntry?: boolean;
   }) {
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-    const resolved = yield* workspacePaths.resolveRelativePathWithinRoot(input).pipe(
+    const target = {
+      workspaceRoot: input.workspaceRoot,
+      relativePath: explicitWorkspacePath(path, input.relativePath),
+    };
+    const resolved = yield* workspacePaths.resolveRelativePathWithinRoot(target).pipe(
       Effect.asSome,
       Effect.catchTags({
         WorkspacePathOutsideRootError: () => Effect.succeedNone,
@@ -368,7 +378,6 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
     ]);
     if (Option.isNone(canonicalRoot) || Option.isNone(canonicalFile)) return null;
 
-    const path = yield* Path.Path;
     const relative = path.relative(canonicalRoot.value, canonicalFile.value);
     if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
 
@@ -529,7 +538,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
     const path = yield* Path.Path;
     const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
     const relativePath = path.isAbsolute(input.requestedPath)
-      ? path.relative(input.workspaceRoot, input.requestedPath)
+      ? explicitWorkspacePath(path, path.relative(input.workspaceRoot, input.requestedPath))
       : input.requestedPath;
     const resolved = yield* workspacePaths
       .resolveRelativePathWithinRoot({ workspaceRoot: input.workspaceRoot, relativePath })
@@ -667,6 +676,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
+        if (hasWindowsDriveRoot(requestedPath)) {
+          return yield* new AssetWorkspaceAssetNotFoundError({
+            resource: input.resource,
+            checkedPath: requestedPath,
+          });
+        }
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
         }

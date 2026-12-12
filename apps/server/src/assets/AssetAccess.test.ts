@@ -1177,6 +1177,26 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
+    "keeps an unmapped Windows media path out of the workspace",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-drive-media-" });
+        const file = "C:\\Users\\me\\clip.mp4";
+        yield* fs.writeFileString(path.join(root, file), "wrong video");
+        const error = yield* issueAssetUrl({
+          resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: file },
+          workspaceRoot: root,
+        }).pipe(Effect.provideService(HostProcess.Environment, { PATH: root }), Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "AssetWorkspaceAssetNotFoundError",
+          checkedPath: file,
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rejects workspace files outside the authorized root", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
