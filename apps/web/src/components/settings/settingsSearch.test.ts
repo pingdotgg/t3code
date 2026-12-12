@@ -73,6 +73,16 @@ describe("searchSettings", () => {
         ).toEqual(["commit-style"]);
       }
     }
+    const foundByPr = searchSettings("pr").map((item) => item.id);
+    for (const id of [
+      "diff-layout",
+      "diff-color-scheme",
+      "hide-whitespace-changes",
+      "pull-request-routing",
+      "keybinding-pullRequest.copyNumber",
+    ]) {
+      expect(foundByPr, id).toContain(id);
+    }
     for (const query of ["fallback", "fallback agent", "fallback model"]) {
       expect(searchSettings(query)[0]).toMatchObject({
         id: "fallback-model",

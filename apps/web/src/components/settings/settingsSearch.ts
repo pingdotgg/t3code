@@ -134,6 +134,11 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
   "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
 };
 
+/** Words that find every setting on a page, where its title does not spell them out. */
+const SETTINGS_SECTION_SEARCH_ALIASES: Partial<Record<SettingsPath, string>> = {
+  "/settings/diffs": "pr",
+};
+
 type SettingsNavGroup = {
   readonly heading: string;
   readonly headingHidden?: true;
@@ -224,7 +229,7 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     id: keybindingSearchAnchorId(command),
     title: commandLabel(command, untranslated),
     to: "/settings/keybindings" as const,
-    searchTerms: [command, ...defaultKeys],
+    searchTerms: [command, ...(command.startsWith("pullRequest.") ? ["pr"] : []), ...defaultKeys],
     secondary: true,
     ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
   };
@@ -1903,6 +1908,7 @@ export function searchSettings(
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
         normalizeSearchText(displayedNavLabel),
+        SETTINGS_SECTION_SEARCH_ALIASES[item.to] ?? "",
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mFallback(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
