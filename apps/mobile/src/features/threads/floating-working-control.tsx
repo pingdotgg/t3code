@@ -27,8 +27,8 @@ import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
-const CONTROL_HEIGHT = 38.5;
-const CONTROL_GAP = 8;
+const CONTROL_HEIGHT = 44;
+const CONTROL_GAP = 10;
 const COMPOSER_CAPSULE_INSET = 6;
 const GLASS_MERGE_SPACING = 12;
 const CONTROL_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
@@ -360,7 +360,7 @@ export function FloatingWorkingControl(props: {
         <View pointerEvents="box-none" className="flex-row items-center gap-4">
           <Animated.View
             pointerEvents={capsuleInteractive ? "box-none" : "none"}
-            className="h-11 items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
+            className="h-11 items-center justify-center overflow-hidden rounded-full border border-border bg-card-alt shadow-md shadow-black/15"
             style={capsuleStyle}
           >
             {capsuleContent}
@@ -374,8 +374,7 @@ export function FloatingWorkingControl(props: {
           >
             <ControlPill
               accessibilityLabel={t("Scroll to end")}
-              activateOnPressIn
-              className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+              className="h-11 w-11 android:h-11 android:w-11 border border-border bg-card-alt shadow-md shadow-black/15"
               disabled={!props.showScrollToEnd}
               icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
               onPress={props.onScrollToEnd}
@@ -394,8 +393,7 @@ export function FloatingWorkingControl(props: {
       ) : (
         <ControlPill
           accessibilityLabel={t("Scroll to end")}
-          activateOnPressIn
-          className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+          className="h-11 w-11 android:h-11 android:w-11 border border-border bg-card-alt shadow-md shadow-black/15"
           icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
           onPress={props.onScrollToEnd}
         />

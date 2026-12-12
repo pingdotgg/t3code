@@ -7,7 +7,7 @@ import {
   LargeFloatingActionButton,
   Text,
 } from "@expo/ui/jetpack-compose";
-import { defaultMinSize, height, size, width } from "@expo/ui/jetpack-compose/modifiers";
+import { defaultMinSize, height, semantics, size, width } from "@expo/ui/jetpack-compose/modifiers";
 import { View } from "react-native";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
@@ -31,43 +31,36 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
         : ComposeFloatingActionButton;
   const iconSize = props.variant === "large" ? Math.round(36 * scale) : standardIconSize;
   return (
-    <View
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={props.label}
-      accessibilityActions={[{ name: "activate" }]}
-      onAccessibilityAction={props.onPress}
-      className={props.className}
-      style={props.style}
-    >
-      <View importantForAccessibility="no-hide-descendants">
-        <NativeThemeHost matchContents ignoreSafeAreaKeyboardInsets>
-          <Component
-            modifiers={[
-              defaultMinSize({ minWidth: buttonSize }),
-              height(buttonSize),
-              ...(props.variant === "extended" ? [] : [width(buttonSize)]),
-            ]}
-            containerColor={containerColor}
-            onClick={props.onPress}
-            expanded={props.expanded}
-          >
-            <Component.Icon>
-              <Box modifiers={[size(iconSize, iconSize)]} />
-            </Component.Icon>
-            {props.variant === "extended" ? (
-              <ExtendedFloatingActionButton.Text>
-                <Text color={contentColor} style={{ ...typography, fontWeight: "500" }}>
-                  {props.label}
-                </Text>
-              </ExtendedFloatingActionButton.Text>
-            ) : null}
-          </Component>
-        </NativeThemeHost>
-      </View>
+    <View accessible={false} className={props.className} style={props.style}>
+      <NativeThemeHost matchContents ignoreSafeAreaKeyboardInsets>
+        <Component
+          modifiers={[
+            defaultMinSize({ minWidth: buttonSize }),
+            height(buttonSize),
+            ...(props.variant === "extended" ? [] : [width(buttonSize)]),
+            semantics({ contentDescription: props.label }),
+          ]}
+          containerColor={containerColor}
+          onClick={props.onPress}
+          expanded={props.expanded}
+        >
+          <Component.Icon>
+            <Box modifiers={[size(iconSize, iconSize)]} />
+          </Component.Icon>
+          {props.variant === "extended" ? (
+            <ExtendedFloatingActionButton.Text>
+              <Text color={contentColor} style={{ ...typography, fontWeight: "500" }}>
+                {props.label}
+              </Text>
+            </ExtendedFloatingActionButton.Text>
+          ) : null}
+        </Component>
+      </NativeThemeHost>
       {/* The RN icon stays outside Compose so it cannot intercept native button taps. */}
       <View
         pointerEvents="none"
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
         className="absolute inset-y-0 justify-center"
         style={
           props.variant === "extended" ? { left: 16 } : { left: 0, right: 0, alignItems: "center" }

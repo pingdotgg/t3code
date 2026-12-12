@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
@@ -57,4 +57,29 @@ it("adds projects only to connected environments with permission inside the curr
   expect(homeAddProjectTarget(environments, permitted, laptop)).toBeNull();
   expect(homeAddProjectTarget(environments, permitted, guest)).toBeNull();
   expect(homeAddProjectTarget(environments, new Set(), null)).toBeNull();
+});
+
+it("maps environment machine kinds to symbols and falls back to server", () => {
+  const laptop = "env-laptop" as EnvironmentId;
+  const cloud = "env-cloud" as EnvironmentId;
+  const unknown = "env-unknown" as EnvironmentId;
+  const machineByEnvironmentId = new Map<EnvironmentId, EnvironmentMachineKind>([
+    [laptop, "laptop"],
+    [cloud, "cloud"],
+  ]);
+
+  expect(
+    homeListFilterEnvironments(
+      [
+        environment(cloud, "Cloud", true),
+        environment(laptop, "Laptop", true),
+        environment(unknown, "Unknown", true),
+      ],
+      machineByEnvironmentId,
+    ).map(({ environmentId, icon }) => ({ environmentId, icon })),
+  ).toEqual([
+    { environmentId: cloud, icon: "cloud" },
+    { environmentId: laptop, icon: "laptopcomputer" },
+    { environmentId: unknown, icon: "server.rack" },
+  ]);
 });

@@ -1029,7 +1029,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ConnectionsNew: createNativeStackScreen({
       screen: ConnectionsNewRouteScreen,
       linking: "connections/new",
-      options: sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
+      options: sheetRoute({ detent: 0.68, maxDetent: 0.9 }),
     }),
     NotFound: createNativeStackScreen({
       screen: NotFoundScreen,

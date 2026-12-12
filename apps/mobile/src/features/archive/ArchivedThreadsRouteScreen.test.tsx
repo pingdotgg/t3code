@@ -16,18 +16,42 @@ import {
 } from "../../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { ArchivedThreadsScreen } from "./ArchivedThreadsScreen";
 import { ArchivedThreadsRouteScreen } from "./ArchivedThreadsRouteScreen";
-import { appAtomRegistry } from "../../state/atom-registry";
 
 const parentEnvironmentId = EnvironmentId.make("parent-environment");
 const taskEnvironmentId = EnvironmentId.make("task-environment");
 const offlineEnvironmentId = EnvironmentId.make("offline-environment");
+const disabledEnvironmentId = EnvironmentId.make("disabled-environment");
 const parentThreadId = ThreadId.make("archived-parent");
-const savedConnectionsById = Object.fromEntries(
-  [taskEnvironmentId, parentEnvironmentId, offlineEnvironmentId].map((environmentId) => [
-    environmentId,
-    { environmentId, environmentLabel: environmentId },
-  ]),
-);
+const mockEnvironments = [
+  {
+    environmentId: taskEnvironmentId,
+    label: taskEnvironmentId,
+    pinned: false,
+    entry: { enabled: true },
+    connection: { phase: "connected" },
+  },
+  {
+    environmentId: parentEnvironmentId,
+    label: parentEnvironmentId,
+    pinned: false,
+    entry: { enabled: true },
+    connection: { phase: "connected" },
+  },
+  {
+    environmentId: offlineEnvironmentId,
+    label: offlineEnvironmentId,
+    pinned: false,
+    entry: { enabled: true },
+    connection: { phase: "offline" },
+  },
+  {
+    environmentId: disabledEnvironmentId,
+    label: disabledEnvironmentId,
+    pinned: false,
+    entry: { enabled: false },
+    connection: { phase: "connected" },
+  },
+];
 const archivePage = (thread: OrchestrationV2ArchivedShellSnapshot["threads"][number]) =>
   Atom.make(
     AsyncResult.success({
@@ -70,12 +94,8 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({}),
 }));
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: AtomRegistry.make() }));
-vi.mock("../../state/use-remote-environment-registry", () => ({
-  useSavedRemoteConnections: () => ({ savedConnectionsById }),
-}));
-// The route reads pinned environment ordering; the connection runtime behind it is native.
-vi.mock("../../connection/catalog", () => ({
-  environmentCatalog: { catalogValueAtom: Atom.make({ entries: new Map() }) },
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({ environments: mockEnvironments }),
 }));
 vi.mock("../../state/orchestration", () => ({
   orchestrationEnvironment: {
@@ -96,7 +116,13 @@ vi.mock("../../state/threads", () => ({
 vi.mock("../home/useThreadListActions", () => ({ useArchivedThreadListActions: () => ({}) }));
 vi.mock("./ArchivedThreadsScreen", () => ({
   ArchivedThreadsScreen: (props: React.ComponentProps<typeof ArchivedThreadsScreen>) => (
-    <div data-error={props.error ?? undefined}>
+    <div
+      data-error={props.error ?? undefined}
+      data-environments={props.environments
+        .map((environment) => environment.environmentId)
+        .join(",")}
+      data-selected-environment={props.selectedEnvironmentId ?? undefined}
+    >
       {props.groups.flatMap((group) => group.threads.map((thread) => thread.title)).join(", ")}
     </div>
   ),
@@ -104,21 +130,51 @@ vi.mock("./ArchivedThreadsScreen", () => ({
 
 it("shows a delegated archive scoped to its target when its parent is archived elsewhere", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const registry = AtomRegistry.make();
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
     act(() =>
       root.render(
-        <RegistryContext value={appAtomRegistry}>
+        <RegistryContext value={registry}>
           <ArchivedThreadsRouteScreen route={{ params: { environmentId: taskEnvironmentId } }} />
         </RegistryContext>,
       ),
     );
     expect(container.textContent).toBe("Delegated task");
     expect(container.querySelector("[data-error]")).toBeNull();
+    expect(container.querySelector("[data-environments]")?.getAttribute("data-environments")).toBe(
+      `${parentEnvironmentId},${taskEnvironmentId}`,
+    );
   } finally {
     act(() => root.unmount());
-    appAtomRegistry.dispose();
+    registry.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("clears selectedEnvironmentId and skips disconnected or disabled environments", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        <RegistryContext value={registry}>
+          <ArchivedThreadsRouteScreen route={{ params: { environmentId: offlineEnvironmentId } }} />
+        </RegistryContext>,
+      ),
+    );
+    const screen = container.firstElementChild;
+    expect(screen?.getAttribute("data-error")).toBeNull();
+    expect(screen?.getAttribute("data-selected-environment")).toBeNull();
+    expect(screen?.getAttribute("data-environments")).toBe(
+      `${parentEnvironmentId},${taskEnvironmentId}`,
+    );
+  } finally {
+    act(() => root.unmount());
+    registry.dispose();
     vi.unstubAllGlobals();
   }
 });

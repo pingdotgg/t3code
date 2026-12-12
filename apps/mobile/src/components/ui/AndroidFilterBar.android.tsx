@@ -27,6 +27,7 @@ export function AndroidFilterButton(props: {
   readonly active: boolean;
   readonly expanded?: boolean;
   readonly icon?: AppSymbolName;
+  readonly selectionIcon?: AppSymbolName;
   readonly pill?: boolean;
   readonly onPress: () => void;
 }) {
@@ -57,7 +58,13 @@ export function AndroidFilterButton(props: {
             borderRadius: ANDROID_SHAPE.small,
           }}
         >
-          <SymbolView name={props.icon} size={18} tintColorClassName="accent-header-foreground" />
+          <SymbolView
+            name={props.selectionIcon ?? props.icon}
+            size={18}
+            tintColorClassName={
+              selected ? "accent-thread-selected-foreground" : "accent-header-foreground"
+            }
+          />
         </View>
       ) : (
         <View
@@ -65,10 +72,21 @@ export function AndroidFilterButton(props: {
           style={{
             minHeight: ANDROID_SIZE.chip,
             borderRadius: ANDROID_SHAPE.small,
-            paddingLeft: 12,
+            paddingLeft: props.selectionIcon ? 8 : 12,
             paddingRight: 8,
           }}
         >
+          {props.selectionIcon ? (
+            <View className="shrink-0 items-center justify-center">
+              <SymbolView
+                name={props.selectionIcon}
+                size={15}
+                tintColorClassName={
+                  selected ? "accent-thread-selected-foreground" : "accent-header-foreground"
+                }
+              />
+            </View>
+          ) : null}
           <AppText
             className={cn(
               "min-w-0 shrink font-t3-medium text-xs",

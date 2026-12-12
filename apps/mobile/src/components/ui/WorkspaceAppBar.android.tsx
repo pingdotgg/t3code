@@ -189,7 +189,11 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       {searching ? (
         <View
           className="flex-row items-center gap-1"
-          style={{ height, paddingHorizontal: ACTION_END_INSET }}
+          style={{
+            height,
+            paddingStart: ACTION_END_INSET,
+            paddingEnd: filterMenu ? ACTION_END_INSET : 16,
+          }}
         >
           <AndroidHeaderIconButton
             accessibilityLabel={t("Close search")}
@@ -219,22 +223,27 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 </View>
               </RNHostView>
             }
-            // Both slots always exist: Expo UI applies a child insert or removal a frame before the
-            // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
+            // Keep every slot's host node present: Expo UI applies child inserts/removals a frame
+            // before sibling prop updates, and rendering Box when absent avoids a disabled button node.
             nativeActions={
               <>
-                <IconButton
-                  enabled={search !== undefined}
-                  onClick={search?.onOpen}
-                  modifiers={[
-                    size(search ? ACTION_SIZE : 0, ACTION_SIZE),
-                    ...(search
-                      ? [semantics({ contentDescription: search.accessibilityLabel })]
-                      : []),
-                  ]}
+                <Box
+                  contentAlignment="center"
+                  modifiers={[size(search ? ACTION_SIZE : 0, ACTION_SIZE)]}
                 >
-                  <Icon source={SEARCH_ICON} size={iconSize} tint={search ? tint : "transparent"} />
-                </IconButton>
+                  {search ? (
+                    <IconButton
+                      enabled
+                      onClick={search.onOpen}
+                      modifiers={[
+                        size(ACTION_SIZE, ACTION_SIZE),
+                        semantics({ contentDescription: search.accessibilityLabel }),
+                      ]}
+                    >
+                      <Icon source={SEARCH_ICON} size={iconSize} tint={tint} />
+                    </IconButton>
+                  ) : null}
+                </Box>
                 {inlineActions.length > 0 ? (
                   <RNHostView matchContents>
                     <View collapsable={false} className="flex-row items-center">

@@ -21,6 +21,7 @@ import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { useProjects } from "../../state/entities";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import {
@@ -144,9 +145,13 @@ export function HomeRouteScreen() {
   const pendingTasks = usePendingNewTasks();
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
+  const machines = useAtomValue(
+    threadListEnvironmentsAtom,
+    (state) => state.machineByEnvironmentId,
+  );
   const environments = useMemo(
-    () => homeListFilterEnvironments(workspaceEnvironments),
-    [workspaceEnvironments],
+    () => homeListFilterEnvironments(workspaceEnvironments, machines),
+    [machines, workspaceEnvironments],
   );
   const retryEnvironment = useRetryEnvironment();
   // The list streams from connected environments, so pulling refreshes the connections that

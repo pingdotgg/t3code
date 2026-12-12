@@ -1,11 +1,12 @@
 import { useRoute } from "@react-navigation/native";
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppBar } from "../../../components/ui/AppBar";
+import { RoutedFormSheetContext } from "../../../components/ui/RoutedFormSheetContext";
 import { ScreenContent as SettingsScreenContent } from "../../../components/ui/ScreenContent";
 import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-context";
 import { useWorkspaceTabControls } from "../../layout/workspace/WorkspaceTabsContext";
@@ -42,6 +43,7 @@ export function SettingsScreen(
   const insets = useSafeAreaInsets();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
+  const inFormSheet = use(RoutedFormSheetContext);
   const back = useSettingsPageBack();
   const cover = deviceType === "duo-folded";
   const compactAndroidSettingsRoot =
@@ -72,7 +74,8 @@ export function SettingsScreen(
         search={props.search}
         trailing={props.trailing}
         menus={props.menus}
-        onBack={workspaceRoot ? undefined : back}
+        onBack={workspaceRoot || inFormSheet ? undefined : back}
+        onClose={!workspaceRoot && inFormSheet ? back : undefined}
         guardBack={props.guardBack}
         hideBottomBorder
       />

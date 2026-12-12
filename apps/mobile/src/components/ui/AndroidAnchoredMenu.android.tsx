@@ -383,7 +383,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
             {local === null || !anchor.keyboardWasVisible ? null : (
               <View
                 // No entering animation: it freezes this frame before the Compose host reports its size.
-                className="absolute overflow-hidden bg-card-alt shadow-md"
+                className="absolute overflow-hidden border border-border bg-card-alt shadow-md"
                 style={{
                   left,
                   width: menuWidth,
