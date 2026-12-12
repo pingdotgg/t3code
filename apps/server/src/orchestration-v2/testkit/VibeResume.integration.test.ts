@@ -40,12 +40,20 @@ it.effect(
 import { createInterface } from "node:readline";
 const fixture = process.env.T3_VIBE_REPLAY.trimEnd().split("\\n").map((line) => JSON.parse(line));
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\\n");
+const startedSessionId = fixture.find((record) => record.method === "session/start").result.state
+  .session.id;
 let phase = "first";
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   if (id === undefined) continue;
   const reply = (result) => send({ jsonrpc: "2.0", id, result });
-  if (method === "session/resume") phase = "second";
+  if (method === "session/resume") {
+    if (params?.sessionId !== startedSessionId) {
+      send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Unknown session." } });
+      continue;
+    }
+    phase = "second";
+  }
   const records = fixture.filter((record) => record.phase === phase && record.method === method);
   if (records.length === 0) reply({});
   for (const record of records) {
