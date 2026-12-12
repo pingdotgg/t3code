@@ -234,7 +234,12 @@ final class ReadingSettingsViewController: SettingsList {
             cell.contentConfiguration = content
             return
         }
-        guard case .none = sections[path.section].rows[path.row].accessory else { return }
+        let section = sections[path.section]
+        let row = section.rows[path.row]
+        if path.row == 1, let toggle = cell.accessoryView as? UISwitch, let title = section.title {
+            toggle.accessibilityLabel = "\(title), \(row.title)"
+        }
+        guard case .none = row.accessory else { return }
         switch sample {
         case .text:
             stepper(cell, value: sizes.text, range: ReadingPreferences.textRange) { $0.sizes.text = $1 }
