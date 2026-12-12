@@ -82,7 +82,7 @@
     ["command"],
     " 启用 Azure DevOps 支持。"
   ],
-  "9596ea2497ab3328": "请在“设置 → 版本控制与 issue”中添加 Bitbucket token。",
+  "9596ea2497ab3328": "请在“设置 → 版本控制与议题”中添加 Bitbucket 令牌。",
   "6af062189346cfa1": ["请使用 ", ["install"], " 安装 Origin CLI，然后运行 ", ["login"], "。"],
   "795d518c8f085157": [
     "请从 ",
@@ -104,7 +104,7 @@
     ["install"],
     " 安装 GitCafe CLI，然后运行 ",
     ["login"],
-    "、在设置中保存 token，或在服务器上设置 ",
+    "、在设置中保存令牌，或在服务器上设置 ",
     ["variable"],
     "。"
   ],
@@ -113,7 +113,7 @@
     ["install"],
     " 安装 TanStack Source CLI，然后运行 ",
     ["login"],
-    "、在设置中保存 token，或在服务器上设置 ",
+    "、在设置中保存令牌，或在服务器上设置 ",
     ["variable"],
     "。"
   ],
@@ -180,9 +180,9 @@
   "883d489d2c10e9c0": ["已接受，移至 ", ["machine"]],
   "9438f05ee269d191": "已拒绝",
   "d507ee6caf81d7fd": "已关闭",
-  "cd1f04ec5213bc69": ["以“", ["reason"], "”关闭了此 issue"],
-  "37e7b53aa3d58048": "关闭了此 issue",
-  "1dde5015333c008e": "重新打开了此 issue",
+  "cd1f04ec5213bc69": ["以“", ["reason"], "”关闭了此议题"],
+  "37e7b53aa3d58048": "关闭了此议题",
+  "1dde5015333c008e": "重新打开了此议题",
   "5e7879b0689aad4c": ["添加了标签 ", ["label"]],
   "9ab86e201b2ca9e1": "添加了一个标签",
   "37c363ef09a08a15": ["移除了标签 ", ["label"]],
@@ -193,12 +193,12 @@
   "007d60ba5506e8a4": "取消分配了某人",
   "ed297ef8e7dfae31": ["将标题改为“", ["title"], "”"],
   "64629676edaa5096": "修改了标题",
-  "701de6101d333379": ["在 ", ["source"], " 中引用了此 issue"],
-  "3a5a0fec59ad0d3d": "引用了此 issue",
-  "89925bf629ed0b61": ["将此 issue 移至 ", ["state"]],
+  "701de6101d333379": ["在 ", ["source"], " 中引用了此议题"],
+  "3a5a0fec59ad0d3d": "引用了此议题",
+  "89925bf629ed0b61": ["将此议题移至 ", ["state"]],
   "1436d705d1050f37": "更改了状态",
   "1076a1951e6b3b7a": "写入此跟踪器需要版本控制写入权限范围。",
-  "926484cbb3c88023": "此 issue 不在任何项目自身的范围内，因此在这里为只读。",
+  "926484cbb3c88023": "此议题不在任何项目自身的范围内，因此在这里为只读。",
   "9cc3c721b0c8d818": "尚不清楚是否已关联",
   "e4a5c813644623b8": "已关联",
   "925784e5630d12ab": "此应用未连接到该机器",
@@ -247,8 +247,8 @@
   "ecc6d3027eee509d": "普通",
   "4d4fa2e9cff279f9": [["label"], " 开启"],
   "c3ebf54d06929c29": [["label"], " 关闭"],
-  "b6bcd5a674924f68": "PR",
-  "b1b6544a2908aef6": "问题",
+  "b6bcd5a674924f68": "拉取请求",
+  "b1b6544a2908aef6": "议题",
   "883cb1fd1467ce6f": "用量",
   "a4656c0da1840e7b": [
     "使用 ",
@@ -311,7 +311,7 @@
     ]
   ],
   "59f4536684883ae6": ["此环境中没有项目能读取 ", ["host"], "/", ["repository"], "。"],
-  "932382623564401f": "请粘贴完整的 pull request URL；此会话没有可用于解析编号的仓库。",
+  "932382623564401f": "请粘贴完整的拉取请求 URL；此会话没有可用于解析编号的仓库。",
   "5bff70a6466d1937": ["请粘贴完整 URL；此项目的托管平台没有已知的 ", ["changeRequest"], " URL。"],
   "9ce864da2f04844a": "点赞",
   "2509339fe338e38f": "点踩",
@@ -404,7 +404,7 @@
   "b614bcadc63db44f": [
     "未在此服务器上认证。请在服务器主机上使用 ",
     ["tool"],
-    " 工具登录，或在此保存 token。"
+    " 工具登录，或在此保存令牌。"
   ],
   "98ab3de98919a4ea": ["无法验证 ", ["provider"], "。", ["detail"]],
   "449bdf8b5897d197": [
@@ -934,7 +934,7 @@
       "count",
       "plural",
       {
-        "other": ["正在关注 ", ["count"], " 个 pull request "]
+        "other": ["正在关注 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -943,7 +943,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试关注 ", ["count"], " 个 PR"]
+        "other": ["尝试关注 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -952,7 +952,7 @@
       "count",
       "plural",
       {
-        "other": ["已停止关注 ", ["count"], " 个 pull request "]
+        "other": ["已停止关注 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -961,7 +961,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试停止关注 ", ["count"], " 个 PR"]
+        "other": ["尝试停止关注 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -988,7 +988,7 @@
       "count",
       "plural",
       {
-        "other": ["已列出 issue ", ["count"], " 次"]
+        "other": ["已列出议题 ", ["count"], " 次"]
       }
     ]
   ],
@@ -997,7 +997,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试列出 issue ", ["count"], " 次"]
+        "other": ["尝试列出议题 ", ["count"], " 次"]
       }
     ]
   ],
@@ -1006,7 +1006,7 @@
       "count",
       "plural",
       {
-        "other": ["已读取 ", ["count"], " 个 issue"]
+        "other": ["已读取 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1015,7 +1015,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试读取 ", ["count"], " 个 issue"]
+        "other": ["尝试读取 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1024,7 +1024,7 @@
       "count",
       "plural",
       {
-        "other": ["已提交 ", ["count"], " 个 issue"]
+        "other": ["已提交 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1033,7 +1033,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试提交 ", ["count"], " 个 issue"]
+        "other": ["尝试提交 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1042,7 +1042,7 @@
       "count",
       "plural",
       {
-        "other": ["已评论 ", ["count"], " 个 issue"]
+        "other": ["已评论 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1051,7 +1051,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试评论 ", ["count"], " 个 issue"]
+        "other": ["尝试评论 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1060,7 +1060,7 @@
       "count",
       "plural",
       {
-        "other": ["已更改 ", ["count"], " 个 issue 的状态"]
+        "other": ["已更改 ", ["count"], " 个议题的状态"]
       }
     ]
   ],
@@ -1069,7 +1069,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试更改 ", ["count"], " 个 issue 的状态"]
+        "other": ["尝试更改 ", ["count"], " 个议题的状态"]
       }
     ]
   ],
@@ -1078,7 +1078,7 @@
       "count",
       "plural",
       {
-        "other": ["已关联 ", ["count"], " 个 issue"]
+        "other": ["已关联 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1087,7 +1087,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试关联 ", ["count"], " 个 issue"]
+        "other": ["尝试关联 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1096,7 +1096,7 @@
       "count",
       "plural",
       {
-        "other": ["已取消关联 ", ["count"], " 个 issue"]
+        "other": ["已取消关联 ", ["count"], " 个议题"]
       }
     ]
   ],
@@ -1105,18 +1105,18 @@
       "count",
       "plural",
       {
-        "other": ["尝试取消关联 ", ["count"], " 个 issue"]
+        "other": ["尝试取消关联 ", ["count"], " 个议题"]
       }
     ]
   ],
-  "6ce488aca787e6c3": "已检查关联的 issue",
-  "85bc02790a389d5b": "尝试检查关联的 issue",
+  "6ce488aca787e6c3": "已检查关联的议题",
+  "85bc02790a389d5b": "尝试检查关联的议题",
   "c5e8abebeb78e918": [
     [
       "count",
       "plural",
       {
-        "other": ["已检查关联的 issue ", ["count"], " 次"]
+        "other": ["已检查关联的议题 ", ["count"], " 次"]
       }
     ]
   ],
@@ -1125,7 +1125,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试检查关联的 issue ", ["count"], " 次"]
+        "other": ["尝试检查关联的议题 ", ["count"], " 次"]
       }
     ]
   ],
@@ -1903,14 +1903,14 @@
       }
     ]
   ],
-  "ee013911cb499b1e": "已关联 PR",
-  "55b3d573e44ed675": "尝试关联 PR",
+  "ee013911cb499b1e": "已关联拉取请求",
+  "55b3d573e44ed675": "尝试关联拉取请求",
   "a4929d2246c030dc": [
     [
       "count",
       "plural",
       {
-        "other": ["已关联 ", ["count"], " 个 pull request "]
+        "other": ["已关联 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -1919,18 +1919,18 @@
       "count",
       "plural",
       {
-        "other": ["尝试关联 ", ["count"], " 个 PR"]
+        "other": ["尝试关联 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
-  "bfb41b8d99a6f69d": "已取消关联 PR",
-  "3920d50c4926bb7f": "尝试取消关联 PR",
+  "bfb41b8d99a6f69d": "已取消关联拉取请求",
+  "3920d50c4926bb7f": "尝试取消关联拉取请求",
   "2616f2c36598d990": [
     [
       "count",
       "plural",
       {
-        "other": ["已取消关联 ", ["count"], " 个 pull request "]
+        "other": ["已取消关联 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -1939,18 +1939,18 @@
       "count",
       "plural",
       {
-        "other": ["尝试取消关联 ", ["count"], " 个 PR"]
+        "other": ["尝试取消关联 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
-  "9f42e4d4e7c6d292": "已检查关联的 PR",
-  "4ea34a7a4ea1a5fe": "尝试检查关联的 PR",
+  "9f42e4d4e7c6d292": "已检查关联的拉取请求",
+  "4ea34a7a4ea1a5fe": "尝试检查关联的拉取请求",
   "4c37db780ca46a45": [
     [
       "count",
       "plural",
       {
-        "other": ["已检查关联的 PR ", ["count"], " 次"]
+        "other": ["已检查关联的拉取请求 ", ["count"], " 次"]
       }
     ]
   ],
@@ -1959,7 +1959,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试检查关联的 PR ", ["count"], " 次"]
+        "other": ["尝试检查关联的拉取请求 ", ["count"], " 次"]
       }
     ]
   ],
@@ -2033,7 +2033,7 @@
       "count",
       "plural",
       {
-        "other": ["已读取 ", ["count"], " 个 PR"]
+        "other": ["已读取 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2042,7 +2042,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试读取 ", ["count"], " 个 PR"]
+        "other": ["尝试读取 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2051,7 +2051,7 @@
       "count",
       "plural",
       {
-        "other": ["列出 PR ", ["count"], " 次"]
+        "other": ["列出拉取请求 ", ["count"], " 次"]
       }
     ]
   ],
@@ -2060,7 +2060,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试列出 PR ", ["count"], " 次"]
+        "other": ["尝试列出拉取请求 ", ["count"], " 次"]
       }
     ]
   ],
@@ -2069,8 +2069,8 @@
       "count",
       "plural",
       {
-        "=1": "已搜索 PR",
-        "other": ["已搜索 PR ", ["count"], " 次"]
+        "=1": "已搜索拉取请求",
+        "other": ["已搜索拉取请求 ", ["count"], " 次"]
       }
     ]
   ],
@@ -2079,8 +2079,8 @@
       "count",
       "plural",
       {
-        "=1": "已尝试搜索 PR",
-        "other": ["已尝试搜索 PR ", ["count"], " 次"]
+        "=1": "已尝试搜索拉取请求",
+        "other": ["已尝试搜索拉取请求 ", ["count"], " 次"]
       }
     ]
   ],
@@ -2089,7 +2089,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试创建 ", ["count"], " 个 PR"]
+        "other": ["尝试创建 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2098,7 +2098,7 @@
       "count",
       "plural",
       {
-        "other": ["找到 ", ["count"], " 个打开的 PR"]
+        "other": ["找到 ", ["count"], " 个打开的拉取请求"]
       }
     ]
   ],
@@ -2107,7 +2107,7 @@
       "count",
       "plural",
       {
-        "other": ["已创建 ", ["count"], " 个 PR"]
+        "other": ["已创建 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2116,7 +2116,7 @@
       "opened",
       "plural",
       {
-        "other": ["已创建 ", ["opened"], " 个 PR，找到 ", ["existing"], " 个打开的 PR"]
+        "other": ["已创建 ", ["opened"], " 个拉取请求，找到 ", ["existing"], " 个打开的拉取请求"]
       }
     ]
   ],
@@ -2125,7 +2125,7 @@
       "count",
       "plural",
       {
-        "other": ["已更新 ", ["count"], " 个 PR"]
+        "other": ["已更新 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2134,7 +2134,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试更新 ", ["count"], " 个 PR"]
+        "other": ["尝试更新 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2143,7 +2143,7 @@
       "count",
       "plural",
       {
-        "other": ["在 PR 上回复 ", ["count"], " 次"]
+        "other": ["在拉取请求上回复 ", ["count"], " 次"]
       }
     ]
   ],
@@ -2152,7 +2152,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试在 PR 上回复 ", ["count"], " 次"]
+        "other": ["尝试在拉取请求上回复 ", ["count"], " 次"]
       }
     ]
   ],
@@ -2161,7 +2161,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试合并 ", ["count"], " 个 PR"]
+        "other": ["尝试合并 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2170,7 +2170,7 @@
       "count",
       "plural",
       {
-        "other": ["已将 ", ["count"], " 个 PR 加入合并队列"]
+        "other": ["已将 ", ["count"], " 个拉取请求加入合并队列"]
       }
     ]
   ],
@@ -2179,7 +2179,7 @@
       "count",
       "plural",
       {
-        "other": ["已合并 ", ["count"], " 个 PR"]
+        "other": ["已合并 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2188,7 +2188,7 @@
       "merged",
       "plural",
       {
-        "other": ["已合并 ", ["merged"], " 个 PR，", ["queued"], " 个在队列中"]
+        "other": ["已合并 ", ["merged"], " 个拉取请求，", ["queued"], " 个在队列中"]
       }
     ]
   ],
@@ -2261,7 +2261,7 @@
       "count",
       "plural",
       {
-        "other": ["已审查 ", ["count"], " 个 PR"]
+        "other": ["已审查 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2270,7 +2270,7 @@
       "count",
       "plural",
       {
-        "other": ["尝试审查 ", ["count"], " 个 PR"]
+        "other": ["尝试审查 ", ["count"], " 个拉取请求"]
       }
     ]
   ],
@@ -2284,8 +2284,8 @@
   "276c164b589875ce": "环境",
   "5ddfcfbf50681002": "分支和工作树",
   "5f4b5c713e83e97f": "运行中的终端",
-  "cf8ae88059c0f90f": "PR",
-  "aa9d6b9fc5e5238a": "已关联的 issue",
+  "cf8ae88059c0f90f": "拉取请求",
+  "aa9d6b9fc5e5238a": "已关联的议题",
   "f6ee86dff72ea9ff": "提供方",
   "bbb06b41a032f146": "运行中的子智能体",
   "62d0b7045746d0a3": "时间和状态",
@@ -2479,7 +2479,7 @@
   "9dbe8b76006179c9": "连接失败",
   "d6cc08524015978e": "等待批准",
   "1519e7e4a83d00bb": "连接失败，正在重新连接…",
-  "279a88b41264b2ee": "此客户端无法使用 pull request 路由偏好设置。",
+  "279a88b41264b2ee": "此客户端无法使用拉取请求路由偏好设置。",
   "6321741d2a855181": "此环境没有已保存的连接端点。",
   "d1e6755c9ba29266": ["该地址标识为已保存的 ", ["host"], "。请在该环境的设置中将其添加为路由。"],
   "dbd54874f8c4c135": "路由顺序必须包含每条已保存的路由，且不能重复。",
@@ -2545,7 +2545,7 @@
   "bebb7714dd6b1312": "提示：请确认两台设备都已开启自动设置日期和时间，然后重试。",
   "a0d101eb315155fe": "提示：请重试。如果仍然失败，可能是时钟偏差导致的；请确认两台设备都已开启自动设置日期和时间。",
   "60cda93de4503e9b": "提示：请重试。如果问题持续出现，请复制追踪 ID。",
-  "4b158536bcdefb51": "中继拒绝了云端登录 token。",
+  "4b158536bcdefb51": "中继拒绝了云端登录令牌。",
   "cf2d0f7908e7e145": "中继拒绝了 DPoP 证明。",
   "c0f95819f7b40c4a": "中继拒绝了已验证身份的请求。",
   "d97bd3895f42af39": "中继拒绝了已过期的环境关联证明。",
@@ -2581,7 +2581,7 @@
   "cd1b7f7fe4209f60": ["中继返回了意外的 HTTP ", ["status"], "。"],
   "9aaa21da01497d8d": "离线时间较长，其 T3 Connect 隧道已被移除。请在那台电脑上启动 T3 Code 并更新到最新版本，即可重新连接。",
   "2047a3b7ca77f365": "无法加载中继 DPoP 证明密钥。",
-  "9516251633488486": "中继交换 DPoP 访问 token 超时。",
+  "9516251633488486": "中继交换 DPoP 访问令牌超时。",
   "1860144bdea16f13": "中继列出环境超时。",
   "0f01679cbd70c2eb": "中继列出客户端设备超时。",
   "0337e93cb6c39f61": "中继获取环境关联质询超时。",
@@ -2597,8 +2597,8 @@
   "fd16edb8e14be650": "中继请求 T3 Chat 关联超时。",
   "3757a7e7e6614061": "中继取消 T3 Chat 关联超时。",
   "3972e190f347696f": "中继 URL 必须是安全的绝对 HTTPS 源地址。",
-  "ea5ada135b0ccf17": "无法通过中继交换 DPoP 访问 token。",
-  "737d3906ffff5cc6": "无法交换中继 DPoP 访问 token：",
+  "ea5ada135b0ccf17": "无法通过中继交换 DPoP 访问令牌。",
+  "737d3906ffff5cc6": "无法交换中继 DPoP 访问令牌：",
   "db4b483af318c526": "无法列出中继托管的环境。",
   "d2b5993ea9857052": "无法列出中继托管的环境：",
   "8b9f85308d36e202": "无法通过中继列出客户端设备。",
@@ -2627,12 +2627,12 @@
   "2a84feba2a5a0f50": "无法开始关联 T3 Chat：",
   "2574c185a04794cc": "无法通过中继取消 T3 Chat 关联。",
   "9aede2e3f482a399": "无法取消关联 T3 Chat 账户：",
-  "732a89aba392f0e2": "中继授予了意外的 DPoP 访问 token 权限范围。",
-  "5f452876d6f22e93": "无法创建中继 token 的 DPoP 证明。",
+  "732a89aba392f0e2": "中继授予了意外的 DPoP 访问令牌权限范围。",
+  "5f452876d6f22e93": "无法创建中继令牌的 DPoP 证明。",
   "5ccb5d6ac62fb4c4": "无法创建中继请求的 DPoP 证明。",
-  "6901989f53524711": "无法获取 T3 Connect 登录 token。",
-  "33a1468c910c1c59": "获取 T3 Connect 登录 token 超时。",
-  "8d8c6560ae7c6983": "T3 Connect 登录 token 不可用。",
+  "6901989f53524711": "无法获取 T3 Connect 登录令牌。",
+  "33a1468c910c1c59": "获取 T3 Connect 登录令牌超时。",
+  "8d8c6560ae7c6983": "T3 Connect 登录令牌不可用。",
   "5dcd1920bf4390e5": "请先登录 T3 Connect，再注销环境。",
   "90eecee7de5a621f": "请先登录 T3 Connect，再关联 T3 Chat。",
   "165d0f587b040a74": "请先登录 T3 Connect，再取消关联 T3 Chat。",
@@ -2704,7 +2704,7 @@
       "kind",
       "select",
       {
-        "generic": "推送或打开 change request 前，请先创建并检出一个分支。",
+        "generic": "推送或打开变更请求前，请先创建并检出一个分支。",
         "mr": "推送或打开 MR 前，请先创建并检出一个分支。",
         "other": ["推送或打开 ", ["changeRequest"], " 前，请先创建并检出一个分支。"],
         "pr": "推送或打开 PR 前，请先创建并检出一个分支。"
@@ -2718,7 +2718,7 @@
       "kind",
       "select",
       {
-        "generic": "推送或创建 change request 前，请先添加名为 “origin” 的远端。",
+        "generic": "推送或创建变更请求前，请先添加名为 “origin” 的远端。",
         "mr": "推送或创建 MR 前，请先添加名为 “origin” 的远端。",
         "other": ["推送或创建 ", ["changeRequest"], " 前，请先添加名为 “origin” 的远端。"],
         "pr": "推送或创建 PR 前，请先添加名为 “origin” 的远端。"
@@ -2744,7 +2744,7 @@
       "kind",
       "select",
       {
-        "generic": "分离的 HEAD：创建 change request 前请先检出一个分支。",
+        "generic": "分离的 HEAD：创建变更请求前请先检出一个分支。",
         "mr": "分离的 HEAD：创建 MR 前请先检出一个分支。",
         "other": ["分离的 HEAD：创建 ", ["changeRequest"], " 前请先检出一个分支。"],
         "pr": "分离的 HEAD：创建 PR 前请先检出一个分支。"
@@ -2756,7 +2756,7 @@
       "kind",
       "select",
       {
-        "generic": "创建 change request 前，请先添加名为 “origin” 的远端。",
+        "generic": "创建变更请求前，请先添加名为 “origin” 的远端。",
         "mr": "创建 MR 前，请先添加名为 “origin” 的远端。",
         "other": ["创建 ", ["changeRequest"], " 前，请先添加名为 “origin” 的远端。"],
         "pr": "创建 PR 前，请先添加名为 “origin” 的远端。"
@@ -2768,7 +2768,7 @@
       "kind",
       "select",
       {
-        "generic": "没有可包含在 change request 中的本地提交。",
+        "generic": "没有可包含在变更请求中的本地提交。",
         "mr": "没有可包含在 MR 中的本地提交。",
         "other": ["没有可包含在 ", ["changeRequest"], " 中的本地提交。"],
         "pr": "没有可包含在 PR 中的本地提交。"
@@ -2780,7 +2780,7 @@
       "kind",
       "select",
       {
-        "generic": "分支落后于上游。创建 change request 前请先拉取或变基。",
+        "generic": "分支落后于上游。创建变更请求前请先拉取或变基。",
         "mr": "分支落后于上游。创建 MR 前请先拉取或变基。",
         "other": ["分支落后于上游。创建 ", ["changeRequest"], " 前请先拉取或变基。"],
         "pr": "分支落后于上游。创建 PR 前请先拉取或变基。"
@@ -2811,7 +2811,7 @@
         "generic": [
           "此操作将在“",
           ["branch"],
-          "”上提交、推送并创建 change request。你可以继续使用此分支，或创建功能分支并在其上运行相同操作。"
+          "”上提交、推送并创建变更请求。你可以继续使用此分支，或创建功能分支并在其上运行相同操作。"
         ],
         "mr": [
           "此操作将在“",
@@ -2843,7 +2843,7 @@
         "generic": [
           "此操作将推送本地提交并在“",
           ["branch"],
-          "”上创建 change request。你可以继续使用此分支，或创建功能分支并在其上运行相同操作。"
+          "”上创建变更请求。你可以继续使用此分支，或创建功能分支并在其上运行相同操作。"
         ],
         "mr": [
           "此操作将推送本地提交并在“",
@@ -2865,19 +2865,19 @@
       }
     ]
   ],
-  "12ebc88b678d7a97": "暂时无法浏览此托管平台的 issue。",
-  "bee6095ec0820dd2": "未连接。添加你的个人 API 密钥即可列出其 issue。",
-  "6c9e9697e0097edd": "未连接。添加你的 API 令牌即可列出其 issue。",
+  "12ebc88b678d7a97": "暂时无法浏览此托管平台的议题。",
+  "bee6095ec0820dd2": "未连接。添加你的个人 API 密钥即可列出其议题。",
+  "6c9e9697e0097edd": "未连接。添加你的 API 令牌即可列出其议题。",
   "15054a99a0bf2e22": "保存的凭据被拒绝。",
   "d1b3f4aa69283c36": [
     "已连接为 ",
     ["account"],
-    " · 尚未关联项目。将项目关联到 Linear 团队即可列出其 issue。"
+    " · 尚未关联项目。将项目关联到 Linear 团队即可列出其议题。"
   ],
   "020ad88a80ac8aa5": [
     "已连接为 ",
     ["account"],
-    " · 尚未关联项目。将项目关联到 Jira 项目即可列出其 issue。"
+    " · 尚未关联项目。将项目关联到 Jira 项目即可列出其议题。"
   ],
   "38eeb45ad3f80152": [
     [
@@ -3110,10 +3110,10 @@
   "1a1e09aebc2abf9c": "目标已暂停",
   "d65b72af52d06bad": "目标受阻",
   "756cd5b9680a8ab3": "目标已达到用量上限",
-  "f3ab6e5bf749dd05": "目标已达到 token 预算",
+  "f3ab6e5bf749dd05": "目标已达到 Token 预算",
   "caf3f25b645c4205": "目标已完成",
-  "c2c6dc4b52093b02": [["used"], " token"],
-  "7c23536b145592bd": [["used"], " / ", ["budget"], " token"],
+  "c2c6dc4b52093b02": [["used"], " Token"],
+  "7c23536b145592bd": [["used"], " / ", ["budget"], " Token"],
   "74af4f04a85b01e1": [
     [
       "count",
@@ -3371,7 +3371,7 @@
   "35bce3e0c031e2f9": "上下文压缩失败",
   "e6f8df86f9a695b1": "上下文压缩已停止",
   "9993eae2878cea04": "正在压缩上下文",
-  "652d49a870f94e28": ["上下文已压缩：", ["before"], " → ", ["after"], " token"],
+  "652d49a870f94e28": ["上下文已压缩：", ["before"], " → ", ["after"], " Token"],
   "16c02d4e869171fd": "上下文已压缩",
   "72161971be7a78f6": "正在运行命令",
   "0ab0a23e9ef2d537": "命令失败",
@@ -3383,8 +3383,8 @@
       "count",
       "plural",
       {
-        "=1": "已检查关联的 pull request ",
-        "other": ["已检查关联的 pull request ", ["count"], " 次"]
+        "=1": "已检查关联的拉取请求",
+        "other": ["已检查关联的拉取请求 ", ["count"], " 次"]
       }
     ]
   ],
@@ -3481,12 +3481,12 @@
       "status",
       "select",
       {
-        "completed": "已关联 PR",
-        "declined": "已拒绝关联 PR",
-        "failed": "关联 PR 失败",
-        "inProgress": "正在关联 PR",
-        "other": "正在关联 PR",
-        "stopped": "已停止关联 PR"
+        "completed": "已关联拉取请求",
+        "declined": "已拒绝关联拉取请求",
+        "failed": "关联拉取请求失败",
+        "inProgress": "正在关联拉取请求",
+        "other": "正在关联拉取请求",
+        "stopped": "已停止关联拉取请求"
       }
     ]
   ],
@@ -3509,12 +3509,12 @@
       "status",
       "select",
       {
-        "completed": "已关联 PR",
-        "declined": "已拒绝关联 PR",
-        "failed": "关联 PR 失败",
-        "inProgress": "正在关联 PR",
-        "other": "正在关联 PR",
-        "stopped": "已停止关联 PR"
+        "completed": "已关联拉取请求",
+        "declined": "已拒绝关联拉取请求",
+        "failed": "关联拉取请求失败",
+        "inProgress": "正在关联拉取请求",
+        "other": "正在关联拉取请求",
+        "stopped": "已停止关联拉取请求"
       }
     ]
   ],
@@ -3523,12 +3523,12 @@
       "status",
       "select",
       {
-        "completed": "已取消关联 PR",
-        "declined": "已拒绝取消关联 PR",
-        "failed": "取消关联 PR 失败",
-        "inProgress": "正在取消关联 PR",
-        "other": "正在取消关联 PR",
-        "stopped": "已停止取消关联 PR"
+        "completed": "已取消关联拉取请求",
+        "declined": "已拒绝取消关联拉取请求",
+        "failed": "取消关联拉取请求失败",
+        "inProgress": "正在取消关联拉取请求",
+        "other": "正在取消关联拉取请求",
+        "stopped": "已停止取消关联拉取请求"
       }
     ]
   ],
@@ -3551,12 +3551,12 @@
       "status",
       "select",
       {
-        "completed": "已按状态取消关联 PR",
-        "declined": "已拒绝按状态取消关联 PR",
-        "failed": "按状态取消关联 PR 失败",
-        "inProgress": "正在按状态取消关联 PR",
-        "other": "正在按状态取消关联 PR",
-        "stopped": "已停止按状态取消关联 PR"
+        "completed": "已按状态取消关联拉取请求",
+        "declined": "已拒绝按状态取消关联拉取请求",
+        "failed": "按状态取消关联拉取请求失败",
+        "inProgress": "正在按状态取消关联拉取请求",
+        "other": "正在按状态取消关联拉取请求",
+        "stopped": "已停止按状态取消关联拉取请求"
       }
     ]
   ],
@@ -3565,12 +3565,12 @@
       "status",
       "select",
       {
-        "completed": "已检查关联的 PR",
-        "declined": "已拒绝检查关联的 PR",
-        "failed": "检查关联的 PR 失败",
-        "inProgress": "正在检查关联的 PR",
-        "other": "正在检查关联的 PR",
-        "stopped": "已停止检查关联的 PR"
+        "completed": "已检查关联的拉取请求",
+        "declined": "已拒绝检查关联的拉取请求",
+        "failed": "检查关联的拉取请求失败",
+        "inProgress": "正在检查关联的拉取请求",
+        "other": "正在检查关联的拉取请求",
+        "stopped": "已停止检查关联的拉取请求"
       }
     ]
   ],
@@ -3579,12 +3579,12 @@
       "status",
       "select",
       {
-        "completed": "正在关注 PR",
-        "declined": "已拒绝关注 PR",
-        "failed": "关注 PR 失败",
-        "inProgress": "正在关注 PR",
-        "other": "正在关注 PR",
-        "stopped": "已停止关注 PR"
+        "completed": "正在关注拉取请求",
+        "declined": "已拒绝关注拉取请求",
+        "failed": "关注拉取请求失败",
+        "inProgress": "正在关注拉取请求",
+        "other": "正在关注拉取请求",
+        "stopped": "已停止关注拉取请求"
       }
     ]
   ],
@@ -3607,12 +3607,12 @@
       "status",
       "select",
       {
-        "completed": "已停止关注 PR",
-        "declined": "已拒绝停止关注 PR",
-        "failed": "停止关注 PR 失败",
-        "inProgress": "正在取消关注 PR",
-        "other": "正在取消关注 PR",
-        "stopped": "已停止取消关注 PR"
+        "completed": "已停止关注拉取请求",
+        "declined": "已拒绝停止关注拉取请求",
+        "failed": "停止关注拉取请求失败",
+        "inProgress": "正在取消关注拉取请求",
+        "other": "正在取消关注拉取请求",
+        "stopped": "已停止取消关注拉取请求"
       }
     ]
   ],
@@ -3663,12 +3663,12 @@
       "status",
       "select",
       {
-        "completed": "已搜索 PR",
-        "declined": "已拒绝搜索 PR",
-        "failed": "搜索 PR 失败",
-        "inProgress": "正在搜索 PR",
-        "other": "正在搜索 PR",
-        "stopped": "已停止搜索 PR"
+        "completed": "已搜索拉取请求",
+        "declined": "已拒绝搜索拉取请求",
+        "failed": "搜索拉取请求失败",
+        "inProgress": "正在搜索拉取请求",
+        "other": "正在搜索拉取请求",
+        "stopped": "已停止搜索拉取请求"
       }
     ]
   ],
@@ -3677,12 +3677,12 @@
       "status",
       "select",
       {
-        "completed": "已列出 issue",
-        "declined": "已拒绝列出 issue",
-        "failed": "列出 issue 失败",
-        "inProgress": "正在列出 issue",
-        "other": "正在列出 issue",
-        "stopped": "已停止列出 issue"
+        "completed": "已列出议题",
+        "declined": "已拒绝列出议题",
+        "failed": "列出议题失败",
+        "inProgress": "正在列出议题",
+        "other": "正在列出议题",
+        "stopped": "已停止列出议题"
       }
     ]
   ],
@@ -3691,12 +3691,12 @@
       "status",
       "select",
       {
-        "completed": "已读取 issue",
-        "declined": "已拒绝读取 issue",
-        "failed": "读取 issue 失败",
-        "inProgress": "正在读取 issue",
-        "other": "正在读取 issue",
-        "stopped": "已停止读取 issue"
+        "completed": "已读取议题",
+        "declined": "已拒绝读取议题",
+        "failed": "读取议题失败",
+        "inProgress": "正在读取议题",
+        "other": "正在读取议题",
+        "stopped": "已停止读取议题"
       }
     ]
   ],
@@ -3705,12 +3705,12 @@
       "status",
       "select",
       {
-        "completed": "已提交 issue",
-        "declined": "已拒绝提交 issue",
-        "failed": "提交 issue 失败",
-        "inProgress": "正在提交 issue",
-        "other": "正在提交 issue",
-        "stopped": "已停止提交 issue"
+        "completed": "已提交议题",
+        "declined": "已拒绝提交议题",
+        "failed": "提交议题失败",
+        "inProgress": "正在提交议题",
+        "other": "正在提交议题",
+        "stopped": "已停止提交议题"
       }
     ]
   ],
@@ -3719,12 +3719,12 @@
       "status",
       "select",
       {
-        "completed": "已评论 issue",
-        "declined": "已拒绝评论 issue",
-        "failed": "评论 issue 失败",
-        "inProgress": "正在评论 issue",
-        "other": "正在评论 issue",
-        "stopped": "已停止评论 issue"
+        "completed": "已评论议题",
+        "declined": "已拒绝评论议题",
+        "failed": "评论议题失败",
+        "inProgress": "正在评论议题",
+        "other": "正在评论议题",
+        "stopped": "已停止评论议题"
       }
     ]
   ],
@@ -3733,12 +3733,12 @@
       "status",
       "select",
       {
-        "completed": "已更改 issue 状态",
-        "declined": "已拒绝更改 issue 状态",
-        "failed": "更改 issue 状态失败",
-        "inProgress": "正在更改 issue 状态",
-        "other": "正在更改 issue 状态",
-        "stopped": "已停止更改 issue 状态"
+        "completed": "已更改议题状态",
+        "declined": "已拒绝更改议题状态",
+        "failed": "更改议题状态失败",
+        "inProgress": "正在更改议题状态",
+        "other": "正在更改议题状态",
+        "stopped": "已停止更改议题状态"
       }
     ]
   ],
@@ -3747,12 +3747,12 @@
       "status",
       "select",
       {
-        "completed": "已关联 issue",
-        "declined": "已拒绝关联 issue",
-        "failed": "关联 issue 失败",
-        "inProgress": "正在关联 issue",
-        "other": "正在关联 issue",
-        "stopped": "已停止关联 issue"
+        "completed": "已关联议题",
+        "declined": "已拒绝关联议题",
+        "failed": "关联议题失败",
+        "inProgress": "正在关联议题",
+        "other": "正在关联议题",
+        "stopped": "已停止关联议题"
       }
     ]
   ],
@@ -3761,12 +3761,12 @@
       "status",
       "select",
       {
-        "completed": "已取消关联 issue",
-        "declined": "已拒绝取消关联 issue",
-        "failed": "取消关联 issue 失败",
-        "inProgress": "正在取消关联 issue",
-        "other": "正在取消关联 issue",
-        "stopped": "已停止取消关联 issue"
+        "completed": "已取消关联议题",
+        "declined": "已拒绝取消关联议题",
+        "failed": "取消关联议题失败",
+        "inProgress": "正在取消关联议题",
+        "other": "正在取消关联议题",
+        "stopped": "已停止取消关联议题"
       }
     ]
   ],
@@ -3775,12 +3775,12 @@
       "status",
       "select",
       {
-        "completed": "已检查关联的 issue",
-        "declined": "已拒绝检查关联的 issue",
-        "failed": "检查关联的 issue 失败",
-        "inProgress": "正在检查关联的 issue",
-        "other": "正在检查关联的 issue",
-        "stopped": "已停止检查关联的 issue"
+        "completed": "已检查关联的议题",
+        "declined": "已拒绝检查关联的议题",
+        "failed": "检查关联的议题失败",
+        "inProgress": "正在检查关联的议题",
+        "other": "正在检查关联的议题",
+        "stopped": "已停止检查关联的议题"
       }
     ]
   ],
@@ -5141,7 +5141,7 @@
   "de704e778acd2c95": "使用终端",
   "ee4e0ab2332a0cc5": "创建终端，并向运行中的 shell 发送输入。",
   "54c8274338c255ec": "更改版本控制",
-  "f66e29b8b0fff02b": "提交、推送、管理分支和仓库，以及修改 pull request。",
+  "f66e29b8b0fff02b": "提交、推送、管理分支和仓库，以及修改拉取请求。",
   "1d97fd51ea7cfe62": "读取文件",
   "58d242340f308726": "浏览主机文件、搜索工作区和查看本地更改。",
   "96abb2b9f5588524": "写入文件",
@@ -5177,14 +5177,14 @@
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "分支",
   "ade9e61c4ba82bd0": "项目",
-  "c58b93a7d1fc5b54": "issue",
+  "c58b93a7d1fc5b54": "议题",
   "bbb46141e6b2842e": "ID 或链接",
   "b6696b946a92478c": [["name"], "（设置，标为已搞定时）"],
   "28876a1af0f91aaf": [["name"], "（设置）"],
   "88cabe9d3d76aa3c": [["name"], "（标为已搞定时）"],
   "1d532ae8b2574e59": ["此提示词超过 ", ["maxLength"], " 个字符，因此 T3 Code 未打开它。"],
   "6c259b0d84925fb1": "此提示词只包含隐藏字符，可能是恶意内容。T3 Code 未打开它。",
-  "5ce2e1997e265e92": "此链接指向 T3 Code 无法读取的 pull request。",
+  "5ce2e1997e265e92": "此链接指向 T3 Code 无法读取的拉取请求。",
   "7e2a2a42f64ae9aa": "此链接不包含提示词。",
   "a1c2c8fb58478ef7": "此链接指向 T3 Code 无法读取的仓库。",
   "f6dd82054d2c8b75": [
@@ -5199,33 +5199,33 @@
     ["provider"],
     "。"
   ],
-  "dd12e4956281f080": "关联 PR",
-  "ed7f90b692b42cde": "关联 PR",
-  "766eecc1c2a407e8": "取消关联 PR",
-  "9b207e808b17bba9": "按状态取消关联 PR",
-  "390ef0d79b238cff": "检查关联的 PR",
-  "29489e2aaa5dfbda": "关注 PR",
-  "3d0a4088eec48975": "停止关注 PR",
+  "dd12e4956281f080": "关联拉取请求",
+  "ed7f90b692b42cde": "关联拉取请求",
+  "766eecc1c2a407e8": "取消关联拉取请求",
+  "9b207e808b17bba9": "按状态取消关联拉取请求",
+  "390ef0d79b238cff": "检查关联的拉取请求",
+  "29489e2aaa5dfbda": "关注拉取请求",
+  "3d0a4088eec48975": "停止关注拉取请求",
   "87b82145094d0571": "编写审查导览",
   "adc6158b841d1e4a": "读取审查导览",
-  "f329cd90021e9f9d": "读取 PR",
-  "f063a3a6abaf3c2b": "列出 PR",
-  "a8a98015e8b21e26": "搜索 PR",
-  "2bf8adcfa47d8d6a": "创建 PR",
-  "dc360738243c759c": "更新 PR",
-  "1650099f658e2d29": "在 PR 上回复",
-  "39521aab44a1af98": "审查 PR",
-  "38fde2d59c82c5f1": "合并 PR",
+  "f329cd90021e9f9d": "读取拉取请求",
+  "f063a3a6abaf3c2b": "列出拉取请求",
+  "a8a98015e8b21e26": "搜索拉取请求",
+  "2bf8adcfa47d8d6a": "创建拉取请求",
+  "dc360738243c759c": "更新拉取请求",
+  "1650099f658e2d29": "在拉取请求上回复",
+  "39521aab44a1af98": "审查拉取请求",
+  "38fde2d59c82c5f1": "合并拉取请求",
   "22f467e9b33118ac": "读取 CI 日志",
   "19a158e0e79f75a5": "重新运行 CI",
-  "c0ccdf04ac123a4d": "列出 issue",
-  "7ecbb6ac7c1ff728": "读取 issue",
-  "751a7c7e9d81ed38": "提交 issue",
-  "73d61ab5913c6ed3": "评论 issue",
-  "412acd7029956ab1": "更改 issue 状态",
-  "565e362437d7ca22": "关联 issue",
-  "05c2fd21900a554a": "取消关联 issue",
-  "659c3e2a86becef7": "检查关联的 issue",
+  "c0ccdf04ac123a4d": "列出议题",
+  "7ecbb6ac7c1ff728": "读取议题",
+  "751a7c7e9d81ed38": "提交议题",
+  "73d61ab5913c6ed3": "评论议题",
+  "412acd7029956ab1": "更改议题状态",
+  "565e362437d7ca22": "关联议题",
+  "05c2fd21900a554a": "取消关联议题",
+  "659c3e2a86becef7": "检查关联的议题",
   "355f11d151598dc4": "获取编排能力",
   "11cedd35683a1ec6": "委派子任务",
   "0c5899baa4bdea45": "获取委派任务状态",
@@ -5845,14 +5845,14 @@
   "b3b403f3da9bdafa": "切换引用失败。",
   "ea8f9e590847b239": "创建并切换引用失败。",
   "a4a93c4de965adfb": [
-    "检出 ",
+    "检出",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -5887,8 +5887,8 @@
   "69b3ec0f3fd7f23b": "打开应用",
   "1ddb7b8a0c05f4ba": "切换任务完成状态",
   "cdb305d7c5065a39": "会话",
-  "51739a26cade1165": "无法关联 pull request",
-  "18d85c7136c84604": "无法取消关联 pull request",
+  "51739a26cade1165": "无法关联拉取请求",
+  "18d85c7136c84604": "无法取消关联拉取请求",
   "4a2528bddfc4b083": "请求失败。",
   "89345e9a975112a8": "Mermaid 图表",
   "075797c48575b7e8": "显示 Markdown 源码",
@@ -6032,7 +6032,7 @@
   "51ad61d5f3c5a30e": [["source"], " 仓库"],
   "50202720d8a9c7b6": "从远程 URL 克隆",
   "65c0e1f3e7dcdb5e": ["克隆 ", ["source"], " ", ["hint"]],
-  "7de91e99c8908488": "请打开“设置 -> 版本控制与 issue”配置此提供方。",
+  "7de91e99c8908488": "请打开“设置 -> 版本控制与议题”配置此提供方。",
   "98192642bb3e48bc": "来源",
   "caa7eab3d2b45bf3": [["environment"], " 未连接。"],
   "8f9283941fb0dbdb": "所选环境未连接。",
@@ -6042,14 +6042,14 @@
   "abd95723403df0ca": ["在 ", ["project"], " 中新建会话"],
   "7ad1ff3a368cfe88": "在以下位置新建会话…",
   "571ffaa4bc0b1432": "不关联项目新建会话",
-  "9a9813c9ac981d18": "排查 issue",
-  "e11e974339bb75ad": "由智能体排查 T3 Code 的问题并协助提交 issue",
+  "9a9813c9ac981d18": "排查议题",
+  "e11e974339bb75ad": "由智能体排查 T3 Code 的问题并协助提交议题",
   "f6386ab1adfc0f0a": "在当前会话中查找",
   "0a11016604287688": "在浏览器页面中查找",
   "1e4799a24780496c": "复制提示词链接",
   "e7c030ee935e6eff": "复制包含仓库与模型的提示词链接",
   "646a8bc95b317f8c": "复制会话",
-  "a9d175e987c826db": "为会话关联 PR",
+  "a9d175e987c826db": "为会话关联拉取请求",
   "521642b9445bb6f1": "显示已关联项",
   "ee6c5844f9bfa854": "与访客共享",
   "2d3d7b18b952105e": "重启智能体会话",
@@ -6058,8 +6058,8 @@
   "8253bf01dd74b3f5": "转到文件",
   "a98430e73239726f": "添加项目",
   "5e80a98bcdfca4b7": "打开 WSL 文件夹",
-  "62b66356b58cb841": "打开 PR",
-  "6e63446be265174c": "打开 issue",
+  "62b66356b58cb841": "打开拉取请求",
+  "6e63446be265174c": "打开议题",
   "c239ef746faef305": "在其他应用中使用 T3 Code（MCP）",
   "c4a57796810f295b": "打开工作流",
   "cb786d50180baabf": "打开用量",
@@ -6377,118 +6377,118 @@
   "02f954df6654aca8": "正在拉取最新更改…",
   "d200c02e56cb9211": "正在启动版本控制操作…",
   "ee305820609daa52": [
-    "创建 ",
+    "创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR",
+        "other": " PR"
       }
     ]
   ],
   "fc9af00a3347422a": "游离 HEAD：请先检出一个分支再推送。",
   "0e4a55bdfb0b9fb0": [
-    "分离的 HEAD：创建 ",
+    "分离的 HEAD：创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 前请先检出一个分支。"
+    "前请先检出一个分支。"
   ],
   "3c4da94a008519d5": [
-    "创建 ",
+    "创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 前，请先添加名为 “origin” 的远端。"
+    "前，请先添加名为 “origin” 的远端。"
   ],
   "65cef200492b607e": [
-    "没有可包含在 ",
+    "没有可包含在",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 中的本地提交。"
+    "中的本地提交。"
   ],
   "189b1a906df3d964": [
-    "分支落后于上游。创建 ",
+    "分支落后于上游。创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 前请先拉取或变基。"
+    "前请先拉取或变基。"
   ],
   "0dd8d1a75035a47b": [
-    "创建 ",
+    "创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 当前不可用。"
+    "当前不可用。"
   ],
   "b87a3af9ef659e2f": [
-    "推送或打开 ",
+    "推送或打开",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 前，请先创建并检出一个引用。"
+    "前，请先创建并检出一个引用。"
   ],
   "3df90f5b06721f36": [
-    "提交、推送并创建 ",
+    "提交、推送并创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR",
+        "other": " PR"
       }
     ]
   ],
   "c81b748d11429657": "发布仓库",
   "7f15d170cbbd82d3": [
-    "推送并创建 ",
+    "推送并创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR",
+        "other": " PR"
       }
     ]
   ],
@@ -6507,69 +6507,69 @@
     "”上的本地提交。你可以继续使用此引用，或创建功能引用并在其上执行相同操作。"
   ],
   "50530ad975161ce8": [
-    "要从默认引用提交、推送并创建 ",
+    "要从默认引用提交、推送并创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR ",
+        "other": " PR "
       }
     ],
-    " 吗？"
+    "吗？"
   ],
   "a4f25ab910bc2f7d": [
     "此操作将在“",
     ["branch"],
-    "”上提交、推送并创建 ",
+    "”上提交、推送并创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     "。你可以继续使用此引用，或创建功能引用并在其上运行相同操作。"
   ],
   "18592efd7024bc8e": [
-    "提交、推送并创建 ",
+    "提交、推送并创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR",
+        "other": " PR"
       }
     ]
   ],
   "65af7e4aff7b9ddf": [
-    "要从默认引用推送并创建 ",
+    "要从默认引用推送并创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR ",
+        "other": " PR "
       }
     ],
-    " 吗？"
+    "吗？"
   ],
   "69977e7278a417ed": [
     "此操作将推送本地提交并在“",
     ["branch"],
-    "”上创建 ",
+    "”上创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     "。你可以继续使用此引用，或创建功能引用并在其上运行相同操作。"
@@ -6584,10 +6584,10 @@
     ["branch"],
     "。"
   ],
-  "78506b3d25672be9": "提供方状态不可用。请打开“设置 -> 版本控制与 issue”并重新扫描。",
+  "78506b3d25672be9": "提供方状态不可用。请打开“设置 -> 版本控制与议题”并重新扫描。",
   "3dba95e1ca31e303": [
     ["provider"],
-    " 未通过身份验证。请打开“设置 -> 版本控制与 issue”查看设置指南。"
+    " 未通过身份验证。请打开“设置 -> 版本控制与议题”查看设置指南。"
   ],
   "3166aac59e03e6b1": "提交更改",
   "0d2abe793e7a4c71": "检查并确认你的提交。留空则将自动生成提交信息。",
@@ -6608,14 +6608,14 @@
   "dd20b2bcee55a644": "此操作当前不可用。",
   "b9fa6a610a905851": "操作失败",
   "8036f22bc1ae4863": [
-    "已创建 ",
+    "已创建",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR",
+        "other": " PR"
       }
     ]
   ],
@@ -6629,17 +6629,17 @@
   "f82a455291991916": "无法打开文件",
   "6a79152ed8331ff2": "Git 初始化失败",
   "e6283a02e2eee449": [
-    "分离的 HEAD：请创建并检出一个分支以启用推送和 ",
+    "分离的 HEAD：请创建并检出一个分支以启用推送和",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 操作。"
+    "操作。"
   ],
   "dd0d376a9100cb49": [["name"], " 的 Git 操作"],
   "2baafdd458681dbe": "Git 操作",
@@ -6893,49 +6893,49 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " #",
     ["number"]
   ],
   "57615e0335936983": [
-    "无法准备 ",
+    "无法准备",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 会话。"
+    "会话。"
   ],
   "744327da29fbdb44": [
-    "粘贴 ",
+    "粘贴",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " URL 或检出命令，或输入 123 / #123。"
   ],
   "372fde79e43bc745": [
-    "请使用 ",
+    "请使用",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " URL、检出命令、123 或 #123。"
@@ -6943,13 +6943,14 @@
   "22ab13452c9af08b": [
     "解析 ",
     ["provider"],
+    " ",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     "，然后在主仓库或专用工作树中创建草稿会话。"
@@ -6959,9 +6960,9 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -6970,7 +6971,7 @@
       "term",
       "select",
       {
-        "cr": "change request",
+        "cr": "变更请求",
         "mr": "MR",
         "other": "PR"
       }
@@ -6990,14 +6991,14 @@
     ]
   ],
   "bc305367f8565619": [
-    "正在解析 ",
+    "正在解析",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     "..."
@@ -7033,13 +7034,13 @@
   "0391227db64b87f9": "终端面板仅在项目会话中可用。",
   "102c7f0fb471514a": "打开项目后才能使用文件面板。",
   "f50dec606ae09c8d": "差异仅在 Git 仓库的服务器会话中可用。",
-  "8bd90cda18ebade3": "此会话的分支尚无 pull request。",
+  "8bd90cda18ebade3": "此会话的分支尚无拉取请求。",
   "a6eca6c52b605d23": "此会话没有已关联项。",
   "7c0ef22b4d86d3b2": "设备仅在会话中可用。",
   "55c60f20f43cc38d": "仅桌面应用可用。",
   "867cd06c54968cc5": "打开项目后可用。",
   "087a6522627d7159": "仅适用于 Git 仓库。",
-  "73b40c54f292b3df": "此分支尚无 pull request。",
+  "73b40c54f292b3df": "此分支尚无拉取请求。",
   "e5fd2e5bc474f6f6": "没有可用的已关联项。",
   "386a6a7a91f8971f": "在会话中可用。",
   "a431afada3e32d25": "发送第一条消息后可用。",
@@ -7088,8 +7089,8 @@
       "list",
       "select",
       {
-        "other": "已保存的 issue 视图",
-        "pullRequest": "已保存的 PR 视图"
+        "other": "已保存的议题视图",
+        "pullRequest": "已保存的拉取请求视图"
       }
     ]
   ],
@@ -7098,7 +7099,7 @@
       "list",
       "select",
       {
-        "other": "无法保存 issue 视图",
+        "other": "无法保存议题视图",
         "pullRequest": "无法保存 PR 视图"
       }
     ]
@@ -7113,7 +7114,7 @@
       "list",
       "select",
       {
-        "other": "重命名 issue 视图",
+        "other": "重命名议题视图",
         "pullRequest": "重命名 PR 视图"
       }
     ]
@@ -7123,7 +7124,7 @@
       "list",
       "select",
       {
-        "other": "保存 issue 视图",
+        "other": "保存议题视图",
         "pullRequest": "保存 PR 视图"
       }
     ]
@@ -7375,17 +7376,17 @@
       {
         "other": [
           ["count"],
-          " 个 ",
+          " 个",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "MR",
-              "other": "PR"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
-          " 的堆叠，开放"
+          "的堆叠，开放"
         ]
       }
     ]
@@ -7397,17 +7398,17 @@
       {
         "other": [
           ["count"],
-          " 个 ",
+          " 个",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "MR",
-              "other": "PR"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
-          " 的堆叠，草稿"
+          "的堆叠，草稿"
         ]
       }
     ]
@@ -7419,17 +7420,17 @@
       {
         "other": [
           ["count"],
-          " 个 ",
+          " 个",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "MR",
-              "other": "PR"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
-          " 的堆叠，已关闭"
+          "的堆叠，已关闭"
         ]
       }
     ]
@@ -7441,17 +7442,17 @@
       {
         "other": [
           ["count"],
-          " 个 ",
+          " 个",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "MR",
-              "other": "PR"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
-          " 的堆叠，已合并"
+          "的堆叠，已合并"
         ]
       }
     ]
@@ -7497,19 +7498,19 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "MR ",
+        "other": "PR "
       }
     ],
-    " 开放"
+    "开放"
   ],
   "67f48ea219837606": [
     [
       "term",
       "select",
       {
-        "cr": "change request",
+        "cr": "变更请求",
         "mr": "MR",
         "other": "PR"
       }
@@ -7523,19 +7524,19 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "MR ",
+        "other": "PR "
       }
     ],
-    " 草稿"
+    "草稿"
   ],
   "aa0228a72764ac78": [
     [
       "term",
       "select",
       {
-        "cr": "change request",
+        "cr": "变更请求",
         "mr": "MR",
         "other": "PR"
       }
@@ -7549,19 +7550,19 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "MR ",
+        "other": "PR "
       }
     ],
-    " 已关闭"
+    "已关闭"
   ],
   "5d600312eac0eaad": [
     [
       "term",
       "select",
       {
-        "cr": "change request",
+        "cr": "变更请求",
         "mr": "MR",
         "other": "PR"
       }
@@ -7575,19 +7576,19 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "MR ",
+        "other": "PR "
       }
     ],
-    " 已合并"
+    "已合并"
   ],
   "882fd25f90c63141": [
     [
       "term",
       "select",
       {
-        "cr": "change request",
+        "cr": "变更请求",
         "mr": "MR",
         "other": "PR"
       }
@@ -7601,7 +7602,7 @@
       "term",
       "select",
       {
-        "cr": "change request",
+        "cr": "变更请求",
         "mr": "MR",
         "other": "PR"
       }
@@ -7939,7 +7940,7 @@
   "10120b5d944f12a4": ["无法编码本地连接目录：", ["cause"]],
   "cca73d77b4caa2c8": ["无法加载本地连接目录：", ["cause"]],
   "170a1b2663000416": ["无法保存本地连接目录：", ["cause"]],
-  "10737fd450b56d59": ["无法在本地连接目录中保存 pull request 路由权限：", ["cause"]],
+  "10737fd450b56d59": ["无法在本地连接目录中保存拉取请求路由权限：", ["cause"]],
   "48a27989d7021873": ["无法列出目标：", ["cause"]],
   "973e4a358c53313f": ["无法列出已停用的目标：", ["cause"]],
   "85597037a07d509b": ["无法注册连接：", ["cause"]],
@@ -8091,8 +8092,8 @@
   "8f7b84b12d9832f2": "无法取消置顶项目",
   "df6cb24194da05fb": "此连接无法更改此环境中的项目。",
   "fef3136e5ce500e1": ["此连接无法更改 ", ["environment"], " 中的项目。"],
-  "3dbc99316ad469fa": "此环境中无法使用该 pull request。",
-  "57f3d7b112a367d4": "此环境不支持关联该 pull request。",
+  "3dbc99316ad469fa": "此环境中无法使用该拉取请求。",
+  "57f3d7b112a367d4": "此环境不支持关联该拉取请求。",
   "9133f5853fb54758": "关联更新被中断。",
   "ee5d3169444bf0f9": "无法移除项目",
   "d485924edc843cf7": "无法在没有项目的情况下开始",
@@ -8204,9 +8205,9 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -8215,9 +8216,9 @@
       "term",
       "select",
       {
-        "cr": "开放的 change request",
-        "mr": "开放的 MR",
-        "other": "开放的 PR"
+        "cr": "开放的变更请求",
+        "mr": "开放的合并请求",
+        "other": "开放的拉取请求"
       }
     ]
   ],
@@ -8226,9 +8227,9 @@
       "term",
       "select",
       {
-        "cr": "草稿 change request",
-        "mr": "草稿 MR",
-        "other": "草稿 PR"
+        "cr": "草稿变更请求",
+        "mr": "草稿合并请求",
+        "other": "草稿拉取请求"
       }
     ]
   ],
@@ -8237,9 +8238,9 @@
       "term",
       "select",
       {
-        "cr": "已合并的 change request",
-        "mr": "已合并的 MR",
-        "other": "已合并的 PR"
+        "cr": "已合并的变更请求",
+        "mr": "已合并的合并请求",
+        "other": "已合并的拉取请求"
       }
     ]
   ],
@@ -8248,14 +8249,14 @@
       "term",
       "select",
       {
-        "cr": "已关闭的 change request",
-        "mr": "已关闭的 MR",
-        "other": "已关闭的 PR"
+        "cr": "已关闭的变更请求",
+        "mr": "已关闭的合并请求",
+        "other": "已关闭的拉取请求"
       }
     ]
   ],
-  "7bd8c69e96c39d0f": "复制 pull request 链接时剪贴板 API 不可用。",
-  "094eb44f1a7fd0a1": "无法将 pull request 链接复制到剪贴板。",
+  "7bd8c69e96c39d0f": "复制拉取请求链接时剪贴板 API 不可用。",
+  "094eb44f1a7fd0a1": "无法将拉取请求链接复制到剪贴板。",
   "4bb536911ff6387f": "复制会话时剪贴板 API 不可用。",
   "c9a0425e19eb9812": "无法将会话复制到剪贴板。",
   "7f7093c3dd4d29db": "加载差异后此文件已更改。刷新差异后再展开。",
@@ -8267,7 +8268,7 @@
   "8569960e816d2e9b": "读取图片失败。",
   "c60e1bdea6022614": "此提交不在该会话的工作区中",
   "a480b18658a30b68": "打开链接",
-  "012159ac7b90ba7c": "无法打开 pull request 链接",
+  "012159ac7b90ba7c": "无法打开拉取请求链接",
   "de1be67854b45646": "无效的快捷键。",
   "d8c1d99f74954d77": "未选择环境。",
   "68a71b09cb86bb87": "此连接无法重启资源监测器。",
@@ -8390,7 +8391,7 @@
   "78d84dfb70888176": "环境请求失败。",
   "aaef714545c093db": "正在初始化仓库",
   "19002185afc9bed1": "正在发布仓库",
-  "a77f3a8c8a54e566": "正在准备 PR 会话",
+  "a77f3a8c8a54e566": "正在准备拉取请求会话",
   "516ba3b741c07f77": "无效的终端启动参数",
   "49413c094f376c9d": "此环境无法报告用量。",
   "78a3c5c5e2ef4710": "此连接无法更改会话或项目。",
@@ -8507,28 +8508,28 @@
   "86f5769278f5fa4d": "除只读外，它还可以启动会话、向会话发消息和停止会话，且任何会话的权限都不会超过你选择的模式。",
   "c23d250614736b26": "此链接会向此浏览器添加一个后端。仅在你信任它时继续。",
   "5d1c75098c21a509": "此配对链接中的后端主机无效。",
-  "48b511289e51ad01": "此配对链接缺少后端主机或 token。",
+  "48b511289e51ad01": "此配对链接缺少后端主机或令牌。",
   "5c2718d4f7ef8bb4": "身份验证失败。",
   "bc7a91e980bb3f7e": "此环境需要可信的配对凭据，应用才能连接。",
-  "04d7c7702163bd03": "输入配对 token，即可开始与此环境的连接。",
-  "e61e79836e5bca45": "此环境同时接受桌面版托管配对和一次性配对 token。",
+  "04d7c7702163bd03": "输入配对令牌，即可开始与此环境的连接。",
+  "e61e79836e5bca45": "此环境同时接受桌面版托管配对和一次性配对令牌。",
   "55713c5bebdb24d3": "此环境由桌面版托管。请从桌面应用打开；如果另外签发了引导凭据，也可以粘贴在这里。",
-  "8ac3744ac74d19db": "此环境接受一次性配对 token。配对链接可以直接打开此页面，你也可以在这里粘贴 token。",
+  "8ac3744ac74d19db": "此环境接受一次性配对令牌。配对链接可以直接打开此页面，你也可以在这里粘贴令牌。",
   "7cb779231e4f820f": "正在与此环境配对",
   "99858026f977832b": "正在验证配对链接并准备登录状态。",
   "fc03a0237e29235f": "与此环境配对",
-  "4135d4b702fde4fb": "粘贴一次性 token 或配对凭据",
+  "4135d4b702fde4fb": "粘贴一次性令牌或配对凭据",
   "e9e3ed9c04e0efe7": "正在配对…",
-  "05327c6d878240e2": "此一次性配对 token 已提交过。请申请新的配对链接。",
+  "05327c6d878240e2": "此一次性配对令牌已提交过。请申请新的配对链接。",
   "82a09ed05494de55": "正在连接此后端。",
   "286f560cf94d61be": [["environment"], " 已保存在此浏览器中。"],
   "726870412367ce8a": "该环境已保存在此浏览器中。",
-  "e416bd50e982c826": [["error"], " 如果后端已接受此一次性 token，请先申请新的配对链接再重试。"],
+  "e416bd50e982c826": [["error"], " 如果后端已接受此一次性令牌，请先申请新的配对链接再重试。"],
   "f5fb0b0689675a1d": "后端已配对",
   "62c756d18cdfaa1a": "配对失败",
   "d3d17822e1244e3f": "要添加此后端吗？",
   "a27785e04cae4305": "正在配对后端",
-  "8049e9ba2e8b4867": "配对 token",
+  "8049e9ba2e8b4867": "配对令牌",
   "4f7aa9206a014532": [
     "主机：",
     " ",
@@ -8647,7 +8648,7 @@
   "986d460ef539bde2": "展开输入框",
   "8c0b1d41a7ce30df": "请在设置中启用一个提供方",
   "409d88c5c6a1eabc": "随便问点什么…",
-  "5f51a8d065816bd0": "正在查找 pull request…",
+  "5f51a8d065816bd0": "正在查找拉取请求…",
   "c1f54d3646d691c0": "正在搜索工作区技能…",
   "162c2231ff3c1679": "正在搜索工作区文件…",
   "e5dfaa50846e9451": ["给 ", ["title"], " 发消息"],
@@ -8857,10 +8858,10 @@
   "4af9786a4a690041": ["点击以引导，", ["modifier"], "+点击以加入队列"],
   "1d299a360bcea728": ["点击以加入队列，", ["modifier"], "+点击或按 ", ["shortcut"], " 以引导"],
   "6535a3ef7ba9a4f6": ["点击以加入队列，", ["modifier"], "+点击以引导"],
-  "5bd30d8401172eb3": ["先总结 ", ["tokens"], " token 的历史记录，再发送"],
-  "b0ddc339e97e7f96": ["发送前压缩 ", ["tokens"], " token 的历史记录"],
-  "5f76b92791b4a117": ["下次发送时保留全部 ", ["tokens"], " token。"],
-  "9019ea486c8c2827": ["下次发送前先压缩 ", ["tokens"], " token。"],
+  "5bd30d8401172eb3": ["先总结 ", ["tokens"], " Token 的历史记录，再发送"],
+  "b0ddc339e97e7f96": ["发送前压缩 ", ["tokens"], " Token 的历史记录"],
+  "5f76b92791b4a117": ["下次发送时保留全部 ", ["tokens"], " Token。"],
+  "9019ea486c8c2827": ["下次发送前先压缩 ", ["tokens"], " Token。"],
   "cd47d1c21cf0e7be": "点击以先压缩历史记录",
   "71469d9788f25f92": "点击以保留完整历史记录",
   "5ee0a4ddf93a60c6": "保留",
@@ -9266,7 +9267,7 @@
   "95e434270986b514": "正在加载更早的轮次…",
   "d4f75b155683fe16": "正在加载跳过的轮次…",
   "d97ed11658559960": "加载跳过的轮次",
-  "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
+  "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Token"],
   "be8f34b3eb795bd9": "无法加载工作记录，点击重试。",
   "af6bc7ae73374c91": "正在加载工作记录",
   "015a485547489ae6": "暂无消息",
@@ -9289,7 +9290,7 @@
       "i": 4,
       "v": "v"
     },
-    " token"
+    " Token"
   ],
   "1ef62b9636671aea": [
     "上下文已压缩 ",
@@ -9305,7 +9306,7 @@
       "i": 3,
       "v": "v"
     },
-    " token"
+    " Token"
   ],
   "5e304d3afa0b58f1": "被引导打断",
   "a060187e70ab99ff": "新模型",
@@ -9516,10 +9517,10 @@
   "de5c52c3f47ff209": "由 T3 Code 发送",
   "ded43a280aed9f20": "打开会话",
   "7635dd64bbbe10ec": "打开自动化",
-  "6f0e108a57a89d78": "PR 不可用",
-  "41a63028636d3638": "请更新此环境的 T3 Code 服务器后再浏览 pull request。",
-  "9d4dd7d1d3c2c1bf": "issue 不可用",
-  "c9036646186708d6": "请更新此环境的 T3 Code 服务器以浏览 issue。",
+  "6f0e108a57a89d78": "拉取请求不可用",
+  "41a63028636d3638": "请更新此环境的 T3 Code 服务器后再浏览拉取请求。",
+  "9d4dd7d1d3c2c1bf": "议题不可用",
+  "c9036646186708d6": "请更新此环境的 T3 Code 服务器以浏览议题。",
   "d11234c744676a1e": ["显示", ["label"]],
   "993dcd04611f9571": "安全保存",
   "c4e024a0269050de": ["删除侧聊“", ["title"], "”？"],
@@ -9658,7 +9659,7 @@
     },
     " 个"
   ],
-  "35e3215e8ad8e268": ["issue ", ["key"], "：", ["title"]],
+  "35e3215e8ad8e268": ["议题 ", ["key"], "：", ["title"]],
   "0d98ad687ea383e8": [
     [
       "count",
@@ -9688,9 +9689,9 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " #",
@@ -9705,9 +9706,9 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " #",
@@ -9720,9 +9721,9 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " #",
@@ -9746,17 +9747,17 @@
   "f4837d40caf91ef1": "就绪",
   "588527e04795422a": "正在标记…",
   "1d8bf22baeef57f4": [
-    "将此 ",
+    "将此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 标记为可供审查"
+    "标记为可供审查"
   ],
   "d493b42285367fe2": "修复",
   "d3f2f3307e6c9af6": "正在准备修复",
@@ -9765,14 +9766,14 @@
   "bb74439dfc2567b5": "合并",
   "234204b40d0639b7": "正在合并…",
   "ca9c72bbeb3220e5": [
-    "合并此 ",
+    "合并此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     "（",
@@ -9791,14 +9792,14 @@
   ],
   "29271645ae45d161": ["停止关注 #", ["number"]],
   "4d9d14fdf6313400": [
-    "合并 ",
+    "合并",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "此变更请求",
+        "mr": "此合并请求",
+        "other": "此拉取请求"
       }
     ],
     "？"
@@ -9844,10 +9845,10 @@
   "f70dcd91536eb023": "上下文窗口",
   "000eb0d8ff801e9b": "上下文",
   "0f31682a17c49180": ["已使用 ", ["used"], "%"],
-  "dd447f5d45485234": ["已使用 ", ["usedTokens"], " token"],
+  "dd447f5d45485234": ["已使用 ", ["usedTokens"], " Token"],
   "a082cfba804653ff": ["上下文：已使用 ", ["used"], "%"],
-  "c881c77ced4aa81e": ["上下文：已使用 ", ["usedTokens"], " token"],
-  "e284d76bb8a2f715": [["used"], " / ", ["max"], " token"],
+  "c881c77ced4aa81e": ["上下文：已使用 ", ["usedTokens"], " Token"],
+  "e284d76bb8a2f715": [["used"], " / ", ["max"], " Token"],
   "95937b8d260b6a03": ["窗口剩余 ", ["timeLeft"], "%"],
   "faee49a94a7f52f7": [["duration"], " 后重置 · ", ["time"]],
   "97e259062514b692": ["剩余 ", ["left"], "%"],
@@ -10410,7 +10411,7 @@
   "908cb49cd4195300": "它可能已被删除。选中的文字仍保存在你的引用中。",
   "93df0db4a795b0c2": "这个引用指向的不是助手回复",
   "8b12cec191057d09": "选中的文字仍保存在你的引用中。",
-  "0114626b2f60c7b9": ["大约 ", ["tokens"], " token 时会自动压缩。"],
+  "0114626b2f60c7b9": ["大约 ", ["tokens"], " Token 时会自动压缩。"],
   "6aa6204471bcf63b": "上下文会在需要时自动压缩。",
   "599230b637e5b1a8": "正在等待服务器，之后才能发送文件附件",
   "68c7c2b2ff49a6a3": "这个服务器目前不接受文件附件。请移除文件后再发送。",
@@ -10455,7 +10456,7 @@
   "6420d1b544e25bc0": "允许执行命令和编辑，无需确认。",
   "f3e628efe079a3fc": [["organization"], " 将会话权限限制为 ", ["mode"], "。"],
   "cbe29abb29b7b6e7": "环境与工作树",
-  "4a5b2fa42b4f00e5": "分支与 PR",
+  "4a5b2fa42b4f00e5": "分支与拉取请求",
   "aa3c0b142e86e0b7": "更改",
   "89b47ad6c14843e3": "服务器",
   "bc3eb65b3b8e1dd9": "会话关系",
@@ -10560,10 +10561,10 @@
   "5b64e8bec77304dd": "运行提供方命令",
   "e9be2b28ba668425": [["scope"], " 技能"],
   "574819fc38a37ad1": "运行提供方技能",
-  "aa0675d23935cd93": "这个项目无法使用 pull request。",
-  "610ce77f05bd78b8": "无法读取这个项目的 pull request。",
-  "a43cf2a1a5360b1d": ["没有匹配 ", ["query"], " 的 pull request。"],
-  "44de1e00d6788061": "这个仓库中没有 pull request。",
+  "aa0675d23935cd93": "这个项目无法使用拉取请求。",
+  "610ce77f05bd78b8": "无法读取这个项目的拉取请求。",
+  "a43cf2a1a5360b1d": ["没有匹配 ", ["query"], " 的拉取请求。"],
+  "44de1e00d6788061": "这个仓库中没有拉取请求。",
   "3dfea5720723bed0": "无法继续会话。",
   "6d933a30db34b594": "标注已附加到草稿",
   "e6df81b10404ce9e": "现在无法发送。请先完成当前操作再发送。",
@@ -10711,7 +10712,7 @@
   "ba23dd67ab86b83e": ["已删除操作“", ["name"], "”"],
   "a2a2f8a1295648e2": "未知",
   "5fb57d41f6b19fc6": "无法删除操作",
-  "05b14f6bb2f60a86": "这个 pull request 没有可用的当前项目。",
+  "05b14f6bb2f60a86": "这个拉取请求没有可用的当前项目。",
   "cdb30c93e57d9abc": "准备消息期间草稿已更改，请检查后重新保存。",
   "dd96264098d16c6e": "无法保存编辑后的排队消息。",
   "f26f56b87cc55f5d": "排队的消息已不在队列中",
@@ -11760,7 +11761,7 @@
   "bd9638c8c6126488": "回复客户",
   "6a66deb361123960": "正在发布评论",
   "75a44bdd14d5f8f2": "评论",
-  "ccb1bd8c7385aa66": "正在加载 issue",
+  "ccb1bd8c7385aa66": "正在加载议题",
   "30eb15110eddb5cc": ["在 ", ["provider"], " 上打开"],
   "97881b6cf193fcf7": [
     {
@@ -11783,7 +11784,7 @@
   "e82721605094f507": "无法更改标签",
   "4fcbe53002c54c39": "无法更改受理人",
   "320bac1830ec4217": "无法读取较早的评论",
-  "f0f60d747f7bcd07": "无法更新 issue",
+  "f0f60d747f7bcd07": "无法更新议题",
   "2e281fa90f45f417": "无法更改状态",
   "62f63229f663a83d": "更改标签",
   "dd633616606eb095": "搜索标签",
@@ -11799,12 +11800,12 @@
   "07e4b3fa9dab4118": "无法读取人员列表。",
   "f68c98020a1dcb99": "还有更多人员未在此列出。",
   "44f66a3d0b227aa6": "已分配",
-  "483ba9a20f8226cc": "无法加载此 issue",
-  "49e9fd60a80f16b4": ["issue 状态，", ["state"]],
+  "483ba9a20f8226cc": "无法加载此议题",
+  "49e9fd60a80f16b4": ["议题状态，", ["state"]],
   "03d3f7ee253e43a3": ["在 ", ["provider"], " 上打开 ", ["issue"]],
-  "a246ca71ed45239b": "刷新 issue",
-  "920a5aff23fb3601": "无法刷新此 issue",
-  "3ae8121f7b01bef0": "issue 标题",
+  "a246ca71ed45239b": "刷新议题",
+  "920a5aff23fb3601": "无法刷新此议题",
+  "3ae8121f7b01bef0": "议题标题",
   "133d7c7d7e275e56": "编辑标题",
   "92e0c20d16914811": "标签",
   "ceb04aa7bec4922a": "更改标签需要此跟踪器的分类权限。",
@@ -11815,7 +11816,7 @@
   "0b1272e86761a7d9": "_未提供描述。_",
   "7a35b2050efbd057": ["活动（", ["count"], "）"],
   "7bab2b82defa0500": "你无法在此评论。",
-  "516def6f5a881e00": "将关闭此 issue",
+  "516def6f5a881e00": "将关闭此议题",
   "fd93f4720ff70aaf": "无",
   "b6a29fff7c7c0808": "无",
   "54420465784bb1bd": "加载较早的评论",
@@ -11845,8 +11846,8 @@
   "309a68dc21af399d": "任何人",
   "4dc86e84bb5ece63": "无法读取人员列表",
   "4103b6b8e0ff3f46": "还有更多人员未在此列出。",
-  "85da5e5141fa2893": "无法取消关联 issue",
-  "8b025c5face1b204": "无法关联 issue",
+  "85da5e5141fa2893": "无法取消关联议题",
+  "8b025c5face1b204": "无法关联议题",
   "6d96e652810e6b8d": "服务器拒绝了操作。",
   "ce21db997b2c55f4": [
     [
@@ -11861,7 +11862,7 @@
   "06c4e05725e70fdf": [["label"], "。可在命令面板中搜索。"],
   "1d1268c1a332a292": "取消与此会话的关联",
   "882a7614e3caa566": "关联到此会话",
-  "bdb2f1444e74c895": "将 issue 关联到会话",
+  "bdb2f1444e74c895": "将议题关联到会话",
   "0b5fd614f5e2d41c": "开放",
   "aafd11c2573b140b": "已关闭",
   "80934a4c6acdae70": "全部",
@@ -11882,13 +11883,13 @@
     ]
   ],
   "66f919cd9fe92841": "暂时无法读取此跟踪器。",
-  "487e4bdd845ad99f": "issue 导航路径",
-  "d1e2a4e443e39c86": "请先选择一个 issue",
-  "e680f3baa388d993": "搜索 issue",
-  "259ecde6f0782070": "排序 issue",
+  "487e4bdd845ad99f": "议题导航路径",
+  "d1e2a4e443e39c86": "请先选择一个议题",
+  "e680f3baa388d993": "搜索议题",
+  "259ecde6f0782070": "排序议题",
   "690ededdfdb226e2": "排序",
   "05853523f71247da": "按跟踪器筛选",
-  "bae60e3f04d27020": "刷新 issue",
+  "bae60e3f04d27020": "刷新议题",
   "df23678c28c56593": "所有项目均已隐藏",
   "2ccf231996dc89c2": "没有可读取的跟踪器",
   "ffdb63a22901a1fa": "请添加一个远端位于受支持跟踪器上的项目。",
@@ -11897,13 +11898,13 @@
       "i": 1,
       "v": "v"
     },
-    " 正在显示已加载的 issue。"
+    " 正在显示已加载的议题。"
   ],
   "952ef13679903db1": "没有匹配项。",
-  "50d0eefcbc70f840": "这些筛选条件下没有 issue。",
+  "50d0eefcbc70f840": "这些筛选条件下没有议题。",
   "c9cae7bac5f42342": "加载更多",
-  "54f59582f641cbaf": "issue",
-  "5e187b57c02408b8": "分配给我的 issue",
+  "54f59582f641cbaf": "议题",
+  "5e187b57c02408b8": "分配给我的议题",
   "d10b9053652c352a": "应用",
   "e97ae06dbdd1bb66": "访问权限",
   "11940688ec3a7047": "连接",
@@ -12505,7 +12506,7 @@
   "7c0f0bd5e505a698": "打开此会话",
   "f66c1ed8d17e4dd5": "如果你已连接到运行它的机器，它会在 T3 Code 中打开。",
   "cbc73ea0c2e9b6cb": "打开你的一个会话。",
-  "368639f5fb5b6e49": ["PR ", ["pullRequest"]],
+  "368639f5fb5b6e49": ["拉取请求 ", ["pullRequest"]],
   "b70691c3397cbb6f": ["仓库 ", ["repository"]],
   "cd186c9e57ca07aa": ["模型 ", ["model"]],
   "69ece49dd9a80d0f": [
@@ -12542,7 +12543,7 @@
   "30517cfce6e466aa": "克隆后即可在这里处理，或者不使用项目直接开始。",
   "3c52020b8cfcb384": ["克隆 ", ["repository"]],
   "04481c193cb84b5b": ["要检出 ", ["pullRequest"], " 吗？"],
-  "6ab05624c14e5ef9": "这会把该 pull request 的代码放到新的工作树中，并在其上运行你项目的设置脚本。",
+  "6ab05624c14e5ef9": "这会把该拉取请求的代码放到新的工作树中，并在其上运行你项目的设置脚本。",
   "80f4072d6a200117": "正在检出…",
   "6d3317b4cf8f0db7": "检出",
   "904fe8fd1930af4f": "再次打开",
@@ -12561,103 +12562,103 @@
   "a797a614624e676b": "生成文件",
   "287c3a4af473530e": "文档",
   "9ede48a932e48a47": "总计",
-  "a4c17fd463f82866": "无法关联该 pull request。",
-  "074b2e6983bd5858": "粘贴 pull request URL，或输入 123 / #123。",
-  "acd795adf745f820": "请使用 pull request URL、123 或 #123。",
-  "f0e72f780902f355": "PR URL 或 #42",
+  "a4c17fd463f82866": "无法关联该拉取请求。",
+  "074b2e6983bd5858": "粘贴拉取请求 URL，或输入 123 / #123。",
+  "acd795adf745f820": "请使用拉取请求 URL、123 或 #123。",
+  "f0e72f780902f355": "拉取请求 URL 或 #42",
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
-  "2fa87a620c5db1e0": "关联 PR",
-  "49c4ec00e1d9271b": "通过 URL 或此会话仓库中的编号，将 pull request 关联到此会话。",
+  "2fa87a620c5db1e0": "关联拉取请求",
+  "49c4ec00e1d9271b": "通过 URL 或此会话仓库中的编号，将拉取请求关联到此会话。",
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
-    "复制 ",
+    "复制",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR ",
+        "other": " PR "
       }
     ],
-    " 链接失败"
+    "链接失败"
   ],
   "df7748381aa2e73b": [
-    "复制 ",
+    "复制",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR ",
+        "other": " PR "
       }
     ],
-    " 编号失败"
+    "编号失败"
   ],
   "0999a23aa5a1ee97": [
-    "正在刷新 ",
+    "正在刷新",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
   "a94b0ca26f435c08": [
-    "更多 ",
+    "更多",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 操作"
+    "操作"
   ],
   "435d00256ca16f9e": "正在打开…",
   "353cf4b9aaab5043": "提问",
   "84deec4023218146": [
-    "将该 ",
+    "将该",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 添加到此会话的输入框。"
+    "添加到此会话的输入框。"
   ],
   "a08197c08bd1a19a": [
-    "打开一个知道你指的是哪个 ",
+    "打开一个知道你指的是哪个",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 的会话。"
+    "的会话。"
   ],
   "fff08167428f5fd4": [
-    "解释此 ",
+    "解释此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR",
+        "other": " PR"
       }
     ]
   ],
@@ -12673,14 +12674,14 @@
   "407cf5c07f44ac11": "启用自动合并",
   "b820d1850204d197": "确认关闭？",
   "1b4dcafee2f07c18": [
-    "关闭 ",
+    "关闭",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -12696,33 +12697,30 @@
   "23ffc2d4097c7026": "关闭自动合并",
   "2d5b2e803ad5f7d5": [
     "复制",
-    " ",
     {
       "t": "Select",
       "i": 1,
       "d": {
         "b": {
-          "mr": "MR",
-          "cr": "change request",
-          "other": "PR"
+          "mr": " MR ",
+          "cr": "变更请求",
+          "other": " PR "
         },
         "t": "s"
       }
     },
-    " ",
     "编号"
   ],
   "b744895a9c0266ae": [
     "重新打开",
-    " ",
     {
       "t": "Select",
       "i": 1,
       "d": {
         "b": {
-          "mr": "MR",
-          "cr": "change request",
-          "other": "PR"
+          "mr": "合并请求",
+          "cr": "变更请求",
+          "other": "拉取请求"
         },
         "t": "s"
       }
@@ -12730,20 +12728,18 @@
   ],
   "6d68e5b480f74ad2": [
     "无法加载",
-    " ",
     {
       "t": "Select",
       "i": 1,
       "d": {
         "b": {
-          "mr": "MR",
-          "cr": "change request",
-          "other": "PR"
+          "mr": "合并请求",
+          "cr": "变更请求",
+          "other": "拉取请求"
         },
         "t": "s"
       }
     },
-    " ",
     "活动"
   ],
   "92bb23bf0e906311": ["此分支落后于 ", ["baseBranch"], "。"],
@@ -12758,7 +12754,7 @@
   ],
   "8052c2981bcf08c8": "通过变基更新",
   "1e849a5eb5bbdb8f": "更新分支",
-  "6b608cfb8e3d6161": "堆叠的 PR",
+  "6b608cfb8e3d6161": "堆叠的拉取请求",
   "c0e81fa527a62d47": ["堆叠在 ", ["baseBranch"], " 上"],
   "8af62738f800a882": "可以无冲突地合并。",
   "ef8d60e92c2f08a2": "正在加载明细",
@@ -12768,7 +12764,7 @@
   "3f0916d8b927f5ff": ["打开检查：", ["summary"]],
   "fa82bf44ddb6ac2b": ["检查：", ["summary"]],
   "cb116c139cdace98": "未报告任何检查",
-  "60b56e201607c7ec": "检查详情已过期。刷新 pull request 以更新。",
+  "60b56e201607c7ec": "检查详情已过期。刷新拉取请求以更新。",
   "bdcf2d9ad92a7764": "包含截断行的文件中无法查看未更改的行。",
   "9d7869aadd7bd073": "无法加载更多评论",
   "1ddeb314d934b01f": "无法发表回复",
@@ -12799,30 +12795,30 @@
   "8a52f98a7c002b34": "请基于完整更改添加行内评论",
   "e92e5e418cebaf3e": "差异选项",
   "e6aa7d6cb8c10fb1": [
-    "正在加载 ",
+    "正在加载",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 差异..."
+    "差异..."
   ],
   "7c7b5c33688f7dbc": [
-    "此 ",
+    "此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 没有文件更改。"
+    "没有文件更改。"
   ],
   "3d254f51c3c13c52": "此提交没有文件更改。",
   "dfe5565a158d0542": "不在当前差异中的对话",
@@ -12842,9 +12838,9 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " #",
@@ -12889,14 +12885,14 @@
   "4f6e53e33e923a3f": "显示完整评论",
   "909ecbe2bc11a886": "无法发表评论",
   "236c1bc899ab6267": [
-    "评论此 ",
+    "评论此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -12912,14 +12908,14 @@
       "plural",
       {
         "other": [
-          "审查 ",
+          "审查",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "MR",
-              "other": "PR"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
           "，",
@@ -12930,26 +12926,26 @@
     ]
   ],
   "293f5b8cb9b64943": [
-    "审查 ",
+    "审查",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
   "4a572ab5c4fd3b68": [
-    "评论 ",
+    "评论",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -12958,12 +12954,12 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 输入框"
+    "输入框"
   ],
   "6c2d0fc2a693a5d9": "撰写模式",
   "628f5a2b4d213790": ["审查（", ["count"], "）"],
@@ -12979,15 +12975,14 @@
   "4126e9ffcc03ecca": "批准待运行的工作流",
   "249c643b02ef3ea5": [
     "检出此",
-    " ",
     {
       "t": "Select",
       "i": 1,
       "d": {
         "b": {
-          "mr": "MR",
-          "cr": "change request",
-          "other": "PR"
+          "mr": "合并请求",
+          "cr": "变更请求",
+          "other": "拉取请求"
         },
         "t": "s"
       }
@@ -13000,60 +12995,60 @@
   "9118979e7d982335": "标记为可审查",
   "68be0490e24fc785": "批准待运行的工作流",
   "981704551d2ae102": "确认批准？",
-  "cfed8e1691896c65": "返回到此会话的 PR",
+  "cfed8e1691896c65": "返回到此会话的拉取请求",
   "a1eaadb274d99e6f": [
-    "在托管平台上打开 ",
+    "在托管平台上打开",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " #",
     ["number"]
   ],
   "02f1d50d9fd962cd": ["打开 ", ["repository"], " 仓库"],
-  "2b55951478b71805": "返回到 PR",
+  "2b55951478b71805": "返回到拉取请求",
   "48338ee42b00c5bc": "接收来自以下分支的更改",
-  "552cd1d8b82c5688": "PR 标签页",
+  "552cd1d8b82c5688": "拉取请求标签页",
   "0b8c80d71e19239f": [
-    "无法合并此 ",
+    "无法合并此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
   "05035d87854acd71": "无法将其标记为可审查",
   "2fd347b1a1b8416b": "无法将其转为草稿",
   "6ed41d97f2d789a6": [
-    "无法关闭此 ",
+    "无法关闭此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
   "366c0b46119d1430": [
-    "无法重新打开此 ",
+    "无法重新打开此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -13061,14 +13056,14 @@
   "0a2a434b57753764": "无法启用自动合并",
   "296b1f443c82bfd8": "无法关闭自动合并",
   "988eb7d202bbf049": [
-    "无法打开还原 ",
+    "无法打开还原",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -13082,17 +13077,17 @@
   "f6e7848ced0295d9": "托管平台拒绝了该操作。请确认此仓库允许自动合并、你有写入权限，且仍有尚未满足的合并条件。",
   "6c5c588a808764c5": "托管平台拒绝了该操作。请确认你有写入权限，且尚未完成合并。",
   "465761584f84a934": [
-    "托管平台拒绝了操作。请检查你是否有写入权限，以及此 ",
+    "托管平台拒绝了操作。请检查你是否有写入权限，以及此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 是否已在托管平台上合并。"
+    "是否已在托管平台上合并。"
   ],
   "2dc7537ebf8980d5": "托管平台拒绝了该操作。请确认你对源仓库有写入权限，且分支在此页面加载后没有变动。",
   "5562b950268e9d66": "托管平台拒绝了该操作。请确认你有 Actions 的写入权限，且这些工作流运行仍在等待批准。",
@@ -13107,115 +13102,115 @@
   "260d3f90ee2189e8": "代码",
   "2b93a48530141456": "无法复制检出工作副本的命令",
   "3024842038c65a19": [
-    "复制 ",
+    "复制",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 引用时剪贴板 API 不可用。"
+    "引用时剪贴板 API 不可用。"
   ],
   "2e386a3de7267908": [
-    "无法将 ",
+    "无法将",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 引用复制到剪贴板。"
+    "引用复制到剪贴板。"
   ],
   "ebb9b13f13e8ace6": [
-    "已打开还原 ",
+    "已打开还原",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
   "4eb7f15cce666cb4": "已删除分支",
   "54d4caf4c95350ce": "问题已在输入框中。请检查后发送。",
   "2de95dc15df69b31": [
-    "该 ",
+    "该",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 已在输入框中。输入你的问题后发送。"
+    "已在输入框中。输入你的问题后发送。"
   ],
   "c0ddf3d7c5c08ac1": "无法打开会话",
   "6c94b1dc306cf78f": "请从项目中重试，或先打开一个会话。",
   "a95055a8bc99c595": "已在会话中提问",
   "7730aee3dee27102": [
-    "正在准备 ",
+    "正在准备",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 工作副本..."
+    "工作副本..."
   ],
   "8087afe43059f793": "无法为工作副本打开会话",
   "d6d84e82fcee7616": [
-    "无法准备 ",
+    "无法准备",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 工作副本"
+    "工作副本"
   ],
   "22c11a0a71dcce05": "已在此检出",
   "08fe3f80641d31db": "已检出",
   "24d1d792809b5562": [
-    "此仓库位于该 ",
+    "此仓库位于该",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 的分支上，并已在其上打开一个会话。"
+    "的分支上，并已在其上打开一个会话。"
   ],
   "1692f005d2a22fd0": [
-    "该 ",
+    "该",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 位于其专属工作树中，并已在其上打开一个会话。"
+    "位于其专属工作树中，并已在其上打开一个会话。"
   ],
   "8c5f332ff347a550": "工作副本已就绪",
   "1517e82329a0bdd1": ["删除分支 ", ["branch"], "？"],
@@ -13227,46 +13222,46 @@
     "。本地分支和工作树不受影响。"
   ],
   "3ae42022232d13ad": [
-    "复制 ",
+    "复制",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 检出命令时剪贴板 API 不可用。"
+    "检出命令时剪贴板 API 不可用。"
   ],
   "ba39a0152a285150": [
-    "无法将 ",
+    "无法将",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 检出命令复制到剪贴板。"
+    "检出命令复制到剪贴板。"
   ],
   "becf3e34a74397c7": "无法检查堆叠归属",
   "6b9d2b7e175ebfa0": "正在检查堆叠归属…",
   "d3e7281c3d7f33f1": "自动合并",
   "d37a348d26551bcc": [
-    "折叠 ",
+    "折叠",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 面板"
+    "面板"
   ],
   "659c9447469750cf": [
     [
@@ -13280,17 +13275,17 @@
   "b480c8093f9b7b71": "复制检出工作副本的命令",
   "3acbd8f94b6b0560": "已复制检出工作副本的命令",
   "3f045546196dfa10": [
-    "复制 ",
+    "复制",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 分支"
+    "分支"
   ],
   "f02a7d2cb457ef60": "已复制分支名称",
   "a6881a37378baf12": ["有新的提交被推送。合并或评审仍针对 ", ["sha"], "。"],
@@ -13330,28 +13325,28 @@
   "d17f0d32825215a6": "最新在前",
   "fec209115d4b4c5c": "最早在前",
   "23858658171de9af": [
-    "未找到 ",
+    "未找到",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " #",
     ["number"]
   ],
   "5f9284ed52ff7256": [
-    "它可能是 issue 而不是 ",
+    "它可能是议题而不是",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     "，或此账户无法查看它。"
@@ -13366,52 +13361,52 @@
     }
   ],
   "ed94b223bff0eb75": "技术详情",
-  "9e3dc1ceb802ad3d": "正在加载 PR",
+  "9e3dc1ceb802ad3d": "正在加载拉取请求",
   "48cc5f346d634d9b": [
-    "正在加载 ",
+    "正在加载",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
   "b8d9c5212b4e3869": [
-    "正在加载 ",
+    "正在加载",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 操作"
+    "操作"
   ],
   "c4974782e5c2b1d0": "正在加载审查者",
   "34ea35ca806412e8": "正在加载标签",
   "f812675493d85e09": "正在加载人员",
   "98f7a2942157b827": "正在加载动态",
   "e1798c659ab01581": [
-    "正在加载 ",
+    "正在加载",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 对话"
+    "对话"
   ],
   "17d60a07476eb42f": "审查者",
   "ab8222ce9132da09": "描述",
-  "6c14b6f2efbf820c": "请在“设置 → 版本控制与 issue”中检查审查导览模型。",
+  "6c14b6f2efbf820c": "请在“设置 → 版本控制与议题”中检查审查导览模型。",
   "0ca61af04ea4ec60": "正在阅读更改…",
   "8ef41b4800721c82": "正在编写审查导览",
   "0c73e4c861a65a24": "还没有审查导览",
@@ -13444,12 +13439,12 @@
   "40aef797726fc7a7": ["正在所有托管平台上搜索“", ["query"], "”"],
   "0cded91bcc813e54": "正在检查…",
   "90d5841d810ade3e": "这些筛选条件下没有结果",
-  "9c5012ffad51f359": "没有 PR",
+  "9c5012ffad51f359": "没有拉取请求",
   "60cc693d94033735": "放宽状态、参与方式或项目筛选以查看更多。",
-  "03b0426dac770d80": "此工作区中所有项目的 pull request 都会显示在这里。",
-  "a4eda188f4f06e36": "加载更多 PR",
+  "03b0426dac770d80": "此工作区中所有项目的拉取请求都会显示在这里。",
+  "a4eda188f4f06e36": "加载更多拉取请求",
   "45084f66eb18094b": "此工作区没有项目",
-  "12caa5f714eef2d1": "添加项目后，其仓库的 pull request 会显示在这里。",
+  "12caa5f714eef2d1": "添加项目后，其仓库的拉取请求会显示在这里。",
   "f93c662f9f98d7b3": [
     "没有与“",
     {
@@ -13503,7 +13498,7 @@
   "3f3beaaa9958fb00": "项目",
   "be82c3e203203181": "任何人",
   "fcc675dbe55a5611": "作者",
-  "a11d1a8b55c4f3d4": "PR 视频",
+  "a11d1a8b55c4f3d4": "拉取请求视频",
   "308e55392bd026ba": [
     "在",
     " ",
@@ -13517,16 +13512,16 @@
   "52c1065afd9755da": "编写",
   "40c823d072934fae": "预览",
   "af62cbfbc072050b": "没有可预览的内容。",
-  "981bf38a0194ba8d": "开放的 issue",
-  "59a8c815c74a55ca": "已关闭的 issue",
+  "981bf38a0194ba8d": "开放的议题",
+  "59a8c815c74a55ca": "已关闭的议题",
   "3446540566683f55": "提及用户",
   "1e69f6a7c7aabdb9": "正在搜索用户…",
   "ed3ad83cd5f9a146": "无法在托管平台上搜索用户",
   "9840fb83cc4b557e": "没有匹配的用户",
-  "e75032bff0f9f3e0": "引用 issue 或 change request",
+  "e75032bff0f9f3e0": "引用议题或变更请求",
   "2533fb04e87ded96": "正在搜索…",
   "abfc2d0b78393de8": "无法搜索托管平台",
-  "c697fb7652f28276": "没有匹配的 issue 或 change request",
+  "c697fb7652f28276": "没有匹配的议题或变更请求",
   "0637345f4c31d918": [
     [
       "count",
@@ -13571,12 +13566,12 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 已批准"
+    "已批准"
   ],
   "0521b5748d7f17ca": "请求修改",
   "3b15f9504d621ef8": "无法提交审查",
@@ -13620,9 +13615,9 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     " #",
@@ -13630,17 +13625,17 @@
     " 的快捷操作"
   ],
   "e3ba98d77eb53659": [
-    "打开此 ",
+    "打开此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 以合并其堆叠"
+    "以合并其堆叠"
   ],
   "4d5082ed0b0d6cfc": "立即关闭，或跨行拖动以关闭多个",
   "82c10a877d1455e8": "可能已过期",
@@ -13679,14 +13674,14 @@
           ["base"],
           "（",
           ["count"],
-          " 个 ",
+          " 个",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "MR",
-              "other": "PR"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
           "）"
@@ -13702,14 +13697,14 @@
         "other": [
           "合并 ",
           ["count"],
-          " 个 ",
+          " 个",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
           "？"
@@ -13725,14 +13720,14 @@
         "other": [
           "自动合并 ",
           ["count"],
-          " 个 ",
+          " 个",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
           "？"
@@ -13748,14 +13743,14 @@
         "other": [
           "变基 ",
           ["count"],
-          " 个 ",
+          " 个",
           [
             "term",
             "select",
             {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
+              "cr": "变更请求",
+              "mr": "合并请求",
+              "other": "拉取请求"
             }
           ],
           "？"
@@ -13834,7 +13829,7 @@
   "012c67c7f1a99e33": "自动合并堆叠",
   "4aafe1baf113088a": "合并堆叠",
   "8fbfc09ab7f1109c": "正在加载堆叠…",
-  "eced1f84abab0149": "此 pull request 已不在堆叠中。",
+  "eced1f84abab0149": "此拉取请求已不在堆叠中。",
   "5a1271fb492ed596": "已评论",
   "d68811ce81b1937b": "待定",
   "bffbde386696893e": "无法保存描述",
@@ -13866,22 +13861,22 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 描述"
+    "描述"
   ],
   "546a437368d4f6d3": [
-    "描述此 ",
+    "描述此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -13939,26 +13934,26 @@
     " 个对话"
   ],
   "3a3df3695edb8fe1": [
-    "无法取消关联该 ",
+    "无法取消关联该",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
   "af56b60c48c69b3a": [
-    "无法关联该 ",
+    "无法关联该",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -13966,20 +13961,18 @@
   "571dc3b42c0c2dfc": "关联到此会话",
   "50dad6540af5b344": [
     "将",
-    " ",
     {
       "t": "Select",
       "i": 1,
       "d": {
         "b": {
-          "mr": "MR",
-          "cr": "change request",
-          "other": "PR"
+          "mr": "合并请求",
+          "cr": "变更请求",
+          "other": "拉取请求"
         },
         "t": "s"
       }
     },
-    " ",
     "关联到会话"
   ],
   "7b3d7ebcc289c3e4": "在托管平台上打开动态",
@@ -14008,36 +14001,36 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 已打开"
+    "已打开"
   ],
   "d58665902099b8e3": [
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 已合并"
+    "已合并"
   ],
   "753a8edf1dfd394e": [
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 已关闭"
+    "已关闭"
   ],
   "706cecbec562025a": "已批准，早于最新提交",
   "1878ef25fdc8e3b5": "已请求更改，早于最新提交",
@@ -14066,63 +14059,63 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 标题"
+    "标题"
   ],
-  "ccf87bd521a6262a": "PR 范围",
+  "ccf87bd521a6262a": "拉取请求范围",
   "4414a8cc89aee2a4": "按状态筛选",
   "f2fd6e03515d9abc": "按参与方式筛选",
   "e6ba20b59a594ac7": "按托管平台筛选",
-  "47d7e9df6c3317f4": "PR 面包屑",
+  "47d7e9df6c3317f4": "拉取请求面包屑",
   "d30468c73618914d": "按提供方筛选",
   "ab01f9bb26df7457": "全部",
-  "b665a3402d3b6132": "刷新 PR",
-  "3e68dc9ebf575f54": "PR",
+  "b665a3402d3b6132": "刷新拉取请求",
+  "3e68dc9ebf575f54": "拉取请求",
   "0105dde41a49394c": [
-    "复制 ",
+    "复制",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 链接时剪贴板 API 不可用。"
+    "链接时剪贴板 API 不可用。"
   ],
   "107f6f2346d8a602": [
-    "无法将 ",
+    "无法将",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 链接复制到剪贴板。"
+    "链接复制到剪贴板。"
   ],
-  "a29603c0eaad2794": "搜索 PR，或 label:bug",
-  "15ee8bc75c1646fe": "请先选择一个 pull request",
-  "73b5306b70c02abc": "正在加载 PR…",
-  "7b70b87449bbc2ac": "更新你的 T3 Code 服务器以浏览 pull request。",
-  "afacf4f25b6a2a2a": [["error"], " 以下是上次加载的 pull request。"],
-  "0dbb6316a2cd3f42": "正在更新 PR",
+  "a29603c0eaad2794": "搜索拉取请求，或 label:bug",
+  "15ee8bc75c1646fe": "请先选择一个拉取请求",
+  "73b5306b70c02abc": "正在加载拉取请求…",
+  "7b70b87449bbc2ac": "更新你的 T3 Code 服务器以浏览拉取请求。",
+  "afacf4f25b6a2a2a": [["error"], " 以下是上次加载的拉取请求。"],
+  "0dbb6316a2cd3f42": "正在更新拉取请求",
   "46980a32845968e2": "正在加载更多",
   "657a770e2786ada1": "全部",
   "3dc32bdc83646cfd": "无法读取此托管平台。",
   "fa32ec58bd3d6125": "所有服务器",
-  "adb95d3bb4905033": "排序 PR",
+  "adb95d3bb4905033": "排序拉取请求",
   "096c369a6b22480b": "排序",
-  "78ed532fd774df56": "加载更多 PR",
-  "406cdde8249ecb16": "缩小搜索范围以找到更多 pull request。",
-  "8101d1c902969bf7": "无法加载 pull request",
+  "78ed532fd774df56": "加载更多拉取请求",
+  "406cdde8249ecb16": "缩小搜索范围以找到更多拉取请求。",
+  "8101d1c902969bf7": "无法加载拉取请求",
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
@@ -14133,17 +14126,17 @@
   "ec8cd2e1f02440f1": [["host"], " 堆叠共 ", ["size"], " 层：合并某一层会同时合并其下方的层。"],
   "82f90776dbf36695": [
     ["size"],
-    " 个 ",
+    " 个",
     [
       "terms",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 按基础分支串联。"
+    "按基础分支串联。"
   ],
   "3050b8972fc460c8": ["#", ["number"], " 的操作"],
   "37cf0f199f9afac1": "停止关注",
@@ -14170,9 +14163,9 @@
   ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
-  "a4e0e1e0bad3dcd8": "没有已关联的 PR",
-  "973b668999e33451": "智能体从本会话打开的 pull request 会显示在这里。你也可以通过 URL 或编号自行关联。",
-  "24303a7d08e18647": "issue",
+  "a4e0e1e0bad3dcd8": "没有已关联的拉取请求",
+  "973b668999e33451": "智能体从本会话打开的拉取请求会显示在这里。你也可以通过 URL 或编号自行关联。",
+  "24303a7d08e18647": "议题",
   "c90f05b0ffda7189": [
     "同步于",
     " ",
@@ -14181,21 +14174,21 @@
       "v": "v"
     }
   ],
-  "7d160729d1afcd58": "关联 PR",
+  "7d160729d1afcd58": "关联拉取请求",
   "55faeb9d7bd3c7ba": "无法更新已查看的文件",
   "9c7f39f0755f6d53": "已检出，但未确认是否为最新提交",
   "1a4a339d41cca074": [
-    "无法确认此工作副本位于该 ",
+    "无法确认此工作副本位于该",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 的最新提交，因此其代码可能不同。本地提交或未提交的工作会使工作副本保持在原位置。"
+    "的最新提交，因此其代码可能不同。本地提交或未提交的工作会使工作副本保持在原位置。"
   ],
   "c16daa997ef15f38": "合并",
   "6cc017d9a8cb9ab3": "压缩并合并",
@@ -14211,14 +14204,14 @@
   "6ec90227c1607200": "所有检查均已通过",
   "60da053abc3c4c8d": [["total"], " 个中有 ", ["passed"], " 个通过"],
   "e8e00a75a64613fd": [
-    "打开了此 ",
+    "打开了此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ]
   ],
@@ -14232,17 +14225,17 @@
   ],
   "faf080a8519b6232": "无法加载更改",
   "e239fae7987bf83d": [
-    "环境无法加载此 ",
+    "环境无法加载此",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 的差异。请重试，或在 ",
+    "的差异。请重试，或在 ",
     ["providerName"],
     " 上查看更改。"
   ],
@@ -14359,12 +14352,12 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
-    " 已重新打开"
+    "已重新打开"
   ],
   "19f2cd6eba241fe0": "已用基础分支更新分支",
   "b700ff2af8ed3e44": "已启用自动合并",
@@ -14379,7 +14372,7 @@
       "total",
       "plural",
       {
-        "other": ["已关闭 ", ["total"], " 个 pull request 中的 ", ["closed"], " 个"]
+        "other": ["已关闭 ", ["total"], " 个拉取请求中的 ", ["closed"], " 个"]
       }
     ]
   ],
@@ -14388,11 +14381,11 @@
       "closed",
       "plural",
       {
-        "other": ["已关闭 ", ["closed"], " 个 pull request"]
+        "other": ["已关闭 ", ["closed"], " 个拉取请求"]
       }
     ]
   ],
-  "095a31bac63ac346": "无法更新会话的 pull request",
+  "095a31bac63ac346": "无法更新会话的拉取请求",
   "8ea93270a64cab1d": "搜索项目内容…",
   "3a69e037cacc240b": ["在 ", ["project"], " 中搜索文件内容"],
   "add8167a1410648f": "区分大小写",
@@ -14740,7 +14733,7 @@
   "deac3ea8d60804a3": "停用",
   "568aae4a722512f5": "已授予的权限范围",
   "95e792b0c8b0121a": "创建新链接，即可从此客户端分享。",
-  "c70997735272aa6c": "复制 token，在另一个客户端中使用此后端可访问的主机地址配对。",
+  "c70997735272aa6c": "复制令牌，在另一个客户端中使用此后端可访问的主机地址配对。",
   "13488d9b83ff07dc": "分享",
   "5adbfd44f824ee4e": "访问本机的方式",
   "a04b8b310b86dada": "仅复制配对码",
@@ -14795,7 +14788,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -14819,7 +14820,7 @@
   "a8df2967c0a42400": "追加到命名提示词中。模型返回完整的分支名，不再添加前缀或后缀。",
   "70f2226cebb3a0b0": "重置分支命名说明为默认值",
   "fbda18083a6279a9": "各不相同。输入指令后将应用到所有所选目标。",
-  "dbbca9164c6ebe4b": "使用 julius/，后接 issue ID 和简短说明。",
+  "dbbca9164c6ebe4b": "使用 julius/，后接议题 ID 和简短说明。",
   "39960648c227d717": "没有 Cookie",
   "71d689a2e5a69553": [
     [
@@ -15651,7 +15652,7 @@
   "90bdd3b254b5264a": "Span",
   "6b3e8bc1f3ded083": "消息",
   "e638ba944fde98c2": "追踪",
-  "b7081d2139dc9690": ["已使用此处保存的访问 token 以 ", ["account"], " 身份登录。"],
+  "b7081d2139dc9690": ["已使用此处保存的访问令牌以 ", ["account"], " 身份登录。"],
   "093313bf5d058a1a": ["已使用服务器上的 EXPO_TOKEN 以 ", ["account"], " 身份登录。"],
   "3c13e8661fe5ee4c": ["已使用服务器的 eas login 以 ", ["account"], " 身份登录。"],
   "5f6aaaac8ca19fe2": "请输入有效的凭据引用。",
@@ -15659,9 +15660,9 @@
   "3ef6796d2484c64f": "请填写主机名称，并将限制设在显示的范围内。",
   "8b85290a208e569e": "添加 Expo 主机",
   "0af5347acc9ee0af": "编辑 Expo 主机",
-  "35a8914ed3a5e295": "Expo 访问 token",
+  "35a8914ed3a5e295": "Expo 访问令牌",
   "e2308f51e089a1a7": "可选",
-  "10836f7feddfb797": "清空访问 token",
+  "10836f7feddfb797": "清空访问令牌",
   "5b82a3d7ae2b8358": "正在检查 Expo 账户…",
   "fdebafe2d78433fd": "选择项目前请先检查 Expo 账户。",
   "ec3eb511c34cda27": "Expo 项目",
@@ -15669,8 +15670,8 @@
   "7dbd8301a6cf363b": "同时运行的模拟器会话数",
   "77ec4337a4da955d": "模拟器会话时长（分钟）",
   "e51c447fc7c634c6": "空闲时长（分钟）",
-  "b9ff041d93ad97fa": "环境的服务器会登录 Expo 并启动模拟器会话。未在此填写 token 时，先使用 EXPO_TOKEN，再使用服务器上 eas login 保存的登录状态。",
-  "49c88c3463114ac9": "Expo 访问 token",
+  "b9ff041d93ad97fa": "环境的服务器会登录 Expo 并启动模拟器会话。未在此填写令牌时，先使用 EXPO_TOKEN，再使用服务器上 eas login 保存的登录状态。",
+  "49c88c3463114ac9": "Expo 访问令牌",
   "4fa923fdbe2e528a": "检查账户",
   "8d048506cc1c0046": "Expo 项目",
   "4edb4b5da168c9b7": "来自会话的项目",
@@ -16009,9 +16010,9 @@
   "82af8a0e0d14fc69": "自定义搜索 URL",
   "31d7676b713825e4": "用 %s 代表搜索词。",
   "a34a786b38317a5a": "请输入包含 %s 的 http 或 https URL。在此之前，搜索将使用 DuckDuckGo。",
-  "990d57f287b68a18": "点击 pull request 链接时在 T3 Code 中打开。关闭后会像其他链接一样，在 Git 托管平台上打开。",
-  "7db68e9926f245ec": "重置在 T3 Code 中打开 PR 为默认值",
-  "90aa1603550454ad": "在 T3 Code 中打开 PR",
+  "990d57f287b68a18": "点击拉取请求链接时在 T3 Code 中打开。关闭后会像其他链接一样，在 Git 托管平台上打开。",
+  "7db68e9926f245ec": "重置在 T3 Code 中打开拉取请求为默认值",
+  "90aa1603550454ad": "在 T3 Code 中打开拉取请求",
   "62017ef7b25bf4cd": "部分环境未保存设备设置",
   "1fa14cc049b3d8bc": ["无法更新 ", ["environments"], "。"],
   "b54d5742ca89d371": "更新",
@@ -16088,8 +16089,8 @@
   ],
   "e913ae62f3907911": "你将退出此浏览器配置中各网站的登录。服务器上使用此配置的浏览器标签页会立即关闭。",
   "7a4464dfc6c856e5": "清除数据",
-  "a7c420e54506ca34": "issue 跟踪器",
-  "6098c24bf1ab71d1": "无法加载 issue 跟踪器",
+  "a7c420e54506ca34": "议题跟踪器",
+  "6098c24bf1ab71d1": "无法加载议题跟踪器",
   "81166a3a6d78cf1e": ["请先输入", ["field"], "。"],
   "0d38cd39d91bbb34": ["切换 ", ["tracker"], " 详情"],
   "97b38194c60f3fc7": ["断开 ", ["tracker"], " 连接"],
@@ -16098,7 +16099,7 @@
     ["tracker"],
     " ",
     ["scope"],
-    "。它们的 issue 会列在仓库自身的 issue 旁；除非另有指定，智能体会在第一个中创建新 issue。"
+    "。它们的议题会列在仓库自身的议题旁；除非另有指定，智能体会在第一个中创建新议题。"
   ],
   "15c195c21d74e854": [["project"], " 的 ", ["tracker"], " ", ["scope"]],
   "08cbda46f4044edb": "未绑定",
@@ -16140,7 +16141,7 @@
   "c4d98b8e8539d89c": "会话面板：切换显示",
   "034609141b80bfb0": "右侧面板：切换最大化",
   "7cdfefe912b362f2": "右侧面板：关闭",
-  "f2d73578c953931c": "PR：复制编号",
+  "f2d73578c953931c": "拉取请求：复制编号",
   "d12fb55031575b0c": "差异：切换显示",
   "b7b65f4451c1812c": "预览：切换显示",
   "66466e3e705b50e2": "预览：刷新",
@@ -16181,7 +16182,7 @@
   "8298dd9ebe225f36": "会话：重新生成标题",
   "e1fd2948276c18e3": "会话：撤销",
   "a3bcedcc70a86ee9": "用量：费用",
-  "b8816b28178657f0": "用量：token",
+  "b8816b28178657f0": "用量：Token",
   "933f40af3b5876b3": "用量：限制",
   "2d83bb4eaf928741": "用量：时段：过去 24 小时",
   "186789c94ac9930b": "用量：时段：7 天",
@@ -16621,11 +16622,11 @@
   "ad503706e1739f5f": "重置智能体署名移除为默认值",
   "657c5f528413deee": "保留智能体署名",
   "e2c145d54ad3df58": "合并时移除智能体署名",
-  "48d82f4386068679": "此项目的 pull request 默认使用此合并方式。",
-  "55c39062c69ac536": "Pull request 默认使用此合并方式。“上次选择”会沿用你在此设备上最近选择的方式。",
+  "48d82f4386068679": "此项目的拉取请求默认使用此合并方式。",
+  "55c39062c69ac536": "拉取请求默认使用此合并方式。“上次选择”会沿用你在此设备上最近选择的方式。",
   "e75beb9a442dee19": "重置默认合并方式为默认值",
   "af52f21d4bb04853": "重置为上次选择",
-  "2d16a9e7dc76fa4f": "默认 PR 合并方式",
+  "2d16a9e7dc76fa4f": "默认拉取请求合并方式",
   "6654edf7c3238f59": "上次选择",
   "79f4de2e5f7f5a95": "此项目的新工作树如何初始化 Git 子模块。",
   "f57d3bd76279358a": "新工作树如何初始化 Git 子模块。项目及其 t3.json 可以覆盖此设置。",
@@ -16957,10 +16958,10 @@
   "5a12444804ce2cf4": "认证方式",
   "a1ec7bc698dcd42b": "服务器 URL",
   "2f6d5cdc3188d0ea": "服务器密码",
-  "68ef4fc97532f710": "访问 token",
+  "68ef4fc97532f710": "访问令牌",
   "2d451f6a5f3aa80f": "Atlassian 账户邮箱",
-  "c70da95957fbc4d7": "API token",
-  "1d089571ab447acf": "token",
+  "c70da95957fbc4d7": "API 令牌",
+  "1d089571ab447acf": "令牌",
   "e38cfe6e90541f57": "此实例使用的 Codex 可执行文件路径。",
   "54d4c057eb766ef7": "自定义 Codex 主目录和配置目录。",
   "2e4a6392eaf22792": "账户专用的 Codex 主目录。共享 CODEX_HOME 中的状态，同时单独保存 auth.json。",
@@ -16968,8 +16969,8 @@
   "ceb988ed045d885d": "此实例使用的 Claude 可执行文件路径。",
   "64c54bc5fecc68d1": "自定义 Claude 主目录和配置目录，单独保存 .claude.json 和 .claude。",
   "a3b693fb7ca3174e": "启动智能体会话时传入的额外 CLI 参数。",
-  "551d98dc74df638a": "达到 100,000 至 1,000,000 token 时压缩。留空则使用 Claude 的默认值。",
-  "82b13c46005c2eab": "空闲且超过 200,000 token 的会话何时压缩：在你回来后、提示缓存即将过期前，或从不压缩。覆盖“智能体提供方 > 高级”中的默认设置。",
+  "551d98dc74df638a": "达到 100,000 至 1,000,000 Token 时压缩。留空则使用 Claude 的默认值。",
+  "82b13c46005c2eab": "空闲且超过 200,000 Token 的会话何时压缩：在你回来后、提示缓存即将过期前，或从不压缩。覆盖“智能体提供方 > 高级”中的默认设置。",
   "64565bcf0b25ff9e": "Google 账户和 Gemini Enterprise 使用你现有的套餐。Gemini API 密钥和 Agent Platform 按用量向你的密钥或 Google Cloud 项目计费。",
   "d7577da004121503": "Gemini 或 Vertex AI express 密钥，单独存储在主机上。",
   "2dffea5b1668724a": "Gemini Enterprise 必填。未设置 API 密钥时，Agent Platform 使用此项目。",
@@ -16987,9 +16988,9 @@
   "05100e67460b0231": "Pi 编码智能体可执行文件的路径。",
   "0cd1d572e8d4d0de": "启动智能体会话时传给 pi --mode rpc 的额外 CLI 参数。",
   "5de5b5e2925cbf52": "作用范围为一个仓库、项目或工作区。请在该项的 Bitbucket 设置中创建。",
-  "9e5b039959e38eb3": "使用 API token 而不是访问 token。",
-  "cdeb60d92a16086a": "可访问你的 Atlassian 账户能访问的所有仓库。请授予其仓库和 pull request 的读写权限，以及 read:user:bitbucket 和 read:workspace:bitbucket。",
-  "733db4a56e82c7a4": "git.cafe token，优先于 CAFE_TOKEN 和 cafe 登录使用，因此无需登录 CLI 即可使用 GitCafe。",
+  "9e5b039959e38eb3": "使用 API 令牌而不是访问令牌。",
+  "cdeb60d92a16086a": "可访问你的 Atlassian 账户能访问的所有仓库。请授予其仓库和拉取请求的读写权限，以及 read:user:bitbucket 和 read:workspace:bitbucket。",
+  "733db4a56e82c7a4": "git.cafe 令牌，优先于 CAFE_TOKEN 和 cafe 登录使用，因此无需登录 CLI 即可使用 GitCafe。",
   "cac6fd72a138de86": "例如：--chrome",
   "517b443f80c8d58e": "例如：300000",
   "f3d4fabbd2a83a79": "可选",
@@ -17099,8 +17100,8 @@
   "37db37a785bc7fb1": "读取并操作",
   "317762e783657573": [["machines"], " 读取并操作"],
   "c82a15f54997ea5c": [["machines"], " 读取 PR"],
-  "db1e3734340dd332": "无法保存 pull request 路由权限",
-  "e91d7f236678f00d": [["environment"], " 的 PR 路由"],
+  "db1e3734340dd332": "无法保存拉取请求路由权限",
+  "e91d7f236678f00d": [["environment"], " 的拉取请求路由"],
   "ae4761ddc038b102": "此处信任的机器可借助彼此的版本控制访问权限读取 PR 数据。需要在两台机器上都启用。“读取并操作”可能使用比权限所属机器更广的权限。此设置仅适用于当前设备。",
   "add9fe899cdbb545": "连接到此环境后才能重命名它。",
   "b628f596e7e9e45d": "在此环境中更新 T3 Code 后才能重命名它。",
@@ -17387,8 +17388,8 @@
   "c7ad0565a997b609": "每晚检查依赖",
   "a9578aef80c2bf95": "更新过时的依赖，测试通过后创建 PR。",
   "e8026bc1ecebaeb9": "工作日 09:30",
-  "6e3e60deba762662": "分拣新 issue",
-  "4d9fd9a664938601": "为昨天以来新建的 issue 添加标签并总结。",
+  "6e3e60deba762662": "分拣新议题",
+  "4d9fd9a664938601": "为昨天以来新建的议题添加标签并总结。",
   "3a213909e52af774": "每 6 小时",
   "6cb54d08789d796f": "关注不稳定的测试",
   "0b56144cfba079e9": "重新运行不稳定的测试套件，并报告失败两次的测试。",
@@ -17454,7 +17455,7 @@
   "0bb229440fb631b5": "新建任务",
   "54a91ff60df73f67": "运行环境",
   "38a217dd7e45602f": "环境不可用",
-  "7fb7c49543b38696": "例如：检查 Sentry issue",
+  "7fb7c49543b38696": "例如：检查 Sentry 议题",
   "fcc3128b08de70fe": "选择项目",
   "855b8ea5de8616f2": "工作副本路径",
   "86d681e02962bb29": "提示词",
@@ -17864,12 +17865,12 @@
   "4bc8c3519ef58ed0": "设置差异面板是否默认忽略仅涉及空白字符的改动。",
   "98342a19dc0f7bb5": "重置差异空白更改为默认值",
   "3938ffd87b2fa1a5": "默认隐藏空白字符更改",
-  "53ae361d4ac01e63": "打开差异或 pull request 的“代码”标签页时，文件默认展开还是折叠。",
+  "53ae361d4ac01e63": "打开差异或拉取请求的“代码”标签页时，文件默认展开还是折叠。",
   "ff16061e72d7207b": "重置默认差异文件状态为默认值",
   "2af9803f8d97f2e2": "折叠",
   "0f2f621b14cb9594": "展开",
   "04f0afcb696860e0": "重置主动面板为默认值",
-  "d0f59e3bd18a620a": "空闲且超过 200,000 token 的 Claude 会话何时压缩：在你回来后、提示缓存即将过期前，或从不压缩。每个 Claude 提供方都可以单独覆盖此设置。",
+  "d0f59e3bd18a620a": "空闲且超过 200,000 Token 的 Claude 会话何时压缩：在你回来后、提示缓存即将过期前，或从不压缩。每个 Claude 提供方都可以单独覆盖此设置。",
   "c4187917b1a58a7f": "重置压缩空闲会话为默认值",
   "e4ca6af30278cfd4": "新项目",
   "684552d8719c3a60": "留空时，“添加项目”浏览器从“~/”打开。",
@@ -17880,12 +17881,12 @@
   "537b13fd9a0e132a": "用量限制重置后自动继续会话。你可以在每个会话中取消自动继续。",
   "a2311e0445c5d648": "将会话推迟到用量限制重置后处理。开启自动继续后，智能体会在重置后接着工作。",
   "c3f360650bc87130": "自动标为已搞定",
-  "228fbe1ed8abbc08": "Pull request 合并后将会话标为已搞定。已关闭的 pull request 仍会自动触发此操作。",
+  "228fbe1ed8abbc08": "拉取请求合并后将会话标为已搞定。已关闭的拉取请求仍会自动触发此操作。",
   "044afcb0ca6a65e0": "重置合并时自动搞定为默认值",
   "b15891e39aabdcdc": "侧边栏中闲置达到此时长的会话会自动标为已搞定。",
   "f04a742044ab187f": "重置自动搞定为默认值",
   "35529621835469c0": "会话有新活动时会自动恢复为活跃会话。",
-  "a615ef88ebb1a9d0": "有关联 pull request 的会话不会因为闲置而被标为已搞定。合并或关闭 pull request 仍会触发此操作。",
+  "a615ef88ebb1a9d0": "有关联拉取请求的会话不会因为闲置而被标为已搞定。合并或关闭拉取请求仍会触发此操作。",
   "2817cd8f9d90912d": "文本生成",
   "2853fd05d87932f7": "用于生成会话标题和其他文本。版本控制有单独的设置。“智能体提供方”中添加的文本生成器也会显示在这里。",
   "539e8eba01e1978b": "重置文本生成模型为默认值",
@@ -18178,17 +18179,17 @@
   "819b8358f449c6c2": "行高",
   "c29d5f2a4c4e6870": "添加 Simlock 主机",
   "7e36fa960692e061": "编辑 Simlock 主机",
-  "f605747d4ffbc063": "每个选中环境的服务器使用自己的智能体 token，从你的 Simlock 网关租用设备，并在关闭设备时释放。",
+  "f605747d4ffbc063": "每个选中环境的服务器使用自己的智能体令牌，从你的 Simlock 网关租用设备，并在关闭设备时释放。",
   "7f192f48583b5dd5": "环境的服务器从你的 Simlock 网关租用设备，并在关闭设备时释放。",
-  "911b93b1f5237e0a": ["智能体 token · ", ["label"]],
-  "497919553714c876": "智能体 token",
+  "911b93b1f5237e0a": ["智能体令牌 · ", ["label"]],
+  "497919553714c876": "智能体令牌",
   "884e8ccb9b7453fb": "同时租用的设备数",
   "39c1d8fd019489ba": "租用时长（分钟）",
   "52b2b7d96f633199": "达到租用时长后，设备即使仍在使用也会结束租用。",
   "42da61ecf8b5e15a": "达到租用分钟数后，即使仍在使用，租用也会结束。保存会重启此主机并释放其设备。",
-  "4ec0de91eee41e29": ["正在使用此机器的 agent-device token（", ["signedInAs"], "）。"],
+  "4ec0de91eee41e29": ["正在使用此机器的 agent-device 令牌（", ["signedInAs"], "）。"],
   "589fd089a068b764": ["已接受，身份为 ", ["signedInAs"], "。"],
-  "b4490fea03b670c8": "清空智能体 token",
+  "b4490fea03b670c8": "清空智能体令牌",
   "5e2462b7cffbb1ec": "网关 URL",
   "421783b2de6419f4": [
     "用于租用、操控设备并传输画面。请使用",
@@ -18552,10 +18553,10 @@
   "b6c819c0deae0663": "已登录的 GitHub 账户",
   "67896b614e2bb340": "显示账户",
   "594fa01cbad3b4d8": "隐藏账户",
-  "322059d6f238fa35": "已登录，但只要下方保存的 token 可读取，就会优先使用该 token。",
+  "322059d6f238fa35": "已登录，但只要下方保存的令牌可读取，就会优先使用该令牌。",
   "2c5ad3233c3687d6": "已登录",
   "2cc1ee6977e4b43a": "在 GitHub 上授权此应用以完成登录。",
-  "7979a498bb621ce5": "GitHub API 请求额度远高于个人 token 或 gh 登录。",
+  "7979a498bb621ce5": "GitHub API 请求额度远高于个人令牌或 gh 登录。",
   "f3884f4e29e50718": "使用 GitHub 登录",
   "edf393ff951b533a": "欢迎使用 T3 Code",
   "f932a5c20cca3fa7": "在下方登录以获得最佳体验",
@@ -18641,7 +18642,7 @@
       }
     },
     " ",
-    "工具登录或配置凭据，以启用 change request 功能。"
+    "工具登录或配置凭据，以启用变更请求功能。"
   ],
   "696344e6437b63f0": [
     "无法验证 ",
@@ -18662,12 +18663,12 @@
   "76a2280b1b70b042": "或使用你自己的凭据",
   "027d70661a6fc7ac": "重新扫描 Git 和托管集成",
   "847dfcd39ed0f9a5": "连接一个环境以查看其版本控制工具和托管集成。",
-  "f3cd1ab45268f350": "PR 和内容的读写权限",
-  "eca00c837b4b287f": [["host"], " token"],
-  "e35363e1e444e3b5": ["未保存 token；服务器使用 ", ["envVar"], " 或 ", ["cliName"], " 登录。"],
+  "f3cd1ab45268f350": "拉取请求和内容的读写权限",
+  "eca00c837b4b287f": [["host"], " 令牌"],
+  "e35363e1e444e3b5": ["未保存令牌；服务器使用 ", ["envVar"], " 或 ", ["cliName"], " 登录。"],
   "5b477f9fe68cfe61": ["已为 ", ["hosts"], " 保存。"],
   "915b8067988c0cf0": [
-    "此处保存的 token 优先于",
+    "此处保存的令牌优先于",
     " ",
     {
       "t": "code",
@@ -18707,21 +18708,21 @@
     },
     "。"
   ],
-  "c3b322e041dd88da": "创建 token",
-  "ded875ce84c22d60": "token",
-  "64f07bc30640ed5c": "提交信息以及 pull request 的标题和说明沿用各项目的历史风格。",
-  "ca81a81ea1106af9": "使用约定式提交前缀，pull request 标题和说明保持简短。",
-  "7a065a0adc81854f": "按你的指令编写提交信息以及 pull request 的标题和说明。",
-  "085aec0fdfd19427": "提交与 PR",
-  "8eacf69a511fca58": "重置提交和 PR 撰写为默认值",
-  "1cd07ed99a80c170": "提交与 PR 文案",
-  "5c13fbbbc68ca002": "所有所选环境共用的自定义提交与 pull request 指令",
+  "c3b322e041dd88da": "创建令牌",
+  "ded875ce84c22d60": "令牌",
+  "64f07bc30640ed5c": "提交信息以及拉取请求的标题和说明沿用各项目的历史风格。",
+  "ca81a81ea1106af9": "使用约定式提交前缀，拉取请求标题和说明保持简短。",
+  "7a065a0adc81854f": "按你的指令编写提交信息以及拉取请求的标题和说明。",
+  "085aec0fdfd19427": "提交与拉取请求",
+  "8eacf69a511fca58": "重置提交和拉取请求撰写为默认值",
+  "1cd07ed99a80c170": "提交与拉取请求文案",
+  "5c13fbbbc68ca002": "所有所选环境共用的自定义提交与拉取请求指令",
   "f366112fbffd0d14": "输入每个所选环境应使用的指令。",
-  "e45109c8a2f99a65": "提交标题不超过 60 个字符，pull request 说明保持简短直白。",
-  "d368f8bcfca38fdd": "自定义提交与 pull request 指令",
-  "dbfe853f1c951250": "为 pull request 添加“导览”标签页。智能体会解释更改，并指出需要审查的决策。",
+  "e45109c8a2f99a65": "提交标题不超过 60 个字符，拉取请求说明保持简短直白。",
+  "d368f8bcfca38fdd": "自定义提交与拉取请求指令",
+  "dbfe853f1c951250": "为拉取请求添加“导览”标签页。智能体会解释更改，并指出需要审查的决策。",
   "1376d0133ea47960": "审查导览",
-  "d5369c73812d6bce": "必须是编程智能体：它会分多步阅读 pull request。关闭时使用文案模型；若文案模型是文本生成器，则改用 Codex 或 Claude。",
+  "d5369c73812d6bce": "必须是编程智能体：它会分多步阅读拉取请求。关闭时使用文案模型；若文案模型是文本生成器，则改用 Codex 或 Claude。",
   "dec43e2a35a7a286": "审查导览模型",
   "6250776b73dd2d26": "未保存审查导览模型",
   "74892f6cb1b355a4": "使用单独的审查导览模型",
@@ -18729,10 +18730,10 @@
   "4b3db949f2222922": "重置审查导览说明为默认值",
   "4d26c41ab19b17bb": "审查导览说明",
   "e9ac4ff71923dfa0": "先展示服务接口，再展示实现。跳过不影响行为的测试文件。摘要不超过两句话。",
-  "a1cdf339b1317c22": "仓库有 pull request 模板时使用该模板。",
-  "851cfdd5c0526192": "重置 PR 模板为默认值",
-  "1bc708752a0c225c": "遵循 PR 模板",
-  "4125238369262ae7": "生成提交信息、pull request 文案以及分支或书签名称的模型。关闭时使用此环境配置的文本生成模型。",
+  "a1cdf339b1317c22": "仓库有拉取请求模板时使用该模板。",
+  "851cfdd5c0526192": "重置拉取请求模板为默认值",
+  "1bc708752a0c225c": "遵循拉取请求模板",
+  "4125238369262ae7": "生成提交信息、拉取请求文案以及分支或书签名称的模型。关闭时使用此环境配置的文本生成模型。",
   "bfd67f86669476ae": "未保存版本控制文案模型",
   "33e5bc3860f0adaf": "未保存文案模型",
   "3bf1007d65221692": "使用单独的版本控制文案模型",
@@ -18866,7 +18867,7 @@
   "152b32038c047f5d": "删除会话时删除工作树",
   "b56e53355a6f79d5": "删除活跃或已归档会话时，移除不再使用的工作树。保留有本地更改的工作树。",
   "cc60f718e80871cf": "删除已合并的工作树",
-  "a13c935d29f2427f": "移除 pull request 已合并且提交已包含在默认分支中的工作树。",
+  "a13c935d29f2427f": "移除拉取请求已合并且提交已包含在默认分支中的工作树。",
   "bea353d916b41c16": "删除不活跃的工作树",
   "637c45d691822ab4": "会话闲置达到设定天数后移除其工作树。保留分支和会话历史。",
   "7050cd507ede0fab": "删除已搞定会话的工作树",
@@ -18949,7 +18950,7 @@
   "9d751177d2dfe094": "连接",
   "1be0173cb31a7f78": "使用",
   "55691ca2a2110600": "会话标题和其他生成的文本",
-  "2445d23d94ec5409": "提交信息、pull request 和分支名称",
+  "2445d23d94ec5409": "提交信息、拉取请求和分支名称",
   "59380ed34b3c571f": "语音转写文本整理",
   "6cb5f2443c1202cc": "还没有文本生成器",
   "797a847b60405422": "添加一个模型 API，无需启动编程智能体即可撰写会话标题、提交信息等短文本。",
@@ -19701,23 +19702,23 @@
   "0ece23c84a555473": "此工作副本的环境已不可用。",
   "236a3358c0e50ed0": "通用",
   "009cca2f3dd7fb4d": "聊天",
-  "057b5e3a90013be0": "差异与 PR",
+  "057b5e3a90013be0": "差异与拉取请求",
   "6cc80e231e32f6d3": "快捷键",
   "c1d65ff684515b18": "定时任务",
   "6d094f19f872ffda": "工具",
-  "d539069ef50b4453": "版本控制与 issue",
+  "d539069ef50b4453": "版本控制与议题",
   "e3c934558953f8ae": "共享与访问",
   "cb42df13dee0dc91": "凭据",
   "bc8eac5a8919c85d": "维护",
   "65be55ab7a5695a0": "实验功能",
   "b9048fe222bb7936": "关于",
   "c9fdb65e43b1029c": "语音",
-  "b9bb3d505fb6423f": "版本控制与 issue",
+  "b9bb3d505fb6423f": "版本控制与议题",
   "b5833e5aa46f8faa": "共享与访问",
   "aba29d437ae25c42": "偏好设置",
   "6eefc4a4a2fea182": "代码",
   "b35682794f0edef1": "连接",
-  "b9ffed6cd6a28aed": [["label"], " 账户和 token"],
+  "b9ffed6cd6a28aed": [["label"], " 账户和令牌"],
   "867dca6444e71536": [["label"], " 凭据"],
   "02c2801b9dccd002": "任何 本地 文件 未提交 更改 已编辑 已跟踪 文件 忽略 env 构建 输出 清理",
   "12c1de79bb31a6e0": "存储 清理 立即运行 结果 报告 已移除 已保留 失败",
@@ -19739,10 +19740,10 @@
   "3dd10a16cd11acfb": "外观 颜色 调色板 自定义 导入",
   "72710f5a2462e0da": "颜色 边框 界面",
   "b6ed2aab885b4c44": "透明 透明度 实色 菜单 对话框 输入框",
-  "621bd3cfb98d4ac9": "红 绿 蓝 橙 新增 删除 更改 计数 调色板 色盲",
+  "621bd3cfb98d4ac9": "红 绿 蓝 橙 新增 删除 更改 计数 调色板 色盲 PR",
   "a85e5014889a9732": "宽 全宽 列 布局 消息 输入框 显示器",
   "43641551d79f7e37": "宽 全宽 内嵌 页面 渲染 图表 仪表板 工件 居中",
-  "817c75fd131771b6": "自定义 显示 隐藏 面板 卡片 环境 编辑器 脚本 分支 PR git 更改 服务器 自动化 谱系 用量 限制 5 小时 每周 配额 token 上下文窗口",
+  "817c75fd131771b6": "自定义 显示 隐藏 面板 卡片 环境 编辑器 脚本 分支 PR 拉取请求 git 更改 服务器 自动化 谱系 用量 限制 5 小时 每周 配额 token 上下文窗口",
   "b5c67211f1634ede": "自定义 布局 侧边栏 线程 行 卡片 分支 工作树 环境 机器 项目 拉取请求 议题 终端 智能体 隐藏 移动",
   "a9c3ac6e1ee4a822": "推理强度 思考 条形 图表 文字 标签 级别 输入框",
   "d588ba32a73e7116": "latex tex katex 方程 公式 markdown",
@@ -19755,14 +19756,14 @@
   "a21b972592cbd8b3": "排版 文本 灰度 抗锯齿 macos 细",
   "11d55d2e33a6a8b3": "长行 代码块 差异 文件预览",
   "c545435b9a68df44": "合并 相同 仓库 环境 侧边栏 项目分组",
-  "39194bef4bf64ce3": "隐藏 显示 侧边栏 标签页 PR 拉取请求 问题 用量",
+  "39194bef4bf64ce3": "隐藏 显示 侧边栏 标签页 PR 拉取请求 议题 问题 issue 用量",
   "097214df6550b5b2": "排序 项目 侧边栏 手动 创建 最近",
   "f1057208d1899124": "稍后处理 预设 时间 稍后 今晚 明天 下周 提醒",
   "79cc709a153be9b7": "用量 配额 速率限制 重置 唤醒 恢复 继续",
   "97159b8f9c3349a4": "用量 配额 速率限制 重置 恢复 继续",
   "cac7d70a0cd22347": "隐藏 折叠 收起 工作中 运行中 监控中 会话 收件箱 侧边栏 分组",
   "743dda5e37bdd614": "测试版 文件夹 项目 树 经典 侧边栏",
-  "43eeee8c6cc810b8": "测试版 简洁侧边栏 文件夹 行 多行 分支 PR 详情",
+  "43eeee8c6cc810b8": "测试版 简洁侧边栏 文件夹 行 多行 分支 PR 拉取请求 详情",
   "87826b0c9c56666e": "隐藏 工具调用 命令 编辑 搜索 工作日志 活动 安静 聊天 专注 仅最终回答",
   "c5fe746ec731243f": "无障碍 a11y 屏幕阅读器 nvda jaws voiceover orca 讲述人 语音 播报 朗读 消息 活动 步骤",
   "6a6e92b79568d715": "无障碍 a11y 屏幕阅读器 nvda jaws voiceover orca 讲述人 窗口标题 标签页标题 alt tab 任务栏 会话状态 顺序 运行中 批准",
@@ -19796,17 +19797,17 @@
   "4ee4305040332225": "测试 语音 模型 转写 识别",
   "6038bf222888a552": "侧边栏 不活跃 天数 无活动 自动",
   "94f4f71d712505e4": "claude 上下文 压缩 空闲 缓存 token 用量 摘要 恢复",
-  "3792d438dd71b999": "PR 合并 关闭 自动 侧边栏",
-  "6481013eafb34fdb": "PR 不活跃 自动搞定 合并 关闭 侧边栏",
+  "3792d438dd71b999": "PR 拉取请求 合并 关闭 自动 侧边栏",
+  "6481013eafb34fdb": "PR 拉取请求 不活跃 自动搞定 合并 关闭 侧边栏",
   "f1c5283ef348ebb4": "会话 超时 活动 侧边栏",
   "06fc34ffaa476b64": "通知 声音 提醒 完成 输入 批准 桌面",
   "e53926e46882fb86": "通知 提示 弹窗 完成 输入 批准 失败",
   "5ac8ffe5a0115823": "语言 区域 翻译 english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 简体中文 japanese 日本語 korean 한국어 russian русский 瑞典语 swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "时间格式 时钟 区域 系统 浏览器 操作系统 12 小时 24 小时",
   "91e5a5c66217e7d0": "输出 token 段落 缓冲 等待 轮次 旧版",
-  "70b8c36ffa9244b8": "差异 忽略 空格 编辑 默认",
-  "3d6868c98d7d9bc1": "折叠 展开 收起 文件 PR pr 代码 标签页",
-  "569646fa8c570d95": "堆叠 拆分 并排 统一 内联 视图",
+  "70b8c36ffa9244b8": "差异 忽略 空格 编辑 默认 PR",
+  "3d6868c98d7d9bc1": "折叠 展开 收起 文件 PR pr 拉取请求 代码 标签页",
+  "569646fa8c570d95": "堆叠 拆分 并排 统一 内联 视图 PR",
   "4a474a930795b92a": "命令 菜单 美元 $ 斜杠 /",
   "6f260bda07e34519": "输入框 富文本 tiptap 粗体 斜体 markdown 样式 所见即所得",
   "6aa85bf2d9d5f5e1": "enter 回车 command ctrl 多行 提示词 换行 输入框",
@@ -19879,19 +19880,19 @@
   "527d82ce175782b7": "智能体 打开 浏览器 设备 模拟器 弹出 显示 隐藏",
   "c20dc0afc7217fec": "自动拉取 默认分支 当前工作副本 快进 上游",
   "28245cf117e2dba3": "默认合并方式",
-  "05687ad16a38bd2d": "PR 合并 压缩 变基 上次选择",
-  "8741aa00df2aae1a": "linear jira issue 跟踪器 团队 api 密钥 连接 绑定 项目",
+  "05687ad16a38bd2d": "PR 拉取请求 合并 压缩 变基 上次选择",
+  "8741aa00df2aae1a": "linear jira 议题 issue 跟踪器 团队 api 密钥 连接 绑定 项目",
   "c3b53d05717c10dd": "版本控制",
   "21eb8942d936fa12": "Git 获取间隔",
   "ae890328c0aa7f00": "自动 远程分支 刷新 后台 凭据 安全 密钥 秒 关闭",
   "da27e07cec27dd20": "静态 语义 前缀 自定义 提示词 说明 feat fix refactor chore",
-  "52956114bc9bcded": "仓库 约定 conventional commits 自定义说明 提交信息 变更 pr PR MR 标题 描述 正文 风格 提示词 自己编写",
-  "d94420806147a40b": "仓库 pr PR MR change request 描述 结构",
-  "415cc4ee0699084f": "覆盖 生成 提交 change request pr 标题 描述 分支 书签",
+  "52956114bc9bcded": "仓库 约定 conventional commits 自定义说明 提交信息 变更 pr PR MR 拉取请求 合并请求 标题 描述 正文 风格 提示词 自己编写",
+  "d94420806147a40b": "仓库 pr PR MR change request 拉取请求 合并请求 变更请求 描述 结构",
+  "415cc4ee0699084f": "覆盖 生成 提交 change request 变更请求 拉取请求 pr 标题 描述 分支 书签",
   "832b284d4c15ebee": "审查导览（测试版）",
-  "6dcb9d27a381bc78": "PR pr 引导式 审查 指南 导览 测试版 实验性",
-  "e8e2f9a0ecbe0493": "PR pr 引导式 审查 指南 简介 维护者",
-  "2188f8c4a49df39f": "PR pr 引导式 审查 指南 偏好 品味 提示词 自定义",
+  "6dcb9d27a381bc78": "PR pr 拉取请求 引导式 审查 指南 导览 测试版 实验性",
+  "e8e2f9a0ecbe0493": "PR pr 拉取请求 引导式 审查 指南 简介 维护者",
+  "2188f8c4a49df39f": "PR pr 拉取请求 引导式 审查 指南 偏好 品味 提示词 自定义",
   "461a015c5a76d153": "命令 脚本 设置 运行 开发服务器 工作副本 工作树 t3.json 导入",
   "fa837fdbe5649031": "跟踪的文件夹 多仓库 工作区 code-workspace 重新扫描 添加文件夹",
   "56530cce23d87a06": "环境图标",
@@ -19915,7 +19916,7 @@
   "e20f0878193be8ee": "添加 配对 后端 主机 代码 ssh 配置 认证代理 隧道 已保存 t3 connect",
   "4bfcc5874edbfbc4": "负载均衡",
   "71d313d6073a3f20": "自动 机器 环境 资源 cpu 内存 容量 偏好 权重 共享项目",
-  "27c0cd860622936f": "PR 共享",
+  "27c0cd860622936f": "拉取请求共享",
   "f820aa6f07a35735": "凭据提供方",
   "59dec694d3e79544": "1password 保管库 凭据 api 密钥",
   "1530004d22f67c92": "添加凭据提供方",
@@ -20626,14 +20627,14 @@
   "2bebb2c9c65ced7b": "T3 Code 无法显示 ChatGPT 连接的限制。请在 ChatGPT 中查看用量，或改用 Codex CLI 订阅登录以在这里查看限制。",
   "d57eef71f53204b9": "费用",
   "794c799ae95f95cd": "未定价",
-  "f22f04439026c7a9": "token",
-  "ccc3d1ee721610e0": "每百万 token",
+  "f22f04439026c7a9": "Token",
+  "ccc3d1ee721610e0": "每百万 Token",
   "d2ab31a194e6bdba": "缓存命中",
   "b8edb943bfbbf168": ["占费用的 ", ["share"]],
   "3a736de489f995bd": "按类型统计的费用",
-  "9be2f7b6831b596e": "按类型统计的 token",
+  "9be2f7b6831b596e": "按类型统计的 Token",
   "c29302a15d3678f6": "按速度统计的费用",
-  "aba7794d3615402e": [["tokens"], " token 没有已知价格"],
+  "aba7794d3615402e": [["tokens"], " Token 没有已知价格"],
   "bdd13272e8285146": "设置价格",
   "0d636809b805bdd5": [
     "溢价",
@@ -20670,13 +20671,13 @@
   ],
   "d818fe0e2e529c56": "API 估算",
   "5966626a3cd05f14": "未定价用量的详情",
-  "a9f93d88f46da966": ["占费用的 ", ["share"], " · ", ["tokens"], " token"],
-  "537e46319d96bb6d": ["占 token 的 ", ["share"], " · ", ["cost"]],
-  "68fe54fc4a6d82fb": "每小时处理的 token",
+  "a9f93d88f46da966": ["占费用的 ", ["share"], " · ", ["tokens"], " Token"],
+  "537e46319d96bb6d": ["占 Token 的 ", ["share"], " · ", ["cost"]],
+  "68fe54fc4a6d82fb": "每小时处理的 Token",
   "f1c45cccbcfd7a51": "每小时费用",
-  "0c581a229e4b9f18": "每天处理的 token",
+  "0c581a229e4b9f18": "每天处理的 Token",
   "49d64133cd934a93": "每天费用",
-  "1970dd579f8318a4": "处理的 token",
+  "1970dd579f8318a4": "处理的 Token",
   "30337227be32fc13": "缓存的输入",
   "75c9bfc379dc7215": "未缓存的输入",
   "4d2f2a8680252882": "输出",
@@ -20723,7 +20724,7 @@
   "8a86175b5560c0b4": "明细",
   "f144193ca84271f5": "费用",
   "fc41173bcd7495a4": "占比",
-  "b4ae29a86f8a6ade": "token",
+  "b4ae29a86f8a6ade": "Token",
   "49c4cd88ca4d260a": "此时间范围内没有活动。",
   "0a492183a4c7bb3d": "未定价",
   "7853bd9e23f25bb6": "总计",
@@ -20755,7 +20756,7 @@
   "eaec676ec53e0213": "撤销重置",
   "b7aabade6ad73139": "移除行",
   "c5eeb70175e6c20a": "重置为自动",
-  "8f20500901849848": "缓存价格留空时使用输入价格。填 0 表示 token 免费。被映射的模型，其用量计入映射目标模型。",
+  "8f20500901849848": "缓存价格留空时使用输入价格。填 0 表示 Token 免费。被映射的模型，其用量计入映射目标模型。",
   "e3b21669ee91d865": "混合的单元格会保留各环境的费率，直到你编辑它们。",
   "c85fc464592e4a64": ["未保存 · ", ["error"]],
   "a88a5f313dac798f": "已保存",
@@ -20766,7 +20767,7 @@
   "444207c5e39fb191": "自定义模型价格",
   "551ebfb727b3c9a4": "价格和映射会应用到所选环境过去和将来的全部用量。",
   "61387b1a11ef4210": "应用到",
-  "04dbd50dba035a4c": "美元 / 百万 token",
+  "04dbd50dba035a4c": "美元 / 百万 Token",
   "d35fe55664fb3c2c": "模型 ID",
   "3ace8fd09305b601": "映射到",
   "cb4c62402fe1409a": "保存后使用自动价格",
@@ -20777,9 +20778,9 @@
       "v": "v"
     }
   ],
-  "5ea59c69eab27009": "按提供方统计的每小时处理 token",
+  "5ea59c69eab27009": "按提供方统计的每小时处理 Token",
   "c11edf3b18611877": "按提供方统计的每小时费用",
-  "b29c533ced7a7884": "按提供方统计的每日处理 token",
+  "b29c533ced7a7884": "按提供方统计的每日处理 Token",
   "5785fd3d7b2b3e8d": "按提供方统计的每日费用",
   "5012753505e77a68": "输入",
   "28b61d66af6934a2": "缓存读取",
@@ -21234,9 +21235,9 @@
     " 中开启。"
   ],
   "7196a691b6f6f9c1": ["主环境请求在 ", ["operation"], " 期间失败（HTTP ", ["status"], "）。"],
-  "080ef65b235039f8": "配对 token 无效。请检查后重试。",
+  "080ef65b235039f8": "配对令牌无效。请检查后重试。",
   "eeb1387135b7fac1": "引导完成后等待登录状态超时。",
-  "aee0d3fc14ca731a": "请输入配对 token 以继续。",
+  "aee0d3fc14ca731a": "请输入配对令牌以继续。",
   "819c3ca502415a0b": "本地环境已停用。",
   "79183ccad52902e4": "终端输入",
   "44d5235a44eca3e1": "终端回滚缓冲",
@@ -21527,8 +21528,8 @@
       "select",
       {
         "cr": "变更请求",
-        "mr": " MR ",
-        "other": " PR "
+        "mr": "合并请求",
+        "other": "拉取请求"
       }
     ],
     "活动"
@@ -21716,9 +21717,9 @@
   "ab3eb29c2afd79f9": "需要输入",
   "bb587c71ad619254": "无法加载子智能体",
   "56a3cb02e961194c": "暂无子智能体",
-  "1108860eb12b1a2c": "自动打开子智能体、PR 与更改面板",
-  "5343a6d5a58c9fee": "优先打开运行中的子智能体和关联的 pull request；否则在更改至少 3 个文件或 50 行时打开“更改”面板。",
-  "03f05e395eb0ecad": "主动 自动打开 子智能体 智能体 差异 PR pr 右侧面板 完成",
+  "1108860eb12b1a2c": "自动打开子智能体、拉取请求与更改面板",
+  "5343a6d5a58c9fee": "优先打开运行中的子智能体和关联的拉取请求；否则在更改至少 3 个文件或 50 行时打开“更改”面板。",
+  "03f05e395eb0ecad": "主动 自动打开 子智能体 智能体 差异 PR pr 拉取请求 右侧面板 完成",
   "c3a48b9bbe9004ae": "显示已用比例",
   "3c6389b97a0c96f7": "让用量限制条从已用 0% 增长到 100%，而不是随剩余额度减少。",
   "c63e9a5eafa16acb": "用量 限制 进度条 方向 已用 剩余 额度 百分比",
@@ -21746,30 +21747,30 @@
   "1665f300c7036112": "将图片附件缩放重置为默认设置",
   "299583213d216715": "缩放 压缩 2000px 原图 原始分辨率 照片 截图 上传 输入框",
   "ade31d8f3cd4a6ba": [
-    "复制 ",
+    "复制",
     [
       "term",
       "select",
       {
         "cr": "变更请求",
-        "mr": "MR",
-        "other": "PR"
+        "mr": " MR ",
+        "other": " PR "
       }
     ],
-    " 链接"
+    "链接"
   ],
   "c1326b53eb15df5e": [
-    "已复制 ",
+    "已复制",
     [
       "term",
       "select",
       {
         "cr": "变更请求",
-        "mr": "MR",
-        "other": "PR"
+        "mr": " MR ",
+        "other": " PR "
       }
     ],
-    " 链接"
+    "链接"
   ],
   "11e0375b8134ab22": "已复制文件路径",
   "b8cf40695721fb68": "复制文件路径失败",
@@ -21826,7 +21827,15 @@
   "1d0c0c1419decff5": "置顶",
   "aefb74928bd5de6a": "搞定",
   "4412f47232ce48f8": "移交",
-  "079c938b15263152": [["count", "plural", { "other": [["shown"], "个包含拉取请求的线程"] }]],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["shown"], "个包含拉取请求的线程"]
+      }
+    ]
+  ],
   "41c31c6ea26aba37": "整理",
   "cdba86ce40c29852": "交接",
   "1957ad8996a70911": [
