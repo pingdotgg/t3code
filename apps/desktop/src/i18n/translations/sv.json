@@ -1,6 +1,12 @@
 {
   "eb8939d7f18bd058": "T3 Code kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
+  "16d8ef819cd71e68": [
+    "Välj Använd den körande servern om den servern ska fortsätta köra. T3 Code startar om utan en egen server. Kör sedan `t3 pair --base-dir ",
+    ["home"],
+    "` och öppna länken som skrivs ut för att ansluta."
+  ],
+  "c22c72ab0f1db325": "Använd den körande servern",
   "64e0499bb84f2dbc": "Ange rotadressen till en aktiv T3 Code-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",

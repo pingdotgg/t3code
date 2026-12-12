@@ -1,6 +1,12 @@
 {
   "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
   "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
+  "16d8ef819cd71e68": [
+    "Para mantener ese servidor en ejecución, elige Usar el servidor en ejecución. T3 Code se reinicia sin su propio servidor. Después ejecuta `t3 pair --base-dir ",
+    ["home"],
+    "` y abre el enlace que muestra para conectarte."
+  ],
+  "c22c72ab0f1db325": "Usar el servidor en ejecución",
   "64e0499bb84f2dbc": "Introduce la URL raíz de un servidor de desarrollo de T3 Code activo en este dispositivo, en tu LAN o en tu tailnet.",
   "be9c862bf6362cf6": "Introduce la ruta completa de una carpeta de compilación que contenga index.html.",
   "2fcf62b16083c240": "No se pudo guardar la preferencia de interfaz",

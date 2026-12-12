@@ -1,6 +1,12 @@
 {
   "eb8939d7f18bd058": "T3 Code konnte nicht gestartet werden",
   "eb7a98801da6a8d7": "Dieses T3-Home ist nicht verfügbar",
+  "16d8ef819cd71e68": [
+    "Damit dieser Server weiterläuft, wähle „Laufenden Server verwenden“. T3 Code startet dann ohne eigenen Server neu. Führe danach `t3 pair --base-dir ",
+    ["home"],
+    "` aus und öffne den ausgegebenen Link, um dich zu verbinden."
+  ],
+  "c22c72ab0f1db325": "Laufenden Server verwenden",
   "64e0499bb84f2dbc": "Gib die Basis-URL eines laufenden T3 Code-Entwicklungsservers auf diesem Gerät, im LAN oder im Tailnet ein.",
   "be9c862bf6362cf6": "Gib den vollständigen Pfad zu einem Build-Ordner mit index.html ein.",
   "2fcf62b16083c240": "Die Frontend-Einstellung konnte nicht gespeichert werden",
