@@ -314,6 +314,7 @@ const OUTCOME_UNKNOWN_TAGS = ["CodexAppServerUnresponsiveError"] as const;
 
 const outcomeUnknown = (error: unknown): boolean =>
   OUTCOME_UNKNOWN_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
+  ProviderAdapter.isProviderRequestOutcomeUnknown(error) ||
   (Predicate.hasProperty(error, "cause") && outcomeUnknown(error.cause));
 
 // An ACP agent that restarted under a loaded thread reloads its session when the turn starts, before
@@ -397,8 +398,6 @@ export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<Pr
 export const isProviderTurnStartRunStateMissingError = Schema.is(
   ProviderTurnStartRunStateMissingError,
 );
-
-const RESUME_PROMPT = "Continue where you left off.";
 
 const START_GAVE_UP_MESSAGE =
   "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
@@ -2539,6 +2538,9 @@ export const layer: Layer.Layer<
               )
             : session.resumeThread({
                 providerThread,
+                providerThreadTurns: projection.providerTurns.filter(
+                  (turn) => turn.providerThreadId === providerThread.id,
+                ),
                 threadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
@@ -3041,7 +3043,9 @@ export const layer: Layer.Layer<
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
-            turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
+            turnInput.resume && prompted && userText === ""
+              ? ProviderAdapter.RESUME_PROMPT
+              : userText;
           const text = slashCommand ? userText : withInlineContext(context, requestText);
           const operation =
             turnInput.resume && !prompted

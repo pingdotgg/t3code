@@ -187,8 +187,11 @@ describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
     const cursor = ProviderDriverKind.make("cursor");
     const codex = ProviderDriverKind.make("codex");
+    const vibe = ProviderDriverKind.make("vibe");
     expect(resolveProviderInstanceEnabled({ driver: cursor, config: {} })).toBe(false);
+    expect(resolveProviderInstanceEnabled({ driver: vibe, config: {} })).toBe(false);
     expect(resolveProviderInstanceEnabled({ driver: codex, config: {} })).toBe(true);
+    expect(resolveProviderInstanceEnabled({ driver: vibe, enabled: true, config: {} })).toBe(true);
     expect(
       resolveProviderInstanceEnabled({ driver: ProviderDriverKind.make("ollama"), config: {} }),
     ).toBe(true);

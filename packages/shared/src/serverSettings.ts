@@ -69,6 +69,7 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "pi",
   "opencode",
   "antigravity",
+  "vibe",
 ].map((driver) => ProviderDriverKind.make(driver));
 
 /** Configured instances come after every default instance, so they only win when no default qualifies. */
@@ -82,8 +83,14 @@ export function fallbackTextGenerationModelSelection(
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
     const instance = providerInstances[instanceId];
     if (instance && instance.driver !== driver) return [];
-    const config = instance?.config as { customModels?: unknown } | undefined;
-    const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
+    const config = instance?.config as
+      | { customModels?: unknown; localModelEnabled?: unknown }
+      | undefined;
+    if (driver === "vibe" && config?.localModelEnabled !== true) return [];
+    const driverDefault = {
+      instanceId,
+      model: driver === "vibe" ? "local" : defaultTextGenerationModel(driver),
+    };
     return threadDefault?.instanceId === instanceId &&
       readCustomModelEntries(config?.customModels).some(
         (entry) => entry.slug === threadDefault.model,

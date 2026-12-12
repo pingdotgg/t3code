@@ -212,6 +212,12 @@ layer("CommandOutputHub", (it) => {
         );
 
         yield* TestClock.adjust("1 second");
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "rebuilt", replace: true });
+        const rewritten = yield* takeFrame(frames);
+        assert.equal(rewritten.kind, "replace");
+        assert.equal(applyFrame(client, rewritten).text, "rebuilt");
+
+        yield* TestClock.adjust("1 second");
         yield* writeCommandItem(threadId, {
           status: "completed",
           exitCode: 0,
@@ -262,26 +268,47 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
-  it.effect("an interrupted command ends the stream with the output it printed", () =>
-    Effect.gen(function* () {
-      const hub = yield* CommandOutputHub.CommandOutputHub;
-      const threadId = yield* seedThread;
-      yield* writeCommandItem(threadId, { status: "running" });
-      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "waiting for server\n" });
-      const frames = yield* subscribeFrames(threadId);
-      yield* takeFrame(frames);
-      yield* TestClock.adjust("1 second");
-      // Some providers omit stopped-command output; the live tail is released before the settled item persists.
-      yield* hub.finish({ threadId, itemId: ITEM_ID });
-      yield* writeCommandItem(threadId, { status: "interrupted" });
-      const final = yield* takeFrame(frames);
-      assert.deepEqual(final, {
-        kind: "replace",
-        text: "waiting for server\n",
-        truncated: false,
-        running: false,
-      });
-      assert.equal(yield* Queue.take(frames), "ended");
-    }),
+  it.effect.each(["unchanged", "cleared after finish", "cleared after late output"] as const)(
+    "an interrupted command ends with its retained output (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const hub = yield* CommandOutputHub.CommandOutputHub;
+        const threadId = yield* seedThread;
+        yield* writeCommandItem(threadId, { status: "running" });
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "waiting for server\n" });
+        const frames = yield* subscribeFrames(threadId);
+        yield* takeFrame(frames);
+        yield* TestClock.adjust("1 second");
+        // Some providers omit stopped-command output; the live tail is released before the settled item persists.
+        yield* hub.finish({ threadId, itemId: ITEM_ID });
+        if (mode !== "unchanged") {
+          if (mode === "cleared after late output") {
+            yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "late output\n" });
+          }
+          yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "", replace: true });
+        }
+        if (mode === "cleared after finish") {
+          for (let index = 0; index < 64; index++) {
+            yield* hub.append({
+              threadId,
+              itemId: TurnItemId.make(`new-${index}`),
+              chunk: "other output",
+            });
+          }
+        }
+        yield* writeCommandItem(threadId, { status: "interrupted" });
+        let final = yield* takeFrame(frames);
+        if (final.running) {
+          yield* TestClock.adjust("1 second");
+          final = yield* takeFrame(frames);
+        }
+        assert.deepEqual(final, {
+          kind: "replace",
+          text: mode === "unchanged" ? "waiting for server\n" : "",
+          truncated: false,
+          running: false,
+        });
+        assert.equal(yield* Queue.take(frames), "ended");
+      }),
   );
 });

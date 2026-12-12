@@ -112,6 +112,7 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
 function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
+  readonly retryable?: false;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -149,6 +150,9 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeCodeStartupExitError":
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
+        case "VibeModelUnavailableError":
+        case "VibeSignInRequiredError":
+        case "VibeFullAccessUnavailableError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
@@ -227,6 +231,14 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
           };
         case "ProviderAdapterProtocolError": {
+          // Retrying a request the provider may have taken could run it twice.
+          if ((cause as Record<string, unknown>).outcomeUnknown === true) {
+            return {
+              known: "The provider did not confirm the request. It may still have acted on it.",
+              category: categoryMessage(),
+              retryable: false,
+            };
+          }
           const typedReason = (cause as Record<string, unknown>).reason;
           if (
             category !== undefined &&
@@ -367,7 +379,7 @@ export function makeProviderFailure(input: {
     class: input.class ?? "unknown",
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable: requestTooLarge ? false : (input.retryable ?? null),
+    retryable: requestTooLarge ? false : (curated.retryable ?? input.retryable ?? null),
     ...(input.class === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))

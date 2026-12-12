@@ -467,6 +467,8 @@ const runProbe = Effect.fn("runProbe")(function* (
   );
 });
 
+export { runProbe as runProviderMaintenanceProbe };
+
 const OutdatedEntry = Schema.Struct({ latest: Schema.optional(Schema.String) });
 // npm lists a package as an array when a nested copy is outdated too. Every row has the same latest.
 const decodeOutdated = Schema.decodeUnknownOption(

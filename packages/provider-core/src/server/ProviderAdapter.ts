@@ -38,6 +38,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -195,6 +196,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    replace: Schema.optional(Schema.Literal(true)),
   }),
   /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
   Schema.Struct({
@@ -525,6 +527,7 @@ export class ProviderAdapterProtocolError extends Schema.TaggedError<ProviderAda
     driver: ProviderDriverKind,
     detail: Schema.String,
     reason: Schema.optional(ProviderAdapterFailureReason),
+    outcomeUnknown: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
     payload: Schema.optional(Schema.Unknown),
   },
@@ -533,6 +536,12 @@ export class ProviderAdapterProtocolError extends Schema.TaggedError<ProviderAda
     return `${this.driver} provider protocol error: ${this.detail}.`;
   }
 }
+
+const isProtocolError = Schema.is(ProviderAdapterProtocolError);
+
+export const isProviderRequestOutcomeUnknown = (error: unknown): boolean =>
+  (isProtocolError(error) && error.outcomeUnknown === true) ||
+  (Predicate.hasProperty(error, "cause") && isProviderRequestOutcomeUnknown(error.cause));
 
 export class ProviderAdapterSessionStoppedError extends Schema.TaggedError<ProviderAdapterSessionStoppedError>()(
   "ProviderAdapterSessionStoppedError",
@@ -588,6 +597,7 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly providerSessionId?: ProviderSessionId;
   readonly existingProviderThread?: OrchestrationV2ProviderThread;
+  readonly providerThreadTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly forceNewNativeThread?: boolean;
 }
 
@@ -629,6 +639,8 @@ export type ProviderAdapterV2ResumeTurnInput = Omit<
   readonly messageId: MessageId;
 };
 
+export const RESUME_PROMPT = "Continue where you left off.";
+
 export function resumeTurnInput(
   input: ProviderAdapterV2ResumeTurnInput,
 ): ProviderAdapterV2TurnInput {
@@ -655,6 +667,7 @@ export interface ProviderAdapterV2SteerInput {
 export interface ProviderAdapterV2InterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
+  readonly providerTurn?: OrchestrationV2ProviderTurn;
   readonly requestRuntimeRestart?: boolean;
 }
 
@@ -847,6 +860,7 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
   readonly resumeThread: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerThreadTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
     readonly threadId?: ThreadId;
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;

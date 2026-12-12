@@ -696,7 +696,10 @@ export interface ProviderSettingsFormAnnotation {
   readonly clearWhenEmpty?: "omit" | "persist" | undefined;
 
   readonly options?: ReadonlyArray<ProviderSettingsFormOption> | undefined;
-  /** Shows the field only while the named select field holds one of these values. */
+  /**
+   * Shows the field only while the named select or switch field holds one of these values,
+   * or while the field itself has a value, so it can be cleared. A switch reads as "true" or "false".
+   */
   readonly visibleWhen?:
     | { readonly field: string; readonly values: ReadonlyArray<string> }
     | undefined;
@@ -1995,7 +1998,7 @@ export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | un
 
 // Must match each driver's enabled decoding default.
 const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
-  ["cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity"].map((driver) =>
+  ["cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity", "vibe"].map((driver) =>
     ProviderDriverKind.make(driver),
   ),
 );

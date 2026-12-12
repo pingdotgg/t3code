@@ -35,6 +35,24 @@ describe("ProviderSettingsForm helpers", () => {
     ]);
   });
 
+  it("shows Vibe's local model fields only while the switch is on or they hold a value", () => {
+    const vibe = providerClients.get(ProviderDriverKind.make("vibe"))!;
+    const keys = (value: unknown) =>
+      deriveProviderSettingsFields(vibe, value).map((field) => field.key);
+    expect(keys({})).toEqual(["binaryPath", "localModelEnabled"]);
+    expect(keys({ localModelEnabled: true })).toEqual([
+      "binaryPath",
+      "localModelEnabled",
+      "localModelBaseUrl",
+      "localModelId",
+    ]);
+    expect(keys({ localModelEnabled: false, localModelId: "devstral" })).toEqual([
+      "binaryPath",
+      "localModelEnabled",
+      "localModelId",
+    ]);
+  });
+
   it("preserves unknown config keys while omitting empty configurable fields", () => {
     const opencode = providerClients.get(ProviderDriverKind.make("opencode"));
     expect(opencode).toBeDefined();

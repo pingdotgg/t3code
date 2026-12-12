@@ -22,6 +22,11 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
+import { vibeClient } from "@t3tools/provider-vibe/client";
+import {
+  VIBE_MODEL_ENVIRONMENT_VARIABLES,
+  vibeModelEnvironmentVariableKey,
+} from "@t3tools/provider-vibe/settings";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
 interface KnownDriver {
@@ -48,6 +53,7 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   museClient,
   openCodeClient,
   piClient,
+  vibeClient,
   acpRegistryClient,
 ];
 
@@ -55,7 +61,7 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
  * Fields that make an instance launch without the settings a pin sets: managed Codex runs T3's own
  * runtime against OpenAI, and a server URL points OpenCode at a server it does not start. A policy
  * that owns a pin owns these too, holding each at the value given here, which clients still send
- * when they add an instance.
+ * when they add an instance. Vibe's local switch rewrites both its provider and model lists.
  */
 const PIN_BYPASS_FIELDS: ReadonlyMap<
   ProviderDriverKind,
@@ -63,6 +69,7 @@ const PIN_BYPASS_FIELDS: ReadonlyMap<
 > = new Map<ProviderDriverKind, Readonly<Record<string, unknown>>>([
   [ProviderDriverKind.make("codex"), { setupMode: "existing" }],
   [ProviderDriverKind.make("opencode"), { serverUrl: "" }],
+  [ProviderDriverKind.make("vibe"), { localModelEnabled: false }],
 ]);
 
 /** Drivers this build knows, by the names users see; a policy naming any other is refused. */
@@ -308,7 +315,12 @@ export function makeManagedProviders(
   | { readonly _tag: "Valid"; readonly providers: ManagedProviders }
   | { readonly _tag: "Invalid"; readonly reason: string } {
   // Windows reads a variable name without regard to case, so there a lock covers every spelling.
-  const variableKey = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
+  const variableKeyFor = (driver: ProviderDriverKind) => (name: string) =>
+    platform === "win32"
+      ? name.toUpperCase()
+      : driver === "vibe"
+        ? vibeModelEnvironmentVariableKey(name)
+        : name;
   for (const driver of limits.allowedDrivers ?? []) {
     if (driver !== "grok" && !KNOWN_DRIVERS.has(driver)) {
       return { _tag: "Invalid", reason: `"${driver}" in allowedDrivers is not a known provider` };
@@ -330,7 +342,7 @@ export function makeManagedProviders(
         reason: `the ${known.label} provider has no ${unsupported} setting`,
       };
     }
-    const names = (pin.environment ?? []).map((variable) => variableKey(variable.name));
+    const names = (pin.environment ?? []).map((variable) => variableKeyFor(driver)(variable.name));
     if (new Set(names).size !== names.length) {
       return { _tag: "Invalid", reason: `instances.${driver}.environment repeats a variable` };
     }
@@ -340,7 +352,19 @@ export function makeManagedProviders(
   const rules = new Map<ProviderDriverKind, DriverRule>();
   for (const [driver, known] of KNOWN_DRIVERS) {
     const pin = pins.get(driver);
-    const bypasses = pin === undefined ? [] : Object.keys(PIN_BYPASS_FIELDS.get(driver) ?? {});
+    const variableKey = variableKeyFor(driver);
+    const locksVibeLocalModel =
+      driver === "vibe" &&
+      (maxRuntimeMode !== undefined ||
+        (pin?.locked === true &&
+          (pin.environment ?? []).some((variable) =>
+            VIBE_MODEL_ENVIRONMENT_VARIABLES.some(
+              (name) => variableKey(name) === variableKey(variable.name),
+            ),
+          )));
+    const bypasses = (driver === "vibe" ? locksVibeLocalModel : pin !== undefined)
+      ? Object.keys(PIN_BYPASS_FIELDS.get(driver) ?? {})
+      : [];
     if (maxRuntimeMode !== undefined) {
       rules.set(driver, {
         pin,
@@ -400,7 +424,11 @@ export function makeManagedProviders(
     for (const [instanceId, instance] of Object.entries(providerInstances)) {
       const rule = rules.get(instance.driver);
       if (rule !== undefined) {
-        providerInstances[instanceId] = overlayInstance(instance, rule, variableKey);
+        providerInstances[instanceId] = overlayInstance(
+          instance,
+          rule,
+          variableKeyFor(instance.driver),
+        );
       }
     }
     // A cleared selection falls back to the text generation model, which is resolved afterwards.
@@ -441,6 +469,7 @@ export function makeManagedProviders(
         readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>;
       } => {
     const pinned = rule.pin?.environment ?? [];
+    const variableKey = variableKeyFor(next.driver);
     const storedVariable = (name: string) =>
       stored?.environment?.find((existing) => variableKey(existing.name) === variableKey(name));
     const storedUnchanged = (variable: ProviderInstanceEnvironmentVariable) =>
@@ -538,11 +567,12 @@ export function makeManagedProviders(
     for (const [instanceId, instance] of Object.entries(next.providerInstances)) {
       const stored = current.providerInstances[instanceId as ProviderInstanceId];
       // Clients echo instances with policy fields laid over them, so compare only whether it runs.
-      // A driver's default instance runs before it is configured.
+      // A driver's default instance runs before it is configured; Vibe's starts disabled.
       const wasEnabled =
         stored !== undefined
           ? stored.driver === instance.driver && resolveProviderInstanceEnabled(stored)
-          : instanceId === defaultInstanceIdForDriver(instance.driver);
+          : instanceId === defaultInstanceIdForDriver(instance.driver) &&
+            instance.driver !== "vibe";
       if (
         !isDriverAllowed(instance.driver) &&
         resolveProviderInstanceEnabled(instance) &&

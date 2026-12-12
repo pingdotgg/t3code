@@ -216,6 +216,31 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Stored separately on the host.", msg("Stored separately on the host.")],
   ["Path to the Pi coding agent binary.", msg("Path to the Pi coding agent binary.")],
   [
+    "Path to the Mistral Vibe app server binary.",
+    msg("Path to the Mistral Vibe app server binary."),
+  ],
+  ["Use a local model", msg("Use a local model")],
+  [
+    "Point Vibe's local model option at an OpenAI-compatible server such as vLLM, Ollama, LM Studio, or llama.cpp.",
+    msg(
+      "Point Vibe's local model option at an OpenAI-compatible server such as vLLM, Ollama, LM Studio, or llama.cpp.",
+    ),
+  ],
+  ["Local API URL", msg("Local API URL")],
+  [
+    "OpenAI-compatible endpoint. vLLM commonly uses port 8000; Ollama normally uses port 11434.",
+    msg(
+      "OpenAI-compatible endpoint. vLLM commonly uses port 8000; Ollama normally uses port 11434.",
+    ),
+  ],
+  ["Local model ID", msg("Local model ID")],
+  [
+    "Model ID exposed by your server, for example mistralai/Devstral-Small-2-24B-Instruct-2512 or an Ollama model name.",
+    msg(
+      "Model ID exposed by your server, for example mistralai/Devstral-Small-2-24B-Instruct-2512 or an Ollama model name.",
+    ),
+  ],
+  [
     "Additional CLI arguments passed to pi --mode rpc on session start.",
     msg("Additional CLI arguments passed to pi --mode rpc on session start."),
   ],
@@ -308,16 +333,21 @@ export function deriveProviderSettingsFields(
       const visibleWhen = formAnnotation.visibleWhen;
       const controller =
         visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];
+      const controllerForm = controller && readProviderSettingsFormAnnotation(controller);
       if (
         visibleWhen !== undefined &&
         value !== undefined &&
         !hasConfiguredValue(value, key) &&
         !visibleWhen.values.includes(
-          readSelectValue(
-            value,
-            visibleWhen.field,
-            controller && readProviderSettingsFormAnnotation(controller).options,
-          ),
+          controller && controllerForm?.control === "switch"
+            ? String(
+                readProviderConfigBoolean(
+                  value,
+                  visibleWhen.field,
+                  readFieldBooleanDefault(controller),
+                ),
+              )
+            : readSelectValue(value, visibleWhen.field, controllerForm?.options),
         )
       ) {
         return [];

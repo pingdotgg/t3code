@@ -310,6 +310,7 @@ export const layer: Layer.Layer<
             .interruptTurn({
               providerThread: loaded.providerThread,
               providerTurnId: loaded.providerTurn.id,
+              providerTurn: loaded.providerTurn,
               requestRuntimeRestart: true,
             })
             .pipe(
@@ -371,6 +372,7 @@ export const layer: Layer.Layer<
           yield* loaded.session.value.interruptTurn({
             providerThread: loaded.providerThread,
             providerTurnId: loaded.providerTurn.id,
+            providerTurn: loaded.providerTurn,
           });
 
           const settled = yield* awaitSettled(input.threadId, {
