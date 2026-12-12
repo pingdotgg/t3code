@@ -1109,6 +1109,9 @@ describe("source control tools", () => {
         },
       });
       yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      yield* Effect.flip(
+        harness.call("pull_request_create", { title: "PR", body: "", repositoryPath: "other" }),
+      );
       expect(opened).toEqual(["/workspace/project/site"]);
     }),
   );
@@ -1140,26 +1143,48 @@ describe("source control tools", () => {
         },
       });
       yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      yield* Effect.flip(
+        harness.call("pull_request_create", { title: "PR", body: "", repositoryPath: "site" }),
+      );
       expect(opened).toEqual([root]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("names the repositories when a project folder that is not one holds several", () =>
+  it.effect("selects a tracked Git repository before pushing from a multi-repo project", () =>
     Effect.gen(function* () {
+      const opened: string[] = [];
       const harness = yield* makeHarness({
         project: {
           ...makeProject(null),
           trackedFolders: [
             { path: "/workspace/project/site", name: "site", discovered: true },
-            { path: "/workspace/project/api", name: "api", discovered: true },
+            { path: "/workspace/project/api", name: "API service", discovered: true },
           ],
         },
-        git: { createPullRequest: () => Effect.die("must not push") },
+        git: {
+          createPullRequest: ({ cwd, title }) =>
+            Effect.sync(() => {
+              opened.push(cwd);
+              return {
+                status: "created" as const,
+                url: "https://github.com/t3tools/api/pull/43",
+                number: 43,
+                baseBranch: "main",
+                headBranch: "release",
+                title,
+              };
+            }),
+        },
       });
-      const error = yield* Effect.flip(
-        harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
-      );
+      const input = { title: "Release", body: "Release changes.", head: "release" };
+      const error = yield* Effect.flip(harness.call("pull_request_create", input));
       expect(error.message).toContain("(site, api)");
+      expect(error.message).toContain("repositoryPath");
+      yield* Effect.flip(
+        harness.call("pull_request_create", { ...input, repositoryPath: "../other" }),
+      );
+      yield* harness.call("pull_request_create", { ...input, repositoryPath: "api" });
+      expect(opened).toEqual(["/workspace/project/api"]);
     }),
   );
 

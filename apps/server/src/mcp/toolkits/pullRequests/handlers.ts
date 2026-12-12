@@ -486,19 +486,27 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
-  // A multi-repository project's folder is usually not a repository itself, so the PR opens from
-  // the one repository the thread works in there.
   const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
     thread: OrchestrationV2ThreadShell,
     project: OrchestrationProjectShell,
+    repositoryPath: string | undefined,
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
-    if (project.repositoryIdentity != null) return own;
+    const requested = repositoryPath === undefined ? undefined : path.resolve(own, repositoryPath);
+    const untracked = () =>
+      new PullRequestForgeError({
+        local: "repository-not-tracked",
+        detail:
+          "repositoryPath must name a Git repository this thread works in. Nothing was pushed.",
+      });
     // A repository with no remote also has no identity; its PR must not go to a nested one.
-    const ownIsRepository = yield* fileSystem
-      .exists(path.join(own, ".git"))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (ownIsRepository) return own;
+    const ownIsRepository =
+      project.repositoryIdentity != null ||
+      (yield* fileSystem.exists(path.join(own, ".git")).pipe(Effect.orElseSucceed(() => false)));
+    if (ownIsRepository) {
+      if (requested !== undefined && requested !== path.resolve(own)) return yield* untracked();
+      return own;
+    }
     const { folders } = yield* workspaceFolders
       .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
       .pipe(
@@ -512,12 +520,17 @@ const make = Effect.gen(function* () {
         ),
       );
     const repositories = folders.filter((folder) => folder.isGitRepository);
+    if (requested !== undefined) {
+      const selected = repositories.find((folder) => path.resolve(folder.path) === requested);
+      if (!selected) return yield* untracked();
+      return selected.path;
+    }
     if (repositories.length <= 1) return repositories[0]?.path ?? own;
     return yield* new PullRequestForgeError({
       local: "several-repositories",
       detail: `This project's folder is not a repository and holds several (${repositories
-        .map((folder) => folder.name)
-        .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
+        .map((folder) => path.relative(own, folder.path))
+        .join(", ")}). Pass repositoryPath to select the checkout to open a PR from.`,
     });
   });
 
@@ -1290,7 +1303,7 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
-        const cwd = yield* pullRequestCwd(thread, project);
+        const cwd = yield* pullRequestCwd(thread, project, input.repositoryPath);
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
