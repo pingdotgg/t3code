@@ -1,7 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
-import { FxSettings } from "../settings.ts";
+import type { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -48,8 +48,6 @@ import {
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 
 export { FX_DRIVER_KIND } from "./acpSupport.ts";
-
-const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
 
 const FxProviderCapabilitiesV2 = {
   ...AcpProviderCapabilitiesV2,
@@ -273,9 +271,6 @@ export type FxAdapterV2DriverEnv =
 export const makeFxAdapterV2Driver = (
   defaultChoice: (cwd: string) => Effect.Effect<FxModelChoice | undefined>,
 ): ProviderAdapterDriver<FxSettings, FxAdapterV2DriverEnv> => ({
-  driverKind: FX_DRIVER_KIND,
-  configSchema: FxSettings,
-  defaultConfig: (): FxSettings => DEFAULT_FX_SETTINGS,
   create: Effect.fn("FxAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<FxSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
