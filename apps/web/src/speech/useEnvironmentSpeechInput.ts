@@ -620,6 +620,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             (status?.prepared === prepared && status.value?.supported !== false)));
   const { inline: inlineSetup, ...setupState } = setup;
   const microphoneAvailable =
+    (grantId !== null || destination.offerFirstRunSetup === true) &&
     !busyElsewhere &&
     typeof navigator !== "undefined" &&
     Boolean(navigator.mediaDevices?.getUserMedia) &&
