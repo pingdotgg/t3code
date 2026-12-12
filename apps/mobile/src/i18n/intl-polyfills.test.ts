@@ -22,8 +22,9 @@ function restoreIntlProperty(
 }
 
 describe("intl-polyfills", () => {
+  let loadPluralRulesLocaleData: (locale: string) => void;
   beforeAll(async () => {
-    await import("./intl-polyfills");
+    ({ loadPluralRulesLocaleData } = await import("./intl-polyfills"));
   });
   afterAll(() => {
     String.prototype.localeCompare = native.localeCompare;
@@ -47,6 +48,8 @@ describe("intl-polyfills", () => {
     expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);
     expect(new Intl.DisplayNames(["en"], { type: "language" }).of("fr")).toBe("French");
+    expect(new Intl.PluralRules("pl").resolvedOptions().locale).toBe("en");
+    loadPluralRulesLocaleData("pl");
     expect(new Intl.PluralRules("pl").select(2)).toBe("few");
   });
 
@@ -78,6 +81,7 @@ describe("intl-polyfills", () => {
       "other",
       "one",
     ]);
+    loadPluralRulesLocaleData("ru");
     expect(ask(new Intl.PluralRules("ru"))).toEqual(["many", "one", "few", "many", "one"]);
     expect(new Intl.PluralRules("en", { minimumFractionDigits: 1 }).select(1)).toBe("other");
     expect(new Intl.PluralRules("en").select(1)).toBe("one");

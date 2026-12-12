@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type HostPressure,
   HostPressureKind,
   severeHostPressureKinds,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Schema from "effect/Schema";
 
 /** One machine's warning of one kind, hidden on this device. */

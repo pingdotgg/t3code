@@ -1,4 +1,4 @@
-import { ReadAloudSettings } from "@t3tools/contracts";
+import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,17 +16,12 @@ import {
   HostPressureDismissal,
   type HostPressureDismissals,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
-import {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListSort,
-  IssueListState,
-  ProjectId,
-  type ProviderInstanceId,
-  PullRequestMergeMethod,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import { type SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import { lazy } from "@t3tools/shared/lazy";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -43,7 +38,7 @@ const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export { PullRequestListControls, PullRequestSavedView };
-const isPullRequestSavedView = Schema.is(PullRequestSavedView);
+const isPullRequestSavedView = lazy(() => Schema.is(PullRequestSavedView));
 
 export const IssueSavedView = Schema.Struct({
   ...SavedViewIdentity.fields,
@@ -59,8 +54,8 @@ export const IssueSavedView = Schema.Struct({
   projectEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
-const isIssueSavedView = Schema.is(IssueSavedView);
-const isHostPressureDismissal = Schema.is(HostPressureDismissal);
+const isIssueSavedView = lazy(() => Schema.is(IssueSavedView));
+const isHostPressureDismissal = lazy(() => Schema.is(HostPressureDismissal));
 
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
@@ -120,15 +115,15 @@ const PullRequestActivityVisibility = Schema.Struct({
 });
 export type PullRequestActivityVisibility = typeof PullRequestActivityVisibility.Type;
 
-const isThreadListFilters = Schema.is(ThreadListFilters);
-const isPullRequestActivityVisibility = Schema.is(PullRequestActivityVisibility);
-const isWorkspaceSelections = Schema.is(WorkspaceSelections);
-const isPullRequestListPreferences = Schema.is(PullRequestListPreferences);
+const isThreadListFilters = lazy(() => Schema.is(ThreadListFilters));
+const isPullRequestActivityVisibility = lazy(() => Schema.is(PullRequestActivityVisibility));
+const isWorkspaceSelections = lazy(() => Schema.is(WorkspaceSelections));
+const isPullRequestListPreferences = lazy(() => Schema.is(PullRequestListPreferences));
 const ThreadProject = Schema.Struct({
   environmentId: Schema.NonEmptyString,
   projectId: Schema.NonEmptyString,
 });
-const isThreadProject = Schema.is(ThreadProject);
+const isThreadProject = lazy(() => Schema.is(ThreadProject));
 
 export interface Preferences {
   readonly readAloud?: ReadAloudSettings;
@@ -225,7 +220,7 @@ export class MobilePreferencesSaveError extends Schema.TaggedError<MobilePrefere
   }
 }
 
-const isMobilePreferencesSaveError = Schema.is(MobilePreferencesSaveError);
+const isMobilePreferencesSaveError = lazy(() => Schema.is(MobilePreferencesSaveError));
 
 interface PreferencesFallback {
   readonly payload: string;
@@ -246,9 +241,9 @@ export class MobilePreferencesStore extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
-const isReadAloudSettings = Schema.is(ReadAloudSettings);
-const isToolCallVisibility = Schema.is(ToolCallVisibility);
-const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
+const isReadAloudSettings = lazy(() => Schema.is(ReadAloudSettings));
+const isToolCallVisibility = lazy(() => Schema.is(ToolCallVisibility));
+const isPullRequestMergeMethod = lazy(() => Schema.is(PullRequestMergeMethod));
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
@@ -313,7 +308,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
   } = {};
 
-  if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
+  if (isReadAloudSettings()(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
     preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(
@@ -339,11 +334,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestHideViewedFiles = parsed.pullRequestHideViewedFiles;
   }
 
-  if (isPullRequestActivityVisibility(parsed.pullRequestActivityVisibility)) {
+  if (isPullRequestActivityVisibility()(parsed.pullRequestActivityVisibility)) {
     preferences.pullRequestActivityVisibility = parsed.pullRequestActivityVisibility;
   }
 
-  if (isPullRequestMergeMethod(parsed.pullRequestMergeMethod)) {
+  if (isPullRequestMergeMethod()(parsed.pullRequestMergeMethod)) {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
@@ -433,7 +428,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.hostPressureDismissals)) {
     preferences.hostPressureDismissals =
-      parsed.hostPressureDismissals.filter(isHostPressureDismissal);
+      parsed.hostPressureDismissals.filter(isHostPressureDismissal());
   }
   if (parsed.composerEnterBehavior === "send" || parsed.composerEnterBehavior === "newline") {
     preferences.composerEnterBehavior = parsed.composerEnterBehavior;
@@ -477,7 +472,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   ) {
     preferences.projectGroupingMode = parsed.projectGroupingMode;
   }
-  if (isToolCallVisibility(parsed.toolCallVisibility)) {
+  if (isToolCallVisibility()(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
   }
   if (typeof parsed.threadRowLayout === "object" && parsed.threadRowLayout !== null) {
@@ -499,7 +494,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;
   }
-  if (isThreadProject(parsed.lastThreadProject)) {
+  if (isThreadProject()(parsed.lastThreadProject)) {
     preferences.lastThreadProject = parsed.lastThreadProject;
   }
   if (Array.isArray(parsed.modelFavorites)) {
@@ -531,23 +526,24 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       ),
     ];
   }
-  if (isThreadListFilters(parsed.threadListFilters)) {
+  if (isThreadListFilters()(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;
   }
   if (Array.isArray(parsed.threadSearchHistory)) {
     preferences.threadSearchHistory = readSearchQueryHistory(parsed.threadSearchHistory);
   }
-  if (isPullRequestListPreferences(parsed.pullRequestListFilters)) {
+  if (isPullRequestListPreferences()(parsed.pullRequestListFilters)) {
     preferences.pullRequestListFilters = parsed.pullRequestListFilters;
   }
-  if (isWorkspaceSelections(parsed.workspaceSelections)) {
+  if (isWorkspaceSelections()(parsed.workspaceSelections)) {
     preferences.workspaceSelections = parsed.workspaceSelections;
   }
   if (Array.isArray(parsed.pullRequestSavedViews)) {
-    preferences.pullRequestSavedViews = parsed.pullRequestSavedViews.filter(isPullRequestSavedView);
+    preferences.pullRequestSavedViews =
+      parsed.pullRequestSavedViews.filter(isPullRequestSavedView());
   }
   if (Array.isArray(parsed.issueSavedViews)) {
-    preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
+    preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView());
   }
   return preferences;
 }
@@ -740,7 +736,9 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
         )
         .pipe(
           Effect.mapError((cause) =>
-            isMobilePreferencesSaveError(cause) ? cause : new MobilePreferencesSaveError({ cause }),
+            isMobilePreferencesSaveError()(cause)
+              ? cause
+              : new MobilePreferencesSaveError({ cause }),
           ),
         ),
   );

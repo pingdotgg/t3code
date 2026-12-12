@@ -1,4 +1,5 @@
-import { EnvironmentHttpCommonError, OrchestrationV2ShellResumable } from "@t3tools/contracts";
+import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttp";
+import { OrchestrationV2ShellResumable } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, type HttpClientResponse } from "effect/http";
+import { lazy } from "@t3tools/shared/lazy";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
@@ -79,11 +81,11 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
   });
 });
 
-const decodeEnvironmentHttpCommonError = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(EnvironmentHttpCommonError),
+const decodeEnvironmentHttpCommonError = lazy(() =>
+  Schema.decodeUnknownEffect(Schema.toCodecJson(EnvironmentHttpCommonError)),
 );
 
-const isShellResumable = Schema.is(OrchestrationV2ShellResumable);
+const isShellResumable = lazy(() => Schema.is(OrchestrationV2ShellResumable));
 
 const decodeShellSnapshotResponse = (
   response: HttpClientResponse.HttpClientResponse,
@@ -94,7 +96,7 @@ const decodeShellSnapshotResponse = (
   if (response.status === 200) {
     return response.json.pipe(
       Effect.flatMap((json): Effect.Effect<ShellHttpAnswer, Schema.SchemaError> => {
-        if (isShellResumable(json)) return Effect.succeed(json);
+        if (isShellResumable()(json)) return Effect.succeed(json);
         const projectIdentities =
           Predicate.isObject(json) && typeof json.projectIdentities === "string"
             ? json.projectIdentities
@@ -111,7 +113,7 @@ const decodeShellSnapshotResponse = (
     reason: new HttpClientError.StatusCodeError({ request: response.request, response }),
   });
   return response.json.pipe(
-    Effect.flatMap(decodeEnvironmentHttpCommonError),
+    Effect.flatMap((body) => decodeEnvironmentHttpCommonError()(body)),
     Effect.matchEffect({
       onFailure: () => Effect.fail(statusError),
       onSuccess: Effect.fail,
