@@ -2803,6 +2803,68 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("fails a turn leaving Full access when the Codex config cannot be read", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "approving-thread";
+      const methods: Array<string> = [];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "leave-full-access-unread-config",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId: "unused-turn",
+              prompt: "unused-prompt",
+            }).slice(0, 5),
+            {
+              type: "expect_outbound",
+              label: "thread/name/set",
+              frame: {
+                id: 3,
+                method: "thread/name/set",
+                params: { threadId: nativeThreadId, name: CODEX_TEST_THREAD_TITLE },
+              },
+            },
+            { type: "emit_inbound", label: "thread/name/set", frame: { id: 3, result: {} } },
+            {
+              type: "expect_outbound",
+              label: "config/read",
+              frame: {
+                id: 4,
+                method: "config/read",
+                params: { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "config/read",
+              frame: { id: 4, error: { code: -32603, message: "invalid config.toml" } },
+            },
+          ],
+        }),
+        () => Effect.void,
+        (method) => Effect.sync(() => void methods.push(method)),
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("leave-full-access-attempt"),
+        text: "Open the preview.",
+      });
+      // The thread was loaded in Full access, so it carries Codex's approve default.
+      const started = yield* Effect.exit(
+        harness.runtime.startTurn({
+          ...turnInput,
+          runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "approval-required" },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(started));
+      assert.notInclude(methods, "turn/start");
+      assert.notInclude(methods, "thread/resume");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("adds the session MCP server and gives stdio servers the thread id", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";

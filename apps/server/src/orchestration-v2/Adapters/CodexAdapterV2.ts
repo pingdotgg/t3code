@@ -8889,6 +8889,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const approveMcpTools = codexApprovesMcpTools(turnInput.runtimePolicy);
             approveMcpToolsByThread.set(threadId, approveMcpTools);
             const asyncCompaction = yield* backgroundCompactionEnabled;
+            // The loaded thread tells Codex not to ask before MCP tools, and only a reload takes
+            // that back. Without the config there is no safe reload, so the turn must not run.
+            if (
+              pinned?.approvesMcpTools === true &&
+              !approveMcpTools &&
+              mcpServerNames === undefined
+            ) {
+              return yield* toProtocolError(
+                "Could not read the Codex config to leave Full access. Fix the Codex config and send the message again.",
+              );
+            }
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
