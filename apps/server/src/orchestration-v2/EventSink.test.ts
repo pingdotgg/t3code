@@ -155,13 +155,16 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
       createdAt: settledAt,
       updatedAt: settledAt,
     };
+    const runId = RunId.make("late-usage-run");
     const providerThreadUpdate = (
       id: string,
       payload: OrchestrationV2ProviderThread,
+      fromRun: boolean,
     ): OrchestrationV2DomainEvent => ({
       id: EventId.make(id),
       type: "provider-thread.updated",
       threadId,
+      ...(fromRun ? { runId } : {}),
       driver,
       providerInstanceId,
       occurredAt: payload.updatedAt,
@@ -202,34 +205,59 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
         },
       ],
     });
-    const storedUsage = projections
-      .getThreadRecords(threadId, ["providerThreads"])
-      .pipe(Effect.map(({ providerThreads }) => providerThreads[0]?.contextUsage?.usedTokens));
-    yield* sink.write({
-      events: [
-        providerThreadUpdate("late-usage", {
-          ...providerThread,
-          status: "idle",
-          contextUsage: { usedTokens: 22_521 },
-          updatedAt: DateTime.add(settledAt, { milliseconds: 1 }),
+    const at = (milliseconds: number) => DateTime.add(settledAt, { milliseconds });
+    // The run snapshots the thread while active (t=0) and at its close (t=10), both with
+    // 22,468 tokens; the agent reports 22,521 at t=11; the run settles at t=15.
+    const runTurn = (name: string) => {
+      const thread = { ...providerThread, id: ProviderThreadId.make(name) };
+      const write = (id: string, payload: OrchestrationV2ProviderThread, fromRun: boolean) =>
+        sink.write({ events: [providerThreadUpdate(`${name}-${id}`, payload, fromRun)] });
+      return {
+        report: write(
+          "report",
+          { ...thread, status: "idle", contextUsage: { usedTokens: 22_521 }, updatedAt: at(11) },
+          false,
+        ),
+        active: write("active", thread, true),
+        closing: write("closing", { ...thread, updatedAt: at(10) }, true),
+        settle: sink.writeWithEffects({
+          keepStoredContextUsage: true,
+          effects: [],
+          events: [
+            providerThreadUpdate(
+              `${name}-settled`,
+              { ...thread, status: "idle", updatedAt: at(15) },
+              false,
+            ),
+          ],
         }),
-      ],
-    });
-    // The run's closing snapshot was taken first but reaches the store second.
-    yield* sink.write({ events: [providerThreadUpdate("closing-snapshot", providerThread)] });
-    assert.equal(yield* storedUsage, 22_521);
-    yield* sink.writeWithEffects({
-      keepStoredContextUsage: true,
-      effects: [],
-      events: [
-        providerThreadUpdate("run-settled", {
-          ...providerThread,
-          status: "idle",
-          updatedAt: DateTime.add(settledAt, { milliseconds: 5 }),
-        }),
-      ],
-    });
-    assert.equal(yield* storedUsage, 22_521);
+        storedUsage: projections
+          .getThreadRecords(threadId, ["providerThreads"])
+          .pipe(
+            Effect.map(
+              ({ providerThreads }) =>
+                providerThreads.find((candidate) => candidate.id === thread.id)?.contextUsage
+                  ?.usedTokens,
+            ),
+          ),
+      };
+    };
+
+    // The report is stored while the run's snapshots are still queued.
+    const reportFirst = runTurn("report-first");
+    yield* reportFirst.report;
+    yield* reportFirst.active;
+    yield* reportFirst.closing;
+    yield* reportFirst.settle;
+    assert.equal(yield* reportFirst.storedUsage, 22_521);
+
+    // The run settles before the report is stored.
+    const reportLast = runTurn("report-last");
+    yield* reportLast.active;
+    yield* reportLast.closing;
+    yield* reportLast.settle;
+    yield* reportLast.report;
+    assert.equal(yield* reportLast.storedUsage, 22_521);
   }).pipe(Effect.provide(layer)),
 );
 

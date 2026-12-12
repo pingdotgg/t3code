@@ -463,7 +463,8 @@ const layerBase: Layer.Layer<
     });
 
     // Some agents report usage after their turn settles. The adapter publishes that report
-    // session-scoped, so it can be stored before the run's own older snapshot of the thread.
+    // session-scoped, so it is stored while the run's own older snapshots of the thread are
+    // still queued. A run's snapshot never replaces usage stored from a newer report.
     const decodeStoredContextUsage = Schema.decodeUnknownEffect(
       Schema.fromJsonString(ThreadTokenUsageSnapshot),
     );
@@ -472,7 +473,9 @@ const layerBase: Layer.Layer<
       event: OrchestrationV2DomainEvent,
       keepStored: boolean,
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
-      if (event.type !== "provider-thread.updated") return event;
+      if (event.type !== "provider-thread.updated" || (!keepStored && event.runId == null)) {
+        return event;
+      }
       const rows = yield* sql<{
         readonly context_usage: string | null;
         readonly updated_at: string | null;
@@ -485,21 +488,26 @@ const layerBase: Layer.Layer<
         LIMIT 1
       `;
       const stored = rows[0];
-      if (
-        stored === undefined ||
-        !(
-          keepStored ||
-          (stored.updated_at !== null &&
-            Date.parse(stored.updated_at) > DateTime.toEpochMillis(event.payload.updatedAt))
-        )
-      ) {
-        return event;
-      }
+      if (stored === undefined) return event;
+      const storedUpdatedAt =
+        stored.updated_at === null ? null : DateTime.makeUnsafe(stored.updated_at);
+      const olderSnapshot =
+        storedUpdatedAt !== null &&
+        DateTime.isGreaterThan(storedUpdatedAt, event.payload.updatedAt);
+      if (!keepStored && !olderSnapshot) return event;
       const contextUsage =
         stored.context_usage === null
           ? null
           : yield* decodeStoredContextUsage(stored.context_usage);
-      return { ...event, payload: { ...event.payload, contextUsage } };
+      return {
+        ...event,
+        payload: {
+          ...event.payload,
+          contextUsage,
+          // Keep the stored report's time, or the next older snapshot would look newer.
+          ...(olderSnapshot && storedUpdatedAt !== null ? { updatedAt: storedUpdatedAt } : {}),
+        },
+      };
     });
 
     const normalizeEvents = (
