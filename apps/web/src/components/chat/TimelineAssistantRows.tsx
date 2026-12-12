@@ -71,6 +71,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageText}
+              speechOffsets={ctx.readAloudEnabled && !row.message.streaming && text.trim() !== ""}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}

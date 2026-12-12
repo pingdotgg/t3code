@@ -9,8 +9,12 @@ import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
 
 export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string;
 
+export interface MarkdownParseOptions extends WordsHastOptions {
+  readonly speechOffsets?: boolean;
+}
+
 interface MarkdownRendererOptions {
-  readonly markdown: WordsHastOptions;
+  readonly markdown: MarkdownParseOptions;
   readonly components: Partial<Components>;
   readonly urlTransform: MarkdownUrlTransform;
 }
@@ -79,7 +83,7 @@ export function createMarkdownRenderer({
       return cached;
     }
     const tree = wordsHast(text, markdown);
-    addSpeechOffsets(tree);
+    if (markdown.speechOffsets) addSpeechOffsets(tree);
     prepare(tree);
     return { tree };
   };
