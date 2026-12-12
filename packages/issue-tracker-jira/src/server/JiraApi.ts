@@ -34,6 +34,15 @@ const User = Schema.Struct({
 });
 export type JiraUser = typeof User.Type;
 
+const Project = Schema.Struct({ key: Schema.String, name: Schema.String });
+const ProjectPage = Schema.Struct({
+  values: Schema.Array(Project),
+  maxResults: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  isLast: Schema.optional(Schema.Boolean),
+  total: Schema.optional(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
+  nextPage: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 const Status = Schema.Struct({
   name: Schema.String,
   statusCategory: Schema.optional(Schema.NullOr(Schema.Struct({ key: Schema.String }))),
@@ -364,21 +373,34 @@ export const make = Effect.gen(function* () {
   const myself: JiraApi["Service"]["myself"] = (credential) =>
     send("myself", User, { method: "GET", path: "/rest/api/3/myself", credential });
 
-  const projects: JiraApi["Service"]["projects"] = (credential) =>
-    paged((startAt) =>
-      send(
-        "projects",
-        Schema.Struct({
-          values: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String })),
-        }),
-        {
-          method: "GET",
-          path: "/rest/api/3/project/search",
-          query: { startAt, maxResults: PAGE, orderBy: "name" },
-          credential,
-        },
-      ).pipe(Effect.map((page) => page.values)),
-    ).pipe(Effect.map((page) => page.items));
+  const projects: JiraApi["Service"]["projects"] = Effect.fn("JiraApi.projects")(function* (
+    credential?: IssueTrackerCredential,
+  ) {
+    const items = new Map<string, typeof Project.Type>();
+    let startAt = 0;
+    while (true) {
+      const page = yield* send("projects", ProjectPage, {
+        method: "GET",
+        path: "/rest/api/3/project/search",
+        query: { startAt, maxResults: PAGE, orderBy: "name" },
+        credential,
+      });
+      const previousCount = items.size;
+      for (const project of page.values) items.set(project.key, project);
+      const nextStartAt = startAt + page.values.length;
+      const lastByCount =
+        typeof page.total === "number"
+          ? nextStartAt >= page.total
+          : page.values.length < (page.maxResults ?? PAGE);
+      if (page.isLast ?? (!page.nextPage && lastByCount)) {
+        return [...items.values()];
+      }
+      if (items.size === previousCount) {
+        return yield* fail("projects", "failed", "Jira did not advance to the next project page.");
+      }
+      startAt = nextStartAt;
+    }
+  });
 
   const search: JiraApi["Service"]["search"] = (input) =>
     send(
