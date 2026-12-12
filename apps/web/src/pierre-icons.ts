@@ -35,6 +35,18 @@ const T3_FILE_ICON_SPRITE = `
   <symbol id="t3-file-icon-agents" viewBox="0 0 32 32">
     <path fill="currentColor" d="M27.2 16c0-6.19-5.01-11.2-11.2-11.2C9.81 4.8 4.8 9.81 4.8 16S9.81 27.2 16 27.2c6.19 0 11.2-5.01 11.2-11.2Zm-5.6 2.1a1.4 1.4 0 1 1 0 2.8h-4.2a1.4 1.4 0 1 1 0-2.8Zm-11.2-6.8c.622-.373 1.42-.208 1.84.361l.079.119 2.1 3.5.088.171c.15.351.15.748 0 1.1l-.088.171-2.1 3.5a1.4 1.4 0 0 1-2.4-1.44L11.59 16l-1.67-2.78-.067-.127c-.302-.642-.075-1.42.547-1.79ZM30 16c0 7.73-6.27 14-14 14S2 23.73 2 16 8.27 2 16 2s14 6.27 14 14Z" />
   </symbol>
+  <!-- Google Gemini icon from Simple Icons, CC0. -->
+  <symbol id="t3-file-icon-gemini" viewBox="0 0 24 24">
+    <defs>
+      <linearGradient id="t3-file-icon-gemini-gradient" x1="15%" y1="10%" x2="85%" y2="90%">
+        <stop offset="0%" stop-color="#1BA1E3" />
+        <stop offset="40%" stop-color="#5489D6" />
+        <stop offset="72%" stop-color="#9B72CB" />
+        <stop offset="100%" stop-color="#D96570" />
+      </linearGradient>
+    </defs>
+    <path fill="url(#t3-file-icon-gemini-gradient)" d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.22-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81" />
+  </symbol>
   <!-- Lucide Loader Circle icon, ISC license. -->
   <symbol id="t3-tree-icon-loading" viewBox="0 0 24 24">
     <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M21 12a9 9 0 1 1-6.219-8.56" />
@@ -155,6 +167,7 @@ export const T3_PIERRE_ICONS = {
     "package.json": "file-tree-builtin-npm",
     "tsconfig.json": "file-tree-builtin-typescript",
     "agents.md": "t3-file-icon-agents",
+    "gemini.md": "t3-file-icon-gemini",
     "pnpm-lock.yaml": "t3-file-icon-pnpm",
     "pnpm-lock.yml": "t3-file-icon-pnpm",
     "pnpm-workspace.yaml": "t3-file-icon-pnpm",

@@ -30,6 +30,7 @@ import file_docker from "./files/docker.svg";
 import file_elixir from "./files/elixir.svg";
 import file_eslint from "./files/eslint.svg";
 import file_font from "./files/font.svg";
+import file_gemini from "./files/gemini.svg";
 import file_git from "./files/git.svg";
 import file_go from "./files/go.svg";
 import file_graphql from "./files/graphql.svg";
@@ -112,6 +113,7 @@ export const fileIcons: Record<string, ImageLoader> = {
   elixir: file_elixir,
   eslint: file_eslint,
   font: file_font,
+  gemini: file_gemini,
   git: file_git,
   go: file_go,
   graphql: file_graphql,
