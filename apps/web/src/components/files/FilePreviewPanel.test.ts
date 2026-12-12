@@ -276,6 +276,10 @@ describe("document preview contents", () => {
                     "image/gif": "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
                   },
                 },
+                {
+                  output_type: "display_data",
+                  data: { "image/jpg": JPEG.slice(0, -8), "text/plain": "<Truncated>" },
+                },
               ],
             },
           ],
@@ -319,6 +323,7 @@ describe("document preview contents", () => {
               kind: "image",
               text: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
             },
+            { kind: "text", text: "<Truncated>" },
           ],
         },
       ],

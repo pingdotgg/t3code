@@ -759,7 +759,9 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
             if (base64 && base64ImageFits(base64)) {
               const text = `data:${mime};base64,${base64}`;
               if (key === mime) return { kind: "image" as const, text };
-              aliased = text;
+              // A JPEG cut short still loads as a partial picture, so the alias must reach its end marker.
+              const tail = base64Bytes(base64.slice(4 * Math.ceil(base64.length / 4) - 8));
+              if (tail.at(-2) === 0xff && tail.at(-1) === 0xd9) aliased = text;
             }
           }
         }
