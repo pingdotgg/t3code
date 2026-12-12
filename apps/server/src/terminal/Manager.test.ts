@@ -1840,7 +1840,7 @@ it.layer(
     }),
   );
 
-  it.effect("drops a multi-line idle prompt but keeps unfinished output on its own line", () =>
+  it.effect("keeps inherited output and starts the new shell on a fresh line", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
       const reopen = (data: string) =>
@@ -1854,7 +1854,13 @@ it.layer(
         });
 
       const header = "\r\n\u001b]0;MINGW64\u0007\u001b[32muser@host \u001b[33m~\u001b[0m\r\n";
-      expect(yield* reopen(`out\r\n\u001b[?2004h${header}$ `)).toBe("out\r\n");
+      expect(yield* reopen(`out\r\n\u001b[?2004h${header}$ `)).toBe(
+        `out\r\n\r\n\u001b]0;MINGW64\u0007user@host ~\r\n$ \r\n`,
+      );
+      expect(yield* reopen("\u001b[?2004h$ result=42\r\n")).toBe("$ result=42\r\n");
+      expect(yield* reopen("$ claude\r\n\u001b[?2004h> fix the bug\r\n● Done.\r\n> ")).toBe(
+        "$ claude\r\n> fix the bug\r\n● Done.\r\n> \r\n",
+      );
       expect(yield* reopen("$ printf x; sleep 9\r\n\u001b[?2004l\rjob 42 pending")).toBe(
         "$ printf x; sleep 9\r\n\rjob 42 pending\r\n",
       );

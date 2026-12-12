@@ -1427,10 +1427,6 @@ const INHERITED_INPUT_RESET =
   "\u001b[?1049h\u001b[<100u\u001b[=0;1u\u001b[?1049l" +
   "\u001b[?1;9;66;67;1000;1002;1003;1004;1005;1006;1015;2004l" +
   "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m";
-// Readline enables bracketed paste before drawing its prompt and disables it
-// once a line is accepted, so an unclosed enable starts an unexecuted prompt.
-const BRACKETED_PASTE_ENABLE = "\u001b[?2004h";
-const BRACKETED_PASTE_DISABLE = "\u001b[?2004l";
 const TERMINAL_ESCAPE_SEQUENCE =
   /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[^[\]])/gu;
 
@@ -1442,15 +1438,11 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
     (history.endsWith("\n") ? 0 : 2) +
     (hasEscapes ? Buffer.byteLength(INHERITED_INPUT_RESET + "\u001b7\u001b[?1049l") : 0);
   history = new BoundedTerminalHistory(
-    // The reset occupies a line of its own after the final line break.
+    // The reset sits on the empty line after a trailing or added line break.
     hasEscapes ? maxLines - 1 : maxLines,
     history,
     Math.max(0, maxBytes - suffixBytes),
   ).value();
-  const promptStart = history.lastIndexOf(BRACKETED_PASTE_ENABLE);
-  if (promptStart >= 0 && !history.includes(BRACKETED_PASTE_DISABLE, promptStart)) {
-    history = history.slice(0, promptStart);
-  }
   // An unconditional 1049 reset restores a stale saved cursor on the main
   // screen. The exit must match the inherited screen's cursor-save behavior.
   let alternateScreen: number | undefined;
@@ -1463,7 +1455,8 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
       }
     }
   }
-  // The new shell draws at the cursor; keep unfinished output on its own line.
+  // The new shell draws its first prompt at the cursor, so move off any visible
+  // text (often the old shell's idle prompt) rather than erase what may be output.
   const cursorLine = history
     .slice(history.lastIndexOf("\n") + 1)
     .replace(TERMINAL_ESCAPE_SEQUENCE, "");
