@@ -183,7 +183,8 @@ export class KeepAwakeInhibitorDenied extends Schema.TaggedError<KeepAwakeInhibi
 
 const isKeepAwakeInhibitorDenied = Schema.is(KeepAwakeInhibitorDenied);
 
-// A denial is remembered until the server restarts, so later work does not respawn the inhibitor.
+// A denial is remembered until the setting is turned off or the server restarts, so later work
+// does not respawn the inhibitor.
 export const holdInhibitor = Effect.fn("KeepAwake.holdInhibitor")(function* (
   holdOnce: Effect.Effect<
     void,
@@ -278,6 +279,7 @@ export const layer = Layer.effectDiscard(
       Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
       Stream.retry(backoff),
     );
+    const denied = yield* Ref.make(false);
     const enabled = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;
@@ -290,10 +292,14 @@ export const layer = Layer.effectDiscard(
           Stream.map(changes, (value) => value.keepAwakeWhileAgentsWork),
         );
       }),
+    ).pipe(
+      // Turning the setting off lets the next time it is on ask the host again after a denial.
+      Stream.tap((on) => (on ? Effect.void : Ref.set(denied, false))),
     );
 
     const askPasswordUnsupported = yield* Ref.make(false);
-    const holdOnce = Effect.gen(function* () {
+    // Succeeds only when systemd-inhibit rejected the option, so the caller spawns again without it.
+    const spawnOnce = Effect.gen(function* () {
       const dropAskPassword = yield* Ref.get(askPasswordUnsupported);
       const args = dropAskPassword
         ? command.args.filter((arg) => arg !== NO_ASK_PASSWORD)
@@ -331,8 +337,9 @@ export const layer = Layer.effectDiscard(
       const stderrText = (yield* Fiber.join(stderr)).trim();
       const wasHeld = yield* Ref.get(held);
       if (!wasHeld && !dropAskPassword && stderrText.includes(NO_ASK_PASSWORD)) {
-        yield* Ref.set(askPasswordUnsupported, true);
-      } else if (isPermanentInhibitorDenial(exitCode, stderrText, wasHeld)) {
+        return yield* Ref.set(askPasswordUnsupported, true);
+      }
+      if (isPermanentInhibitorDenial(exitCode, stderrText, wasHeld)) {
         return yield* new KeepAwakeInhibitorDenied({ exitCode });
       }
       return yield* new KeepAwakeInhibitorExited({
@@ -340,7 +347,7 @@ export const layer = Layer.effectDiscard(
         stderr: stderrText,
       });
     }).pipe(Effect.scoped);
-    const denied = yield* Ref.make(false);
+    const holdOnce = spawnOnce.pipe(Effect.andThen(spawnOnce));
     const hold = holdInhibitor(holdOnce, denied);
 
     yield* forkParked(
