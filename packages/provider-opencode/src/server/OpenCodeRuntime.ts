@@ -123,7 +123,7 @@ export class OpenCodeRuntimeError extends Schema.TaggedError<OpenCodeRuntimeErro
   },
 ) {
   override get message(): string {
-    return this.detail;
+    return `OpenCode ${this.operation} failed.`;
   }
 }
 

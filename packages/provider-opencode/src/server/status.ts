@@ -50,9 +50,11 @@ class OpenCodeProbeError extends Schema.TaggedError<OpenCodeProbeError>()("OpenC
   detail: Schema.String,
 }) {
   override get message(): string {
-    return this.detail;
+    return "OpenCode provider probe failed.";
   }
 }
+
+const isOpenCodeProbeError = Schema.is(OpenCodeProbeError);
 
 function normalizeProbeMessage(message: string): string | undefined {
   const trimmed = message.trim();
@@ -69,6 +71,10 @@ function normalizeProbeMessage(message: string): string | undefined {
 }
 
 function normalizedErrorMessage(cause: unknown): string | undefined {
+  if (isOpenCodeProbeError(cause)) {
+    return normalizeProbeMessage(cause.detail);
+  }
+
   if (!(cause instanceof Error)) {
     return undefined;
   }
