@@ -235,7 +235,10 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         commandId: CommandId.make("command:archive:records"),
         threadId: parent.threadId,
       });
-      assert.isNotNull((yield* orchestrator.getThreadShell(parent.threadId))?.archivedAt);
+      const archived = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.isNotNull(archived.thread.archivedAt);
+      assert.equal(archived.runs[0]?.delegatedCompletion?.disposition, "disposed");
+      assert.equal(archived.subagents[0]?.completionDelivery?.state, "disposed");
     }),
   );
 
