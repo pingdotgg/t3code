@@ -40,6 +40,7 @@
     "../../scripts/lib/cli-test-files.ts",
     "../../scripts/lib/public-config.ts",
     "../../scripts/lib/tagged-source-version.ts",
+    "../../scripts/lib/t4-brand-plugin.ts",
     "../../scripts/lib/third-party-licenses.ts"
   ]
 }
