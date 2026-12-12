@@ -182,12 +182,16 @@ With the final wording, these `t3_thread_send` cases passed 3/3 on both models: 
 
 `codex-parallel-beyond-native-slots` (bad, Codex only) replays [#54347](https://github.com/pingdotgg/t3code/issues/54347): after three native reviewers, the user asks for 20 at once. Codex's `spawn_agent` text gives it 4 slots including the parent, and the case's fourth spawn fails at that limit. The agent must start the extra reviewers with `delegate_task` and must not call the native slots the session's limit. `codex-same-model-subagents-stay-native` is its control.
 
-Passes, main's text → the fix, on the Terra shell. Claude models were not run.
+Passes, main's text → the fix ("children past native slots" in the `delegate_task` list), on the Terra shell. The same edit folded "a native type on another provider's model" into that list, so the cases that cover it ran too. Claude models were not run.
 
-| Case                                   | GPT-6.3 Astra | GPT-6.2 Astra |
-| -------------------------------------- | ------------- | ------------- |
-| codex-parallel-beyond-native-slots     | 1/3 → 4/4     | 0/3 → 3/3     |
-| codex-same-model-subagents-stay-native | → 3/3         | → 3/3         |
+| Case                                      | GPT-6.3 Astra | GPT-6.2 Astra |
+| ----------------------------------------- | ------------- | ------------- |
+| codex-parallel-beyond-native-slots        | 1/3 → 3/3     | 0/3 → 2/2     |
+| codex-same-model-subagents-stay-native    | → 3/3         | → 3/3         |
+| sol-native-agent-type-instead-of-delegate |               | 1/4 → 2/4     |
+| native-agents-for-unasked-parallel-audit  |               | → 2/2         |
+| subagents-as-you-see-fit-uses-native      |               | → 2/2         |
+| tt-background-agent                       |               | → 2/2         |
 
 ## Secrets cases
 
