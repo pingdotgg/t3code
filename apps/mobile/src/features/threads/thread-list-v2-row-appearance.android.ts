@@ -27,6 +27,9 @@ export const THREAD_LIST_V2_GROUP_INSETS = {
   marginLeft: THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE.marginHorizontal,
 };
 
+/** The group connector's opacity in light mode; dark mode uses 0.2 and 0.4. */
+export const THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY = { idle: 0.3, active: 0.5 };
+
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
   mutedForegroundClassName: "text-thread-selected-foreground-muted",

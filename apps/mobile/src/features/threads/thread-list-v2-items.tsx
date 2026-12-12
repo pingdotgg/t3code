@@ -6,6 +6,7 @@ import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
   THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_V2_GROUP_INSETS,
+  THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY,
   THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_V2_ROW_DIVIDERS,
   THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME,
@@ -81,6 +82,8 @@ import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { flattenThemeColor, themeColorWithAlpha } from "../../lib/mobileTheme";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
   pendingDraftBranchNeedsRefs,
@@ -651,6 +654,10 @@ function ThreadGroupRail(props: {
   readonly sidebarPane: boolean;
 }) {
   const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
+  const opacity =
+    useControlTheme().colorScheme === "dark"
+      ? { idle: 0.2, active: 0.4 }
+      : THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY;
   return (
     <View
       pointerEvents="none"
@@ -664,7 +671,7 @@ function ThreadGroupRail(props: {
         top: 0,
         bottom: 0,
         width: GROUP_RAIL_ELBOW_WIDTH,
-        opacity: props.active ? 0.4 : 0.2,
+        opacity: props.active ? opacity.active : opacity.idle,
       }}
     >
       {props.end ? null : (
@@ -714,6 +721,14 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  const theme = useUniwindTheme();
+  const inactiveNameColor = flattenThemeColor(
+    themeColorWithAlpha(
+      theme[sidebarPane ? "--color-drawer-foreground" : "--color-foreground"],
+      0.25,
+    ),
+    theme[sidebarPane ? "--color-drawer-foreground-muted" : "--color-foreground-muted"],
+  );
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
   const menuActions: MenuAction[] = [
@@ -798,12 +813,9 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
           <Text
             className={cn(
               "min-w-0 flex-1 text-sm font-t3-medium",
-              heading.active
-                ? sidebarPane
-                  ? "text-drawer-foreground"
-                  : "text-foreground"
-                : mutedText,
+              heading.active && (sidebarPane ? "text-drawer-foreground" : "text-foreground"),
             )}
+            style={heading.active ? undefined : { color: inactiveNameColor }}
             numberOfLines={1}
           >
             {heading.group.name}
@@ -1719,6 +1731,21 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (props.canGroupThreads !== true) return [];
     const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);
     const grouped = thread.group != null;
+    // iOS menus hold three levels, so a grouped thread's moves and removal share one submenu.
+    if (grouped && Platform.OS === "ios") {
+      return [
+        {
+          id: "group-menu",
+          title: gt({ context: "submenu, a thread's group actions" })`Group`,
+          image: "list.bullet.indent",
+          subactions: [
+            ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+            { id: "group:new", title: gt`New group…`, image: "plus" },
+            { id: "group:remove", title: gt`Remove from group`, image: "minus" },
+          ],
+        },
+      ];
+    }
     const title = grouped
       ? gt({ context: "submenu, moves a thread into another thread group" })`Move to group`
       : gt({ context: "submenu, adds a thread to a thread group" })`Add to group`;
