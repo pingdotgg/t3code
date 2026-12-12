@@ -11,8 +11,8 @@ export interface ComposerContextActions {
   openFile: (fileId: string) => void;
   recording?: {
     disabled: boolean;
-    transcribe: (clip: ComposerFileAttachment) => void;
-    remove: (id: string) => void;
+    transcribe: (clip: ComposerFileAttachment, start: number | undefined) => void;
+    remove: (clip: ComposerFileAttachment, start: number | undefined) => void;
   };
   retryFileUpload?: (fileId: string) => void;
   openMention: (path: string) => void;

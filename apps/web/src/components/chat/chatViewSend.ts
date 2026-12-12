@@ -66,7 +66,9 @@ import type { ReviewCommentContext } from "../../reviewCommentContext";
 import {
   ensureInlineContextReferences,
   formatInlineContextReference,
+  removeInlineContextReference,
 } from "../../lib/composerContextReferences";
+import { offerRecordingDownload } from "./recordingRecovery";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -413,13 +415,23 @@ export function restoreComposerDraft(
   const store = useComposerDraftStore.getState();
   const current = store.getComposerDraft(draftTarget);
   const images = snapshot.images.map(cloneComposerImageForRetry);
-  store.setPrompt(
-    draftTarget,
-    current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
-  );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
   store.addImages(draftTarget, images);
-  store.addFiles(draftTarget, snapshot.files, { allowDuplicates: true });
+  const { addedIds } = store.addFiles(draftTarget, snapshot.files, { allowDuplicates: true });
+  let restoredText = snapshot.draftText;
+  for (const clip of snapshot.files) {
+    if (!clip.nativeAudio || !clip.file || addedIds.includes(clip.id)) continue;
+    if (current?.files.some((file) => file.id === clip.id)) continue;
+    offerRecordingDownload(clip.file);
+    restoredText = removeInlineContextReference(
+      restoredText,
+      fileContextReference(clip).contextId,
+    ).prompt;
+  }
+  store.setPrompt(
+    draftTarget,
+    current?.prompt.trim() ? `${current.prompt}\n\n${restoredText}` : restoredText,
+  );
   store.setTerminalContexts(
     draftTarget,
     withRestored(current?.terminalContexts, snapshot.terminalContexts, (context) => context.id),
