@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ScheduledTaskId,
@@ -15,7 +16,7 @@ export function isScheduledFreshRun(
 }
 
 /** The schedule that sent the run's prompt, when one did. */
-export function scheduledRunTaskId(
+function scheduledRunTaskId(
   run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
   turnItems: OrchestrationV2ThreadProjection["turnItems"],
 ): ScheduledTaskId | undefined {
@@ -65,4 +66,68 @@ export function turnItemsSinceContextBoundary(
     boundary,
     turnItems: projection.turnItems.filter((item) => item.runId !== null && kept.has(item.runId)),
   };
+}
+
+/** A user's own turn: not a wake or a delegated completion. Unknown when its message was not read. */
+function isUserRun(
+  run: OrchestrationV2Run,
+  messages: OrchestrationV2ThreadProjection["messages"],
+): boolean | undefined {
+  if (run.delegatedCompletion !== undefined) return false;
+  const message = messages.find((candidate) => candidate.id === run.userMessageId);
+  return message === undefined ? undefined : message.createdBy === "user";
+}
+
+/**
+ * Whether a provider thread is a fresh-session schedule's side session, which turns never continue.
+ * Threads from before that rule may hold user turns on it; those make it the conversation again.
+ */
+export function scheduledSideSessionPredicate(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">,
+): (providerThread: OrchestrationV2ProviderThread) => boolean {
+  const freshScheduleIds = new Set(
+    projection.runs
+      .filter(
+        (run) =>
+          run.status !== "queued" &&
+          !cancelledBeforeStart(run) &&
+          isScheduledFreshRun(run, projection.turnItems),
+      )
+      .map((run) => scheduledRunTaskId(run, projection.turnItems)),
+  );
+  // A fresh-session schedule that launched the thread sent its first run without freshContext;
+  // once another run continued that session, it is the thread's conversation.
+  return (providerThread) =>
+    projection.runs.some(
+      (run) =>
+        run.ordinal === providerThread.firstRunOrdinal &&
+        (isScheduledFreshRun(run, projection.turnItems) ||
+          (run.ordinal === 1 &&
+            providerThread.lastRunOrdinal === run.ordinal &&
+            freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems)))),
+    ) &&
+    !projection.runs.some(
+      (run) =>
+        run.providerThreadId === providerThread.id &&
+        run.ordinal > (providerThread.firstRunOrdinal ?? 0) &&
+        isUserRun(run, projection.messages) === true,
+    );
+}
+
+/** A fresh-session schedule's own work: its run and the wakes and completions that continued it. */
+export function scheduledSessionRunPredicate(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">,
+): (run: OrchestrationV2Run) => boolean {
+  // A fresh run always starts its own provider thread; wakes and completions may continue it.
+  const scheduledProviderThreadIds = new Set(
+    projection.runs
+      .filter((run) => isScheduledFreshRun(run, projection.turnItems))
+      .map((run) => run.providerThreadId),
+  );
+  // An unread message counts as the user's, so older threads keep their turns in the handoff.
+  return (run) =>
+    isScheduledFreshRun(run, projection.turnItems) ||
+    (run.providerThreadId !== null &&
+      scheduledProviderThreadIds.has(run.providerThreadId) &&
+      isUserRun(run, projection.messages) === false);
 }
