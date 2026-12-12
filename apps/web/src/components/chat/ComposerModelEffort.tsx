@@ -30,7 +30,6 @@ import { DockedPickerContext } from "./ProviderModelPicker";
 import {
   getTraitsSectionVisibility,
   type TraitsSelectionInput,
-  ULTRATHINK_IN_BODY_NOTE,
   useTraitsSelection,
 } from "./TraitsPicker";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -96,12 +95,9 @@ export function describeComposerEffort(
     traits.instanceId && traits.model
       ? { instanceId: traits.instanceId, model: traits.model, options: traits.modelOptions ?? [] }
       : null;
-  const primary = visibility.primarySelectDescriptor;
   const display = buildTraitsTriggerDisplay(
     {
       descriptors: visibility.descriptors,
-      primarySelectDescriptorId: primary?.id ?? null,
-      ultrathinkPromptControlled: visibility.ultrathinkPromptControlled,
       modelSelection,
       reportedModelSelection: traits.reportedModelSelection,
     },
@@ -111,14 +107,11 @@ export function describeComposerEffort(
   const reasoning =
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
-  const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
   const glyph =
     reasoning?.type === "select"
       ? resolveEffortGlyph(
           reasoning,
-          ultrathink
-            ? "ultrathink"
-            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
+          getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
         )
       : null;
   // Workflow levels such as Ultracode always show their name; the setting names every level.
@@ -130,13 +123,11 @@ export function describeComposerEffort(
         ? reasoning.currentValue === true
           ? resolve(msg`${{ option: reasoning.label }} On`)
           : resolve(msg`${{ option: reasoning.label }} Off`)
-        : ultrathink
-          ? "Ultrathink"
-          : (getProviderOptionCurrentLabel(
-              reasoning,
-              modelSelection,
-              traits.reportedModelSelection,
-            ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
+        : (getProviderOptionCurrentLabel(
+            reasoning,
+            modelSelection,
+            traits.reportedModelSelection,
+          ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
   const fast = display.speedLabel === "Fast" || display.speedLabel === "Ultrafast";
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
@@ -196,7 +187,6 @@ function ColumnRow(props: {
   /** The column's one tab stop: the selected level, else the first when none shows as selected. */
   tabStop: boolean;
   isDefault?: boolean | undefined;
-  disabled?: boolean;
   onPick: () => void;
 }) {
   const gt = useGT();
@@ -204,7 +194,6 @@ function ColumnRow(props: {
     type: "button",
     role: "radio",
     "aria-checked": props.selected,
-    disabled: props.disabled,
     "data-effort-row": true,
     // Focus lands on a level after a model pick, and a typed letter finds one by its label.
     "data-effort-level": props.label,
@@ -292,12 +281,9 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
     );
   }
   if (!effort && others.length === 0) return <NoEffortRow />;
-  // Ultrathink in the prompt locks the levels; the first option then holds the tab stop.
-  const locked =
-    effort?.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
   return (
     <>
-      {effort ? <EffortRows control={effort} traits={traits} locked={locked} /> : null}
+      {effort ? <EffortRows control={effort} traits={traits} /> : null}
       {others.length > 0 ? (
         <div
           className={cn("flex flex-col gap-0.5", effort && "mt-1 border-t border-border/70 pt-1")}
@@ -308,14 +294,14 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
                 key={control.descriptor.id}
                 descriptor={control.descriptor}
                 traits={traits}
-                tabStop={(!effort || locked) && index === 0}
+                tabStop={!effort && index === 0}
               />
             ) : (
               <OptionMenuRow
                 key={control.descriptor.id}
                 descriptor={control.descriptor}
                 traits={traits}
-                tabStop={(!effort || locked) && index === 0}
+                tabStop={!effort && index === 0}
               />
             ),
           )}
@@ -327,9 +313,8 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
 
 type TraitsSelection = ReturnType<typeof useTraitsSelection>;
 
-function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; locked: boolean }) {
+function EffortRows(props: { control: ColumnControl; traits: TraitsSelection }) {
   const gt = useGT();
-  const messages = useMessages();
   const { control, traits } = props;
   const { descriptor } = control;
   if (control.kind === "boolean") {
@@ -349,18 +334,12 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
       </div>
     );
   }
-  const { locked } = props;
   const value = traits.selectValue(control.descriptor);
   const choices = selectableProviderOptionChoices(control.descriptor);
-  // An "Ultrathink:" prefix selects a level the column does not offer.
+  // A legacy Ultrathink selection is a level the column does not offer.
   const shown = choices.some((option) => option.id === value);
   return (
     <div role="radiogroup" aria-label={descriptor.label} className="flex flex-col gap-0.5">
-      {locked ? (
-        <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
-          {messages(ULTRATHINK_IN_BODY_NOTE)}
-        </div>
-      ) : null}
       {choices.map((option, index) => (
         <ColumnRow
           key={option.id}
@@ -369,7 +348,6 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
           tabStop={shown ? option.id === value : index === 0}
           description={option.description}
           isDefault={option.isDefault}
-          disabled={locked}
           onPick={() => traits.changeSelect(control.descriptor, option.id)}
         />
       ))}

@@ -12607,8 +12607,6 @@
   "eb063890f20c2cbb": "Catalog",
   "a146ee1d9ef69ff7": "Manage hidden models",
   "645c4ef157beeaf7": "Could not refresh models",
-  "8f650c2c0ab967fd": "Reasoning controlled by prompt",
-  "0492d000917ad57f": "Your prompt contains \"ultrathink\" in the text. Remove it to change this option.",
   "cd31d4062208981f": "All providers",
   "fd0e3dabf28f6c06": "Thread settings",
   "92482884b20a2264": "Cancel thread settings",

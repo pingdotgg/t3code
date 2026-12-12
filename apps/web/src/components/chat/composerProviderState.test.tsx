@@ -155,20 +155,22 @@ describe("getComposerReasoningStep", () => {
       model: MODEL,
       models: modelWith([selectDescriptor("reasoningEffort", LEVELS)]),
       modelOptions: undefined,
-      prompt: "Fix the bug",
-      cursor: 0,
       direction: 1,
       ...input,
     });
   }
 
-  it("walks the catalog order, wrapping at both ends and keeping the other traits", () => {
+  it("walks the catalog order, wrapping at both ends, skipping prompt-injected levels and keeping the other traits", () => {
     const models = modelWith([
       selectDescriptor("contextWindow", [
         { id: "200k", label: "200k", isDefault: true },
         { id: "1m", label: "1M" },
       ]),
-      selectDescriptor("reasoningEffort", LEVELS),
+      selectDescriptor(
+        "reasoningEffort",
+        [...LEVELS, { id: "ultrathink", label: "Ultrathink" }],
+        ["ultrathink"],
+      ),
     ]);
     for (const [from, direction, to] of [
       ["low", -1, "high"],
@@ -183,11 +185,7 @@ describe("getComposerReasoningStep", () => {
           direction,
         }),
         `${from} by ${direction}`,
-      ).toStrictEqual({
-        prompt: "Fix the bug",
-        cursor: 0,
-        modelOptions: selections(["contextWindow", "1m"], ["reasoningEffort", to]),
-      });
+      ).toStrictEqual(selections(["contextWindow", "1m"], ["reasoningEffort", to]));
     }
   });
 });

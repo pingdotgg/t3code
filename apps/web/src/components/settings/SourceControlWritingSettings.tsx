@@ -392,7 +392,6 @@ export function SourceControlWritingSettingsSection() {
                       models={reviewGuideInstanceEntry.models}
                       model={reviewGuideSelection.model}
                       modelOptions={reviewGuideSelection.options ?? []}
-                      allowPromptInjectedEffort={false}
                       includePlanAgent={selectsPlanAgent(reviewGuideSelection.options)}
                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                       onModelOptionsChange={(options) =>
@@ -596,7 +595,6 @@ export function SourceControlWritingSettingsSection() {
                     models={writerInstanceEntry.models}
                     model={activeSelection.model}
                     modelOptions={activeSelection.options ?? []}
-                    allowPromptInjectedEffort={false}
                     includePlanAgent={selectsPlanAgent(activeSelection.options)}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                     onModelOptionsChange={(options) =>

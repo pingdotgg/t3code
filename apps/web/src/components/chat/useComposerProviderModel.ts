@@ -17,7 +17,7 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { type UnifiedSettings } from "@t3tools/contracts/settings";
-import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
+import { getComposerProviderState } from "./composerProviderState";
 import { resolveComposerProviderSelection } from "../ChatView.logic";
 
 const NO_PROVIDER_MODELS: ServerProvider["models"] = [];
@@ -35,7 +35,6 @@ export function useComposerProviderModel(
     readonly threadRef: ScopedThreadRef | DraftId;
     readonly threadModelSelection: ModelSelection | null | undefined;
     readonly projectModelSelection: ModelSelection | null | undefined;
-    readonly promptInjectionState: ReturnType<typeof getComposerPromptInjectionState>;
     readonly threadStarted: boolean;
   },
 ) {
@@ -46,7 +45,6 @@ export function useComposerProviderModel(
     threadRef,
     threadModelSelection,
     projectModelSelection,
-    promptInjectionState,
     candidateInstanceIds,
     lockedProvider,
     lockedInstanceId,
@@ -89,7 +87,6 @@ export function useComposerProviderModel(
     provider: selectedProvider,
     model: modelState.selectedModel,
     models: selectedProviderModels,
-    promptInjectionState,
     modelOptions: modelState.modelOptions?.[selectedInstanceId],
   });
   return {

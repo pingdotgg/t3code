@@ -1,7 +1,6 @@
 import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
-  getTraitSelectChange,
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
   isReasoningSelect,
@@ -19,7 +18,6 @@ import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
-  isClaudeUltrathinkPrompt,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { msg, T, useMessages, type Msg } from "gt-react";
@@ -44,17 +42,6 @@ import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type ProviderOptions = ReadonlyArray<ProviderOptionSelection>;
-
-/**
- * All the picker reads from the prompt while rendering. Passing this instead of
- * the prompt keeps the picker from re-rendering on every keystroke.
- */
-export type PromptUltrathink = "none" | "prefix" | "body";
-
-export function readPromptUltrathink(prompt: string): PromptUltrathink {
-  if (!isClaudeUltrathinkPrompt(prompt)) return "none";
-  return isClaudeUltrathinkPrompt(prompt.replace(/^Ultrathink:\s*/i, "")) ? "body" : "prefix";
-}
 
 const SAVED_OPTION_LABELS: Readonly<Record<string, string | Msg>> = {
   agent: msg({ context: "model option name" })`Agent`,
@@ -120,9 +107,7 @@ function getSelectedTraits(
   provider: ProviderDriverKind,
   models: ReadonlyArray<ServerProviderModel>,
   model: string | null | undefined,
-  promptUltrathink: PromptUltrathink,
   modelOptions: ProviderOptions | null | undefined,
-  allowPromptInjectedEffort: boolean,
   includePlanAgent: boolean | undefined,
   resolve: MessageResolver = m,
 ) {
@@ -158,15 +143,7 @@ function getSelectedTraits(
   const thinkingDescriptor =
     booleanDescriptors.find((descriptor) => descriptor.id === "thinking") ?? null;
 
-  const ultrathinkPromptControlled =
-    allowPromptInjectedEffort &&
-    (primarySelectDescriptor?.promptInjectedValues?.length ?? 0) > 0 &&
-    promptUltrathink !== "none";
-  const ultrathinkInBodyText = ultrathinkPromptControlled && promptUltrathink === "body";
-  const effort =
-    (ultrathinkPromptControlled
-      ? "ultrathink"
-      : getDescriptorStringValue(primarySelectDescriptor)) ?? null;
+  const effort = getDescriptorStringValue(primarySelectDescriptor);
   const thinkingEnabled =
     typeof thinkingDescriptor?.currentValue === "boolean" ? thinkingDescriptor.currentValue : null;
   const contextWindow = getDescriptorStringValue(contextWindowDescriptor);
@@ -188,8 +165,6 @@ function getSelectedTraits(
     effort,
     thinkingEnabled,
     contextWindow,
-    ultrathinkPromptControlled,
-    ultrathinkInBodyText,
     selectedAgent,
     selectedAgentLabel,
     modelIsUnavailable,
@@ -200,9 +175,7 @@ export function getTraitsSectionVisibility(input: {
   provider: ProviderDriverKind;
   models: ReadonlyArray<ServerProviderModel>;
   model: string | null | undefined;
-  promptUltrathink?: PromptUltrathink | undefined;
   modelOptions?: ProviderOptions | null | undefined;
-  allowPromptInjectedEffort?: boolean;
   includePlanAgent?: boolean | undefined;
   resolve?: MessageResolver;
 }) {
@@ -210,9 +183,7 @@ export function getTraitsSectionVisibility(input: {
     input.provider,
     input.models,
     input.model,
-    input.promptUltrathink ?? "none",
     input.modelOptions,
-    input.allowPromptInjectedEffort ?? true,
     input.includePlanAgent,
     input.resolve,
   );
@@ -252,33 +223,26 @@ export function getReasoningTraitStep(input: {
   models: ReadonlyArray<ServerProviderModel>;
   modelOptions: ProviderOptions | undefined;
   reportedModelSelection: ModelSelection | null | undefined;
-  prompt: string;
   includePlanAgent?: boolean | undefined;
   direction: 1 | -1;
-}) {
+}): ProviderOptions | null {
   const selected = getSelectedTraits(
     input.provider,
     input.models,
     input.model,
-    readPromptUltrathink(input.prompt),
     input.modelOptions,
-    true,
     input.includePlanAgent,
   );
-  if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
+  if (selected.modelIsUnavailable) return null;
   const descriptor = selected.selectDescriptors.find(isReasoningSelect);
   const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
   if (!descriptor || choices.length < 2) return null;
-  const isPrimary = descriptor.id === selected.primarySelectDescriptor?.id;
-  const current =
-    isPrimary && selected.ultrathinkPromptControlled
-      ? "ultrathink"
-      : getDescriptorStringValue(
-          descriptor,
-          { instanceId: input.instanceId, model: input.model, options: input.modelOptions ?? [] },
-          input.reportedModelSelection,
-        );
-  // Walk the full catalog order so a typed Ultrathink keeps its place, then land on a pickable level.
+  const current = getDescriptorStringValue(
+    descriptor,
+    { instanceId: input.instanceId, model: input.model, options: input.modelOptions ?? [] },
+    input.reportedModelSelection,
+  );
+  // Walk the full catalog order so an unpickable level such as Ultrathink keeps its place.
   const ordered = input.direction > 0 ? descriptor.options : descriptor.options.toReversed();
   const position =
     [current, getDescriptorStringValue(descriptor)]
@@ -287,8 +251,12 @@ export function getReasoningTraitStep(input: {
   const next = [...ordered.slice(position + 1), ...ordered.slice(0, Math.max(position, 0))].find(
     (option) => choices.includes(option),
   );
-  const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
-  return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
+  if (!next) return null;
+  return (
+    buildProviderOptionSelectionsFromDescriptors(
+      replaceDescriptorCurrentValue(selected.descriptors, descriptor.id, next.id),
+    ) ?? null
+  );
 }
 
 export interface TraitsMenuContentProps {
@@ -296,12 +264,8 @@ export interface TraitsMenuContentProps {
   instanceId?: ProviderInstanceId;
   models: ReadonlyArray<ServerProviderModel>;
   model: string | null | undefined;
-  promptUltrathink?: PromptUltrathink | undefined;
-  /** Receives an edit of the live prompt; the picker never holds the prompt text itself. */
-  onPromptEdit?: (edit: (prompt: string) => string) => void;
   modelOptions?: ProviderOptions | null | undefined;
   reportedModelSelection?: ModelSelection | null | undefined;
-  allowPromptInjectedEffort?: boolean;
   includePlanAgent?: boolean | undefined;
   triggerClassName?: string;
 }
@@ -314,11 +278,8 @@ export function useTraitsSelection({
   instanceId,
   models,
   model,
-  promptUltrathink,
-  onPromptEdit,
   modelOptions,
   reportedModelSelection,
-  allowPromptInjectedEffort = true,
   includePlanAgent,
   triggerClassName: _triggerClassName,
   ...persistence
@@ -347,59 +308,37 @@ export function useTraitsSelection({
     provider,
     models,
     model,
-    promptUltrathink,
     modelOptions,
-    allowPromptInjectedEffort,
     includePlanAgent,
     resolve,
   });
+  const writeDescriptorValue = (descriptorId: string, value: string | boolean) =>
+    updateModelOptions(
+      buildProviderOptionSelectionsFromDescriptors(
+        replaceDescriptorCurrentValue(selected.descriptors, descriptorId, value),
+      ),
+    );
   return {
     ...selected,
-    /** The option a select shows, where an Ultrathink prompt owns the primary select. */
     selectValue: (descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>) =>
-      selected.ultrathinkPromptControlled && descriptor.id === selected.primarySelectDescriptor?.id
-        ? "ultrathink"
-        : (getDescriptorStringValue(descriptor, modelSelection, reportedModelSelection) ?? ""),
+      getDescriptorStringValue(descriptor, modelSelection, reportedModelSelection) ?? "",
     currentLabel: (descriptor: ProviderOptionDescriptor) =>
       getProviderOptionCurrentLabel(descriptor, modelSelection, reportedModelSelection),
     changeSelect: (
       descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
       value: string,
     ) => {
-      // Whether a pick applies, and the options it writes, do not depend on the prompt text.
-      const change = getTraitSelectChange(selected, descriptor, "", value);
-      if (!change) return;
-      onPromptEdit?.(
-        (prompt) => getTraitSelectChange(selected, descriptor, prompt, value)?.prompt ?? prompt,
-      );
-      updateModelOptions(change.modelOptions);
+      if (!value || descriptor.promptInjectedValues?.includes(value)) return;
+      writeDescriptorValue(descriptor.id, value);
     },
-    changeBoolean: (descriptorId: string, value: boolean) => {
-      updateModelOptions(
-        buildProviderOptionSelectionsFromDescriptors(
-          replaceDescriptorCurrentValue(selected.descriptors, descriptorId, value),
-        ),
-      );
-    },
+    changeBoolean: writeDescriptorValue,
   };
 }
 
-export const ULTRATHINK_IN_BODY_NOTE = msg(
-  'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
-);
-
 const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
   const traits = useTraitsSelection(props);
-  const resolve = useMessages();
-  const {
-    descriptors,
-    selectDescriptors,
-    booleanDescriptors,
-    primarySelectDescriptor,
-    ultrathinkInBodyText,
-    hasAnyControls,
-    modelIsUnavailable,
-  } = traits;
+  const { descriptors, selectDescriptors, booleanDescriptors, hasAnyControls, modelIsUnavailable } =
+    traits;
 
   if (!hasAnyControls) {
     return null;
@@ -436,23 +375,12 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
             <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
               {descriptor.label}
             </div>
-            {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
-              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
-                {resolve(ULTRATHINK_IN_BODY_NOTE)}
-              </div>
-            ) : null}
             <MenuRadioGroup
               value={traits.selectValue(descriptor)}
               onValueChange={(value) => traits.changeSelect(descriptor, value)}
             >
               {selectableProviderOptionChoices(descriptor).map((option) => (
-                <MenuRadioItem
-                  key={option.id}
-                  value={option.id}
-                  hideIndicator
-                  closeOnClick
-                  disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
-                >
+                <MenuRadioItem key={option.id} value={option.id} hideIndicator closeOnClick>
                   <span className="flex w-full min-w-0 flex-col">
                     <span className="flex min-w-0 items-center gap-1">
                       <span className="min-w-0 truncate">{option.label}</span>
@@ -521,8 +449,6 @@ export const TraitsPicker = memo(function TraitsPicker({
   const { label: triggerLabel } = buildTraitsTriggerDisplay(
     {
       descriptors: traits.descriptors,
-      primarySelectDescriptorId: traits.primarySelectDescriptor?.id ?? null,
-      ultrathinkPromptControlled: traits.ultrathinkPromptControlled,
       modelSelection:
         props.instanceId && props.model
           ? { instanceId: props.instanceId, model: props.model, options: props.modelOptions ?? [] }

@@ -54,6 +54,7 @@ export function applyProviderOptionSelection(
     (descriptor.type === "boolean" && typeof change.value !== "boolean") ||
     (descriptor.type === "select" &&
       (typeof change.value !== "string" ||
+        descriptor.promptInjectedValues?.includes(change.value) ||
         !descriptor.options.some((option) => option.id === change.value)))
   ) {
     return null;

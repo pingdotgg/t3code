@@ -1,11 +1,6 @@
 import {
-  getPromptControlledTraits,
-  getTraitSelectChange,
-} from "@t3tools/client-runtime/model-traits";
-import {
   ProviderInstanceId,
   type ManagedPolicySummary,
-  type ProviderOptionDescriptor,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -55,21 +50,6 @@ describe("managed runtime mode limits", () => {
   });
 });
 
-const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = {
-  id: "effort",
-  label: "Reasoning",
-  type: "select",
-  options: [
-    { id: "low", label: "Low" },
-    { id: "medium", label: "Medium", isDefault: true },
-    { id: "high", label: "High" },
-    { id: "ultrathink", label: "Ultrathink" },
-    { id: "ultracode", label: "Ultracode" },
-  ],
-  currentValue: "high",
-  promptInjectedValues: ["ultrathink"],
-};
-
 describe("runtime choices while a model is staged", () => {
   it("offers only modes the applied model also takes, with its reasons", () => {
     const choice = (mode: RuntimeMode, disabledReason?: string) => ({
@@ -109,20 +89,5 @@ describe("fast mode switch", () => {
       saved: [{ id: "fastMode", value: false }],
       afterToggle: [{ id: "fastMode", value: true }],
     });
-  });
-});
-
-describe("prompt-controlled reasoning", () => {
-  it("removes the prefix when choosing a regular effort and saves Ultracode as an option", () => {
-    const descriptors = [effortDescriptor];
-    const prompt = "Ultrathink:\nsolve it";
-    expect(
-      getTraitSelectChange(
-        { ...getPromptControlledTraits(descriptors, prompt), descriptors },
-        effortDescriptor,
-        prompt,
-        "ultracode",
-      ),
-    ).toEqual({ prompt: "solve it", modelOptions: [{ id: "effort", value: "ultracode" }] });
   });
 });

@@ -2371,7 +2371,6 @@ export function ThreadsSettingsPanel() {
                     models={textGenInstanceEntry?.models ?? []}
                     model={textGenModel}
                     modelOptions={textGenModelOptions}
-                    allowPromptInjectedEffort={false}
                     includePlanAgent={selectsPlanAgent(textGenModelOptions)}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                     onModelOptionsChange={(nextOptions) => {

@@ -627,7 +627,6 @@ function CleanupModelRow() {
                   models={instanceEntry.models}
                   model={selection.model}
                   modelOptions={selection.options ?? []}
-                  allowPromptInjectedEffort={false}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                   onModelOptionsChange={(options) =>
                     setModel(createModelSelection(selection.instanceId, selection.model, options))

@@ -1,9 +1,7 @@
 import type { ModelSelection, ProviderOptionDescriptor } from "@t3tools/contracts";
 import {
-  buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
-  isClaudeUltrathinkPrompt,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 import { mFallback, msg } from "gt-i18n";
@@ -60,7 +58,7 @@ export function getDescriptorStringValue(
   return typeof value === "string" ? value : null;
 }
 
-// Prompt-injected levels such as Ultrathink still work when typed, but pickers do not offer them.
+// Prompt-injected levels such as Ultrathink survive in saved selections, but pickers do not offer them.
 export function selectableProviderOptionChoices(
   descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
 ) {
@@ -69,49 +67,9 @@ export function selectableProviderOptionChoices(
   );
 }
 
-export function getPromptControlledTraits(
-  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-  prompt: string,
-  allowPromptInjectedEffort = true,
-) {
-  const primarySelectDescriptor =
-    descriptors.find((descriptor) => descriptor.type === "select") ?? null;
-  const ultrathinkPromptControlled =
-    allowPromptInjectedEffort &&
-    (primarySelectDescriptor?.promptInjectedValues?.length ?? 0) > 0 &&
-    isClaudeUltrathinkPrompt(prompt);
-  const ultrathinkInBodyText =
-    ultrathinkPromptControlled && isClaudeUltrathinkPrompt(prompt.replace(/^Ultrathink:\s*/i, ""));
-  return { primarySelectDescriptor, ultrathinkPromptControlled, ultrathinkInBodyText };
-}
-
-export function getTraitSelectChange(
-  selected: ReturnType<typeof getPromptControlledTraits> & {
-    descriptors: ReadonlyArray<ProviderOptionDescriptor>;
-  },
-  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
-  prompt: string,
-  value: string,
-) {
-  if (!value || descriptor.promptInjectedValues?.includes(value)) return null;
-  const isPrimary = descriptor.id === selected.primarySelectDescriptor?.id;
-  if (isPrimary && selected.ultrathinkInBodyText) return null;
-  return {
-    prompt:
-      isPrimary && selected.ultrathinkPromptControlled
-        ? prompt.replace(/^Ultrathink:\s*/i, "")
-        : prompt,
-    modelOptions: buildProviderOptionSelectionsFromDescriptors(
-      replaceDescriptorCurrentValue(selected.descriptors, descriptor.id, value),
-    ),
-  };
-}
-
 export function buildTraitsTriggerDisplay(
   input: {
     descriptors: ReadonlyArray<ProviderOptionDescriptor>;
-    primarySelectDescriptorId: string | null;
-    ultrathinkPromptControlled: boolean;
     modelSelection?: ModelSelection | null;
     reportedModelSelection?: ModelSelection | null | undefined;
   },
@@ -162,17 +120,15 @@ export function buildTraitsTriggerDisplay(
       }
     }
     const label =
-      input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId
-        ? "Ultrathink"
-        : descriptor.type === "boolean"
-          ? descriptor.currentValue === true
-            ? resolve(msg`${{ label: descriptor.label }} On`)
-            : resolve(msg`${{ label: descriptor.label }} Off`)
-          : (getProviderOptionCurrentLabel(
-              descriptor,
-              input.modelSelection,
-              input.reportedModelSelection,
-            ) ?? (descriptor.id === "thinking" ? descriptor.label : null));
+      descriptor.type === "boolean"
+        ? descriptor.currentValue === true
+          ? resolve(msg`${{ label: descriptor.label }} On`)
+          : resolve(msg`${{ label: descriptor.label }} Off`)
+        : (getProviderOptionCurrentLabel(
+            descriptor,
+            input.modelSelection,
+            input.reportedModelSelection,
+          ) ?? (descriptor.id === "thinking" ? descriptor.label : null));
     if (typeof label === "string" && label.length > 0) {
       if (reasoningLabelIndex === -1 && isReasoningSelect(descriptor)) {
         reasoningLabelIndex = labels.length;

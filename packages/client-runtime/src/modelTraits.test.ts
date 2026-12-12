@@ -23,13 +23,7 @@ describe("buildTraitsTriggerDisplay", () => {
       ...(input.currentValue ? { currentValue: input.currentValue } : {}),
     };
 
-    expect(
-      buildTraitsTriggerDisplay({
-        descriptors: [descriptor],
-        primarySelectDescriptorId: descriptor.id,
-        ultrathinkPromptControlled: false,
-      }).label,
-    ).toBe(input.label);
+    expect(buildTraitsTriggerDisplay({ descriptors: [descriptor] }).label).toBe(input.label);
     expect(getDescriptorStringValue(descriptor)).toBe(input.value);
   });
 });
