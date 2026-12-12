@@ -116,3 +116,64 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     );
   },
 );
+
+describe("ElectronUpdater unsigned macOS helpers", () => {
+  it("resolves the enclosing .app bundle path from the Electron executable path", () => {
+    assert.equal(
+      ElectronUpdater.findMacAppBundlePath("/Applications/T4 (Beta).app/Contents/MacOS/T4 (Beta)"),
+      "/Applications/T4 (Beta).app",
+    );
+    assert.isNull(ElectronUpdater.findMacAppBundlePath("/usr/local/bin/electron"));
+  });
+
+  it("distinguishes ad-hoc signatures from Developer ID signatures", () => {
+    assert.isTrue(
+      ElectronUpdater.isAdHocMacCodesignOutput(
+        "Executable=/Applications/T4 (Beta).app/Contents/MacOS/T4 (Beta)\nIdentifier=com.t3everything.desktop\nSignature=adhoc\n",
+      ),
+    );
+    assert.isFalse(
+      ElectronUpdater.isAdHocMacCodesignOutput(
+        "Executable=/Applications/T4 (Beta).app/Contents/MacOS/T4 (Beta)\nAuthority=Developer ID Application: Example Corp (ABCDE12345)\n",
+      ),
+    );
+  });
+
+  it.live("atomically swaps the target .app bundle and removes staging files", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t4-mac-swap-" });
+      const targetApp = path.join(dir, "T4 (Beta).app");
+      const stageDir = path.join(dir, ".t4-update-stage");
+      const newApp = path.join(stageDir, "T4 (Beta).app");
+
+      yield* fileSystem.makeDirectory(targetApp, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(targetApp, "version.txt"), "0.1.13");
+      yield* fileSystem.makeDirectory(newApp, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(newApp, "version.txt"), "0.1.14");
+
+      const exitCode = yield* Effect.callback<number | null>((resume) => {
+        const child = childProcess.spawn(
+          "/bin/sh",
+          [
+            "-c",
+            ElectronUpdater.MAC_APP_REPLACE_SCRIPT,
+            "t4-mac-update",
+            "99999999",
+            targetApp,
+            newApp,
+            stageDir,
+            "0",
+          ],
+          { stdio: "ignore" },
+        );
+        child.once("close", (code) => resume(Effect.succeed(code)));
+      });
+
+      assert.equal(exitCode, 0);
+      assert.equal(yield* fileSystem.readFileString(path.join(targetApp, "version.txt")), "0.1.14");
+      assert.isFalse(yield* fileSystem.exists(stageDir));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});

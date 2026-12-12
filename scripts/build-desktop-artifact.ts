@@ -2740,6 +2740,8 @@ export function resolveDesktopRuntimeDependencies(
   );
 }
 
+const DEFAULT_T4_DESKTOP_UPDATE_REPOSITORY = "19wburnett/t4";
+
 export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig")(function* (
   updateChannel: "latest" | "nightly",
 ) {
@@ -2747,16 +2749,18 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
     updateRepository: Config.String("T3CODE_DESKTOP_UPDATE_REPOSITORY").pipe(Config.option),
     githubRepository: Config.String("GITHUB_REPOSITORY").pipe(Config.option),
   });
-  const rawRepo = (
+  const explicitRepo =
     Option.getOrUndefined(env.updateRepository)?.trim() ||
-    Option.getOrUndefined(env.githubRepository)?.trim() ||
-    ""
-  ).trim();
+    Option.getOrUndefined(env.githubRepository)?.trim();
+  if (explicitRepo?.toLowerCase() === "none" || explicitRepo?.toLowerCase() === "off") {
+    return undefined;
+  }
+  const rawRepo = (explicitRepo || DEFAULT_T4_DESKTOP_UPDATE_REPOSITORY).trim();
   if (!rawRepo) return undefined;
 
   const [owner, repo, ...rest] = rawRepo.split("/");
   if (!owner || !repo || rest.length > 0) return undefined;
-  // T3 Code's releases would install over T3 Everything.
+  // T3 Code's releases would install over T4.
   if (`${owner}/${repo}`.toLowerCase() === "pingdotgg/t3code") return undefined;
 
   return {
@@ -2882,16 +2886,18 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
-    const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
-    if (publishConfig) {
-      buildConfig.publish = [publishConfig];
-    } else if (mockUpdates) {
+    if (mockUpdates) {
       buildConfig.publish = [
         {
           provider: "generic",
           url: resolveMockUpdateServerUrl(mockUpdateServerPort),
         },
       ];
+    } else {
+      const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
+      if (publishConfig) {
+        buildConfig.publish = [publishConfig];
+      }
     }
   }
 

@@ -270,7 +270,7 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("checks shortly after startup, every hour, and after a wake", () => {
+  it.effect("checks shortly after startup, every 15 minutes, and after a wake", () => {
     const harness = makeHarness();
 
     return Effect.scoped(
@@ -281,7 +281,7 @@ describe("DesktopUpdates", () => {
         yield* TestClock.adjust("15 seconds");
         assert.equal(harness.checkCount(), 1);
 
-        yield* TestClock.adjust("59 minutes");
+        yield* TestClock.adjust("14 minutes");
         assert.equal(harness.checkCount(), 1);
 
         yield* TestClock.adjust("1 minute");

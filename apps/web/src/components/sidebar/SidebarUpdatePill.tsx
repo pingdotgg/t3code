@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
-import { TriangleAlertIcon } from "lucide-react";
+import { ArrowDownToLineIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -197,6 +197,94 @@ export async function installLocalUpdate(
   }
 }
 
+export async function downloadAndInstallLocalUpdate(
+  bridge: DesktopBridge,
+  reportError: ReportLocalUpdateError = toastUpdateError,
+): Promise<boolean> {
+  const downloaded = await downloadLocalUpdate(bridge, {
+    notifyDownloaded: false,
+    reportError,
+  });
+  if (!downloaded) return false;
+  return installLocalUpdate(bridge, reportError);
+}
+
+export function SidebarDesktopUpdateBanner() {
+  return isElectron ? <SidebarDesktopUpdateBannerContent /> : null;
+}
+
+function SidebarDesktopUpdateBannerContent() {
+  const state = useDesktopUpdateState();
+  const gt = useGT();
+  const messages = useMessages();
+  const updatesDenial = managedUpdatesDenial(usePrimaryManagedPolicy(), messages);
+  const run = useUpdateEverythingRun();
+  const [isPending, setIsPending] = useState(false);
+
+  if (!state || updatesDenial !== undefined || run !== null) return null;
+
+  const action = resolveDesktopUpdateButtonAction(state);
+  const isDownloading = state.status === "downloading";
+  if (action === "none" && !isDownloading) return null;
+
+  const version = getDesktopUpdateDownloadedVersion(state);
+  const percent =
+    typeof state.downloadPercent === "number" && Number.isFinite(state.downloadPercent)
+      ? Math.min(100, Math.max(0, Math.floor(state.downloadPercent)))
+      : null;
+  const disabled = isPending || isDownloading;
+
+  const label = isDownloading
+    ? percent !== null
+      ? gt`Updating… ${{ percent }}%`
+      : gt`Updating…`
+    : action === "install"
+      ? gt`Restart to update`
+      : gt`Update available`;
+
+  const handleClick = () => {
+    const bridge = window.desktopBridge;
+    if (!bridge || disabled) return;
+    setIsPending(true);
+    const task =
+      action === "install" ? installLocalUpdate(bridge) : downloadAndInstallLocalUpdate(bridge);
+    void task.finally(() => setIsPending(false));
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={handleClick}
+      className={cn(
+        "relative flex w-full items-center gap-2 overflow-hidden rounded-lg bg-sidebar-control-surface px-2.5 py-2 text-left text-xs font-medium text-sidebar-foreground transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+        disabled ? "cursor-wait opacity-90" : "cursor-pointer hover:bg-sidebar-row-hover",
+      )}
+    >
+      {isDownloading && percent !== null ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 bg-foreground/8 transition-[width] duration-300 ease-out"
+          style={{ width: `${percent}%` }}
+        />
+      ) : null}
+      <span className="relative flex min-w-0 flex-1 items-center gap-2">
+        {action === "install" ? (
+          <RotateCwIcon className="size-3.5 shrink-0" />
+        ) : (
+          <ArrowDownToLineIcon className="size-3.5 shrink-0" />
+        )}
+        <span className="truncate">{label}</span>
+      </span>
+      {!isDownloading && version ? (
+        <span className="relative shrink-0 text-2xs font-normal text-muted-foreground">
+          {`v${version}`}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 export function SidebarUpdatePill() {
   return <SidebarUpdateControl />;
 }
@@ -319,9 +407,7 @@ function SidebarUpdateControl() {
     setIsActionPending(true);
 
     if (action === "download") {
-      void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
-        setIsActionPending(false),
-      );
+      void downloadAndInstallLocalUpdate(bridge).finally(() => setIsActionPending(false));
       return;
     }
 

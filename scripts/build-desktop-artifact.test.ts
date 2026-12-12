@@ -558,6 +558,64 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect(
+    "defaults desktop updates to 19wburnett/t4, honors mock updates, and blocks upstream",
+    () =>
+      Effect.gen(function* () {
+        const defaulted = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.14",
+          false,
+          false,
+          undefined,
+          undefined,
+        ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
+
+        const mocked = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.14",
+          false,
+          true,
+          4123,
+          undefined,
+        ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
+
+        const upstreamBlocked = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.14",
+          false,
+          false,
+          undefined,
+          undefined,
+        ).pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+            ),
+          ),
+        );
+
+        assert.deepStrictEqual(defaulted.publish, [
+          {
+            provider: "github",
+            owner: "19wburnett",
+            repo: "t4",
+            releaseType: "release",
+          },
+        ]);
+        assert.deepStrictEqual(mocked.publish, [
+          {
+            provider: "generic",
+            url: "http://localhost:4123",
+          },
+        ]);
+        assert.isNull(upstreamBlocked.publish);
+      }),
+  );
+
   it.effect("unpacks web fonts and device models for macOS differential updates", () =>
     Effect.gen(function* () {
       for (const [platform, target] of [

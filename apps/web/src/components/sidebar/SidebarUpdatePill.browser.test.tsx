@@ -4,7 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render, stubGlobal } from "../../../test/render";
-import { SidebarUpdatePill } from "./SidebarUpdatePill";
+import { SidebarDesktopUpdateBanner, SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
@@ -313,5 +313,48 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByText("Remote box")).toBeVisible();
     await expect.element(page.getByRole("table")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
+  });
+});
+
+describe("SidebarDesktopUpdateBanner", () => {
+  it("downloads and installs an available update in a single click", async () => {
+    const available: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      channel: "latest",
+      currentVersion: "0.1.13",
+      availableVersion: "0.1.14",
+    };
+    const downloaded: DesktopUpdateState = {
+      ...available,
+      status: "downloaded",
+      downloadedVersion: "0.1.14",
+      downloadPercent: 100,
+    };
+    const downloadUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: true,
+      state: downloaded,
+    }));
+    const installUpdate = vi.fn(async () => ({
+      accepted: true,
+      completed: true,
+      state: downloaded,
+    }));
+    const onUpdateState = vi.fn(() => () => {});
+    using _bridge = stubGlobal("desktopBridge", {
+      downloadUpdate,
+      installUpdate,
+      onUpdateState,
+    });
+
+    setup(available);
+    await using screen = await render(<SidebarDesktopUpdateBanner />);
+
+    const button = screen.getByRole("button", { name: /Update available/ });
+    await expect.element(button).toBeVisible();
+    await userEvent.click(button);
+
+    await vi.waitFor(() => expect(downloadUpdate).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(installUpdate).toHaveBeenCalledOnce());
   });
 });

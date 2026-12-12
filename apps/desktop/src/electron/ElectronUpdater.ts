@@ -1,13 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
+import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -130,6 +133,159 @@ const installDebInBackground = async (
     (updater as unknown as DebUpdater).quitAndInstall(isSilent, isForceRunAfter);
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).doInstall;
+  }
+};
+
+interface MacUpdaterInternals {
+  readonly downloadedUpdateHelper: { readonly file: string | null } | null;
+  readonly app: { quit: () => void };
+  readonly _logger: {
+    info: (message: string) => void;
+    warn: (message: string) => void;
+    error: (message: string) => void;
+  };
+  readonly closeServerIfExists?: () => void;
+}
+
+export function findMacAppBundlePath(execPath: string): string | null {
+  let current = NodePath.posix.resolve(execPath);
+  while (true) {
+    if (current.endsWith(".app")) return current;
+    const parent = NodePath.posix.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+export function isAdHocMacCodesignOutput(output: string): boolean {
+  const lines = output.split(/\r?\n/);
+  const hasSigningAuthority = lines.some((line) => line.trim().startsWith("Authority="));
+  return !hasSigningAuthority;
+}
+
+export const MAC_APP_REPLACE_SCRIPT = [
+  'pid="$1"',
+  'target_app="$2"',
+  'new_app="$3"',
+  'stage_dir="$4"',
+  'relaunch="$5"',
+  "i=0",
+  'while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do',
+  "  sleep 0.2",
+  "  i=$((i + 1))",
+  "done",
+  'backup_app="${target_app}.update-backup.$$"',
+  'if mv "$target_app" "$backup_app"; then',
+  '  if mv "$new_app" "$target_app"; then',
+  '    rm -rf "$backup_app" "$stage_dir"',
+  '    if [ "$relaunch" = "1" ]; then',
+  '      open -n "$target_app"',
+  "    fi",
+  "  else",
+  '    mv "$backup_app" "$target_app" || true',
+  '    rm -rf "$stage_dir"',
+  "  fi",
+  "else",
+  '  rm -rf "$stage_dir"',
+  "fi",
+].join("\n");
+
+const runMacTool = (command: string, args: ReadonlyArray<string>) =>
+  new Promise<{ readonly code: number | null; readonly stderr: string }>((resolve, reject) => {
+    const child = NodeChildProcess.spawn(command, args, {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.once("error", reject);
+    child.once("close", (code) => resolve({ code, stderr }));
+  });
+
+// Squirrel.Mac refuses ad-hoc/unsigned macOS builds even after electron-updater verifies the zip's SHA-512.
+const shouldUseUnsignedMacInstaller = async (execPath: string): Promise<boolean> => {
+  const appBundlePath = findMacAppBundlePath(execPath);
+  if (appBundlePath === null) return false;
+  try {
+    const result = await runMacTool("/usr/bin/codesign", ["-dv", appBundlePath]);
+    return result.code !== 0 || isAdHocMacCodesignOutput(result.stderr);
+  } catch {
+    return false;
+  }
+};
+
+const installUnsignedMacUpdate = async (
+  updater: MacUpdaterInternals,
+  isForceRunAfter: boolean,
+): Promise<void> => {
+  const appBundlePath = findMacAppBundlePath(process.execPath);
+  if (appBundlePath === null) {
+    throw new Error("Could not locate the running macOS application bundle.");
+  }
+  const zipPath = updater.downloadedUpdateHelper?.file ?? null;
+  if (zipPath === null) {
+    throw new Error("No downloaded macOS update archive is available to install.");
+  }
+
+  let stageDir: string;
+  try {
+    stageDir = await NodeFSP.mkdtemp(NodePath.join(NodePath.dirname(appBundlePath), ".t4-update-"));
+  } catch (error) {
+    const code = (error as { readonly code?: string } | null)?.code;
+    if (code === "EACCES" || code === "EROFS" || code === "EPERM") {
+      throw new Error(
+        "Cannot update in place from a read-only location. Move T4 to your Applications folder and try again.",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+
+  try {
+    const extract = await runMacTool("/usr/bin/ditto", ["-xk", zipPath, stageDir]);
+    if (extract.code !== 0) {
+      throw new Error(
+        `Failed to extract macOS update archive (ditto exited with ${extract.code}): ${extract.stderr.trim()}`,
+      );
+    }
+
+    const entries = await NodeFSP.readdir(stageDir);
+    const extractedBundleName = entries.find((entry) => entry.endsWith(".app"));
+    if (!extractedBundleName) {
+      throw new Error("Downloaded macOS update archive did not contain an .app bundle.");
+    }
+    const extractedAppPath = NodePath.join(stageDir, extractedBundleName);
+
+    // Clear any quarantine flag inherited from the download so relaunch is not blocked.
+    await runMacTool("/usr/bin/xattr", ["-dr", "com.apple.quarantine", extractedAppPath]).catch(
+      () => undefined,
+    );
+
+    updater.closeServerIfExists?.();
+    updater._logger.info(
+      `Installing unsigned macOS update in place: ${extractedAppPath} -> ${appBundlePath}`,
+    );
+
+    const swapper = NodeChildProcess.spawn(
+      "/bin/sh",
+      [
+        "-c",
+        MAC_APP_REPLACE_SCRIPT,
+        "t4-mac-update",
+        String(process.pid),
+        appBundlePath,
+        extractedAppPath,
+        stageDir,
+        isForceRunAfter ? "1" : "0",
+      ],
+      { detached: true, stdio: "ignore" },
+    );
+    swapper.unref();
+    updater.app.quit();
+  } catch (error) {
+    await NodeFSP.rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
   }
 };
 
@@ -283,6 +439,25 @@ export const make = ElectronUpdater.of({
         const updater = autoUpdater as unknown as DebUpdaterInternals;
         return Effect.tryPromise({
           try: () => installDebInBackground(updater, isSilent, isForceRunAfter),
+          catch: (cause) =>
+            new ElectronUpdaterQuitAndInstallError({
+              channel,
+              isSilent,
+              isForceRunAfter,
+              cause,
+            }),
+        });
+      }
+      if (HostProcess.Platform.defaultValue() === "darwin" && autoUpdater instanceof MacUpdater) {
+        const updater = autoUpdater as unknown as MacUpdaterInternals;
+        return Effect.tryPromise({
+          try: async () => {
+            if (await shouldUseUnsignedMacInstaller(process.execPath)) {
+              await installUnsignedMacUpdate(updater, isForceRunAfter);
+              return;
+            }
+            autoUpdater.quitAndInstall(isSilent, isForceRunAfter);
+          },
           catch: (cause) =>
             new ElectronUpdaterQuitAndInstallError({
               channel,
