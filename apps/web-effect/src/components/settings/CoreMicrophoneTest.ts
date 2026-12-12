@@ -464,10 +464,14 @@ export const MicrophoneTest = Html.component({
                       .attr("aria-valuemin", "0")
                       .attr("aria-valuemax", String(Math.round(recording.duration)))
                       .attr("aria-valuenow", String(Math.round(model.position)))
-                      .class("relative h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted")
+                      .class(
+                        "relative h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted forced-colors:border",
+                      )
                       .children(
                         h.span
-                          .class("absolute inset-y-0 left-0 rounded-full bg-primary")
+                          .class(
+                            "absolute inset-y-0 left-0 rounded-full bg-primary forced-colors:bg-[Highlight]",
+                          )
                           .style({ width: `${progress}%` }),
                       ),
                 h.span
