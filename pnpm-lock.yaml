@@ -378,6 +378,7 @@ overrides:
   '@opencode-ai/sdk': 1.15.13
   expo-modules-core: 58.1.0
   '@ubjs/node': 0.31.0-3
+  blume@2.2.7>@astrojs/mdx: 8.1.6
   '@exodus/bytes>@noble/hashes': 1.8.0
   '@react-navigation/core': 7.24.0
   unenv: 2.0.0-rc.24

@@ -150,6 +150,8 @@ overrides:
   "@opencode-ai/sdk": 1.15.13
   expo-modules-core: 58.1.0
   "@ubjs/node": "catalog:"
+  # Blume 2.2.7 requires markdown-satteri 0.4.x, but MDX 8.2 requires 0.5.x on fresh installs.
+  "blume@2.2.7>@astrojs/mdx": 8.1.6
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "1.8.0"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
