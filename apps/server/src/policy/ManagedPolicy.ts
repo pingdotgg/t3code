@@ -75,7 +75,7 @@ export function deniedBy(
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
 
-</** Links were once a setting; a policy that locked it off still switches them off. */
+/** Links were once a setting; a policy that locked it off still switches them off. */
 const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
   const retired = document.settings?.linkedEnvironmentsEnabled;
   if (retired === undefined) return document;

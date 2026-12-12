@@ -1,6 +1,6 @@
 import {
   CommandId,
-<  type EnvironmentId,
+  type EnvironmentId,
   globalFallbackModelSelections,
   linkOriginIsFenced,
   MessageId,
