@@ -1851,6 +1851,70 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("status rarely asks the host for PRs headed by an idle default branch", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/idle"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/idle"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      const featureDir = yield* makeTempDir("t3code-git-manager-");
+      yield* runGit(repoDir, ["worktree", "add", featureDir, "feature/idle"]);
+
+      const { manager, providerCalls } = yield* makeManager({});
+      const lookupsOver = Effect.fn(function* (cwd: string) {
+        providerCalls.length = 0;
+        for (let minute = 0; minute < 60; minute++) {
+          yield* manager.status({ cwd });
+          yield* TestClock.adjust("1 minute");
+        }
+        return listed(providerCalls).length;
+      });
+
+      expect(yield* lookupsOver(repoDir)).toBe(2);
+      expect(yield* lookupsOver(featureDir)).toBe(12);
+    }),
+  );
+
+  it.effect("a turn-end refresh finds a new PR behind a default branch's merged one", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
+      const pullRequest = (number: number, state: "open" | "merged"): FakeChangeRequest => ({
+        number,
+        title: "From main",
+        url: `https://github.com/pingdotgg/codething-mvp/pull/${number}`,
+        baseRefName: "release",
+        headRefName: "main",
+        state,
+        updatedAt: `2026-04-0${number}T15:00:00Z`,
+      });
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[pullRequest(1, "merged")]],
+          prListOtherwise: [pullRequest(2, "open"), pullRequest(1, "merged")],
+        },
+      });
+
+      expect((yield* manager.status({ cwd: repoDir })).pr).toBeNull();
+      yield* TestClock.adjust("6 minutes");
+      yield* manager.invalidateRemoteStatus(repoDir);
+      const remote = yield* manager.remoteStatus(
+        { cwd: repoDir },
+        { refreshUpstream: false, refreshMissingPullRequest: true },
+      );
+      expect(remote?.pr?.number).toBe(2);
+    }),
+  );
+
   it.effect("status does not inherit a merged PR from a feature branch's default upstream", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
