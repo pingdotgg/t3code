@@ -1,4 +1,11 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import {
+  createTerminalPasteSession,
+  hostPlatformFromOs,
+  resolveModifiedTerminalInput,
+  type HostPlatform,
+  type PendingModifier,
+} from "@t3tools/client-runtime/mobile-terminal-input";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import {
@@ -47,12 +54,6 @@ import { alert, confirm } from "../../ui/uikit.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
-  hostPlatformFromOs,
-  type HostPlatform,
-  type PendingModifier,
-  resolveModifiedTerminalInput,
-} from "./terminalInput.ts";
-import {
   type PendingTerminalLaunch,
   takePendingTerminalLaunch,
   useInitialTerminalLaunchLocation,
@@ -66,7 +67,6 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu.ts";
-import { createTerminalPasteSession } from "./terminalPaste.ts";
 import { getMobileTerminalTheme } from "./terminalTheme.ts";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState.ts";
 import {
