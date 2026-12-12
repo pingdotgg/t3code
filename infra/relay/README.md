@@ -55,7 +55,6 @@ Install dependencies from the repository root, then run relay-focused checks fro
 vp install
 cd infra/relay
 vp test run
-vp run typecheck
 ```
 
 To run a smaller test set while iterating:
@@ -67,8 +66,7 @@ vp test run src/environments/EnvironmentLinker.test.ts
 Before considering a change complete, run the repository-wide checks from the root:
 
 ```sh
-vp check
-vp run typecheck
+vp run check
 ```
 
 Backend changes should include tests. Prefer testing the real business logic with external

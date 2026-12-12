@@ -54,6 +54,18 @@ export function issueAssigneeSearchView(input: {
   };
 }
 
+/** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
+export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" | "description">>(
+  labels: ReadonlyArray<T>,
+  query: string,
+): ReadonlyArray<T> {
+  const needle = foldSearchText(query.trim());
+  if (needle.length === 0) return labels;
+  return labels.filter((label) =>
+    foldSearchText(`${label.name} ${label.description ?? ""}`).includes(needle),
+  );
+}
+
 /**
  * An issue write replaces the whole set, so a picker's picks become one write when it closes.
  * Both return null when the picks leave the issue as the tracker already has it.

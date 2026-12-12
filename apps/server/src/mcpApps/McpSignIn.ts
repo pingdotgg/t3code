@@ -95,8 +95,8 @@ export class McpSignIn extends Context.Service<
 >()("t3/mcpApps/McpSignIn") {}
 
 /**
- * A backstop: `status()` answers within its own wait after any token refresh, which this also
- * bounds. Longer, so a server whose GET hangs is reported from HEAD rather than as unreachable.
+ * Longer than `status()` waits for discovery, so a server whose GET hangs is reported from HEAD
+ * rather than as unreachable. A token refresh already under way still finishes first.
  */
 const GATEWAY_STATUS_WAIT = Duration.sum(McpClientOAuth.STATUS_WAIT, Duration.seconds(2));
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lamejs loads from disk outside the bundle.
+// oxlint-disable effecttsgo/node-builtin-import -- lamejs loads from disk outside the bundle.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
