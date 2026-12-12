@@ -1,6 +1,7 @@
 import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { memo, useState, type ReactNode } from "react";
+import { memo, use, useState, type ReactNode } from "react";
 import { Linking, Pressable, Text as SystemText, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
   Easing,
@@ -18,6 +19,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 
@@ -447,7 +449,20 @@ export function ComposerDictationStartAction(props: {
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
-  if (!props.isAvailable) return null;
+  const navigation = useNavigation();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  if (!props.isAvailable) {
+    if (props.state.phase !== "error" || props.state.errorCode === "no-speech") return null;
+    const openVoice = () => navigation.navigate("SettingsVoice");
+    return (
+      <VoiceActionButton
+        size={props.size}
+        accessibilityLabel={gt("Voice")}
+        icon="gearshape"
+        onPress={closeInspectorSheet ? () => closeInspectorSheet(openVoice) : openVoice}
+      />
+    );
+  }
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
   return (
     <VoiceActionButton

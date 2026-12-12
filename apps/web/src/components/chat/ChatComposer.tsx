@@ -2183,6 +2183,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
+    offerSetup: false,
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft
       : {

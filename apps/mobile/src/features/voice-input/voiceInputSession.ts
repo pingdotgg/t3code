@@ -38,6 +38,7 @@ export type VoiceInputSessionDependencies = Omit<
   VoiceInputControllerDependencies,
   "readDraft" | "commitDraft" | "onStateChange"
 > & {
+  readonly canStart: () => boolean;
   /** Reads the live recorder, or null when it is not capturing. */
   readonly sampleRecording: () => VoiceRecordingSample | null;
   /** Levels change every metering tick, so they bypass React state. */
@@ -130,6 +131,7 @@ export class VoiceInputSession {
   }
 
   start(target: VoiceInputTarget): Promise<void> {
+    if (!this.dependencies.canStart()) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.target = target;
     this.startText = target.readDraft()?.text ?? null;
