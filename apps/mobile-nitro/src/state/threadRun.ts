@@ -252,7 +252,8 @@ export async function saveQueuedRunEdit(
     finish(true);
     return null;
   }
-  return finish(false) ? startedMessage() : null;
+  finish(false);
+  return startedMessage();
 }
 
 const startedMessage = () =>

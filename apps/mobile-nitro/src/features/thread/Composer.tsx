@@ -1350,7 +1350,7 @@ export function Composer(props: {
           </Text>
           <Pressable
             onPress={() => {
-              if (savingEdit) return;
+              if (savingEdit || uploading) return;
               endQueuedRunEdit(props.threadRef);
               replaceDraft("");
               clearDraftAttachments(composerKey, environmentId);
@@ -1360,7 +1360,7 @@ export function Composer(props: {
             <Text
               fontSize={15}
               fontWeight="medium"
-              color={savingEdit ? theme.muted : theme.primaryText}
+              color={savingEdit || uploading ? theme.muted : theme.primaryText}
             >
               {m(msg("Cancel"))}
             </Text>
