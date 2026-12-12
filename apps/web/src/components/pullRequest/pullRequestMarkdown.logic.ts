@@ -1,5 +1,9 @@
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import {
+  changeRequestReferenceAutolinker,
+  changeRequestRepositoryUrl,
+} from "@t3tools/client-runtime/pull-request-references";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { Nodes } from "hast";
 
 import {
@@ -126,8 +130,7 @@ export function pullRequestMarkdownExtensions(
   changeRequest: { readonly provider: string; readonly url: string } | null,
 ): MarkdownExtensions {
   if (changeRequest === null) return NO_EXTENSIONS;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
+  const repositoryUrl = changeRequestRepositoryUrl(changeRequest);
   if (repositoryUrl === undefined) return NO_EXTENSIONS;
   const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
   let extensions = markdownExtensions.get(key);
@@ -142,6 +145,27 @@ export function pullRequestMarkdownExtensions(
     markdownExtensions.set(key, extensions);
   }
   return extensions;
+}
+
+/**
+ * Takes the fields, not the detail: the detail is rebuilt whenever any of its queries changes
+ * state, and a new context value re-renders every markdown block in the panel.
+ */
+export function pullRequestMarkdownContext(
+  provider: string | null,
+  url: string | null,
+  repository: string | null,
+  threadRef: ScopedThreadRef | null,
+) {
+  const sourceControl = sourceControlClients.find(provider ?? "");
+  return {
+    extensions: pullRequestMarkdownExtensions(
+      provider === null || url === null ? null : { provider, url },
+    ),
+    lineBreaks: sourceControl?.hardLineBreaks ?? false,
+    threadRef,
+    repository: sourceControl !== undefined ? repository : null,
+  };
 }
 
 const PREVIEW_MARKDOWN = {

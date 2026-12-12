@@ -5,16 +5,20 @@ import { wordsHast } from "~/markdown/wordsHast";
 import {
   pullRequestCommentPreview,
   pullRequestFootnoteExtensions,
+  pullRequestMarkdownContext,
   pullRequestMarkdownExtensions,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "./pullRequestMarkdown.logic";
 
-function links(markdown: string) {
-  const extensions = pullRequestMarkdownExtensions({
+function links(
+  markdown: string,
+  target: { readonly provider: string; readonly url: string } = {
     provider: "github",
     url: "https://github.com/team/repo/pull/8",
-  });
+  },
+) {
+  const extensions = pullRequestMarkdownExtensions(target);
   const tree = wordsHast(markdown, {
     math: false,
     breaks: false,
@@ -144,6 +148,44 @@ describe("pullRequestMarkdownExtensions", () => {
       ["abcdef1", "https://github.com/team/repo/commit/abcdef1", "commit"],
       ["#13", "https://example.com", undefined],
     ]);
+  });
+
+  it("links shorthand references when given an issue URL", () => {
+    expect(
+      links("Fixes #12 and other/repo#9", {
+        provider: "github",
+        url: "https://github.com/team/repo/issues/5",
+      }),
+    ).toEqual([
+      ["#12", "https://github.com/team/repo/issues/12", "reference"],
+      ["other/repo#9", "https://github.com/other/repo/issues/9", "reference"],
+    ]);
+    expect(
+      links("See #12 and !15", {
+        provider: "gitlab",
+        url: "https://gitlab.com/group/sub/project/-/issues/5",
+      }),
+    ).toEqual([
+      ["#12", "https://gitlab.com/group/sub/project/-/issues/12", "reference"],
+      ["!15", "https://gitlab.com/group/sub/project/-/merge_requests/15", "reference"],
+    ]);
+  });
+});
+
+describe("pullRequestMarkdownContext", () => {
+  it("keeps repository for source-control trackers and drops it for other trackers", () => {
+    expect(
+      pullRequestMarkdownContext(
+        "github",
+        "https://github.com/team/repo/issues/5",
+        "team/repo",
+        null,
+      ).repository,
+    ).toBe("team/repo");
+    expect(
+      pullRequestMarkdownContext("jira", "https://acme.atlassian.net/browse/SUP-1", "SUP", null)
+        .repository,
+    ).toBeNull();
   });
 });
 
