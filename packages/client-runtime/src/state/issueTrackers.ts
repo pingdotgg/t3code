@@ -12,7 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -73,14 +73,14 @@ function knownTrackerSentence(
   candidates: ReadonlyArray<string | Msg>,
   resolve: M,
 ): string {
-  const known = candidates.find((candidate) => mFallback(candidate) === english);
+  const known = candidates.find((candidate) => mSource(candidate) === english);
   return known === undefined ? english : resolve(known);
 }
 
 const SERVER_TRACKER_DETAILS = [msg("Issues cannot be browsed for this host yet.")];
 
 /** A tracker's `detail` from the issue list, translated when it is a fixed server line. */
-export function issueTrackerDetailText(detail: string, resolve: M = mFallback): string {
+export function issueTrackerDetailText(detail: string, resolve: M = mSource): string {
   return knownTrackerSentence(detail, SERVER_TRACKER_DETAILS, resolve);
 }
 
@@ -114,7 +114,7 @@ function issueTrackerBindingIsFor(
 export function issueTrackerSummary(
   tracker: IssueTrackerConnection,
   bindings: IssueTrackerConnectionList["bindings"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (!tracker.connected) {
     // Mid-sentence case, keeping an acronym: "personal API key", "API token".

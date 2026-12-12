@@ -1,7 +1,7 @@
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
-import { msg, type Msg } from "gt-react-native";
+import { mSource, msg, type Msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 
@@ -240,7 +240,7 @@ export interface SettingsSearchSection<Row extends SettingsSearchRow> {
 export function filterSettingsSections<
   Row extends SettingsSearchRow,
   Section extends SettingsSearchSection<Row>,
->(sections: readonly Section[], query: string, resolve: MessageResolver = m): Section[] {
+>(sections: readonly Section[], query: string, resolve: MessageResolver = mSource): Section[] {
   const normalizedQuery = foldSearchQuery(query);
   const rows = sections.flatMap((section) =>
     section.rows.map((row) => ({ row, section: section.title })),

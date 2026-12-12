@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/usage-access";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { mFallback, msg, useMessages } from "gt-react-native";
+import { mSource, msg, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo } from "react";
 
 import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
@@ -51,7 +51,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           hasSessionError: sessionResult._tag === "Failure",
         },
         // English: the screen resolves it, and this atom outlives a language switch.
-        mFallback,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({

@@ -11,10 +11,9 @@ import type {
   ProjectId,
   ScopedProjectRef,
 } from "@t3tools/contracts";
-import { msg, plural, part, type Msg } from "gt-react";
+import { type M, getMessages, msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
-import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 import { environmentProjectClonesAtom } from "../state/projectClones";
@@ -59,7 +58,7 @@ export interface AddProjectToMachineInput {
   readonly files: ReadonlyArray<string>;
 }
 
-function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
+function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], m: M): string {
   const error = squashAtomCommandFailure(result);
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }
@@ -151,8 +150,10 @@ export async function addProjectToMachine(
         }),
         { label: "Read file to copy", reportFailure: false, refresh: true },
       );
-      if (result._tag === "Failure") return { relativePath, error: failureMessage(result) };
-      if (result.value.truncated) return { relativePath, error: m(msg("Too large to copy.")) };
+      if (result._tag === "Failure")
+        return { relativePath, error: failureMessage(result, await getMessages()) };
+      if (result.value.truncated)
+        return { relativePath, error: (await getMessages())(msg("Too large to copy.")) };
       return { relativePath, contents: withDecodedBom(result.value) };
     }),
   );
@@ -182,7 +183,7 @@ export async function addProjectToMachine(
   );
   if (started._tag === "Failure") {
     setFileCopy(requestedKey, null);
-    throw new Error(failureMessage(started));
+    throw new Error(failureMessage(started, await getMessages()));
   }
   // The server clones for the existing project when one already owns the empty destination.
   const { projectId } = started.value;
@@ -207,7 +208,8 @@ export async function addProjectToMachine(
     );
     if (clone?.phase !== "done") {
       setFileCopy(copyKey, null);
-      if (options) throw new Error(clone?.error ?? m(msg("Could not start the clone.")));
+      if (options)
+        throw new Error(clone?.error ?? (await getMessages())(msg("Could not start the clone.")));
       return;
     }
     const failed: Array<string> = [];
@@ -232,7 +234,7 @@ export async function addProjectToMachine(
         { label: "Copy file to machine", reportFailure: false },
       );
       if (written._tag === "Failure")
-        failed.push(`${read.relativePath}: ${failureMessage(written)}`);
+        failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
     }
     setFileCopy(
       copyKey,

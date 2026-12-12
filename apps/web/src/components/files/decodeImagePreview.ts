@@ -1,6 +1,4 @@
-import { msg } from "gt-react";
-
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 import type { PreviewFailure } from "./previewFailure";
 import { previewFailureText } from "./previewFailureMessages";
@@ -13,6 +11,7 @@ export async function decodeImagePreview(
   signal: AbortSignal,
   allowLargeFile = false,
 ) {
+  const m = await getMessages();
   const worker = new Worker(new URL("./imageDecode.worker.ts", import.meta.url), {
     type: "module",
   });

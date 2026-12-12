@@ -16,7 +16,7 @@ import {
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, mSource, useMessages, useLocale, type M } from "gt-react";
 import { useState } from "react";
 
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
@@ -24,7 +24,6 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
-import { m } from "../i18n/messages";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
@@ -54,7 +53,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           session: AsyncResult.getOrElse(sessionResult, () => null),
           hasSessionError: sessionResult._tag === "Failure",
         },
-        m,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({
@@ -93,8 +92,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
         isConnected,
-        error:
-          result._tag === "Failure" ? m(msg("This environment could not report usage.")) : null,
+        error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
         summary,
       });
     }
@@ -172,15 +170,22 @@ function withoutProviders(
 }
 
 function deriveSelection(
-  environments: readonly EnvironmentUsageStatus[],
+  marked: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
+  locale: string,
+  m: M,
 ) {
+  const environments = marked.map((environment) =>
+    environment.error === null ? environment : { ...environment, error: m(environment.error) },
+  );
   const selectedEnvironments =
     selectedEnvironmentIds === null
       ? environments
       : environments.filter((environment) => selectedEnvironmentIds.has(environment.environmentId));
   return {
+    marked,
+    locale,
     environments,
     selectedEnvironmentIds,
     hiddenProviders,
@@ -203,21 +208,24 @@ export function useUsage(
     untilTime: input.untilTime,
   });
   const atom = usageByWindowAtom(windowKey);
-  const environments = useAtomValue(atom);
+  const marked = useAtomValue(atom);
+  const m = useMessages();
+  const locale = useLocale();
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(() =>
-    deriveSelection(environments, selectedEnvironmentIds, hiddenProviders),
+    deriveSelection(marked, selectedEnvironmentIds, hiddenProviders, locale, m),
   );
   let current = derived;
   if (
-    derived.environments !== environments ||
+    derived.marked !== marked ||
+    derived.locale !== locale ||
     !sameSet(derived.selectedEnvironmentIds, selectedEnvironmentIds) ||
     !sameSet(derived.hiddenProviders, hiddenProviders)
   ) {
-    current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders);
+    current = deriveSelection(marked, selectedEnvironmentIds, hiddenProviders, locale, m);
     setDerived(current);
   }
-  const { selectedEnvironments, merged } = current;
+  const { environments, selectedEnvironments, merged } = current;
 
   const refresh = (nextInput?: UsageSummaryInput) =>
     refreshUsage({

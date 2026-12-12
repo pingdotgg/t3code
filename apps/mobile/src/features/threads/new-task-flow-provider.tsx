@@ -1,12 +1,12 @@
 import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useMessages } from "gt-react-native";
+import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -131,7 +131,7 @@ export function branchBadgeLabel(
     readonly branch: VcsRef;
     readonly project: EnvironmentProject | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.branch.current) {
     return resolve(msg({ context: "branch badge, the checked-out branch" })`current`);
@@ -711,11 +711,11 @@ export function NewTaskFlowProvider(
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        m(msg("Could not switch machine")),
-        errorDisplayMessage(error, m) ??
+        messages(msg("Could not switch machine")),
+        errorDisplayMessage(error, messages) ??
           (triage?._tag === "Failure"
-            ? m(msg("The server could not prepare triage."))
-            : m(msg("The folder for threads without a project could not be created."))),
+            ? messages(msg("The server could not prepare triage."))
+            : messages(msg("The folder for threads without a project could not be created."))),
       );
     }
     return false;

@@ -39,6 +39,7 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
+import { useMessages } from "gt-react";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -832,7 +833,10 @@ interface EnvironmentQueryError {
 interface MergedEnvironmentQueryView<Input, A> {
   readonly observations: ReadonlyArray<readonly [EnvironmentId, A, number]>;
   readonly values: ReadonlyArray<readonly [EnvironmentId, A]>;
-  readonly error: EnvironmentQueryError | null;
+  readonly error: {
+    readonly environmentId: EnvironmentId;
+    readonly cause: Cause.Cause<unknown>;
+  } | null;
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
   readonly isPending: boolean;
@@ -875,7 +879,7 @@ function createMergedEnvironmentQuery<Input, A>(
       const observations: Array<readonly [EnvironmentId, A, number]> = [];
       const pendingEnvironments = new Set<EnvironmentId>();
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
-      let error: EnvironmentQueryError | null = null;
+      let error: MergedEnvironmentQueryView<Input, A>["error"] = null;
       let isPending = false;
       for (const target of targets) {
         const result = get(atomFor(target));
@@ -884,7 +888,7 @@ function createMergedEnvironmentQuery<Input, A>(
         if (result._tag === "Failure" && error === null) {
           error = {
             environmentId: target.environmentId,
-            message: formatEnvironmentQueryError(result.cause),
+            cause: result.cause,
           };
         }
         const value = AsyncResult.getOrElse(result, () => null);
@@ -937,7 +941,15 @@ function createMergedEnvironmentQuery<Input, A>(
         if (result._tag === "Failure" && !result.waiting) appAtomRegistry.refresh(atom);
       }
     };
-    return { ...view, refresh, retry };
+    const m = useMessages();
+    const error =
+      view.error === null
+        ? null
+        : {
+            environmentId: view.error.environmentId,
+            message: formatEnvironmentQueryError(view.error.cause, m),
+          };
+    return { ...view, error, refresh, retry };
   };
 }
 

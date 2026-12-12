@@ -1,8 +1,7 @@
 import * as Schema from "effect/Schema";
 import { requireOptionalNativeModule } from "expo";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import { Settings } from "react-native";
-import { m } from "../i18n/messages";
 
 import {
   VoiceTranscriptionError,
@@ -60,7 +59,7 @@ async function prepareVoiceTranscription(
   if (!native?.isAppleSpeechAvailable?.()) {
     throw new VoiceTranscriptionError({
       code: "unavailable",
-      message: m(
+      message: (await getMessages())(
         msg`Voice transcription requires a supported device with ${{ platform: "iOS 26" }} or later.`,
       ),
     });
@@ -122,6 +121,7 @@ async function prepareLocale(
   locale: string,
   signal: AbortSignal,
 ): Promise<string> {
+  const m = await getMessages();
   let supportedLocale: string | null;
   try {
     supportedLocale = await native.prepareAppleSpeech(locale);
@@ -156,6 +156,10 @@ async function transcribeVoiceRecording(
     return text;
   } catch (error) {
     throwIfVoiceTranscriptionAborted(signal);
-    throw wrapError("transcription-failed", m(msg("Voice transcription failed.")), error);
+    throw wrapError(
+      "transcription-failed",
+      (await getMessages())(msg("Voice transcription failed.")),
+      error,
+    );
   }
 }

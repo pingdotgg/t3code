@@ -101,7 +101,7 @@ describe("rightPanelStore", () => {
       "device:nucbox:emulator-5580",
       "device:macmini:ios-1",
     ]);
-    store.renameDevice(refA, "device:nucbox:emulator-5580", "Android test");
+    store.renameDevice(refA, "device:nucbox:emulator-5580", "Android test", "Device");
     store.openDevice(refA, android);
     state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(state.surfaces).toHaveLength(2);

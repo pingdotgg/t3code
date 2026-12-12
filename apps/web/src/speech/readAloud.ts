@@ -1,4 +1,4 @@
-import { m } from "~/i18n/messages";
+import { getMessages } from "gt-react";
 import { prepareReadAloudMath } from "./readAloudMath";
 import {
   createEnvironmentReadAloud,
@@ -145,7 +145,7 @@ export const readAloudController = createReadAloudController(
         measured ? timedWords().followLevels(listener) : playbackLevels(audio, listener),
     };
   },
-  m,
+  getMessages,
   prepareReadAloudMath,
 );
 

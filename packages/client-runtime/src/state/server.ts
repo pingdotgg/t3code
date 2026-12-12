@@ -92,7 +92,7 @@ import {
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
-import { mFallback, msg, select, type Msg } from "gt-i18n";
+import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
@@ -536,7 +536,7 @@ function serverUpdateStateForServerVersion(
     : IDLE_SERVER_UPDATE_STATE;
 }
 
-function serverUpdateFailureMessage(error: unknown, resolve: M = mFallback): string {
+function serverUpdateFailureMessage(error: unknown, resolve: M = mSource): string {
   return error instanceof Error
     ? (thrownErrorMessage(error, resolve) ?? error.message)
     : resolve(msg("Server update failed."));
@@ -600,7 +600,7 @@ export function localizeServerSelfUpdateError<E>(error: E): E {
 
 export function serverUpdateFailureText(
   state: Extract<ServerUpdateState, { status: "failed" }>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return state.i18nMessage === undefined
     ? state.message

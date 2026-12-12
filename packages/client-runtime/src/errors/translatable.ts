@@ -1,4 +1,4 @@
-import { isMsg, mFallback, type M, type Msg } from "gt-i18n";
+import { isMsg, mSource, type M, type Msg } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 /** What `msg()` returns: plain text, or an object that carries the text's values or context. */
@@ -18,7 +18,7 @@ export function markedTextEnglish(text: MarkedText): string {
   return resolveMarkedText(text);
 }
 
-export function resolveMarkedText(text: MarkedText, resolve: M = mFallback): string {
+export function resolveMarkedText(text: MarkedText, resolve: M = mSource): string {
   return text.map((sentence) => resolve(sentence)).join(" ");
 }
 
@@ -48,7 +48,7 @@ export function errorI18nMessage(error: unknown): MarkedText | undefined {
  * What to show for an error: its marked text in the active language when it has one,
  * otherwise its non-empty `message`, otherwise null.
  */
-export function errorDisplayMessage(error: unknown, resolve: M = mFallback): string | null {
+export function errorDisplayMessage(error: unknown, resolve: M = mSource): string | null {
   const text = errorI18nMessage(error);
   if (text !== undefined) return resolveMarkedText(text, resolve);
   if (typeof error !== "object" || error === null || !("message" in error)) return null;
@@ -61,7 +61,7 @@ export function errorDisplayMessage(error: unknown, resolve: M = mFallback): str
  * A thrown `Error`'s text in the active language, its plain `message` (even empty) when it has no
  * marked text, and null for anything that is not an `Error`.
  */
-export function thrownErrorMessage(error: unknown, resolve: M = mFallback): string | null {
+export function thrownErrorMessage(error: unknown, resolve: M = mSource): string | null {
   if (!(error instanceof Error)) return null;
   const text = errorI18nMessage(error);
   return text === undefined ? error.message : resolveMarkedText(text, resolve);

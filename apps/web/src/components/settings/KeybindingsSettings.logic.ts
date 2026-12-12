@@ -15,9 +15,9 @@ import {
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 import { foldSearchText } from "@t3tools/shared/path";
-import { msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   formatShortcutLabel,
   shortcutConflictKey,
@@ -124,7 +124,7 @@ export function whenAstToExpression(node: KeybindingWhenNode | undefined): strin
 export function whenNodeRemoveLabel(
   node: KeybindingWhenNode,
   depth: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (depth === 0) return resolve(msg("Clear all conditions"));
   if (node.type === "identifier" || (node.type === "not" && node.node.type === "identifier")) {
@@ -140,7 +140,7 @@ function wrapWhenExpression(node: KeybindingWhenNode): string {
 
 export function parseWhenExpressionDraft(
   expression: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { ok: true; value: KeybindingWhenNode | undefined } | { ok: false; message: string } {
   const trimmed = expression.trim();
   if (trimmed.length === 0) return { ok: true, value: undefined };
@@ -236,7 +236,7 @@ export function keybindingConflictLabels(
   rows: ReadonlyArray<KeybindingRow>,
   input: { readonly rowId: string; readonly key: string; readonly when: string },
   platform = navigator.platform,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<string> {
   if (input.key.trim().length === 0) return [];
   const shortcut = parseKeybindingShortcut(input.key);
@@ -320,7 +320,7 @@ export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
   platform = navigator.platform,
   sendShortcut: ClientSettings["sendShortcut"] = "enter",
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<KeybindingRow> {
   // Multiline sending can use either shortcut; settings have no active composer prompt.
   const modifierModes =
@@ -400,7 +400,7 @@ function matchesSearchQuery(text: string, query: string): boolean {
 export function commandMatchesQuery(
   command: KeybindingCommand,
   query: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): boolean {
   return matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query);
 }
@@ -408,7 +408,7 @@ export function commandMatchesQuery(
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   platform = navigator.platform,
 ): ReadonlyArray<KeybindingRow> {
   if (query.trim().length === 0) return rows;
@@ -475,7 +475,7 @@ export function buildWhenVariableOptions(): ReadonlyArray<WhenVariableOption> {
 
 export function buildKeybindingCommandOptions(
   keybindings: ResolvedKeybindingsConfig,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<KeybindingCommandOption> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
   for (const binding of keybindings) {
@@ -575,7 +575,10 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "preview.find": msg("Preview: Find on Page"),
 };
 
-export function commandLabel(command: KeybindingCommand, resolve: MessageResolver = m): string {
+export function commandLabel(
+  command: KeybindingCommand,
+  resolve: MessageResolver = mSource,
+): string {
   const label = COMMAND_LABELS[command];
   if (label) return resolve(label);
   const usageLabel = USAGE_COMMAND_LABELS[command as keyof typeof USAGE_COMMAND_LABELS];

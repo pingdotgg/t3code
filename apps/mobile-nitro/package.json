@@ -34,7 +34,7 @@
     "app-t3voice": "workspace:*",
     "diff": "8.0.3",
     "effect": "catalog:",
-    "gt-i18n": "2.0.0-samsara.15",
+    "gt-i18n": "12.0.0-samsara.19",
     "nitro-networking": "0.4.0",
     "nitro-ui-cli": "0.4.0",
     "nitro-ui-core": "0.4.0",

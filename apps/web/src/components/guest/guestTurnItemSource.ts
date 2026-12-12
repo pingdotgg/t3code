@@ -18,13 +18,14 @@ import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
+import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
 
 import type { TurnItemSource } from "../chat/timelineRowContext";
 
 /** What an expanded guest row says when it cannot read the item. */
 class GuestItemReadError extends Schema.TaggedError<GuestItemReadError>()("GuestItemReadError", {
   message: Schema.String,
+  i18nMessage: MarkedText,
 }) {}
 
 const decodeDetail = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
@@ -52,7 +53,7 @@ const guestItemDetailAtom = Atom.family((key: string) => {
   return Atom.make(
     Effect.tryPromise({
       try: () => fetchGuestItemDetail(shareId, itemId),
-      catch: () => new GuestItemReadError({ message: m(msg("Could not load this item.")) }),
+      catch: () => new GuestItemReadError(translatableMessage(msg("Could not load this item."))),
     }),
   );
 });
@@ -79,7 +80,7 @@ const guestCommandOutputAtom = Atom.family((key: string) => {
             Queue.failCauseUnsafe(
               queue,
               Cause.fail(
-                new GuestItemReadError({ message: m(msg("Output is no longer available.")) }),
+                new GuestItemReadError(translatableMessage(msg("Output is no longer available."))),
               ),
             );
           }

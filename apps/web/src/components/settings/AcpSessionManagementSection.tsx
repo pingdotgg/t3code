@@ -21,8 +21,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
-import { msg, T, useGT } from "gt-react";
-import { m } from "../../i18n/messages";
+import { type M, msg, T, useGT, useMessages } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
@@ -47,7 +46,7 @@ function needsImport(session: AcpRegistrySession) {
   return session.importedThreadId === null || session.nativeHistoryPending === true;
 }
 
-function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
+function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>, m: M) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   toastManager.add({
@@ -62,6 +61,7 @@ function reportFailure(title: string, result: AtomCommandResult<unknown, unknown
 
 function parseProviderHeaders(
   text: string,
+  m: M,
 ):
   | { readonly ok: true; readonly headers: Record<string, string> | undefined }
   | { readonly ok: false; readonly error: string } {
@@ -121,6 +121,7 @@ function InstanceSessionManagement(
     readonly onProjectChange: (projectId: ProjectId) => void;
   },
 ) {
+  const m = useMessages();
   const gt = useGT();
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
@@ -232,7 +233,7 @@ function InstanceSessionManagement(
       setNextCursor(result.value.nextCursor ?? result.value.longNextCursor ?? null);
       return;
     }
-    reportFailure(gt`Could not list ACP sessions`, result);
+    reportFailure(gt`Could not list ACP sessions`, result, m);
   };
 
   const recordOwnership = (sessionId: string, ownership: SessionOwnership) => {
@@ -285,7 +286,7 @@ function InstanceSessionManagement(
         nativeHistoryPending: true,
       });
     }
-    reportFailure(gt`Could not import ACP session`, result);
+    reportFailure(gt`Could not import ACP session`, result, m);
   };
 
   const deleteNativeSession = async (session: AcpRegistrySession) => {
@@ -316,7 +317,7 @@ function InstanceSessionManagement(
       );
       return;
     }
-    reportFailure(gt`Could not delete ACP session`, result);
+    reportFailure(gt`Could not delete ACP session`, result, m);
   };
 
   const loadProviders = async (resetProviderId?: string) => {
@@ -347,7 +348,7 @@ function InstanceSessionManagement(
       );
       return;
     }
-    reportFailure(gt`Could not list ACP providers`, result);
+    reportFailure(gt`Could not list ACP providers`, result, m);
   };
 
   const saveProvider = async (provider: AcpRegistryConfigurableProvider) => {
@@ -361,7 +362,7 @@ function InstanceSessionManagement(
       return;
     const draft = providerDrafts[provider.providerId];
     if (draft === undefined || draft.apiType.length === 0 || draft.baseUrl.length === 0) return;
-    const parsedHeaders = parseProviderHeaders(draft.headers);
+    const parsedHeaders = parseProviderHeaders(draft.headers, m);
     if (!parsedHeaders.ok) {
       toastManager.add({
         type: "error",
@@ -389,7 +390,7 @@ function InstanceSessionManagement(
       await loadProviders(provider.providerId);
       return;
     }
-    reportFailure(gt`Could not configure ACP provider`, result);
+    reportFailure(gt`Could not configure ACP provider`, result, m);
   };
 
   const disableConfiguredProvider = async (provider: AcpRegistryConfigurableProvider) => {
@@ -417,7 +418,7 @@ function InstanceSessionManagement(
       await loadProviders(provider.providerId);
       return;
     }
-    reportFailure(gt`Could not disable ACP provider`, result);
+    reportFailure(gt`Could not disable ACP provider`, result, m);
   };
 
   const logoutProvider = async () => {
@@ -433,7 +434,7 @@ function InstanceSessionManagement(
       setNextCursor(null);
       return;
     }
-    reportFailure(gt`Could not log out of ACP agent`, result);
+    reportFailure(gt`Could not log out of ACP agent`, result, m);
   };
 
   return (

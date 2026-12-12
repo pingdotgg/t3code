@@ -2,11 +2,14 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, T, Var, plural, part } from "gt-react";
 
 import { useClientSettings } from "../hooks/useSettings";
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { type SlowRpcAckRequest, subscribeSlowRpcAckRequests } from "../rpc/requestLatencyState";
 import { toastManager } from "./ui/toast";
 
-function describeSlowRequests(requests: ReadonlyArray<SlowRpcAckRequest>): string {
+function describeSlowRequests(
+  requests: ReadonlyArray<SlowRpcAckRequest>,
+  m: MessageResolver,
+): string {
   const count = requests.length;
   const thresholdSeconds = Math.round(
     Math.min(...requests.map((request) => request.thresholdMs)) / 1000,
@@ -52,7 +55,7 @@ function SlowRequestDetails({ requests }: { requests: ReadonlyArray<SlowRpcAckRe
 }
 
 /** One warning toast that tracks the set of slow requests while any are outstanding. */
-export function startSlowRpcRequestToasts(): () => void {
+export function startSlowRpcRequestToasts(m: MessageResolver): () => void {
   let toastId: ReturnType<typeof toastManager.add> | null = null;
 
   const unsubscribe = subscribeSlowRpcAckRequests((slowRequests) => {
@@ -70,7 +73,7 @@ export function startSlowRpcRequestToasts(): () => void {
         expandableDescriptionTrigger: true,
         expandableLabels: { collapse: m(msg("Hide requests")), expand: m(msg("Show requests")) },
       },
-      description: describeSlowRequests(slowRequests),
+      description: describeSlowRequests(slowRequests, m),
       timeout: 0,
       title: m(msg("Some requests are slow")),
       type: "warning" as const,

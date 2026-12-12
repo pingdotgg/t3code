@@ -7,10 +7,8 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, useMessages, msg } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-
-import { m } from "../../i18n/messages";
 
 import {
   type ComposerImageAttachment,
@@ -167,6 +165,7 @@ export async function deliverSnapShot(
   item: DesktopPendingSnapShot,
   resolveTarget: () => CaptureTarget,
 ): Promise<void> {
+  const m = await getMessages();
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
   const capture = await bridge.readSnapShot(item.id);
@@ -234,6 +233,7 @@ export async function deliverSnapShot(
 }
 
 export function SnapShotCoordinator() {
+  const m = useMessages();
   const {
     activeDraftThread,
     activeThread,

@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part as gtPart, select } from "gt-i18n";
+import { mSource, msg, plural, part as gtPart, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AgentFeedbackPreview, OrchestrationV2TurnItem } from "@t3tools/contracts";
 
@@ -16,7 +16,7 @@ export type FeedbackRequestDisplay =
 export function feedbackRequestDisplay(
   item: Pick<FeedbackRequestItem, "feedbackStatus">,
   visibility: "local" | "inherited" | "synthetic",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): FeedbackRequestDisplay {
   switch (item.feedbackStatus) {
     case "pending":
@@ -57,7 +57,7 @@ const KIND_LABELS: Record<AgentFeedbackPreview["kind"], string> = {
 /** The report's fields in reading order, the empty workaround left out. */
 export function feedbackPreviewFields(
   preview: AgentFeedbackPreview,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<{ readonly label: string; readonly value: string }> {
   return [
     { label: resolve(msg("Kind")), value: resolve(KIND_LABELS[preview.kind]) },
@@ -76,7 +76,7 @@ const seconds = (ms: number) => `${(ms / 1_000).toFixed(ms < 10_000 ? 1 : 0)} s`
 /** One line per outline entry, plus the message text that goes with it. */
 export function feedbackTraceLines(
   trace: NonNullable<AgentFeedbackPreview["trace"]>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<{ readonly key: string; readonly line: string; readonly text?: string }> {
   return trace.entries.map((entry, index) => {
     const what =
@@ -116,7 +116,7 @@ const textSpan = (trace: Trace) => {
 };
 
 /** What the outline holds, in one line. */
-export function feedbackTraceSummary(trace: Trace, resolve: M = mFallback): string {
+export function feedbackTraceSummary(trace: Trace, resolve: M = mSource): string {
   const { turns } = trace;
   const textTurns = textSpan(trace);
   return resolve(
@@ -141,7 +141,7 @@ export function feedbackTraceSummary(trace: Trace, resolve: M = mFallback): stri
 }
 
 /** What the conversation switch adds: the text of the turns the agent said the problem spans. */
-export function feedbackConversationHint(trace: Trace, resolve: M = mFallback): string {
+export function feedbackConversationHint(trace: Trace, resolve: M = mSource): string {
   const textTurns = textSpan(trace);
   return resolve(
     msg`Adds the text of your messages and the agent's replies in the last ${plural(
@@ -152,7 +152,7 @@ export function feedbackConversationHint(trace: Trace, resolve: M = mFallback): 
 }
 
 /** The server's own message for a failed answer, else a generic one. */
-export function feedbackRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
+export function feedbackRequestFailureMessage(failure: unknown, resolve: M = mSource): string {
   return typeof failure === "object" &&
     failure !== null &&
     "_tag" in failure &&

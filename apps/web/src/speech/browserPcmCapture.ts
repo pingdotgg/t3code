@@ -9,8 +9,8 @@ import {
 import * as Schema from "effect/Schema";
 import { requestMicrophone } from "./requestMicrophone";
 import workletUrl from "./pcmWorklet.ts?worker&url";
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg } from "gt-react";
+import { translatableError } from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
@@ -63,8 +63,10 @@ export function createBrowserPcmCapture(
       return recordingUri;
     },
     prepareToRecordAsync: async () => {
+      const m = await getMessages();
       const captureSignal = signal;
-      if (!captureSignal) throw new Error(m(msg("Voice transcription is not prepared.")));
+      if (!captureSignal)
+        throw new Error((await getMessages())(msg("Voice transcription is not prepared.")));
       captureSignal.throwIfAborted();
       if (recordingUri) URL.revokeObjectURL(recordingUri);
       recordingUri = null;
@@ -115,7 +117,7 @@ export function createBrowserPcmCapture(
           else chunks.push(data);
         };
         node.onprocessorerror = () => {
-          stopped?.reject(new Error(m(msg("Microphone processing failed."))));
+          stopped?.reject(translatableError(msg("Microphone processing failed.")));
           input.onError(m(msg("Microphone processing failed.")), "microphone-failed");
         };
         for (const track of captured.getTracks())
@@ -150,7 +152,7 @@ export function createBrowserPcmCapture(
         stopped = { resolve, reject };
       });
       const timeout = setTimeout(
-        () => stopped?.reject(new Error(m(msg("Microphone capture did not stop.")))),
+        () => stopped?.reject(translatableError(msg("Microphone capture did not stop."))),
         5_000,
       );
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
@@ -177,6 +179,7 @@ export function createBrowserPcmCapture(
     },
     transcriber: {
       prepare: async (options: VoiceTranscriptionOptions): Promise<PreparedVoiceTranscription> => {
+        const m = await getMessages();
         signal = options.signal;
         let acceptingAudio = true;
         stopAcceptingAudio = () => {

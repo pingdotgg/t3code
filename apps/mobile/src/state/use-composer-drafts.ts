@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { getMessages, msg } from "gt-react-native";
+
 import {
   EnvironmentId as EnvironmentIdSchema,
   ModelSelection as ModelSelectionSchema,
@@ -1244,7 +1244,7 @@ export async function archiveCloudComposerDrafts(
 ): Promise<void> {
   await waitForComposerDraftsLoaded();
   if (!(await threadOutboxManager.load()))
-    throw new Error(m(msg("Could not preserve queued messages.")));
+    throw new Error((await getMessages())(msg("Could not preserve queued messages.")));
   await flushThreadOutbox();
   const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
   const owner = accountId ?? cloud.accountId;
@@ -1377,7 +1377,7 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   const saved = cloud.signedOut[accountId];
   if (saved) {
     if (!(await threadOutboxManager.load()))
-      throw new Error(m(msg("Could not restore queued messages.")));
+      throw new Error((await getMessages())(msg("Could not restore queued messages.")));
     for (const message of saved.queuedMessages) {
       const alreadyQueued = Object.values(
         appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),

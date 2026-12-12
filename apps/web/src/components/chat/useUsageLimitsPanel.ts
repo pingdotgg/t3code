@@ -1,5 +1,5 @@
 import { msg, useMessages } from "gt-react";
-import { m } from "~/i18n/messages";
+
 import type {
   EnvironmentId,
   ProviderInstanceId,
@@ -74,7 +74,7 @@ export function useUsageLimitsPanel(input: {
     setPanel(null);
     toastManager.add({
       type: "info",
-      title: m(msg("Usage limits are unavailable for this provider")),
+      title: messages(msg("Usage limits are unavailable for this provider")),
     });
     return false;
   });

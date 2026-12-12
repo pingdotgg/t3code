@@ -2,9 +2,9 @@ import * as Notifications from "expo-notifications";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Platform } from "react-native";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 
 export type NotificationPermissionResult =
   | { readonly type: "unsupported" }
@@ -18,7 +18,11 @@ export class NotificationPermissionReadError extends Schema.TaggedError<Notifica
   },
 ) {
   override get message(): string {
-    return m(msg("Failed to read notification permissions."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Failed to read notification permissions.")];
   }
 }
 
@@ -29,7 +33,11 @@ export class NotificationPermissionRequestError extends Schema.TaggedError<Notif
   },
 ) {
   override get message(): string {
-    return m(msg("Failed to request notification permissions."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Failed to request notification permissions.")];
   }
 }
 
@@ -37,6 +45,7 @@ export const requestAgentNotificationPermission: Effect.Effect<
   NotificationPermissionResult,
   NotificationPermissionReadError | NotificationPermissionRequestError
 > = Effect.gen(function* () {
+  const m = yield* Effect.promise(() => getMessages());
   if (Platform.OS !== "ios" && Platform.OS !== "android") {
     return { type: "unsupported" };
   }
