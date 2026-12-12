@@ -287,14 +287,15 @@ function SidebarProviderStack(props: {
         return (
           <ProviderInstanceIcon
             key={instanceId}
-            // The next icon overlaps this one. The mask cuts a circle around that icon's whole box
-            // out of it, in rem so the cut follows the interface font size.
-            className="-mr-1.5 [mask-image:radial-gradient(circle_at_0.78125rem_50%,transparent_0.5625rem,black_0.59375rem)]"
+            // The next icon overlaps this one. The mask cuts a circle just past that icon's edge
+            // out of it, in rem so the cut follows the interface font size. Enough of the earlier
+            // mark stays, in its own color, that it can't pass for the gray Working spinner.
+            className="-mr-1 [mask-image:radial-gradient(circle_at_0.9375rem_50%,transparent_0.5rem,black_0.53125rem)]"
             driverKind={entry.driverKind}
             displayName={entry.displayName}
             acpRegistryAgentId={entry.acpRegistryAgentId}
             acpRegistryIconUrl={entry.acpRegistryIconUrl}
-            iconClassName="size-3 opacity-35 grayscale"
+            iconClassName="size-3 opacity-35"
           />
         );
       })}
