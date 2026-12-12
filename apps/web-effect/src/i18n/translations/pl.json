@@ -4610,6 +4610,8 @@
     ]
   ],
   "7ac271fd763812bc": "Wiadomość w kolejce",
+  "d01cbbcbbb3545c6": "Przenieś w górę",
+  "020d18c320e5dd3f": "Przenieś w dół",
   "97041f24cb34b781": "Nie udało się wykorzystać kredytu resetu.",
   "581c0a331106a4b4": "Nie udało się sprawdzić dostępu tego połączenia do diagnostyki i statystyk użycia.",
   "89e943b7b71b1bef": "To połączenie nie ma dostępu do diagnostyki i statystyk użycia.",
@@ -7267,6 +7269,9 @@
   "90c098b116be7fd7": "Zmień rozmiar panelu obszaru roboczego",
   "b89d7e6572690055": "Otwórz powierzchnię",
   "2793dc72905c1a3f": "Otwórz przeglądarkę w profilu",
+  "de15a761c845d969": "Poprzednie dopasowanie",
+  "0a64b8e3c2f85eed": "Następne dopasowanie",
+  "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "1b604ba15b1939c0": "Otwórz na hoście",
   "9271f6464e102e5a": "Rozpocznij wątek",
   "3e8600bbd366d3b6": "Kopiuj link",
@@ -7422,6 +7427,18 @@
   "26219f91e1ed3059": ["Z ", ["branch"]],
   "cfda2965d282afc2": ["Gałąź: ", ["branch"]],
   "9ca05b5fe661652d": "Wyszukaj referencje...",
+  "a4a93c4de965adfb": [
+    "Checkout ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenie zmian",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
   "b74a326b1d579acb": "Nie znaleziono referencji.",
   "abe09be0859888d6": "bieżąca",
   "35305496295eb206": "worktree",
@@ -7709,6 +7726,7 @@
   "b628586cd575faab": ["Zamknij ", ["terminal"]],
   "b37ce41edd72b91c": "Terminale",
   "c50efc9c6b5efdb4": ["Wyjście: ", ["terminal"]],
+  "75564189a4660dd1": "Znajdź w terminalu",
   "05b9f9c7cbd9009d": "Zmień rozmiar terminala",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Nie ma jeszcze sesji terminala dla tego wątku.",
@@ -8107,6 +8125,7 @@
   "1f5e04895bb5ed00": ["Wątek, ", ["title"]],
   "392217ef284328ee": ["Przeczytaj wątek na ", ["label"]],
   "1ddb7b8a0c05f4ba": "Przełącz zadanie",
+  "0a669d9783403000": "Otwórz diff",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
   "6c987c36a20ce867": "Spróbuj ponownie.",
   "e466d85b01957916": "Nie można otworzyć w przeglądarce",
@@ -8391,12 +8410,12 @@
   "c49b9856256d0529": "Wątek nie powiódł się",
   "3cfff9baf0809826": "Prośba gościa",
   "fdfb7966ab932a7c": "Wymagane dane",
-  "82c8341b89d7abbf": "Usunąć również worktree?",
-  "99a1e8b0fadf39c2": "Ten wątek jest jedynym powiązanym z tym worktree:",
   "e0cbb5c79ac6b295": "Nie udało się usunąć worktree",
   "172d26ad9ab3c6e3": ["Nie udało się usunąć ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "To połączenie nie może już usuwać worktree.",
   "3599d3336a5a308f": "Worktree usunięty, ale odświeżenie statusu Gita nie powiodło się",
+  "82c8341b89d7abbf": "Usunąć również worktree?",
+  "99a1e8b0fadf39c2": "Ten wątek jest jedynym powiązanym z tym worktree:",
   "66c2203e8ec53f5e": "Nie udało się dodać backendu",
   "54012076139dd46f": "Nie udało się dodać backendu.",
   "aed00530c8bb0c82": ["Dodać backend pod ", ["origin"], "?"],
@@ -8900,7 +8919,10 @@
   "8da2cb2319c96a81": "Odrzuć",
   "30276660969a337e": "Edytuj dalej",
   "5faaba2f94d48413": "Skróć komentarz",
+  "49e356fb6a8bc6f1": ["Zapisz w polu wiadomości (", ["shortcut"], ")"],
   "55ea4384a5bea291": "Zapisz",
+  "b667ece21d884a48": ["Zapisz i wyślij (", ["shortcut"], ")"],
+  "5b77aa0071e5b735": "Wyślij",
   "a004925201ea5f96": ["Fragment terminala, ", ["label"]],
   "26a132bd5031207b": ["Komentarz przeglądu, ", ["label"]],
   "3bc2316a45168232": ["Adnotacja podglądu, ", ["label"]],
@@ -9130,12 +9152,14 @@
   "50fbd8d1734a2f2a": "Transkrybowanie…",
   "bcf43ae7b6c16ae5": "Czyszczenie…",
   "34a2e814d1437969": "Mikrofon zablokowany",
+  "e7f7a1847aaf1a15": "Nie znaleziono mikrofonu",
   "e2fe96d6d0d0df20": "Nie udało się rozpocząć",
   "bc532b0bba892d14": "Język nie jest obsługiwany",
   "ed7434ecdbb51112": "Wprowadzanie głosowe niedostępne",
   "030c223510aac9d2": "Transkrypcja nie powiodła się",
   "10365074973908d6": "Wprowadzanie głosowe nie powiodło się",
   "a3edb5a4f8bb2dce": "Zamknij błąd wprowadzania głosowego",
+  "34e472ad2c868a09": "Otwórz ustawienia głosu",
   "f9106424bd118ead": "Ponów",
   "6f2675f0185e0a7c": "Nagraj ponownie",
   "991e292dfcee7568": ["Zamknij (", ["shortcut"], ")"],
@@ -9687,9 +9711,6 @@
   "ad44ecf88755e999": "Rzeczywisty rozmiar obrazu",
   "e45372c7581bd054": ["Powiększenie ", ["name"]],
   "00599d4c3d46849e": "Znajdź w pliku",
-  "de15a761c845d969": "Poprzednie dopasowanie",
-  "0a64b8e3c2f85eed": "Następne dopasowanie",
-  "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "edd2ca03885c8c63": "Ścieżka jest katalogiem lub plikiem specjalnym, a nie zwykłym plikiem.",
   "a2351e890e06560d": "Plik jest binarny i nie może być wyświetlony jako tekst.",
   "2926a1b785e6fa61": "Żądana ścieżka znajduje się poza obszarem roboczym.",
@@ -10000,6 +10021,127 @@
   "b704172cf66b46a4": ["Folder na ", ["machine"]],
   "302c4be415537a44": "Klonuj na komputer",
   "e49538809b0d2537": ["Klonuj na ", ["machine"]],
+  "ecbacbb523d589e4": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenie zmian",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "9c7f39f0755f6d53": "Wykonano checkout, ale bez potwierdzenia na najnowszym commicie",
+  "1a4a339d41cca074": [
+    "Nie udało się potwierdzić tego checkoutu na najnowszym commicie ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change requestu",
+        "mr": "merge requestu",
+        "other": "pull requestu"
+      }
+    ],
+    ", więc jego kod może się różnić. Lokalne commity albo nieprzesłane zmiany utrzymują checkout w miejscu."
+  ],
+  "57615e0335936983": [
+    "Nie udało się przygotować wątku ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmian",
+        "mr": "merge requesta",
+        "other": "pull requesta"
+      }
+    ],
+    "."
+  ],
+  "744327da29fbdb44": [
+    "Wklej adres URL ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmian",
+        "mr": "merge requesta",
+        "other": "pull requesta"
+      }
+    ],
+    ", polecenie checkoutu albo wpisz 123 / #123."
+  ],
+  "372fde79e43bc745": [
+    "Użyj adresu URL ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmian",
+        "mr": "merge requesta",
+        "other": "pull requesta"
+      }
+    ],
+    ", polecenia checkoutu, 123 albo #123."
+  ],
+  "22ab13452c9af08b": [
+    "Rozwiąż ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenie zmian",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " w ",
+    ["provider"],
+    ", a następnie utwórz szkic wątku w głównym repozytorium albo w dedykowanym katalogu roboczym."
+  ],
+  "287e7058664a2a5b": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenie zmian",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " URL, polecenie checkoutu lub #42"
+  ],
+  "ca6e82d8465d6d0b": ["#", ["number"], " · ", ["head"], " do ", ["base"]],
+  "67bc582c6ade2a55": [
+    [
+      "state",
+      "select",
+      {
+        "closed": "zamknięty",
+        "merged": "scalony",
+        "open": "otwarty",
+        "other": [["state"]]
+      }
+    ]
+  ],
+  "bc305367f8565619": [
+    "Rozwiązywanie ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmian",
+        "mr": "merge requesta",
+        "other": "pull requesta"
+      }
+    ],
+    "..."
+  ],
+  "599453e38fabc528": "Przygotowywanie lokalnego...",
+  "409d4e3b30b7277b": "Lokalnie",
+  "114edde9e2c5b90c": "Przygotowywanie katalogu roboczego...",
+  "c9f1f42e42062d68": "Katalog roboczy",
   "f49a87f1d9610d58": "Uruchamia się podczas uruchamiania wątku worktree i przy przywracaniu jego folderu",
   "98afc858aabb8604": "Uruchamia się podczas usuwania worktree wątku",
   "77369c0c51cb3b25": [
@@ -11454,6 +11596,7 @@
   "5a5b5cef22274c05": "Przekształć w wersję roboczą",
   "4da923a8a4e1a3ee": "Scal teraz",
   "817b8840be530998": "Wyłącz automatyczne scalanie",
+  "c868b348e6b2f4b0": "Usuń z kolejki",
   "1e849a5eb5bbdb8f": "Zaktualizuj gałąź",
   "4126e9ffcc03ecca": "Zatwierdź uruchomienie przepływów pracy",
   "c1a535a554850e83": [
@@ -11526,6 +11669,23 @@
   "8052c2981bcf08c8": "Zaktualizuj przez rebase",
   "594183b211bf509f": "W osobnym worktree",
   "0031327b61b11c26": "W tym repozytorium",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Automatyczne scalanie",
   "234204b40d0639b7": "Scalanie...",
   "4e4c2216dece760d": "Włączanie...",
@@ -11646,7 +11806,6 @@
   "9d7869aadd7bd073": "Nie udało się wczytać kolejnych komentarzy",
   "22c11a0a71dcce05": "Wykonano checkout tutaj",
   "08fe3f80641d31db": "Wykonano checkout",
-  "9c7f39f0755f6d53": "Wykonano checkout, ale bez potwierdzenia na najnowszym commicie",
   "d6d84e82fcee7616": [
     "Nie udało się przygotować checkoutu ",
     [
@@ -13132,9 +13291,7 @@
   "ff2683cc0fc0098e": ["Dodaj ", ["name"], " do ulubionych"],
   "f3f28e2408689268": "niestandardowy",
   "7a011c17a2c1423b": "Tryb szybki",
-  "d01cbbcbbb3545c6": "Przenieś w górę",
   "77ed3a8ee4c895f3": ["Przenieś ", ["name"], " wyżej"],
-  "020d18c320e5dd3f": "Przenieś w dół",
   "efea9381e4240de0": ["Przenieś ", ["name"], " niżej"],
   "33414e85d3d9f806": "Edytuj nazwę i opcje",
   "16acdbf70471d4a5": "Usuń model niestandardowy",
@@ -13830,6 +13987,7 @@
   "ea0324bb5ddefc34": "Czat: Nowy lokalny",
   "a12ba346e38de964": "Czat: Nowy bez projektu",
   "9885c51393e9dc11": "Czat: Znajdź",
+  "5e8bbccb58ddd7fe": "Czat: Zacytuj zaznaczenie",
   "8d71d280ab32e12a": "Edytor: Otwórz ulubiony",
   "7966c09e415a4f70": "Selektor modeli: Przełącz",
   "3f1877579ffd92cf": "Selektor modeli: Poprzedni dostawca",
@@ -14091,6 +14249,8 @@
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
+  "bfe8496c33b2169d": "Kompaktowanie w tle",
+  "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
   "889c35cc22f62748": "Brama MCP",
   "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
@@ -15971,6 +16131,7 @@
   "783bc75769839629": "Dodaj konto",
   "15c195c21d74e854": [["scope"], " ", ["tracker"], " dla ", ["project"]],
   "08cbda46f4044edb": "Niepowiązany",
+  "2acd0bdacd3ff624": "Brak dostępnych dostawców generowania tekstu.",
   "254a0df29d26ca17": "Mieszany",
   "3bf1007d65221692": "Użyj osobnego modelu agenta zapisu kontroli wersji",
   "74892f6cb1b355a4": "Użyj osobnego modelu przewodnika przeglądu",
@@ -16311,7 +16472,6 @@
     ["current"],
     ". Dyktowanie pozostanie wyłączone, dopóki nie wybierzesz innego modelu."
   ],
-  "2acd0bdacd3ff624": "Brak dostępnych dostawców generowania tekstu.",
   "cb68cc443bde7c35": "Użyj osobnego modelu czyszczenia",
   "d8f0cf01b570f653": [
     ["label"],
@@ -17482,10 +17642,10 @@
   "fa3837d4c1ecc882": "Podaj adres i kod parowania.",
   "d8b1351c5787e8ad": "Najpierw wypełnij wszystkie pola.",
   "8add4081e25298b3": "Odpowiedziano",
+  "d11234c744676a1e": ["Pokaż ", ["label"]],
   "e7c77952bcbefeed": ["Prośba o sekret: ", ["label"]],
-  "ed0e83be5c4c238b": "Pokaż",
-  "b3b64259d6648e1d": "Odrzuć",
   "22aa380db6f12f31": "Zapisz bezpiecznie",
+  "b3b64259d6648e1d": "Odrzuć",
   "04c01f2b2fd9f85e": "Wysłać ten raport zespołowi T3?",
   "fbdbaef6bdcb4a09": "To wszystko, co opuszcza Twój komputer. Nic nie zostanie wysłane, dopóki nie naciśniesz Wyślij.",
   "840a2c62208b6191": "Dołącz rozmowę",
@@ -17667,7 +17827,6 @@
   "507599d7da2f6883": "Zatrzymane",
   "518ab3d00c796a64": "Wynik wyszukiwania",
   "cebc83d08a9ca1ac": "Wyjście nie jest już dostępne.",
-  "0a669d9783403000": "Otwórz diff",
   "e294915783acc627": "Wywołanie narzędzia nie powiodło się",
   "8ecb601325fea12b": ["Otwórz ", ["title"]],
   "bbe34284050132a0": "Otwórz utworzony wątek",
@@ -17975,7 +18134,6 @@
   "36a859115a6595f4": "Edytuj w kompozytorze",
   "d636ea8968d17cf4": "Edytuj wiadomość w kolejce",
   "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
-  "c868b348e6b2f4b0": "Usuń z kolejki",
   "c40dd083ef2241c1": "Pokaż mniej",
   "a65ef296dab81f1b": [
     [
@@ -18865,6 +19023,30 @@
         "many": [["servers"], " serwerów"],
         "one": [["servers"], " serwer"],
         "other": [["servers"], " serwerów"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Zaktualizuj ",
+    [
+      "providers",
+      "plural",
+      {
+        "few": [["providers"], " dostawców"],
+        "many": [["providers"], " dostawców"],
+        "one": [["providers"], " dostawcę"],
+        "other": [["providers"], " dostawców"]
+      }
+    ],
+    " na ",
+    [
+      "machines",
+      "plural",
+      {
+        "few": [["machines"], " komputerach"],
+        "many": [["machines"], " komputerach"],
+        "one": [["machines"], " komputerze"],
+        "other": [["machines"], " komputerach"]
       }
     ]
   ],

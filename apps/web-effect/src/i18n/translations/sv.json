@@ -3912,6 +3912,8 @@
     ]
   ],
   "7ac271fd763812bc": "Köat meddelande",
+  "d01cbbcbbb3545c6": "Flytta upp",
+  "020d18c320e5dd3f": "Flytta ned",
   "97041f24cb34b781": "Kunde inte använda återställningskrediten.",
   "581c0a331106a4b4": "Kunde inte kontrollera den här anslutningens åtkomst till diagnostik och användning.",
   "89e943b7b71b1bef": "Den här anslutningen har inte åtkomst till diagnostik och användning.",
@@ -6519,6 +6521,9 @@
   "90c098b116be7fd7": "Ändra storlek på arbetsytepanelen",
   "b89d7e6572690055": "Öppna en yta",
   "2793dc72905c1a3f": "Öppna webbläsaren i en profil",
+  "de15a761c845d969": "Föregående träff",
+  "0a64b8e3c2f85eed": "Nästa träff",
+  "a5c773ea160bd33a": "Stäng sökningen",
   "1b604ba15b1939c0": "Öppna på värden",
   "9271f6464e102e5a": "Starta tråd",
   "3e8600bbd366d3b6": "Kopiera länk",
@@ -6668,6 +6673,18 @@
   "26219f91e1ed3059": ["Från ", ["branch"]],
   "cfda2965d282afc2": ["Gren: ", ["branch"]],
   "9ca05b5fe661652d": "Sök refs...",
+  "a4a93c4de965adfb": [
+    "Checka ut ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
   "b74a326b1d579acb": "Inga refs hittades.",
   "abe09be0859888d6": "aktuell",
   "35305496295eb206": "worktree",
@@ -6945,6 +6962,7 @@
   "b628586cd575faab": ["Stäng ", ["terminal"]],
   "b37ce41edd72b91c": "Terminaler",
   "c50efc9c6b5efdb4": ["Utdata från ", ["terminal"]],
+  "75564189a4660dd1": "Sök i terminalen",
   "05b9f9c7cbd9009d": "Ändra storlek på terminalen",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Inga terminalsessioner för den här tråden än.",
@@ -7350,6 +7368,7 @@
   "1f5e04895bb5ed00": ["Tråd, ", ["title"]],
   "392217ef284328ee": ["Läs tråden på ", ["label"]],
   "1ddb7b8a0c05f4ba": "Växla uppgift",
+  "0a669d9783403000": "Öppna diff",
   "5b1c5de444b1e917": "Det gick inte att ladda ned filen",
   "6c987c36a20ce867": "Försök igen.",
   "e466d85b01957916": "Det gick inte att öppna i webbläsaren",
@@ -7624,12 +7643,12 @@
   "c49b9856256d0529": "Tråden misslyckades",
   "3cfff9baf0809826": "Gästbegäran",
   "fdfb7966ab932a7c": "Input behövs",
-  "82c8341b89d7abbf": "Ta bort worktree:n också?",
-  "99a1e8b0fadf39c2": "Den här tråden är den enda som är länkad till den här worktree:n:",
   "e0cbb5c79ac6b295": "Det gick inte att ta bort worktree:n",
   "172d26ad9ab3c6e3": ["Kunde inte ta bort ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Den här anslutningen kan inte längre ta bort worktrees.",
   "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",
+  "82c8341b89d7abbf": "Ta bort worktree:n också?",
+  "99a1e8b0fadf39c2": "Den här tråden är den enda som är länkad till den här worktree:n:",
   "66c2203e8ec53f5e": "Kunde inte lägga till backend",
   "54012076139dd46f": "Det gick inte att lägga till backend.",
   "aed00530c8bb0c82": ["Lägga till backenden på ", ["origin"], "?"],
@@ -8121,7 +8140,10 @@
   "8da2cb2319c96a81": "Kasta",
   "30276660969a337e": "Fortsätt redigera",
   "5faaba2f94d48413": "Korta ned kommentaren",
+  "49e356fb6a8bc6f1": ["Spara i inmatningsfältet (", ["shortcut"], ")"],
   "55ea4384a5bea291": "Spara",
+  "b667ece21d884a48": ["Spara och skicka (", ["shortcut"], ")"],
+  "5b77aa0071e5b735": "Skicka",
   "a004925201ea5f96": ["Terminalutdrag, ", ["label"]],
   "26a132bd5031207b": ["Granskningskommentar, ", ["label"]],
   "3bc2316a45168232": ["Anteckning i förhandsvisning, ", ["label"]],
@@ -8339,12 +8361,14 @@
   "50fbd8d1734a2f2a": "Transkriberar…",
   "bcf43ae7b6c16ae5": "Städar upp…",
   "34a2e814d1437969": "Mikrofonen blockerad",
+  "e7f7a1847aaf1a15": "Ingen mikrofon hittades",
   "e2fe96d6d0d0df20": "Kunde inte starta",
   "bc532b0bba892d14": "Språket stöds inte",
   "ed7434ecdbb51112": "Röstinmatning är inte tillgänglig",
   "030c223510aac9d2": "Transkriberingen misslyckades",
   "10365074973908d6": "Röstinmatningen misslyckades",
   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
+  "34e472ad2c868a09": "Öppna röstinställningar",
   "f9106424bd118ead": "Försök igen",
   "6f2675f0185e0a7c": "Spela in igen",
   "991e292dfcee7568": ["Stäng (", ["shortcut"], ")"],
@@ -8871,9 +8895,6 @@
   "ad44ecf88755e999": "Faktisk bildstorlek",
   "e45372c7581bd054": ["Zooma ", ["name"]],
   "00599d4c3d46849e": "Sök i filen",
-  "de15a761c845d969": "Föregående träff",
-  "0a64b8e3c2f85eed": "Nästa träff",
-  "a5c773ea160bd33a": "Stäng sökningen",
   "edd2ca03885c8c63": "Sökvägen är en katalog eller specialfil, inte en vanlig fil.",
   "a2351e890e06560d": "Filen är binär och kan inte visas som text.",
   "2926a1b785e6fa61": "Den begärda sökvägen ligger utanför arbetsytan.",
@@ -9164,6 +9185,128 @@
   "b704172cf66b46a4": ["Mapp på ", ["machine"]],
   "302c4be415537a44": "Klona till dator",
   "e49538809b0d2537": ["Klona till ", ["machine"]],
+  "ecbacbb523d589e4": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "9c7f39f0755f6d53": "Utcheckad, men inte bekräftad på den senaste commiten",
+  "1a4a339d41cca074": [
+    "Den här utcheckningen kunde inte bekräftas på den senaste commiten i ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ],
+    ", så koden kan skilja sig. Lokala commits eller ocommittat arbete håller kvar en utcheckning där den är."
+  ],
+  "57615e0335936983": [
+    "Kunde inte förbereda tråd för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "744327da29fbdb44": [
+    "Klistra in en URL eller ett checkout-kommando för en ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", eller ange 123 / #123."
+  ],
+  "372fde79e43bc745": [
+    "Använd en URL eller ett checkout-kommando för en ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", 123 eller #123."
+  ],
+  "22ab13452c9af08b": [
+    "Hämta en ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " från ",
+    ["provider"],
+    " och skapa sedan utkasttråden i huvudrepot eller i en egen worktree."
+  ],
+  "287e7058664a2a5b": [
+    "URL för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    ", checkout-kommando eller #42"
+  ],
+  "ca6e82d8465d6d0b": ["#", ["number"], " · ", ["head"], " till ", ["base"]],
+  "67bc582c6ade2a55": [
+    [
+      "state",
+      "select",
+      {
+        "closed": "stängd",
+        "merged": "mergad",
+        "open": "öppen",
+        "other": [["state"]]
+      }
+    ]
+  ],
+  "bc305367f8565619": [
+    "Hämtar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "..."
+  ],
+  "599453e38fabc528": "Förbereder lokalt...",
+  "409d4e3b30b7277b": "Lokalt",
+  "114edde9e2c5b90c": "Förbereder worktree...",
+  "c9f1f42e42062d68": "Worktree",
   "f49a87f1d9610d58": "Körs när en worktree-tråd startar och när dess mapp återställs",
   "98afc858aabb8604": "Körs när en tråds worktree tas bort",
   "77369c0c51cb3b25": [
@@ -10405,6 +10548,7 @@
   "5a5b5cef22274c05": "Konvertera till utkast",
   "4da923a8a4e1a3ee": "Merga nu",
   "817b8840be530998": "Inaktivera automatisk merge",
+  "c868b348e6b2f4b0": "Ta bort från kön",
   "1e849a5eb5bbdb8f": "Uppdatera gren",
   "4126e9ffcc03ecca": "Godkänn att arbetsflöden körs",
   "c1a535a554850e83": [
@@ -10451,6 +10595,23 @@
   "8052c2981bcf08c8": "Uppdatera med rebase",
   "594183b211bf509f": "I en separat worktree",
   "0031327b61b11c26": "I det här repot",
+  "1957ad8996a70911": [
+    "I kö (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "låst",
+        "mergeable": "redo att slås ihop",
+        "other": "väntar på kontroller",
+        "queued": "väntar",
+        "unmergeable": "kan inte slås ihop"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Automatisk merge",
   "234204b40d0639b7": "Mergar...",
   "4e4c2216dece760d": "Aktiverar...",
@@ -10569,7 +10730,6 @@
   "9d7869aadd7bd073": "Fler kommentarer kunde inte läsas in",
   "22c11a0a71dcce05": "Utcheckad här",
   "08fe3f80641d31db": "Utcheckad",
-  "9c7f39f0755f6d53": "Utcheckad, men inte bekräftad på den senaste commiten",
   "d6d84e82fcee7616": [
     "Kunde inte förbereda utcheckning av ",
     [
@@ -11989,9 +12149,7 @@
   "ff2683cc0fc0098e": ["Lägg till ", ["name"], " i favoriter"],
   "f3f28e2408689268": "anpassad",
   "7a011c17a2c1423b": "Snabbläge",
-  "d01cbbcbbb3545c6": "Flytta upp",
   "77ed3a8ee4c895f3": ["Flytta upp ", ["name"]],
-  "020d18c320e5dd3f": "Flytta ned",
   "efea9381e4240de0": ["Flytta ned ", ["name"]],
   "33414e85d3d9f806": "Redigera namn och alternativ",
   "16acdbf70471d4a5": "Ta bort anpassad modell",
@@ -12650,6 +12808,7 @@
   "ea0324bb5ddefc34": "Chatt: ny lokal",
   "a12ba346e38de964": "Chatt: ny utan projekt",
   "9885c51393e9dc11": "Chatt: sök",
+  "5e8bbccb58ddd7fe": "Chatt: citera markering",
   "8d71d280ab32e12a": "Redigerare: öppna favorit",
   "7966c09e415a4f70": "Modellväljare: växla",
   "3f1877579ffd92cf": "Modellväljare: föregående leverantör",
@@ -12913,6 +13072,8 @@
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "b02798098387a77e": "Sparade överhoppade körningar",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
+  "bfe8496c33b2169d": "Komprimering i bakgrunden",
+  "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
   "889c35cc22f62748": "MCP-gateway",
   "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
@@ -14724,6 +14885,7 @@
   "783bc75769839629": "Lägg till konto",
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
   "08cbda46f4044edb": "Inte kopplad",
+  "2acd0bdacd3ff624": "Inga leverantörer för textgenerering tillgängliga.",
   "254a0df29d26ca17": "Blandat",
   "3bf1007d65221692": "Använd en separat modell för versionshanteringstexter",
   "74892f6cb1b355a4": "Använd en separat modell för granskningsguider",
@@ -15064,7 +15226,6 @@
     ["current"],
     ". Diktering är avstängd tills du väljer en annan modell."
   ],
-  "2acd0bdacd3ff624": "Inga leverantörer för textgenerering tillgängliga.",
   "cb68cc443bde7c35": "Använd en separat rensningsmodell",
   "d8f0cf01b570f653": [["label"], " kan inte transkribera ljud lokalt. Välj ett annat mål."],
   "7d1fd3fbb1a9e6ef": "Väljs i T3 Code-appen. Välj Av eller en miljö för att ändra det här.",
@@ -16029,10 +16190,10 @@
   "fa3837d4c1ecc882": "Ange adressen och parkopplingskoden.",
   "d8b1351c5787e8ad": "Fyll i alla fält först.",
   "8add4081e25298b3": "Besvarad",
+  "d11234c744676a1e": ["Visa ", ["label"]],
   "e7c77952bcbefeed": ["Begäran om hemlighet: ", ["label"]],
-  "ed0e83be5c4c238b": "Visa",
-  "b3b64259d6648e1d": "Avböj",
   "22aa380db6f12f31": "Spara säkert",
+  "b3b64259d6648e1d": "Avböj",
   "04c01f2b2fd9f85e": "Skicka den här rapporten till T3-teamet?",
   "fbdbaef6bdcb4a09": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "840a2c62208b6191": "Ta med konversationen",
@@ -16212,7 +16373,6 @@
   "507599d7da2f6883": "Stoppad",
   "518ab3d00c796a64": "Sökresultat",
   "cebc83d08a9ca1ac": "Utdata är inte längre tillgängliga.",
-  "0a669d9783403000": "Öppna diff",
   "e294915783acc627": "Verktygsanropet misslyckades",
   "8ecb601325fea12b": ["Öppna ", ["title"]],
   "bbe34284050132a0": "Öppna skapad tråd",
@@ -16516,7 +16676,6 @@
   "36a859115a6595f4": "Redigera i inmatningsfältet",
   "d636ea8968d17cf4": "Redigera köat meddelande",
   "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
-  "c868b348e6b2f4b0": "Ta bort från kön",
   "c40dd083ef2241c1": "Visa färre",
   "a65ef296dab81f1b": [
     [
@@ -17345,6 +17504,26 @@
       {
         "one": [["servers"], " server"],
         "other": [["servers"], " servrar"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Uppdatera ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ],
+    " på ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " dator"],
+        "other": [["machines"], " datorer"]
       }
     ]
   ],

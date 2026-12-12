@@ -3970,6 +3970,8 @@
     ]
   ],
   "7ac271fd763812bc": "Message en file d’attente",
+  "d01cbbcbbb3545c6": "Monter",
+  "020d18c320e5dd3f": "Descendre",
   "97041f24cb34b781": "Impossible d’utiliser le crédit de réinitialisation.",
   "581c0a331106a4b4": "Impossible de vérifier l’accès de cette connexion aux diagnostics et à l’utilisation.",
   "89e943b7b71b1bef": "Cette connexion n’a pas accès aux diagnostics et à l’utilisation.",
@@ -6621,6 +6623,9 @@
   "90c098b116be7fd7": "Redimensionner le panneau de l’espace de travail",
   "b89d7e6572690055": "Ouvrir une surface",
   "2793dc72905c1a3f": "Ouvrir le navigateur dans un profil",
+  "de15a761c845d969": "Résultat précédent",
+  "0a64b8e3c2f85eed": "Résultat suivant",
+  "a5c773ea160bd33a": "Fermer la recherche",
   "1b604ba15b1939c0": "Ouvrir sur l’hôte",
   "9271f6464e102e5a": "Démarrer un fil",
   "3e8600bbd366d3b6": "Copier le lien",
@@ -6770,6 +6775,18 @@
   "26219f91e1ed3059": ["Depuis ", ["branch"]],
   "cfda2965d282afc2": ["Branche : ", ["branch"]],
   "9ca05b5fe661652d": "Rechercher des refs...",
+  "a4a93c4de965adfb": [
+    "Extraire la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
   "b74a326b1d579acb": "Aucune ref trouvée.",
   "abe09be0859888d6": "actuelle",
   "35305496295eb206": "worktree",
@@ -7050,6 +7067,7 @@
   "b628586cd575faab": ["Fermer ", ["terminal"]],
   "b37ce41edd72b91c": "Terminaux",
   "c50efc9c6b5efdb4": ["Sortie de ", ["terminal"]],
+  "75564189a4660dd1": "Rechercher dans le terminal",
   "05b9f9c7cbd9009d": "Redimensionner le terminal",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Pas encore de session de terminal pour ce fil.",
@@ -7460,6 +7478,7 @@
   "1f5e04895bb5ed00": ["Fil, ", ["title"]],
   "392217ef284328ee": ["Lire le fil sur ", ["label"]],
   "1ddb7b8a0c05f4ba": "Cocher/décocher la tâche",
+  "0a669d9783403000": "Ouvrir le diff",
   "5b1c5de444b1e917": "Impossible de télécharger le fichier",
   "6c987c36a20ce867": "Veuillez réessayer.",
   "e466d85b01957916": "Impossible d’ouvrir dans le navigateur",
@@ -7742,12 +7761,12 @@
   "c49b9856256d0529": "Échec du fil",
   "3cfff9baf0809826": "Demande d’invité",
   "fdfb7966ab932a7c": "Réponse requise",
-  "82c8341b89d7abbf": "Supprimer aussi le worktree ?",
-  "99a1e8b0fadf39c2": "Ce fil est le seul associé à ce worktree :",
   "e0cbb5c79ac6b295": "Échec de la suppression du worktree",
   "172d26ad9ab3c6e3": ["Impossible de supprimer ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Cette connexion ne peut plus supprimer de worktrees.",
   "3599d3336a5a308f": "Worktree supprimé, mais l’actualisation du statut Git a échoué",
+  "82c8341b89d7abbf": "Supprimer aussi le worktree ?",
+  "99a1e8b0fadf39c2": "Ce fil est le seul associé à ce worktree :",
   "66c2203e8ec53f5e": "Impossible d’ajouter le backend",
   "54012076139dd46f": "Échec de l’ajout du backend.",
   "aed00530c8bb0c82": ["Ajouter le backend à l’adresse ", ["origin"], " ?"],
@@ -8243,7 +8262,10 @@
   "8da2cb2319c96a81": "Abandonner",
   "30276660969a337e": "Continuer la modification",
   "5faaba2f94d48413": "Raccourcir le commentaire",
+  "49e356fb6a8bc6f1": ["Enregistrer dans le brouillon (", ["shortcut"], ")"],
   "55ea4384a5bea291": "Enregistrer",
+  "b667ece21d884a48": ["Enregistrer et envoyer (", ["shortcut"], ")"],
+  "5b77aa0071e5b735": "Envoyer",
   "a004925201ea5f96": ["Extrait du terminal, ", ["label"]],
   "26a132bd5031207b": ["Commentaire de revue, ", ["label"]],
   "3bc2316a45168232": ["Annotation de l’aperçu, ", ["label"]],
@@ -8461,12 +8483,14 @@
   "50fbd8d1734a2f2a": "Transcription…",
   "bcf43ae7b6c16ae5": "Nettoyage…",
   "34a2e814d1437969": "Micro bloqué",
+  "e7f7a1847aaf1a15": "Aucun micro trouvé",
   "e2fe96d6d0d0df20": "Démarrage impossible",
   "bc532b0bba892d14": "Langue non prise en charge",
   "ed7434ecdbb51112": "Saisie vocale indisponible",
   "030c223510aac9d2": "Échec de la transcription",
   "10365074973908d6": "Échec de la saisie vocale",
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
+  "34e472ad2c868a09": "Ouvrir les paramètres vocaux",
   "f9106424bd118ead": "Réessayer",
   "6f2675f0185e0a7c": "Enregistrer à nouveau",
   "991e292dfcee7568": ["Ignorer (", ["shortcut"], ")"],
@@ -8991,9 +9015,6 @@
   "ad44ecf88755e999": "Taille réelle de l’image",
   "e45372c7581bd054": ["Zoomer sur ", ["name"]],
   "00599d4c3d46849e": "Rechercher dans le fichier",
-  "de15a761c845d969": "Résultat précédent",
-  "0a64b8e3c2f85eed": "Résultat suivant",
-  "a5c773ea160bd33a": "Fermer la recherche",
   "edd2ca03885c8c63": "Le chemin est un dossier ou un fichier spécial, pas un fichier ordinaire.",
   "a2351e890e06560d": "Le fichier est binaire et ne peut pas être affiché comme du texte.",
   "2926a1b785e6fa61": "Le chemin demandé est en dehors de l’espace de travail.",
@@ -9292,6 +9313,128 @@
   "b704172cf66b46a4": ["Dossier sur ", ["machine"]],
   "302c4be415537a44": "Cloner sur une machine",
   "e49538809b0d2537": ["Cloner sur ", ["machine"]],
+  "ecbacbb523d589e4": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "9c7f39f0755f6d53": "Récupérée, mais non confirmée sur le dernier commit",
+  "1a4a339d41cca074": [
+    "Cette extraction n’a pas pu être confirmée sur le dernier commit de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", son code peut donc différer. Les commits locaux ou le travail non commité maintiennent une extraction là où elle est."
+  ],
+  "57615e0335936983": [
+    "Impossible de préparer le fil de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "744327da29fbdb44": [
+    "Collez l’URL d’une ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", une commande d’extraction, ou saisissez 123 / #123."
+  ],
+  "372fde79e43bc745": [
+    "Utilisez l’URL d’une ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", une commande d’extraction, 123 ou #123."
+  ],
+  "22ab13452c9af08b": [
+    "Résolvez une ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " ",
+    ["provider"],
+    ", puis créez le fil brouillon dans le dépôt principal ou dans un worktree dédié."
+  ],
+  "287e7058664a2a5b": [
+    "URL de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    ", commande d’extraction ou #42"
+  ],
+  "ca6e82d8465d6d0b": ["#", ["number"], " · ", ["head"], " vers ", ["base"]],
+  "67bc582c6ade2a55": [
+    [
+      "state",
+      "select",
+      {
+        "closed": "fermée",
+        "merged": "fusionnée",
+        "open": "ouverte",
+        "other": [["state"]]
+      }
+    ]
+  ],
+  "bc305367f8565619": [
+    "Résolution de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "..."
+  ],
+  "599453e38fabc528": "Préparation en local...",
+  "409d4e3b30b7277b": "Local",
+  "114edde9e2c5b90c": "Préparation du worktree...",
+  "c9f1f42e42062d68": "Worktree",
   "f49a87f1d9610d58": "S’exécute au démarrage d’un fil dans un worktree et à la restauration de son dossier",
   "98afc858aabb8604": "S’exécute à la suppression du worktree d’un fil",
   "77369c0c51cb3b25": [
@@ -10554,6 +10697,7 @@
   "5a5b5cef22274c05": "Convertir en brouillon",
   "4da923a8a4e1a3ee": "Fusionner maintenant",
   "817b8840be530998": "Désactiver la fusion automatique",
+  "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "1e849a5eb5bbdb8f": "Mettre à jour la branche",
   "4126e9ffcc03ecca": "Autoriser l’exécution des workflows",
   "c1a535a554850e83": [
@@ -10600,6 +10744,23 @@
   "8052c2981bcf08c8": "Mettre à jour avec un rebase",
   "594183b211bf509f": "Dans un worktree séparé",
   "0031327b61b11c26": "Dans ce dépôt",
+  "1957ad8996a70911": [
+    "En file d’attente (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "verrouillée",
+        "mergeable": "prête à fusionner",
+        "other": "en attente des vérifications",
+        "queued": "en attente",
+        "unmergeable": "fusion impossible"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Fusion automatique",
   "234204b40d0639b7": "Fusion...",
   "4e4c2216dece760d": "Activation...",
@@ -10722,7 +10883,6 @@
   "9d7869aadd7bd073": "Impossible de charger plus de commentaires",
   "22c11a0a71dcce05": "Récupérée ici",
   "08fe3f80641d31db": "Récupérée",
-  "9c7f39f0755f6d53": "Récupérée, mais non confirmée sur le dernier commit",
   "d6d84e82fcee7616": [
     "Impossible de préparer l’extraction de la ",
     [
@@ -12142,9 +12302,7 @@
   "ff2683cc0fc0098e": ["Ajouter ", ["name"], " aux favoris"],
   "f3f28e2408689268": "personnalisé",
   "7a011c17a2c1423b": "Mode rapide",
-  "d01cbbcbbb3545c6": "Monter",
   "77ed3a8ee4c895f3": ["Monter ", ["name"]],
-  "020d18c320e5dd3f": "Descendre",
   "efea9381e4240de0": ["Descendre ", ["name"]],
   "33414e85d3d9f806": "Modifier le nom et les options",
   "16acdbf70471d4a5": "Supprimer le modèle personnalisé",
@@ -12810,6 +12968,7 @@
   "ea0324bb5ddefc34": "Discussion : nouvelle en local",
   "a12ba346e38de964": "Discussion : nouvelle sans projet",
   "9885c51393e9dc11": "Discussion : rechercher",
+  "5e8bbccb58ddd7fe": "Discussion : citer la sélection",
   "8d71d280ab32e12a": "Éditeur : ouvrir le favori",
   "7966c09e415a4f70": "Sélecteur de modèle : afficher/masquer",
   "3f1877579ffd92cf": "Sélecteur de modèle : fournisseur précédent",
@@ -13073,6 +13232,8 @@
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
+  "bfe8496c33b2169d": "Compactage en arrière-plan",
+  "ab8f35e31aabf233": "bêta compacter compactage contexte fenêtre de contexte résumer pause codex claude pi opencode",
   "889c35cc22f62748": "Passerelle MCP",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
@@ -14929,6 +15090,7 @@
   "783bc75769839629": "Ajouter un compte",
   "15c195c21d74e854": [["scope"], " ", ["tracker"], " pour ", ["project"]],
   "08cbda46f4044edb": "Non lié",
+  "2acd0bdacd3ff624": "Aucun fournisseur de génération de texte disponible.",
   "254a0df29d26ca17": "Mixte",
   "3bf1007d65221692": "Utiliser un modèle de rédaction distinct pour la gestion de versions",
   "74892f6cb1b355a4": "Utiliser un modèle distinct pour les guides de revue",
@@ -15269,7 +15431,6 @@
     ["current"],
     ". La dictée reste désactivée jusqu’à ce que vous choisissiez un autre modèle."
   ],
-  "2acd0bdacd3ff624": "Aucun fournisseur de génération de texte disponible.",
   "cb68cc443bde7c35": "Utiliser un modèle de nettoyage distinct",
   "d8f0cf01b570f653": [
     ["label"],
@@ -16234,10 +16395,10 @@
   "fa3837d4c1ecc882": "Saisissez l’adresse et le code d’appairage.",
   "d8b1351c5787e8ad": "Remplissez d’abord tous les champs.",
   "8add4081e25298b3": "Répondu",
+  "d11234c744676a1e": ["Afficher ", ["label"]],
   "e7c77952bcbefeed": ["Demande de secret : ", ["label"]],
-  "ed0e83be5c4c238b": "Afficher",
-  "b3b64259d6648e1d": "Refuser",
   "22aa380db6f12f31": "Enregistrer de façon sécurisée",
+  "b3b64259d6648e1d": "Refuser",
   "04c01f2b2fd9f85e": "Envoyer ce rapport à l'équipe T3 ?",
   "fbdbaef6bdcb4a09": "Voici tout ce qui quitte votre machine. Rien n'est envoyé tant que vous ne cliquez pas sur Envoyer.",
   "840a2c62208b6191": "Inclure la conversation",
@@ -16417,7 +16578,6 @@
   "507599d7da2f6883": "Arrêté",
   "518ab3d00c796a64": "Résultat de recherche",
   "cebc83d08a9ca1ac": "La sortie n’est plus disponible.",
-  "0a669d9783403000": "Ouvrir le diff",
   "e294915783acc627": "Échec de l’appel d’outil",
   "8ecb601325fea12b": ["Ouvrir ", ["title"]],
   "bbe34284050132a0": "Ouvrir le fil créé",
@@ -16723,7 +16883,6 @@
   "36a859115a6595f4": "Modifier dans la zone de saisie",
   "d636ea8968d17cf4": "Modifier le message en file d’attente",
   "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
-  "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "c40dd083ef2241c1": "Afficher moins",
   "a65ef296dab81f1b": [
     [
@@ -17578,6 +17737,26 @@
       {
         "one": [["servers"], " serveur mis à jour"],
         "other": [["servers"], " serveurs mis à jour"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Mettre à jour ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " fournisseur"],
+        "other": [["providers"], " fournisseurs"]
+      }
+    ],
+    " sur ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " machine"],
+        "other": [["machines"], " machines"]
       }
     ]
   ],

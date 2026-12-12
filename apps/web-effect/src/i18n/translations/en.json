@@ -3837,6 +3837,8 @@
     ]
   ],
   "7ac271fd763812bc": "Queued message",
+  "d01cbbcbbb3545c6": "Move up",
+  "020d18c320e5dd3f": "Move down",
   "97041f24cb34b781": "Could not use the reset credit.",
   "581c0a331106a4b4": "Could not check this connection's access to diagnostics and usage.",
   "89e943b7b71b1bef": "This connection does not have access to diagnostics and usage.",
@@ -6414,6 +6416,9 @@
   "90c098b116be7fd7": "Resize workspace panel",
   "b89d7e6572690055": "Open a surface",
   "2793dc72905c1a3f": "Open browser in a profile",
+  "de15a761c845d969": "Previous match",
+  "0a64b8e3c2f85eed": "Next match",
+  "a5c773ea160bd33a": "Close find",
   "1b604ba15b1939c0": "Open on host",
   "9271f6464e102e5a": "Start thread",
   "3e8600bbd366d3b6": "Copy link",
@@ -6557,6 +6562,18 @@
   "26219f91e1ed3059": ["From ", ["branch"]],
   "cfda2965d282afc2": ["Branch: ", ["branch"]],
   "9ca05b5fe661652d": "Search refs...",
+  "a4a93c4de965adfb": [
+    "Checkout ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
   "b74a326b1d579acb": "No refs found.",
   "abe09be0859888d6": "current",
   "35305496295eb206": "worktree",
@@ -6834,6 +6851,7 @@
   "b628586cd575faab": ["Close ", ["terminal"]],
   "b37ce41edd72b91c": "Terminals",
   "c50efc9c6b5efdb4": [["terminal"], " output"],
+  "75564189a4660dd1": "Find in terminal",
   "05b9f9c7cbd9009d": "Resize terminal",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "No terminal sessions for this thread yet.",
@@ -7183,6 +7201,7 @@
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
   "392217ef284328ee": ["Read the thread on ", ["label"]],
   "1ddb7b8a0c05f4ba": "Toggle task",
+  "0a669d9783403000": "Open diff",
   "5b1c5de444b1e917": "Could not download file",
   "6c987c36a20ce867": "Please try again.",
   "e466d85b01957916": "Unable to open in browser",
@@ -7444,12 +7463,12 @@
   "c49b9856256d0529": "Thread failed",
   "3cfff9baf0809826": "Guest request",
   "fdfb7966ab932a7c": "Input needed",
-  "82c8341b89d7abbf": "Delete the worktree too?",
-  "99a1e8b0fadf39c2": "This thread is the only one linked to this worktree:",
   "e0cbb5c79ac6b295": "Failed to delete worktree",
   "172d26ad9ab3c6e3": ["Could not remove ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "This connection can no longer remove worktrees.",
   "3599d3336a5a308f": "Worktree deleted, but Git status refresh failed",
+  "82c8341b89d7abbf": "Delete the worktree too?",
+  "99a1e8b0fadf39c2": "This thread is the only one linked to this worktree:",
   "66c2203e8ec53f5e": "Could not add backend",
   "54012076139dd46f": "Failed to add backend.",
   "aed00530c8bb0c82": ["Add the backend at ", ["origin"], "?"],
@@ -7913,7 +7932,10 @@
   "8da2cb2319c96a81": "Discard",
   "30276660969a337e": "Keep editing",
   "5faaba2f94d48413": "Shorten comment",
+  "49e356fb6a8bc6f1": ["Save to composer (", ["shortcut"], ")"],
   "55ea4384a5bea291": "Save",
+  "b667ece21d884a48": ["Save and send (", ["shortcut"], ")"],
+  "5b77aa0071e5b735": "Send",
   "a004925201ea5f96": ["Terminal excerpt, ", ["label"]],
   "26a132bd5031207b": ["Review comment, ", ["label"]],
   "3bc2316a45168232": ["Preview annotation, ", ["label"]],
@@ -8120,12 +8142,14 @@
   "50fbd8d1734a2f2a": "Transcribing…",
   "bcf43ae7b6c16ae5": "Cleaning up…",
   "34a2e814d1437969": "Mic blocked",
+  "e7f7a1847aaf1a15": "No mic found",
   "e2fe96d6d0d0df20": "Couldn’t start",
   "bc532b0bba892d14": "Language unsupported",
   "ed7434ecdbb51112": "Voice input unavailable",
   "030c223510aac9d2": "Transcription failed",
   "10365074973908d6": "Voice input failed",
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
+  "34e472ad2c868a09": "Open voice settings",
   "f9106424bd118ead": "Retry",
   "6f2675f0185e0a7c": "Record again",
   "991e292dfcee7568": ["Dismiss (", ["shortcut"], ")"],
@@ -8639,9 +8663,6 @@
   "ad44ecf88755e999": "Actual image size",
   "e45372c7581bd054": ["Zoom ", ["name"]],
   "00599d4c3d46849e": "Find in file",
-  "de15a761c845d969": "Previous match",
-  "0a64b8e3c2f85eed": "Next match",
-  "a5c773ea160bd33a": "Close find",
   "edd2ca03885c8c63": "The path is a directory or special file, not a regular file.",
   "a2351e890e06560d": "The file is binary and cannot be displayed as text.",
   "2926a1b785e6fa61": "The requested path is outside the workspace.",
@@ -8932,6 +8953,127 @@
   "b704172cf66b46a4": ["Folder on ", ["machine"]],
   "302c4be415537a44": "Clone to machine",
   "e49538809b0d2537": ["Clone to ", ["machine"]],
+  "ecbacbb523d589e4": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "9c7f39f0755f6d53": "Checked out, but not confirmed on the latest commit",
+  "1a4a339d41cca074": [
+    "This checkout could not be confirmed at the ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "'s latest commit, so its code may differ. Local commits or uncommitted work keep a checkout where it is."
+  ],
+  "57615e0335936983": [
+    "Failed to prepare ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " thread."
+  ],
+  "744327da29fbdb44": [
+    "Paste a ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " URL, checkout command, or enter 123 / #123."
+  ],
+  "372fde79e43bc745": [
+    "Use a ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " URL, checkout command, 123, or #123."
+  ],
+  "22ab13452c9af08b": [
+    "Resolve a ",
+    ["provider"],
+    " ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", then create the draft thread in the main repo or in a dedicated worktree."
+  ],
+  "287e7058664a2a5b": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " URL, checkout command, or #42"
+  ],
+  "ca6e82d8465d6d0b": ["#", ["number"], " · ", ["head"], " to ", ["base"]],
+  "67bc582c6ade2a55": [
+    [
+      "state",
+      "select",
+      {
+        "closed": "closed",
+        "merged": "merged",
+        "open": "open",
+        "other": [["state"]]
+      }
+    ]
+  ],
+  "bc305367f8565619": [
+    "Resolving ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "..."
+  ],
+  "599453e38fabc528": "Preparing local...",
+  "409d4e3b30b7277b": "Local",
+  "114edde9e2c5b90c": "Preparing worktree...",
+  "c9f1f42e42062d68": "Worktree",
   "f49a87f1d9610d58": "Runs when a worktree thread starts, and when its folder is restored",
   "98afc858aabb8604": "Runs when a thread's worktree is removed",
   "77369c0c51cb3b25": [
@@ -10181,6 +10323,7 @@
   "5a5b5cef22274c05": "Convert to draft",
   "4da923a8a4e1a3ee": "Merge now",
   "817b8840be530998": "Disable auto-merge",
+  "c868b348e6b2f4b0": "Remove from queue",
   "1e849a5eb5bbdb8f": "Update branch",
   "4126e9ffcc03ecca": "Approve workflows to run",
   "c1a535a554850e83": [
@@ -10240,6 +10383,23 @@
   "8052c2981bcf08c8": "Update with rebase",
   "594183b211bf509f": "In a separate worktree",
   "0031327b61b11c26": "In this repository",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Auto-merge",
   "234204b40d0639b7": "Merging...",
   "4e4c2216dece760d": "Enabling...",
@@ -10364,7 +10524,6 @@
   "9d7869aadd7bd073": "More comments could not be loaded",
   "22c11a0a71dcce05": "Checked out here",
   "08fe3f80641d31db": "Checked out",
-  "9c7f39f0755f6d53": "Checked out, but not confirmed on the latest commit",
   "d6d84e82fcee7616": [
     "Could not prepare the ",
     [
@@ -11735,9 +11894,7 @@
   "ff2683cc0fc0098e": ["Add ", ["name"], " to favorites"],
   "f3f28e2408689268": "custom",
   "7a011c17a2c1423b": "Fast mode",
-  "d01cbbcbbb3545c6": "Move up",
   "77ed3a8ee4c895f3": ["Move ", ["name"], " up"],
-  "020d18c320e5dd3f": "Move down",
   "efea9381e4240de0": ["Move ", ["name"], " down"],
   "33414e85d3d9f806": "Edit name and options",
   "16acdbf70471d4a5": "Remove custom model",
@@ -12387,6 +12544,7 @@
   "ea0324bb5ddefc34": "Chat: New Local",
   "a12ba346e38de964": "Chat: New Without Project",
   "9885c51393e9dc11": "Chat: Find",
+  "5e8bbccb58ddd7fe": "Chat: Cite Selection",
   "8d71d280ab32e12a": "Editor: Open Favorite",
   "7966c09e415a4f70": "Model Picker: Toggle",
   "3f1877579ffd92cf": "Model Picker: Previous Provider",
@@ -12646,6 +12804,8 @@
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "b02798098387a77e": "Skipped runs kept",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
+  "bfe8496c33b2169d": "Background compaction",
+  "ab8f35e31aabf233": "beta compact compaction context window summarize pause codex claude pi opencode",
   "889c35cc22f62748": "MCP gateway",
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
@@ -14414,6 +14574,7 @@
   "783bc75769839629": "Add account",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
   "08cbda46f4044edb": "Not bound",
+  "2acd0bdacd3ff624": "No text generation providers available.",
   "254a0df29d26ca17": "Mixed",
   "3bf1007d65221692": "Use a separate source control writer model",
   "74892f6cb1b355a4": "Use a separate review guide model",
@@ -14741,7 +14902,6 @@
     ["current"],
     ". Dictation stays off until you choose another model."
   ],
-  "2acd0bdacd3ff624": "No text generation providers available.",
   "cb68cc443bde7c35": "Use a separate cleanup model",
   "d8f0cf01b570f653": [["label"], " can’t transcribe audio locally. Choose another destination."],
   "7d1fd3fbb1a9e6ef": "Chosen in the T3 Code app. Pick Off or an environment to change it here.",
@@ -15680,10 +15840,10 @@
   "fa3837d4c1ecc882": "Enter the address and pairing code.",
   "d8b1351c5787e8ad": "Fill in every field first.",
   "8add4081e25298b3": "Answered",
+  "d11234c744676a1e": ["Show ", ["label"]],
   "e7c77952bcbefeed": ["Secret request: ", ["label"]],
-  "ed0e83be5c4c238b": "Show",
-  "b3b64259d6648e1d": "Decline",
   "22aa380db6f12f31": "Save securely",
+  "b3b64259d6648e1d": "Decline",
   "04c01f2b2fd9f85e": "Send this report to the T3 team?",
   "fbdbaef6bdcb4a09": "This is everything that leaves your machine. Nothing is sent unless you press Send.",
   "840a2c62208b6191": "Include the conversation",
@@ -15863,7 +16023,6 @@
   "507599d7da2f6883": "Stopped",
   "518ab3d00c796a64": "Search result",
   "cebc83d08a9ca1ac": "Output is no longer available.",
-  "0a669d9783403000": "Open diff",
   "e294915783acc627": "Tool call failed",
   "8ecb601325fea12b": ["Open ", ["title"]],
   "bbe34284050132a0": "Open created thread",
@@ -16163,7 +16322,6 @@
   "36a859115a6595f4": "Edit in the composer",
   "d636ea8968d17cf4": "Edit queued message",
   "2dc9aa6d357cd5bd": "Remove queued message",
-  "c868b348e6b2f4b0": "Remove from queue",
   "c40dd083ef2241c1": "Show fewer",
   "a65ef296dab81f1b": [
     [
@@ -17002,6 +17160,26 @@
       {
         "one": [["servers"], " server"],
         "other": [["servers"], " servers"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Update ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ],
+    " on ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " machine"],
+        "other": [["machines"], " machines"]
       }
     ]
   ],

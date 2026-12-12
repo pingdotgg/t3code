@@ -3941,6 +3941,8 @@
     ]
   ],
   "7ac271fd763812bc": "Mensaje en cola",
+  "d01cbbcbbb3545c6": "Subir",
+  "020d18c320e5dd3f": "Bajar",
   "97041f24cb34b781": "No se pudo usar el crédito de restablecimiento.",
   "581c0a331106a4b4": "No se pudo comprobar el acceso de esta conexión al diagnóstico y al uso.",
   "89e943b7b71b1bef": "Esta conexión no tiene acceso al diagnóstico ni al uso.",
@@ -6576,6 +6578,9 @@
   "90c098b116be7fd7": "Redimensionar panel del espacio de trabajo",
   "b89d7e6572690055": "Abrir una vista",
   "2793dc72905c1a3f": "Abrir el navegador en un perfil",
+  "de15a761c845d969": "Coincidencia anterior",
+  "0a64b8e3c2f85eed": "Coincidencia siguiente",
+  "a5c773ea160bd33a": "Cerrar búsqueda",
   "1b604ba15b1939c0": "Abrir en el host",
   "9271f6464e102e5a": "Iniciar hilo",
   "3e8600bbd366d3b6": "Copiar enlace",
@@ -6725,6 +6730,17 @@
   "26219f91e1ed3059": ["Desde ", ["branch"]],
   "cfda2965d282afc2": ["Rama: ", ["branch"]],
   "9ca05b5fe661652d": "Buscar refs...",
+  "a4a93c4de965adfb": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Hacer checkout de la solicitud de cambios",
+        "mr": "Hacer checkout de la merge request",
+        "other": "Hacer checkout de la pull request"
+      }
+    ]
+  ],
   "b74a326b1d579acb": "No se encontraron refs.",
   "abe09be0859888d6": "actual",
   "35305496295eb206": "worktree",
@@ -7001,6 +7017,7 @@
   "b628586cd575faab": ["Cerrar ", ["terminal"]],
   "b37ce41edd72b91c": "Terminales",
   "c50efc9c6b5efdb4": ["Salida de ", ["terminal"]],
+  "75564189a4660dd1": "Buscar en la terminal",
   "05b9f9c7cbd9009d": "Redimensionar terminal",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Aún no hay sesiones de terminal en este hilo.",
@@ -7413,6 +7430,7 @@
   "1f5e04895bb5ed00": ["Hilo, ", ["title"]],
   "392217ef284328ee": ["Leer el hilo en ", ["label"]],
   "1ddb7b8a0c05f4ba": "Alternar tarea",
+  "0a669d9783403000": "Abrir diff",
   "5b1c5de444b1e917": "No se pudo descargar el archivo",
   "6c987c36a20ce867": "Vuelve a intentarlo.",
   "e466d85b01957916": "No se puede abrir en el navegador",
@@ -7692,12 +7710,12 @@
   "c49b9856256d0529": "El hilo falló",
   "3cfff9baf0809826": "Solicitud de invitado",
   "fdfb7966ab932a7c": "Se necesita una respuesta",
-  "82c8341b89d7abbf": "¿Eliminar también el worktree?",
-  "99a1e8b0fadf39c2": "Este hilo es el único vinculado a este worktree:",
   "e0cbb5c79ac6b295": "No se pudo eliminar el worktree",
   "172d26ad9ab3c6e3": ["No se pudo quitar ", ["path"], ". ", ["message"]],
   "0ee960d023f87dd9": "Esta conexión ya no puede quitar worktrees.",
   "3599d3336a5a308f": "Worktree eliminado, pero falló la actualización del estado de Git",
+  "82c8341b89d7abbf": "¿Eliminar también el worktree?",
+  "99a1e8b0fadf39c2": "Este hilo es el único vinculado a este worktree:",
   "66c2203e8ec53f5e": "No se pudo añadir el backend",
   "54012076139dd46f": "No se pudo añadir el backend.",
   "aed00530c8bb0c82": ["¿Añadir el backend en ", ["origin"], "?"],
@@ -8189,7 +8207,10 @@
   "8da2cb2319c96a81": "Descartar",
   "30276660969a337e": "Seguir editando",
   "5faaba2f94d48413": "Acortar comentario",
+  "49e356fb6a8bc6f1": ["Guardar en el editor (", ["shortcut"], ")"],
   "55ea4384a5bea291": "Guardar",
+  "b667ece21d884a48": ["Guardar y enviar (", ["shortcut"], ")"],
+  "5b77aa0071e5b735": "Enviar",
   "a004925201ea5f96": ["Fragmento de terminal, ", ["label"]],
   "26a132bd5031207b": ["Comentario de revisión, ", ["label"]],
   "3bc2316a45168232": ["Anotación de la vista previa, ", ["label"]],
@@ -8413,12 +8434,14 @@
   "50fbd8d1734a2f2a": "Transcribiendo…",
   "bcf43ae7b6c16ae5": "Limpiando…",
   "34a2e814d1437969": "Micrófono bloqueado",
+  "e7f7a1847aaf1a15": "Micrófono no encontrado",
   "e2fe96d6d0d0df20": "No se pudo iniciar",
   "bc532b0bba892d14": "Idioma no compatible",
   "ed7434ecdbb51112": "Entrada de voz no disponible",
   "030c223510aac9d2": "Falló la transcripción",
   "10365074973908d6": "Falló la entrada de voz",
   "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
+  "34e472ad2c868a09": "Abrir ajustes de voz",
   "f9106424bd118ead": "Reintentar",
   "6f2675f0185e0a7c": "Grabar de nuevo",
   "991e292dfcee7568": ["Descartar (", ["shortcut"], ")"],
@@ -8947,9 +8970,6 @@
   "ad44ecf88755e999": "Tamaño real de la imagen",
   "e45372c7581bd054": ["Zoom de ", ["name"]],
   "00599d4c3d46849e": "Buscar en el archivo",
-  "de15a761c845d969": "Coincidencia anterior",
-  "0a64b8e3c2f85eed": "Coincidencia siguiente",
-  "a5c773ea160bd33a": "Cerrar búsqueda",
   "edd2ca03885c8c63": "La ruta es un directorio o un archivo especial, no un archivo normal.",
   "a2351e890e06560d": "El archivo es binario y no se puede mostrar como texto.",
   "2926a1b785e6fa61": "La ruta solicitada está fuera del espacio de trabajo.",
@@ -9244,6 +9264,128 @@
   "b704172cf66b46a4": ["Carpeta en ", ["machine"]],
   "302c4be415537a44": "Clonar en una máquina",
   "e49538809b0d2537": ["Clonar en ", ["machine"]],
+  "ecbacbb523d589e4": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
+  "9c7f39f0755f6d53": "Checkout hecho, pero no confirmado en el último commit",
+  "1a4a339d41cca074": [
+    "No se pudo confirmar que este checkout esté en el último commit de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", así que su código puede ser distinto. Los commits locales o el trabajo sin commit mantienen el checkout donde está."
+  ],
+  "57615e0335936983": [
+    "No se pudo preparar el hilo de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "744327da29fbdb44": [
+    "Pega la URL de una ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", un comando de checkout o escribe 123 / #123."
+  ],
+  "372fde79e43bc745": [
+    "Usa la URL de una ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", un comando de checkout, 123 o #123."
+  ],
+  "22ab13452c9af08b": [
+    "Resuelve una ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " de ",
+    ["provider"],
+    " y crea el hilo borrador en el repositorio principal o en un worktree dedicado."
+  ],
+  "287e7058664a2a5b": [
+    "URL de ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    ", comando de checkout o #42"
+  ],
+  "ca6e82d8465d6d0b": ["#", ["number"], " · ", ["head"], " a ", ["base"]],
+  "67bc582c6ade2a55": [
+    [
+      "state",
+      "select",
+      {
+        "closed": "cerrada",
+        "merged": "fusionada",
+        "open": "abierta",
+        "other": [["state"]]
+      }
+    ]
+  ],
+  "bc305367f8565619": [
+    "Resolviendo ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "..."
+  ],
+  "599453e38fabc528": "Preparando local...",
+  "409d4e3b30b7277b": "Local",
+  "114edde9e2c5b90c": "Preparando el worktree...",
+  "c9f1f42e42062d68": "Worktree",
   "f49a87f1d9610d58": "Se ejecuta cuando empieza un hilo en un worktree y cuando se restaura su carpeta",
   "98afc858aabb8604": "Se ejecuta cuando se elimina el worktree de un hilo",
   "77369c0c51cb3b25": [
@@ -10507,6 +10649,7 @@
   "5a5b5cef22274c05": "Convertir en borrador",
   "4da923a8a4e1a3ee": "Fusionar ahora",
   "817b8840be530998": "Desactivar la fusión automática",
+  "c868b348e6b2f4b0": "Quitar de la cola",
   "1e849a5eb5bbdb8f": "Actualizar rama",
   "4126e9ffcc03ecca": "Aprobar la ejecución de los flujos de trabajo",
   "c1a535a554850e83": [
@@ -10553,6 +10696,23 @@
   "8052c2981bcf08c8": "Actualizar con rebase",
   "594183b211bf509f": "En un worktree separado",
   "0031327b61b11c26": "En este repositorio",
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Fusión automática",
   "234204b40d0639b7": "Fusionando...",
   "4e4c2216dece760d": "Activando...",
@@ -10675,7 +10835,6 @@
   "9d7869aadd7bd073": "No se pudieron cargar más comentarios",
   "22c11a0a71dcce05": "Checkout hecho aquí",
   "08fe3f80641d31db": "Checkout hecho",
-  "9c7f39f0755f6d53": "Checkout hecho, pero no confirmado en el último commit",
   "d6d84e82fcee7616": [
     "No se pudo preparar el checkout de la ",
     [
@@ -12101,9 +12260,7 @@
   "ff2683cc0fc0098e": ["Añadir ", ["name"], " a favoritos"],
   "f3f28e2408689268": "personalizado",
   "7a011c17a2c1423b": "Modo rápido",
-  "d01cbbcbbb3545c6": "Subir",
   "77ed3a8ee4c895f3": ["Subir ", ["name"]],
-  "020d18c320e5dd3f": "Bajar",
   "efea9381e4240de0": ["Bajar ", ["name"]],
   "33414e85d3d9f806": "Editar nombre y opciones",
   "16acdbf70471d4a5": "Quitar modelo personalizado",
@@ -12765,6 +12922,7 @@
   "ea0324bb5ddefc34": "Chat: nuevo local",
   "a12ba346e38de964": "Chat: nuevo sin proyecto",
   "9885c51393e9dc11": "Chat: buscar",
+  "5e8bbccb58ddd7fe": "Chat: citar selección",
   "8d71d280ab32e12a": "Editor: abrir favorito",
   "7966c09e415a4f70": "Selector de modelos: alternar",
   "3f1877579ffd92cf": "Selector de modelos: proveedor anterior",
@@ -13024,6 +13182,8 @@
   "250a9fc4b7e8bbda": "beta flujo de trabajo workflow ejecuciones duraderas automatización pasos programación webhook carpeta",
   "b02798098387a77e": "Ejecuciones omitidas conservadas",
   "ad9c3407cab83d7a": "workflow flujo historial retención eliminar antiguas ejecuciones omitidas webhook history retention skipped runs",
+  "bfe8496c33b2169d": "Compactación en segundo plano",
+  "ab8f35e31aabf233": "beta compactar compactación contexto ventana de contexto resumir pausa codex claude pi opencode",
   "889c35cc22f62748": "Pasarela MCP",
   "68cb5aca87d53d1d": "beta mcp servidor pasarela gateway iniciar sesión oauth token claude codex conector proxy",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
@@ -14860,6 +15020,7 @@
   "783bc75769839629": "Añadir cuenta",
   "15c195c21d74e854": [["scope"], " de ", ["tracker"], " para ", ["project"]],
   "08cbda46f4044edb": "Sin vincular",
+  "2acd0bdacd3ff624": "No hay proveedores de generación de texto disponibles.",
   "254a0df29d26ca17": "Mixto",
   "3bf1007d65221692": "Usar un modelo de escritura distinto para el control de versiones",
   "74892f6cb1b355a4": "Usar un modelo distinto para la guía de revisión",
@@ -15200,7 +15361,6 @@
     ["current"],
     ". El dictado sigue desactivado hasta que elijas otro modelo."
   ],
-  "2acd0bdacd3ff624": "No hay proveedores de generación de texto disponibles.",
   "cb68cc443bde7c35": "Usar un modelo de limpieza distinto",
   "d8f0cf01b570f653": [["label"], " no puede transcribir audio localmente. Elige otro destino."],
   "7d1fd3fbb1a9e6ef": "Elegido en la app de T3 Code. Elige Desactivado o un entorno para cambiarlo aquí.",
@@ -16158,10 +16318,10 @@
   "fa3837d4c1ecc882": "Introduce la dirección y el código de emparejamiento.",
   "d8b1351c5787e8ad": "Rellena antes todos los campos.",
   "8add4081e25298b3": "Respondida",
+  "d11234c744676a1e": ["Mostrar ", ["label"]],
   "e7c77952bcbefeed": ["Solicitud de secreto: ", ["label"]],
-  "ed0e83be5c4c238b": "Mostrar",
-  "b3b64259d6648e1d": "Rechazar",
   "22aa380db6f12f31": "Guardar de forma segura",
+  "b3b64259d6648e1d": "Rechazar",
   "04c01f2b2fd9f85e": "¿Enviar este informe al equipo de T3?",
   "fbdbaef6bdcb4a09": "Esto es todo lo que sale de tu máquina. No se envía nada hasta que pulses Enviar.",
   "840a2c62208b6191": "Incluir la conversación",
@@ -16341,7 +16501,6 @@
   "507599d7da2f6883": "Detenido",
   "518ab3d00c796a64": "Resultado de búsqueda",
   "cebc83d08a9ca1ac": "La salida ya no está disponible.",
-  "0a669d9783403000": "Abrir diff",
   "e294915783acc627": "Falló la llamada a herramienta",
   "8ecb601325fea12b": ["Abrir ", ["title"]],
   "bbe34284050132a0": "Abrir el hilo creado",
@@ -16645,7 +16804,6 @@
   "36a859115a6595f4": "Editar en el cuadro de mensaje",
   "d636ea8968d17cf4": "Editar mensaje en cola",
   "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
-  "c868b348e6b2f4b0": "Quitar de la cola",
   "c40dd083ef2241c1": "Mostrar menos",
   "a65ef296dab81f1b": [
     [
@@ -17498,6 +17656,26 @@
       {
         "one": ["Se actualizó ", ["servers"], " servidor"],
         "other": ["Se actualizaron ", ["servers"], " servidores"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Actualizar ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " proveedor"],
+        "other": [["providers"], " proveedores"]
+      }
+    ],
+    " en ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " máquina"],
+        "other": [["machines"], " máquinas"]
       }
     ]
   ],

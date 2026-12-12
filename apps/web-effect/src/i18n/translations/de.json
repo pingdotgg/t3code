@@ -3982,6 +3982,8 @@
     ]
   ],
   "7ac271fd763812bc": "Eingereihte Nachricht",
+  "d01cbbcbbb3545c6": "Nach oben",
+  "020d18c320e5dd3f": "Nach unten",
   "97041f24cb34b781": "Das Reset-Guthaben konnte nicht verwendet werden.",
   "581c0a331106a4b4": "Der Zugriff dieser Verbindung auf Diagnose und Nutzung konnte nicht geprüft werden.",
   "89e943b7b71b1bef": "Diese Verbindung hat keinen Zugriff auf Diagnose und Nutzung.",
@@ -6638,6 +6640,9 @@
   "90c098b116be7fd7": "Größe des Arbeitsbereich-Panels ändern",
   "b89d7e6572690055": "Eine Ansicht öffnen",
   "2793dc72905c1a3f": "Browser in einem Profil öffnen",
+  "de15a761c845d969": "Vorheriger Treffer",
+  "0a64b8e3c2f85eed": "Nächster Treffer",
+  "a5c773ea160bd33a": "Suche schließen",
   "1b604ba15b1939c0": "Auf dem Host öffnen",
   "9271f6464e102e5a": "Thread starten",
   "3e8600bbd366d3b6": "Link kopieren",
@@ -6787,6 +6792,17 @@
   "26219f91e1ed3059": ["Von ", ["branch"]],
   "cfda2965d282afc2": ["Branch: ", ["branch"]],
   "9ca05b5fe661652d": "Refs durchsuchen...",
+  "a4a93c4de965adfb": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage auschecken",
+        "mr": "Merge Request auschecken",
+        "other": "Pull Request auschecken"
+      }
+    ]
+  ],
   "b74a326b1d579acb": "Keine Refs gefunden.",
   "abe09be0859888d6": "aktuell",
   "35305496295eb206": "Worktree",
@@ -7059,6 +7075,7 @@
   "b628586cd575faab": [["terminal"], " schließen"],
   "b37ce41edd72b91c": "Terminals",
   "c50efc9c6b5efdb4": ["Ausgabe von ", ["terminal"]],
+  "75564189a4660dd1": "Im Terminal suchen",
   "05b9f9c7cbd9009d": "Terminal in der Größe ändern",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Noch keine Terminal-Sitzungen für diesen Thread.",
@@ -7469,6 +7486,7 @@
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
   "392217ef284328ee": ["Thread auf ", ["label"], " lesen"],
   "1ddb7b8a0c05f4ba": "Aufgabe umschalten",
+  "0a669d9783403000": "Diff öffnen",
   "5b1c5de444b1e917": "Datei konnte nicht heruntergeladen werden",
   "6c987c36a20ce867": "Bitte versuche es erneut.",
   "e466d85b01957916": "Kann nicht im Browser geöffnet werden",
@@ -7748,12 +7766,12 @@
   "c49b9856256d0529": "Thread fehlgeschlagen",
   "3cfff9baf0809826": "Gastanfrage",
   "fdfb7966ab932a7c": "Eingabe nötig",
-  "82c8341b89d7abbf": "Den Worktree auch löschen?",
-  "99a1e8b0fadf39c2": "Dieser Thread ist der einzige, der mit diesem Worktree verknüpft ist:",
   "e0cbb5c79ac6b295": "Worktree konnte nicht gelöscht werden",
   "172d26ad9ab3c6e3": [["path"], " konnte nicht entfernt werden. ", ["message"]],
   "0ee960d023f87dd9": "Diese Verbindung kann keine Worktrees mehr entfernen.",
   "3599d3336a5a308f": "Worktree gelöscht, aber der Git-Status konnte nicht aktualisiert werden",
+  "82c8341b89d7abbf": "Den Worktree auch löschen?",
+  "99a1e8b0fadf39c2": "Dieser Thread ist der einzige, der mit diesem Worktree verknüpft ist:",
   "66c2203e8ec53f5e": "Backend konnte nicht hinzugefügt werden",
   "54012076139dd46f": "Backend konnte nicht hinzugefügt werden.",
   "aed00530c8bb0c82": ["Das Backend unter ", ["origin"], " hinzufügen?"],
@@ -8254,7 +8272,10 @@
   "8da2cb2319c96a81": "Verwerfen",
   "30276660969a337e": "Weiter bearbeiten",
   "5faaba2f94d48413": "Kommentar kürzen",
+  "49e356fb6a8bc6f1": ["Im Eingabefeld speichern (", ["shortcut"], ")"],
   "55ea4384a5bea291": "Speichern",
+  "b667ece21d884a48": ["Speichern und senden (", ["shortcut"], ")"],
+  "5b77aa0071e5b735": "Senden",
   "a004925201ea5f96": ["Terminal-Auszug, ", ["label"]],
   "26a132bd5031207b": ["Review-Kommentar, ", ["label"]],
   "3bc2316a45168232": ["Vorschau-Anmerkung, ", ["label"]],
@@ -8472,12 +8493,14 @@
   "50fbd8d1734a2f2a": "Wird transkribiert…",
   "bcf43ae7b6c16ae5": "Wird bereinigt…",
   "34a2e814d1437969": "Mikrofon blockiert",
+  "e7f7a1847aaf1a15": "Kein Mikrofon gefunden",
   "e2fe96d6d0d0df20": "Start fehlgeschlagen",
   "bc532b0bba892d14": "Sprache nicht unterstützt",
   "ed7434ecdbb51112": "Spracheingabe nicht verfügbar",
   "030c223510aac9d2": "Transkription fehlgeschlagen",
   "10365074973908d6": "Spracheingabe fehlgeschlagen",
   "a3edb5a4f8bb2dce": "Fehler der Spracheingabe schließen",
+  "34e472ad2c868a09": "Spracheinstellungen öffnen",
   "f9106424bd118ead": "Wiederholen",
   "6f2675f0185e0a7c": "Erneut aufnehmen",
   "991e292dfcee7568": ["Schließen (", ["shortcut"], ")"],
@@ -9010,9 +9033,6 @@
   "ad44ecf88755e999": "Tatsächliche Bildgröße",
   "e45372c7581bd054": [["name"], " zoomen"],
   "00599d4c3d46849e": "In Datei suchen",
-  "de15a761c845d969": "Vorheriger Treffer",
-  "0a64b8e3c2f85eed": "Nächster Treffer",
-  "a5c773ea160bd33a": "Suche schließen",
   "edd2ca03885c8c63": "Der Pfad ist ein Verzeichnis oder eine Spezialdatei, keine normale Datei.",
   "a2351e890e06560d": "Die Datei ist binär und kann nicht als Text angezeigt werden.",
   "2926a1b785e6fa61": "Der angeforderte Pfad liegt außerhalb des Arbeitsbereichs.",
@@ -9310,6 +9330,124 @@
   "b704172cf66b46a4": ["Ordner auf ", ["machine"]],
   "302c4be415537a44": "Auf Rechner klonen",
   "e49538809b0d2537": ["Auf ", ["machine"], " klonen"],
+  "ecbacbb523d589e4": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage",
+        "mr": "Merge Request",
+        "other": "Pull Request"
+      }
+    ]
+  ],
+  "9c7f39f0755f6d53": "Ausgecheckt, aber nicht auf dem neuesten Commit bestätigt",
+  "1a4a339d41cca074": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Dieser Checkout konnte nicht als auf dem neuesten Commit der Änderungsanfrage bestätigt werden, daher kann sein Code abweichen. Lokale Commits oder nicht committete Arbeit halten einen Checkout an seiner Stelle.",
+        "mr": "Dieser Checkout konnte nicht als auf dem neuesten Commit des Merge Requests bestätigt werden, daher kann sein Code abweichen. Lokale Commits oder nicht committete Arbeit halten einen Checkout an seiner Stelle.",
+        "other": "Dieser Checkout konnte nicht als auf dem neuesten Commit des Pull Requests bestätigt werden, daher kann sein Code abweichen. Lokale Commits oder nicht committete Arbeit halten einen Checkout an seiner Stelle."
+      }
+    ]
+  ],
+  "57615e0335936983": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Thread für die Änderungsanfrage konnte nicht vorbereitet werden.",
+        "mr": "Thread für den Merge Request konnte nicht vorbereitet werden.",
+        "other": "Thread für den Pull Request konnte nicht vorbereitet werden."
+      }
+    ]
+  ],
+  "744327da29fbdb44": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Füge eine Änderungsanfrage-URL oder einen Checkout-Befehl ein oder gib 123 / #123 ein.",
+        "mr": "Füge eine Merge-Request-URL oder einen Checkout-Befehl ein oder gib 123 / #123 ein.",
+        "other": "Füge eine Pull-Request-URL oder einen Checkout-Befehl ein oder gib 123 / #123 ein."
+      }
+    ]
+  ],
+  "372fde79e43bc745": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Verwende eine Änderungsanfrage-URL, einen Checkout-Befehl, 123 oder #123.",
+        "mr": "Verwende eine Merge-Request-URL, einen Checkout-Befehl, 123 oder #123.",
+        "other": "Verwende eine Pull-Request-URL, einen Checkout-Befehl, 123 oder #123."
+      }
+    ]
+  ],
+  "22ab13452c9af08b": [
+    [
+      "term",
+      "select",
+      {
+        "cr": [
+          "Löse eine Änderungsanfrage von ",
+          ["provider"],
+          " auf und erstelle dann den Entwurfs-Thread im Haupt-Repository oder in einem eigenen Worktree."
+        ],
+        "mr": [
+          "Löse einen Merge Request von ",
+          ["provider"],
+          " auf und erstelle dann den Entwurfs-Thread im Haupt-Repository oder in einem eigenen Worktree."
+        ],
+        "other": [
+          "Löse einen Pull Request von ",
+          ["provider"],
+          " auf und erstelle dann den Entwurfs-Thread im Haupt-Repository oder in einem eigenen Worktree."
+        ]
+      }
+    ]
+  ],
+  "287e7058664a2a5b": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage-URL, Checkout-Befehl oder #42",
+        "mr": "MR-URL, Checkout-Befehl oder #42",
+        "other": "PR-URL, Checkout-Befehl oder #42"
+      }
+    ]
+  ],
+  "ca6e82d8465d6d0b": ["#", ["number"], " · ", ["head"], " nach ", ["base"]],
+  "67bc582c6ade2a55": [
+    [
+      "state",
+      "select",
+      {
+        "closed": "geschlossen",
+        "merged": "gemergt",
+        "open": "offen",
+        "other": [["state"]]
+      }
+    ]
+  ],
+  "bc305367f8565619": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage wird aufgelöst...",
+        "mr": "Merge Request wird aufgelöst...",
+        "other": "Pull Request wird aufgelöst..."
+      }
+    ]
+  ],
+  "599453e38fabc528": "Lokal wird vorbereitet...",
+  "409d4e3b30b7277b": "Lokal",
+  "114edde9e2c5b90c": "Worktree wird vorbereitet...",
+  "c9f1f42e42062d68": "Worktree",
   "f49a87f1d9610d58": "Läuft, wenn ein Worktree-Thread startet und wenn sein Ordner wiederhergestellt wird",
   "98afc858aabb8604": "Läuft, wenn der Worktree eines Threads entfernt wird",
   "77369c0c51cb3b25": [
@@ -10560,6 +10698,7 @@
   "5a5b5cef22274c05": "In Entwurf umwandeln",
   "4da923a8a4e1a3ee": "Jetzt mergen",
   "817b8840be530998": "Auto-Merge deaktivieren",
+  "c868b348e6b2f4b0": "Aus der Warteschlange entfernen",
   "1e849a5eb5bbdb8f": "Branch aktualisieren",
   "4126e9ffcc03ecca": "Ausführung der Workflows genehmigen",
   "c1a535a554850e83": [
@@ -10604,6 +10743,23 @@
   "8052c2981bcf08c8": "Mit Rebase aktualisieren",
   "594183b211bf509f": "In einem separaten Worktree",
   "0031327b61b11c26": "In diesem Repository",
+  "1957ad8996a70911": [
+    "In Warteschlange (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "gesperrt",
+        "mergeable": "bereit zum Mergen",
+        "other": "wartet auf Prüfungen",
+        "queued": "wartet",
+        "unmergeable": "Merge nicht möglich"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Auto-Merge",
   "234204b40d0639b7": "Wird gemergt...",
   "4e4c2216dece760d": "Wird aktiviert...",
@@ -10720,7 +10876,6 @@
   "9d7869aadd7bd073": "Weitere Kommentare konnten nicht geladen werden",
   "22c11a0a71dcce05": "Hier ausgecheckt",
   "08fe3f80641d31db": "Ausgecheckt",
-  "9c7f39f0755f6d53": "Ausgecheckt, aber nicht auf dem neuesten Commit bestätigt",
   "d6d84e82fcee7616": [
     [
       "term",
@@ -12145,9 +12300,7 @@
   "ff2683cc0fc0098e": [["name"], " zu Favoriten hinzufügen"],
   "f3f28e2408689268": "benutzerdefiniert",
   "7a011c17a2c1423b": "Schnellmodus",
-  "d01cbbcbbb3545c6": "Nach oben",
   "77ed3a8ee4c895f3": [["name"], " nach oben verschieben"],
-  "020d18c320e5dd3f": "Nach unten",
   "efea9381e4240de0": [["name"], " nach unten verschieben"],
   "33414e85d3d9f806": "Name und Optionen bearbeiten",
   "16acdbf70471d4a5": "Benutzerdefiniertes Modell entfernen",
@@ -12808,6 +12961,7 @@
   "ea0324bb5ddefc34": "Chat: Neu lokal",
   "a12ba346e38de964": "Chat: Neu ohne Projekt",
   "9885c51393e9dc11": "Chat: Suchen",
+  "5e8bbccb58ddd7fe": "Chat: Auswahl zitieren",
   "8d71d280ab32e12a": "Editor: Favoriten öffnen",
   "7966c09e415a4f70": "Modellauswahl: Umschalten",
   "3f1877579ffd92cf": "Modellauswahl: Vorheriger Anbieter",
@@ -13079,6 +13233,8 @@
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
+  "bfe8496c33b2169d": "Komprimierung im Hintergrund",
+  "ab8f35e31aabf233": "beta komprimieren komprimierung kontext kontextfenster zusammenfassen pause compact codex claude pi opencode",
   "889c35cc22f62748": "MCP-Gateway",
   "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
@@ -14914,6 +15070,7 @@
   "783bc75769839629": "Konto hinzufügen",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " für ", ["project"]],
   "08cbda46f4044edb": "Nicht zugeordnet",
+  "2acd0bdacd3ff624": "Keine Anbieter für Textgenerierung verfügbar.",
   "254a0df29d26ca17": "Gemischt",
   "3bf1007d65221692": "Separates Modell für Versionskontrolltexte verwenden",
   "74892f6cb1b355a4": "Separates Modell für Review-Leitfäden verwenden",
@@ -15254,7 +15411,6 @@
     ["current"],
     " nicht mehr. Das Diktat bleibt aus, bis du ein anderes Modell wählst."
   ],
-  "2acd0bdacd3ff624": "Keine Anbieter für Textgenerierung verfügbar.",
   "cb68cc443bde7c35": "Separates Bereinigungsmodell verwenden",
   "d8f0cf01b570f653": [
     ["label"],
@@ -16212,10 +16368,10 @@
   "fa3837d4c1ecc882": "Gib die Adresse und den Kopplungscode ein.",
   "d8b1351c5787e8ad": "Fülle zuerst alle Felder aus.",
   "8add4081e25298b3": "Beantwortet",
+  "d11234c744676a1e": [["label"], " anzeigen"],
   "e7c77952bcbefeed": ["Secret-Anfrage: ", ["label"]],
-  "ed0e83be5c4c238b": "Anzeigen",
-  "b3b64259d6648e1d": "Ablehnen",
   "22aa380db6f12f31": "Sicher speichern",
+  "b3b64259d6648e1d": "Ablehnen",
   "04c01f2b2fd9f85e": "Diesen Bericht an das T3-Team senden?",
   "fbdbaef6bdcb4a09": "Das ist alles, was deinen Rechner verlässt. Erst wenn du auf Senden klickst, wird etwas gesendet.",
   "840a2c62208b6191": "Unterhaltung mitsenden",
@@ -16395,7 +16551,6 @@
   "507599d7da2f6883": "Gestoppt",
   "518ab3d00c796a64": "Suchergebnis",
   "cebc83d08a9ca1ac": "Die Ausgabe ist nicht mehr verfügbar.",
-  "0a669d9783403000": "Diff öffnen",
   "e294915783acc627": "Tool-Aufruf fehlgeschlagen",
   "8ecb601325fea12b": [["title"], " öffnen"],
   "bbe34284050132a0": "Erstellten Thread öffnen",
@@ -16733,7 +16888,6 @@
   "36a859115a6595f4": "Im Eingabefeld bearbeiten",
   "d636ea8968d17cf4": "Eingereihte Nachricht bearbeiten",
   "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
-  "c868b348e6b2f4b0": "Aus der Warteschlange entfernen",
   "c40dd083ef2241c1": "Weniger anzeigen",
   "a65ef296dab81f1b": [
     [
@@ -17586,6 +17740,26 @@
       }
     ],
     " aktualisiert"
+  ],
+  "44f4b38d4af447bd": [
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " Anbieter"],
+        "other": [["providers"], " Anbieter"]
+      }
+    ],
+    " auf ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " Rechner"],
+        "other": [["machines"], " Rechnern"]
+      }
+    ],
+    " aktualisieren"
   ],
   "e1d8d85e5aa14824": [
     [
