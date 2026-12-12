@@ -34,7 +34,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -186,6 +185,7 @@ function agentAwarenessPublishIdentity(
 }
 
 const CLEARED_PUBLISH_IDENTITY = agentAwarenessPublishIdentity(null);
+const MAX_PUBLISHED_TOMBSTONES = 512;
 
 // A published tombstone stays recorded so repeats are skipped, but it is not live state.
 function hasLivePublishedState(
@@ -458,7 +458,20 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
-  const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
+  const publishedStateByThread = new Map<ThreadId, string>();
+  // Cleared threads, oldest first. Forgetting one only costs a redundant tombstone later.
+  const publishedTombstones = new Set<ThreadId>();
+  const recordPublishedState = (threadId: ThreadId, identity: string) => {
+    publishedStateByThread.set(threadId, identity);
+    publishedTombstones.delete(threadId);
+    if (identity !== CLEARED_PUBLISH_IDENTITY) return;
+    publishedTombstones.add(threadId);
+    if (publishedTombstones.size <= MAX_PUBLISHED_TOMBSTONES) return;
+    const [oldest] = publishedTombstones;
+    if (oldest === undefined) return;
+    publishedTombstones.delete(oldest);
+    publishedStateByThread.delete(oldest);
+  };
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
@@ -560,14 +573,15 @@ export const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
   });
-  const resetPublishedConnection = Effect.gen(function* () {
+  const resetPublishedConnection = Effect.sync(() => {
     publishedRelayConfig = undefined;
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
     heartbeatDueByWorkingThread.clear();
     publishedWaitByThread.clear();
-    yield* Ref.set(publishedStateByThreadRef, new Map());
+    publishedStateByThread.clear();
+    publishedTombstones.clear();
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
@@ -659,7 +673,7 @@ export const make = Effect.gen(function* () {
     if (
       threadShell !== null &&
       !isListedThreadLineage(threadShell.lineage) &&
-      !hasLivePublishedState(yield* Ref.get(publishedStateByThreadRef), threadId)
+      !hasLivePublishedState(publishedStateByThread, threadId)
     ) {
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       return;
@@ -671,14 +685,15 @@ export const make = Effect.gen(function* () {
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
+    const pendingSubagentRequest = yield* currentSubagentRequestFor(threadId);
+    if (pendingSubagentRequest === null) childAlertByThread.delete(threadId);
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
-      pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
+      pendingSubagentRequest,
     });
     const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
-    const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     if (
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       !hasLivePublishedState(publishedStateByThread, threadId)
@@ -760,9 +775,7 @@ export const make = Effect.gen(function* () {
         heldCompletions.delete(threadId);
         publishedWaitByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
-        yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-          new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
-        );
+        recordPublishedState(threadId, agentAwarenessPublishIdentity(completion));
         yield* schedulePublishConfirm(threadId);
         return;
       }
@@ -825,9 +838,7 @@ export const make = Effect.gen(function* () {
     } else {
       publishedWaitByThread.delete(threadId);
     }
-    yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-      new Map(publishedStates).set(threadId, publishIdentity),
-    );
+    recordPublishedState(threadId, publishIdentity);
   });
 
   const readAwarenessThread = (threadId: ThreadId) =>
