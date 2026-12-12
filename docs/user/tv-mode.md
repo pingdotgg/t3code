@@ -1,6 +1,6 @@
 # TV mode
 
-TV mode is a full-screen, game-styled layout for driving agents from across the room, on a large monitor or a TV. It is built for a wireless keyboard and mouse, or for a gamepad mapped to keys plus speech-to-text software that types for you. It works on web and desktop, locally or over a remote connection, and it follows your current theme.
+TV mode is a full-screen, game-styled layout for driving agents from across the room, on a large monitor or a TV. It is built for a wireless keyboard and mouse, or for a gamepad mapped to keys plus speech-to-text software that types for you. It works on web and desktop, locally or over a remote connection, and uses its own dark palette.
 
 TV mode covers working with active threads, starting threads, and watching usage. Everything else, such as settings and adding projects, stays in the normal layout.
 
@@ -39,37 +39,31 @@ The hub shows one ring of thread cards at a time. Rings are stacked: by project 
 | `F`       | Toggle full screen                               |
 | `Q`       | Exit TV mode                                     |
 
-In a project ring, `N` starts the thread in that project. In a status ring, it starts it in the project of the selected thread.
+Press `N` from the hub or a thread. Use left and right to switch connected machines, up and down to choose a project, then `Enter` to open a draft. The model picker opens next. Choose a model or dismiss it to keep the default. The machine you selected takes precedence over automatic load balancing for this draft.
 
 Settling or unpinning shows an **Undo** notice. A settled thread leaves the hub; find it again in the normal layout.
 
 With a mouse, click a card to select it and click it again to open it. The scroll wheel moves between threads, and the names in the top left corner move between rings.
 
-## In a thread
+## Switching and dictation
 
-A thread opens in a window with the normal conversation and composer, so messages, diffs, approvals, and attachments behave as they do elsewhere. The composer has focus when a thread opens, so typed or dictated text lands there.
+Use `[` and `]` to cycle across projects in creation order, newest first. The list wraps and skips settled, snoozed and archived threads. Press `W` to cycle just through requests and approvals. The number beside **Waiting on you** counts those threads.
 
-Navigation keys only act while you are not in a text field, so dictated text is never read as a command. `Escape` leaves the text field, and anything you type afterward still goes to the composer.
+Press `I` to focus the prompt at the end of the current text, then start dictation. Your speech-to-text app must type or paste into the focused field. TV mode never sends dictated text automatically. Press `Escape` to leave the field before using letter shortcuts.
 
-| Key      | In a thread, outside a text field                    |
-| -------- | ---------------------------------------------------- |
-| `Escape` | Return to the hub                                    |
-| `[` `]`  | Swap to the previous or next thread of the same ring |
-| `Tab`    | List the tables, images, and PDFs on screen          |
+| Key      | In a thread                                                                      |
+| -------- | -------------------------------------------------------------------------------- |
+| `M`      | Open the model picker                                                            |
+| `A`      | Focus a pending answer or approval. Move with the arrows and choose with `Enter` |
+| `↑` `↓`  | Scroll the conversation                                                          |
+| `Tab`    | List tables, images, PDFs and videos in the visible part of the conversation     |
+| `D`      | Toggle the diff. Use left and right for files and up and down to scroll          |
+| `Escape` | Back out of the current view, then return to the hub                             |
 
-Click the project name in the top left corner to return to the hub with a mouse.
-
-## Tables, images, and PDFs
-
-Press `Tab` to list the tables, images, and PDF links currently on screen in the thread. Scroll the conversation first if the one you want is further up.
-
-| Key      | With the list open                                  |
-| -------- | --------------------------------------------------- |
-| `↑` `↓`  | Pick an item, or scroll the item once it is open    |
-| `Enter`  | Open the item in front of the thread                |
-| `←` `→`  | Move to the previous or next item while one is open |
-| `Escape` | Close the item, then the list                       |
+Scroll the conversation to the relevant message before opening the item list. Use up and down to pick an item, then `Enter` to preview it. Left and right switch items. Up and down scroll the preview. Press `Enter` to play or pause a video. `Escape` closes the preview, then the list. Workspace links use the connected machine’s file viewer. External links may open separately.
 
 ## Using a gamepad
 
-TV mode does not read a controller itself. Use a mapping app to send keys: the D-pad as the arrow keys, and buttons for `Enter`, `Escape`, `Tab`, `[`, `]`, `N`, and `G`. That set reaches every thread and item. `P`, `S`, `U`, and `H` are worth a button if you have spares.
+Press `K` or click the keyboard icon. Choose an action, press `Enter`, then press the replacement key. Assigning an already used key swaps the two assignments. **Reset** restores the defaults on this device.
+
+Map your controller to keyboard events with a mapping app. Use arrows on the D-pad, `Enter` and `Escape` for confirm and back, and `[` and `]` on the shoulder buttons. For a button that works while typing, assign a function key such as `F13` in both TV mode and your mapper. Letters, digits, brackets and `Tab` only work outside text fields. The hub reserves `G H P S U F Q K`.

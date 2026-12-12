@@ -112,6 +112,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      environmentSelection?: "manual";
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /**
@@ -274,6 +275,10 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
     const group = options?.group;
+    const machine =
+      options?.environmentSelection === "manual"
+        ? { environmentSelection: "manual" as const, loadBalancedEnvironmentId: null }
+        : {};
     const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
@@ -347,6 +352,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           projectRef,
           emptyStoredDraftThread.draftId,
           {
+            ...machine,
             threadId: emptyStoredDraftThread.threadId,
             ...workspaceContext,
             ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
@@ -395,6 +401,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
       }
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
+        ...machine,
         threadId: latestActiveDraftThread.threadId,
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
@@ -415,6 +422,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
+        ...machine,
         threadId,
         createdAt,
         branch: options?.branch ?? null,

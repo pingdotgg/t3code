@@ -1,3 +1,4 @@
+import { KeyboardIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { T, msg, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import {
@@ -57,6 +58,19 @@ import {
 import { collectTvItems, TvItemBody, TvItemRail, type TvItem } from "./TvItems";
 import { TvUsageHud } from "./TvUsageHud";
 import { TvWindow } from "./TvWindow";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { TvBindings, TvLauncher } from "./TvDialogs";
+import {
+  TvControls,
+  tvActions,
+  tvLabels,
+  tvKey,
+  tvKeys,
+  focusTvAnswer,
+  type TvAction,
+  type TvChatControls,
+} from "./tvControls";
 import "./tv.css";
 
 const TV_HUB_PATH = "/tv";
@@ -104,7 +118,9 @@ interface RailState {
 }
 
 function findScrollable(root: HTMLElement): HTMLElement | null {
-  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+  for (const element of root.querySelectorAll<HTMLElement>(
+    '[data-tv="item-scroll"], .overflow-auto, .overflow-y-auto, [data-slot="scroll-area-viewport"], .file-preview-virtualizer',
+  )) {
     if (element.scrollHeight <= element.clientHeight + 1) continue;
     const overflow = getComputedStyle(element).overflowY;
     if (overflow === "auto" || overflow === "scroll") return element;
@@ -137,7 +153,15 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const routeTarget = useThreadRouteTarget();
   const handleNewThread = useNewThreadHandler();
-  const { hints, grouping: storedGrouping } = useTvMode();
+  const { hints = true, grouping: storedGrouping, shortcuts } = useTvMode();
+  const keys = { ...tvKeys, ...shortcuts };
+  const [dialog, setDialog] = useState<"launch" | "keys" | null>(null);
+  const chat = useRef<TvChatControls | null>(null);
+  const [pickModel, setPickModel] = useState<string | null>(null);
+  const file = useRef<((delta: number) => void) | null>(null);
+  const draft = useComposerDraftStore((state) =>
+    routeTarget?.kind === "draft" ? state.getDraftSession(routeTarget.draftId) : null,
+  );
   const { pinThread, unpinThread, settleThread } = useThreadActions();
   const shells = useVisibleThreadShells();
   const projects = useProjects();
@@ -204,7 +228,11 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
   const ringInFront = onHub || isAppModalPage(pathname);
   const activeRail = !onHub && rail !== null && rail.forKey === routeThreadKey ? rail : null;
   const activeItem = activeRail?.items[activeRail.index] ?? null;
-  const routeProject = routeThread === null ? null : projectOf(routeThread);
+  const routeProject = routeThread
+    ? projectOf(routeThread)
+    : draft
+      ? projectByKey.get(scopedProjectKey(scopeProjectRef(draft.environmentId, draft.projectId)))
+      : null;
   const routeRoot = routeProject?.workspaceRoot ?? null;
   const itemThread =
     routeTarget?.kind === "server" && routeThread !== null && routeRoot !== null
@@ -326,22 +354,44 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
       params: buildThreadRouteParams({ environmentId: thread.environmentId, threadId: thread.id }),
     });
   const startThread = () => {
-    if (startRef !== null) void handleNewThread(startRef);
+    setDialog("launch");
   };
   const openTile = (index: number) => {
     const thread = group === null ? null : threadAt(group, index);
     if (thread) openThread(thread);
     else if (tiles[index] === TV_NEW_THREAD_TILE) startThread();
   };
-  const swapThread = (delta: 1 | -1) => {
-    if (group === null) return false;
-    const current = group.threads.findIndex((thread) => tvThreadTileKey(thread) === routeThreadKey);
-    const next = group.threads[current + delta];
-    if (next === undefined) return false;
+  const ordered = threads.toSorted(
+    (a, b) =>
+      b.createdAt.localeCompare(a.createdAt) ||
+      tvThreadTileKey(a).localeCompare(tvThreadTileKey(b)),
+  );
+  const waiting = ordered.filter(
+    (thread) =>
+      thread.hasPendingApprovals ||
+      thread.hasPendingUserInput ||
+      thread.pendingSubagentRequest != null,
+  );
+  const swapThread = (delta: 1 | -1, queue = ordered) => {
+    if (!queue.length) return;
+    const current = queue.findIndex((thread) => tvThreadTileKey(thread) === routeThreadKey);
+    const next =
+      queue[
+        current === -1
+          ? delta === 1
+            ? 0
+            : queue.length - 1
+          : (current + delta + queue.length) % queue.length
+      ];
+    if (!next) return;
+    if (tvThreadTileKey(next) === routeThreadKey) {
+      if (queue === waiting) focusTvAnswer(pageRef.current, 1);
+      return;
+    }
+    setRail(null);
     setSwap({ count: (swap?.count ?? 0) + 1, direction: delta === 1 ? "next" : "prev" });
     browsing.current = true;
     openThread(next);
-    return true;
   };
   const toHub = () => void navigate({ to: TV_HUB_PATH });
   const exitTvMode = () => {
@@ -354,6 +404,8 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
     if (key === "Tab") {
       const items =
         activeRail !== null || pageRef.current === null ? [] : collectTvItems(pageRef.current);
+      if (!activeRail && items.length === 0)
+        toastManager.add({ type: "info", title: resolve(msg("No linked items available.")) });
       setRail(
         items.length > 0 && routeThreadKey !== null
           ? { forKey: routeThreadKey, items, index: 0, open: false }
@@ -372,7 +424,19 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
         setRail(activeRail.open ? { ...activeRail, open: false } : null);
         return true;
       case "Enter":
-        if (activeRail.open) return false;
+        if (activeRail.open) {
+          const external = itemRef.current?.querySelector<HTMLAnchorElement>("[data-tv-external]");
+          if (external) {
+            external.click();
+            return true;
+          }
+          const video = itemRef.current?.querySelector("video");
+          if (video) {
+            if (video.paused) void video.play().catch(() => undefined);
+            else video.pause();
+          } else setRail({ ...activeRail, open: false });
+          return true;
+        }
         setRail({ ...activeRail, open: true });
         return true;
       case "ArrowUp":
@@ -424,10 +488,7 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
       case "S":
         startFx("settle");
         return true;
-      case "n":
-      case "N":
-        startThread();
-        return true;
+
       case "u":
       case "U":
         void navigate({ to: "/usage" });
@@ -457,49 +518,129 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
     }
   };
 
-  // Runs ahead of the app's own handlers. Navigation keys act only outside a text field, so
-  // dictated or typed text is never read as a command; Escape is what leaves a field.
-  const onCaptureKeyDown = useEffectEvent((event: KeyboardEvent): boolean => {
-    if (event.key !== "[" && event.key !== "]") browsing.current = false;
-    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return false;
-    if (isCommandPaletteOpen() || document.querySelector(OPEN_LAYER_SELECTOR) !== null) {
-      return false;
-    }
-    const editable = isEditableFocused(event.target);
-    if (
-      !editable &&
-      !isAppModalPage(pathname) &&
-      event.shiftKey &&
-      event.key.toLowerCase() === "u"
-    ) {
-      event.preventDefault();
-      if (!event.repeat) toggleTvUsage();
-      return true;
-    }
-    if (!onHub && !editable && !isAppModalPage(pathname) && itemKey(event.key)) {
-      event.preventDefault();
-      return true;
-    }
-    if (!onHub && event.key === "Escape") {
-      const active = document.activeElement;
-      // The blur waits a task so the editor still handles this Escape itself.
-      if (editable && !event.repeat && active instanceof HTMLElement) {
-        setTimeout(() => active.blur(), 0);
+  const runAction = (action: TvAction) => {
+    browsing.current = false;
+    switch (action) {
+      case "previous":
+        swapThread(-1);
+        break;
+      case "next":
+        swapThread(1);
+        break;
+      case "waiting":
+        swapThread(1, waiting);
+        break;
+      case "newThread":
+        startThread();
+        break;
+      case "prompt":
+        chat.current?.prompt();
+        break;
+      case "model":
+        chat.current?.model();
+        break;
+      case "answer": {
+        const root = pageRef.current;
+        const collapsed = root?.querySelector<HTMLElement>(
+          '[data-pending-user-input-toggle="collapsed"]',
+        );
+        const focusAnswer = () => {
+          if (!focusTvAnswer(root, 1)) chat.current?.prompt();
+        };
+        if (collapsed) {
+          collapsed.click();
+          requestAnimationFrame(focusAnswer);
+        } else focusAnswer();
+        break;
       }
+      case "items":
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        itemKey("Tab");
+        break;
+      case "diff":
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        chat.current?.diff();
+        break;
+    }
+  };
+  const onCaptureKeyDown = useEffectEvent((event: KeyboardEvent): boolean => {
+    const editable = isEditableFocused(event.target);
+    if (editable && event.key !== "Escape" && !/^F\d+$/.test(event.key)) return false;
+    if (
+      event.isComposing ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      dialog ||
+      isAppModalPage(pathname) ||
+      isModelPickerOpen() ||
+      isCommandPaletteOpen() ||
+      document.querySelector(OPEN_LAYER_SELECTOR)
+    )
+      return false;
+    const key = tvKey(event);
+    const action = tvActions.find((id) => keys[id] === key);
+    const consume = () => {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    };
+    if (!onHub && editable && event.key === "Escape") {
+      const active = document.activeElement;
+      if (!event.repeat && active instanceof HTMLElement) setTimeout(() => active.blur(), 0);
       return false;
     }
-    if (editable) return false;
-    const handled = onHub
-      ? hubKey(event.key)
-      : !isAppModalPage(pathname) &&
-        (event.key === "[" || event.key === "]") &&
-        swapThread(event.key === "]" ? 1 : -1);
-    if (handled) event.preventDefault();
-    return handled;
+    if (editable && !key) return false;
+    if (activeRail) {
+      if (action === "items") itemKey("Tab");
+      else if (event.key !== "Tab" && !itemKey(event.key)) return false;
+      return consume();
+    }
+    if (action && (!onHub || ["previous", "next", "waiting", "newThread"].includes(action))) {
+      if (!event.repeat) runAction(action);
+      return consume();
+    }
+    browsing.current = false;
+    if (event.shiftKey && event.key.toLowerCase() === "u") {
+      if (!event.repeat) toggleTvUsage();
+      return consume();
+    }
+    if (event.key.toLowerCase() === "k") {
+      setDialog("keys");
+      return consume();
+    }
+    if (onHub) return hubKey(event.key) ? consume() : false;
+    if (event.key === "Escape" && chat.current?.diffOpen) {
+      chat.current.diff();
+      return consume();
+    }
+    if (event.shiftKey || !event.key.startsWith("Arrow")) return false;
+    const delta = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
+    const vertical = event.key === "ArrowDown" || event.key === "ArrowUp";
+    const root = pageRef.current;
+    if (document.activeElement?.hasAttribute("data-tv-answer") && focusTvAnswer(root, delta))
+      return consume();
+    if (chat.current?.diffOpen) {
+      if (!vertical) file.current?.(delta);
+      else {
+        const pane = root?.querySelector<HTMLElement>("[data-tv-diff]");
+        const scroll =
+          pane?.querySelector<HTMLElement>(".overflow-auto") ?? (pane && findScrollable(pane));
+        scroll?.scrollBy({ top: delta * scroll.clientHeight * 0.75 });
+      }
+      return consume();
+    }
+    if (vertical) {
+      const timeline = root?.querySelector<HTMLElement>(".messages-timeline-scroll");
+      timeline?.scrollBy({ top: delta * timeline.clientHeight * 0.65 });
+      return consume();
+    }
+    return false;
   });
   // Escape returns to the hub only when nothing else used it.
   const onObservedKeyDown = useEffectEvent((event: KeyboardEvent, consumed: boolean) => {
-    if (consumed || onHub || event.key !== "Escape" || event.repeat || event.isComposing) return;
+    if (dialog || consumed || onHub || event.key !== "Escape" || event.repeat || event.isComposing)
+      return;
     if (isEditableFocused() || isAppModalPage(pathname)) return;
     if (document.querySelector(OPEN_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
@@ -687,7 +828,10 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
         onFocusCapture={(event) => {
           const target = event.target;
           // Deferred: blurring inside the focus event re-enters the editor mid-render.
-          if (browsing.current && isEditableFocused(target)) setTimeout(() => target.blur(), 0);
+          if (browsing.current && isEditableFocused(target))
+            setTimeout(() => {
+              if (browsing.current && target === document.activeElement) target.blur();
+            }, 0);
         }}
         data-swing={
           swap === null ? undefined : `${swap.direction}-${swap.count % 2 === 0 ? "a" : "b"}`
@@ -701,7 +845,9 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
               : undefined
         }
       >
-        <TvWindow title={title}>{children}</TvWindow>
+        <TvWindow title={title}>
+          <TvControls value={{ chat, file, pickModel, setPickModel }}>{children}</TvControls>
+        </TvWindow>
         {activeRail !== null && !activeRail.open ? (
           <TvItemRail
             items={activeRail.items}
@@ -735,77 +881,98 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
         )}
       </div>
 
-      {hints ? (
-        <div data-tv="hud" data-edge="bottom">
-          <div data-tv="hints">
-            {onHub ? (
-              <>
-                <Hint keys="← →">
-                  <T>Threads</T>
-                </Hint>
-                <Hint keys="↑ ↓">{grouping === "status" ? gt`Statuses` : gt`Projects`}</Hint>
-                <Hint keys="Enter">
-                  <T>Open</T>
-                </Hint>
-                <Hint keys="G">{grouping === "status" ? gt`By project` : gt`By status`}</Hint>
-                <Hint keys="N">
-                  <T>New thread</T>
-                </Hint>
-                <Hint keys="P">
-                  <T>Pin</T>
-                </Hint>
-                <Hint keys="S">
-                  <T>Settle</T>
-                </Hint>
-                <Hint keys="U">
-                  <T>Usage</T>
-                </Hint>
-                <Hint keys="+ −">
-                  <T>Text size</T>
-                </Hint>
-                <Hint keys="F">
-                  <T>Full screen</T>
-                </Hint>
-                <Hint keys="Q">
-                  <T>Exit TV mode</T>
-                </Hint>
-                <Hint keys="H">
-                  <T>Hide keys</T>
-                </Hint>
-              </>
-            ) : (
-              <>
-                <Hint keys="Esc">
-                  <T>Leave the text field, then back</T>
-                </Hint>
-                <Hint keys="[ ]">
-                  <T>Previous or next thread</T>
-                </Hint>
-                <Hint keys="Tab">
-                  <T>Tables, images and PDFs on screen</T>
-                </Hint>
-                <Hint keys="↑ ↓ Enter">
-                  <T>Pick and open one</T>
-                </Hint>
-                <Hint keys="← →">
-                  <T>Next item</T>
-                </Hint>
-              </>
-            )}
-            <Hint keys="Shift+U">{gt`Usage limits`}</Hint>
-          </div>
+      {dialog === "launch" && (
+        <TvLauncher
+          projects={projects.filter((p) => p.archivedAt == null)}
+          initial={
+            routeProject ? scopeProjectRef(routeProject.environmentId, routeProject.id) : startRef
+          }
+          onClose={() => setDialog(null)}
+          onStart={(ref) => {
+            setDialog(null);
+            browsing.current = false;
+            void handleNewThread(ref, { environmentSelection: "manual" }).then((opened) =>
+              setPickModel(opened?.draftId ?? null),
+            );
+          }}
+        />
+      )}
+      {dialog === "keys" && <TvBindings keys={keys} onClose={() => setDialog(null)} />}
+      <div data-tv="hud" data-edge="bottom">
+        <div data-tv="dock">
+          {activeRail ? (
+            <>
+              <button type="button" onClick={() => itemKey("Escape")}>
+                <Kbd>Esc</Kbd>
+                {gt`Back`}
+              </button>
+              <button
+                type="button"
+                onClick={() => itemKey(activeRail.open ? "ArrowLeft" : "ArrowUp")}
+              >
+                {activeRail.open ? "←" : "↑"}
+              </button>
+              <button type="button" onClick={() => itemKey("Enter")}>
+                <Kbd>Enter</Kbd>
+                {activeRail.index + 1} / {activeRail.items.length}
+              </button>
+              <button
+                type="button"
+                onClick={() => itemKey(activeRail.open ? "ArrowRight" : "ArrowDown")}
+              >
+                {activeRail.open ? "→" : "↓"}
+              </button>
+            </>
+          ) : (
+            <>
+              {tvActions.map((action) => {
+                if (onHub && !["previous", "next", "waiting", "newThread"].includes(action))
+                  return null;
+                if (!routeThread && ["answer", "items", "diff"].includes(action)) return null;
+                if (
+                  action === "answer" &&
+                  !routeThread?.hasPendingApprovals &&
+                  !routeThread?.hasPendingUserInput &&
+                  !routeThread?.pendingSubagentRequest
+                )
+                  return null;
+                return (
+                  <button
+                    type="button"
+                    key={action}
+                    data-action={action}
+                    disabled={
+                      action === "waiting"
+                        ? !waiting.length
+                        : (action === "next" || action === "previous") && !threads.length
+                    }
+                    onClick={() => runAction(action)}
+                  >
+                    {hints && <Kbd>{keys[action]}</Kbd>}
+                    {action === "previous" ? (
+                      <ChevronLeftIcon aria-label={resolve(tvLabels[action])} />
+                    ) : action === "next" ? (
+                      <ChevronRightIcon aria-label={resolve(tvLabels[action])} />
+                    ) : (
+                      resolve(tvLabels[action])
+                    )}
+                    {action === "waiting" && <b>{waiting.length}</b>}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setDialog("keys")}
+                aria-label={gt`Keyboard shortcuts`}
+              >
+                <Kbd>K</Kbd>
+                <KeyboardIcon />
+              </button>
+            </>
+          )}
         </div>
-      ) : null}
+      </div>
     </div>
-  );
-}
-
-function Hint({ keys, children }: { readonly keys: string; readonly children: ReactNode }) {
-  return (
-    <span>
-      <Kbd variant="outline">{keys}</Kbd>
-      {children}
-    </span>
   );
 }
 

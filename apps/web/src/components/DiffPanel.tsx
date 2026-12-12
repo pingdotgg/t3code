@@ -30,7 +30,16 @@ import {
   ChevronsUpDownIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
+import { TvControls } from "./tv/tvControls";
+import {
+  memo,
+  type MouseEvent,
+  useContext,
+  useImperativeHandle,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -1064,6 +1073,16 @@ export default function DiffPanel({
     return true;
   };
 
+  const tvControls = useContext(TvControls);
+  const tvFile = useRef<string | null>(null);
+  useImperativeHandle(tvControls?.file ?? null, () => (delta: number) => {
+    const count = shownFileEntries.length;
+    if (!count) return;
+    const index = shownFileKeys.indexOf(tvFile.current ?? "");
+    const next =
+      shownFileEntries[index < 0 ? (delta > 0 ? 0 : count - 1) : (index + delta + count) % count];
+    if (next && revealDiffFile(resolveFileDiffPath(next.fileDiff))) tvFile.current = next.fileKey;
+  });
   // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
   // holds the file, then not again until a new request, so it does not undo what the user did since.
   const externalRevealRef = useRef<string | null>(null);
@@ -1956,6 +1975,7 @@ export default function DiffPanel({
               <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div
                   className="min-h-0 min-w-0 flex-1"
+                  data-tv-diff=""
                   aria-keyshortcuts="Space Shift+Space"
                   onWheelCapture={codeViewReveal.cancel}
                   onTouchStartCapture={codeViewReveal.cancel}

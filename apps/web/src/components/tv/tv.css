@@ -1,12 +1,48 @@
-/* TV mode. Every color derives from the active theme, so each theme gets a matching skin.
-   Motion runs only in response to input: transitions and one-shot keyframes, never a loop. */
+/* The website's night palette is scoped to TV mode, including portaled controls. */
+html:root[data-tv-mode],
+html:root[data-tv-mode][data-theme-id] {
+  color-scheme: dark;
+  --background: #07071a;
+  --app-chrome-background: #07071a;
+  --card: #10102a;
+  --popover: #10102a;
+  --surface-raised: #1b193e;
+  --toolbar-background: #10102a;
+  --foreground: #f4f3ff;
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --toolbar-foreground: var(--foreground);
+  --muted: #1b193e;
+  --secondary: #1b193e;
+  --secondary-foreground: var(--foreground);
+  --muted-foreground: #bab9de;
+  --secondary-label: #bab9de;
+  --icon-muted: #bab9de;
+  --placeholder: #bab9de;
+  --primary: #19e6ff;
+  --primary-foreground: #07071a;
+  --accent: #2a2360;
+  --accent-foreground: var(--foreground);
+  --message-surface: #1b193e;
+  --message-foreground: var(--foreground);
+  --message-action: var(--primary);
+  --message-action-foreground: var(--primary-foreground);
+  --message-action-hover: #a98bff;
+  --border: #494289;
+  --input: #494289;
+  --ring: #19e6ff;
+  --warning: #ffe64d;
+  --success: #3dffa8;
+  --destructive: #ff6b7a;
+  --info: #ff3d94;
+}
 
 [data-tv="stage"] {
-  --tv-rim: color-mix(in oklab, var(--primary) 70%, var(--foreground));
-  --tv-glass: color-mix(in oklab, var(--background) 82%, var(--primary));
+  --tv-rim: var(--primary);
+  --tv-glass: #10102a;
   --tv-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --tv-top: 7.25rem;
-  --tv-bottom: 1.75rem;
+  --tv-bottom: 3.5rem;
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -16,12 +52,12 @@
   background:
     radial-gradient(
       60% 45% at 50% 78%,
-      color-mix(in oklab, var(--primary) 38%, transparent),
+      color-mix(in oklab, #a98bff 21%, transparent),
       transparent 70%
     ),
     radial-gradient(
       120% 90% at 50% 0%,
-      color-mix(in oklab, var(--primary) 16%, var(--background)),
+      color-mix(in oklab, #a98bff 10%, var(--background)),
       var(--background) 75%
     );
 }
@@ -32,14 +68,14 @@
 
 [data-tv-move] {
   transition:
-    transform 0.5s var(--tv-ease),
-    opacity 0.4s ease;
+    transform 0.24s var(--tv-ease),
+    opacity 0.18s ease;
 }
 
 /* Game window: chamfered plate, gradient rim, skewed title plate. */
 [data-tv="win"] {
   --tv-chamfer: 1.6vw;
-  --tv-rim-width: 0.3vw;
+  --tv-rim-width: max(2px, 0.13vw);
   --tv-clip: polygon(
     0 0,
     calc(100% - var(--tv-chamfer)) 0,
@@ -117,7 +153,7 @@
 [data-tv="ring-row"] {
   position: absolute;
   transform-style: preserve-3d;
-  transition-duration: 0.6s, 0.4s;
+  transition-duration: 0.28s, 0.18s;
 }
 
 [data-tv="slot"] {
@@ -148,7 +184,7 @@
 }
 
 [data-tv="card"][data-focused] [data-tv="win"] {
-  --tv-rim-width: 0.45vw;
+  --tv-rim-width: max(3px, 0.23vw);
 }
 
 [data-tv="card"] [data-tv="win-body"] {
@@ -212,7 +248,7 @@
   animation: tv-card-arrive 0.6s var(--tv-ease);
 }
 [data-tv="card"][data-fx="hop"] {
-  animation: tv-fx-hop 0.5s var(--tv-ease);
+  animation: tv-fx-hop 0.24s var(--tv-ease);
 }
 [data-tv="card"][data-fx="lift"] {
   animation: tv-fx-lift 0.45s ease-in forwards;
@@ -321,7 +357,8 @@
 }
 
 [data-tv="hud"][data-edge="bottom"] {
-  bottom: 1rem;
+  bottom: 0.55rem;
+  justify-content: center;
   align-items: center;
   color: var(--muted-foreground);
   font-size: 0.8rem;
@@ -350,18 +387,82 @@
   font-size: 0.8rem;
 }
 
-[data-tv="hints"] {
+[data-tv="dock"] {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem 1.5rem;
-}
-
-[data-tv="hints"] > span {
-  display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.18rem;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0.18rem;
+  border: 1px solid #494289;
+  border-radius: 0.65rem;
+  background: #10102a;
+  font-size: clamp(13px, 1.06vw, 0.8rem);
+  font-weight: 550;
 }
-
+[data-tv="dock"] button,
+[data-tv="choices"] [data-tv-row] {
+  display: flex;
+  align-items: center;
+  gap: 0.42em;
+  white-space: nowrap;
+  border-radius: 0.46rem;
+  padding: 0.53em 0.74em;
+}
+[data-tv="dock"] svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+[data-tv="dock"] button:disabled {
+  opacity: 0.52;
+}
+[data-tv="dock"] button[data-action="newThread"] {
+  color: #19e6ff;
+  background: #1b193e;
+}
+[data-tv="dock"] button:is([data-action="waiting"], [data-action="answer"]):enabled {
+  color: #ff3d94;
+}
+[data-tv="dock"] button:hover:enabled,
+[data-tv="choices"] [data-tv-row]:hover {
+  background: #2a2360;
+  color: #f4f3ff;
+}
+[data-tv="dock"] button:focus-visible,
+[data-tv="choices"] [data-tv-row]:focus,
+[data-tv-mode] [data-tv-answer]:focus {
+  outline: 2px solid #19e6ff;
+  outline-offset: -2px;
+  background: #2a2360;
+  color: #f4f3ff;
+}
+[data-tv="choices"] {
+  max-height: 54dvh;
+  overflow: auto;
+}
+[data-tv="choices"] [data-tv-row] {
+  width: 100%;
+  justify-content: space-between;
+  font-size: 0.87rem;
+}
+[data-tv="choices"] [data-tv-row] small {
+  color: #bab9de;
+}
+[data-tv="card"][data-focused]:has([data-status="input"]) {
+  --tv-rim: #ff3d94;
+}
+[data-tv="card"][data-focused]:has([data-status="approval"]) {
+  --tv-rim: #ffe64d;
+}
+[data-tv="stage"]:not(:has([data-tv="gauges"])) {
+  --tv-top: 5.9rem;
+}
+[data-tv="page"] [data-testid="composer-editor"]:focus {
+  caret-color: #19e6ff;
+}
+[data-tv="page"] [data-slot="composer-shell"]:focus-within {
+  box-shadow: inset 0 0 0 2px #19e6ff;
+}
 /* Items popped out of a thread */
 [data-tv="rail"] {
   position: absolute;

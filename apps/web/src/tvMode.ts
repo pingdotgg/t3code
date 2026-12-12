@@ -11,6 +11,7 @@ const TvModeStateSchema = Schema.Struct({
   enabled: Schema.Boolean,
   scale: Schema.Finite,
   hints: Schema.optional(Schema.Boolean),
+  shortcuts: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   usageVisible: Schema.optional(Schema.Boolean),
   grouping: Schema.optional(Schema.Literals(["project", "status"])),
 });
@@ -88,7 +89,7 @@ export function stepTvScale(direction: 1 | -1) {
 
 export function toggleTvHints() {
   const current = currentState();
-  setState({ ...current, hints: current.hints !== true });
+  setState({ ...current, hints: current.hints === false });
 }
 
 export function toggleTvUsage() {
@@ -104,4 +105,8 @@ export function toggleTvGrouping() {
 export function toggleFullscreen() {
   if (document.fullscreenElement) void document.exitFullscreen();
   else void document.documentElement.requestFullscreen().catch(() => undefined);
+}
+
+export function setTvShortcuts(shortcuts: Readonly<Record<string, string>>) {
+  setState({ ...currentState(), shortcuts });
 }

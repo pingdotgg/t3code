@@ -352,6 +352,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 return (
                   <div key={`${activeQuestion.id}:${optionValue}`}>
                     <button
+                      data-tv-answer=""
                       type="button"
                       aria-pressed={isSelected}
                       disabled={disabled || isResponding}

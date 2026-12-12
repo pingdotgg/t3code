@@ -317,6 +317,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               size="icon-sm"
               variant="outline"
               {...pointerFocusProps}
+              data-tv-answer=""
               onClick={onPreviousPendingQuestion}
               disabled={pendingAction.isResponding}
               aria-label={gt`Previous question`}
@@ -328,6 +329,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               size="sm"
               variant="outline"
               {...pointerFocusProps}
+              data-tv-answer=""
               onClick={onPreviousPendingQuestion}
               disabled={pendingAction.isResponding}
             >
@@ -338,6 +340,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         {children}
         <button
           type="submit"
+          data-tv-answer=""
           className={cn(messageActionPillClassName, "h-8 sm:h-7", compact ? "px-3" : "px-4")}
           {...pointerFocusProps}
           onClick={(event) => {

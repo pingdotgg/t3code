@@ -37,6 +37,7 @@ import {
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
+import { TvControls } from "./tv/tvControls";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
@@ -153,6 +154,7 @@ import {
   type SetStateAction,
   use,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -2747,6 +2749,7 @@ export default function ChatView(props: ChatViewProps) {
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
+    onToggleDiffStable,
     shortcuts: rightPanelShortcuts,
   } = useRightPanelActions({
     activeThreadRef,
@@ -3148,6 +3151,31 @@ export default function ChatView(props: ChatViewProps) {
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
+  const tvControls = use(TvControls);
+  useImperativeHandle(
+    embedded || backgroundThread ? null : (tvControls?.chat ?? null),
+    () => ({
+      prompt: focusComposerStable,
+      model: () => composerRef.current?.openModelPicker(),
+      diff: onToggleDiffStable,
+      diffOpen,
+    }),
+    [focusComposerStable, composerRef, onToggleDiffStable, diffOpen],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft composer can mount after the launcher's navigation completes
+  useEffect(() => {
+    if (
+      embedded ||
+      backgroundThread ||
+      !draftId ||
+      tvControls?.pickModel !== draftId ||
+      !composerOverlayElement ||
+      !composerRef.current
+    )
+      return;
+    tvControls.setPickModel(null);
+    composerRef.current.openModelPicker();
+  }, [tvControls, draftId, embedded, backgroundThread, composerOverlayElement, composerRef]);
   useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,

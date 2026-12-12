@@ -22146,7 +22146,6 @@
   "4e9b6c35ddea013a": "Enter TV mode",
   "08d682356112a07f": [["rows"], " rows, ", ["columns"], " columns"],
   "0d27afec50252d07": "On screen",
-  "d126b7165fad8f2a": "This PDF cannot be opened here.",
   "3be4dd2fa16cdb50": [
     "Opening ",
     {
@@ -22160,23 +22159,11 @@
   "f6ca89dad73fadf4": "Could not pin the thread",
   "7f8930c9ede354f4": "Could not unpin the thread",
   "97a2f879df700357": "Back to the hub",
-  "41834804b122dfac": "Statuses",
-  "332e9d791482e439": "By project",
-  "438b03e104649e5f": "By status",
   "b67dfd6af7548dc9": "Pinned",
   "aed763efb0a6d555": "New thread",
   "9c7e1f74dfad6720": "Start a thread here",
   "64917bbbaa7e2a00": "Speak or type the prompt next",
-  "7de6cc7b1fe0d9e6": "Threads",
-  "e80b8585e7a501a0": "Text size",
-  "1b8d26e54bea3bbc": "Full screen",
-  "7abb0339e3f677e5": "Exit TV mode",
-  "f33a59694de2ee80": "Hide keys",
-  "39f7c6058370d7a1": "Leave the text field, then back",
-  "f40d0acbbc1fdc76": "Previous or next thread",
-  "b465c3c999559e7d": "Tables, images and PDFs on screen",
-  "23e9e42f00a0bc78": "Pick and open one",
-  "4b0fd90100b02f9e": "Next item",
   "fe70a36711a35572": "Usage limits left",
-  "26ea1bc60a71e117": "Waiting on you"
+  "26ea1bc60a71e117": "Waiting on you",
+  "b35f3e01cce70c76": "リセット"
 }
