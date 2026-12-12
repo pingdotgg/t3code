@@ -952,6 +952,9 @@ export const layer: Layer.Layer<
             }
             const result = yield* eventSink
               .writeIfRunCurrent({
+                ...(input.event.type === "provider_thread.updated"
+                  ? { runSnapshot: input.event.providerThread }
+                  : {}),
                 guardPendingUserInputCancellations: true,
                 ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                 threadId: input.threadId,

@@ -140,6 +140,7 @@ export interface EventSinkV2Shape {
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    readonly runSnapshot?: OrchestrationV2ProviderThread;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
@@ -621,16 +622,26 @@ const layerBase: Layer.Layer<
         return yield* commitThenPublish(
           [input.threadId, ...projectedThreadIds(input.events)],
           Effect.gen(function* () {
+            const snapshot = input.runSnapshot;
             const rows = yield* sql<{
               readonly status: string;
               readonly active_attempt_id: string | null;
+              readonly idle_snapshot: string | null;
             }>`
             SELECT
-              status,
-              json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
-            FROM orchestration_v2_projection_runs
-            WHERE run_id = ${input.runId}
-              AND thread_id = ${input.threadId}
+              r.status,
+              json_extract(r.payload_json, '$.activeAttemptId') AS active_attempt_id,
+              p.payload_json AS idle_snapshot
+            FROM orchestration_v2_projection_runs r
+            LEFT JOIN orchestration_v2_projection_provider_threads p
+              ON p.provider_thread_id = ${snapshot?.id ?? null}
+              AND p.provider_thread_id = r.provider_thread_id
+              AND p.thread_id = r.thread_id
+              AND p.provider_session_id = ${snapshot?.providerSessionId ?? null}
+              AND p.last_run_ordinal = r.ordinal
+              AND p.status = 'idle'
+            WHERE r.run_id = ${input.runId}
+              AND r.thread_id = ${input.threadId}
             LIMIT 1
           `;
             const current = rows[0];
@@ -663,10 +674,33 @@ const layerBase: Layer.Layer<
               }
             }
 
+            // Idle session updates bypass the run queue. An older queued snapshot or the
+            // final status write must not roll back usage reported just after turn.terminal.
+            let events = input.events;
+            if (snapshot !== undefined && current.idle_snapshot != null) {
+              const latest = yield* ProjectionStore.decodeProviderThreadPayload(
+                current.idle_snapshot,
+              );
+              if (
+                latest.lastRunOrdinal === snapshot.lastRunOrdinal &&
+                latest.contextUsage != null &&
+                !DateTime.isLessThan(latest.updatedAt, snapshot.updatedAt)
+              ) {
+                events = events.map((event) => {
+                  if (event.type !== "provider-thread.updated" || event.payload.id !== latest.id)
+                    return event;
+                  const payload =
+                    event.payload.status === "active"
+                      ? latest
+                      : { ...event.payload, contextUsage: latest.contextUsage };
+                  return { ...event, payload };
+                });
+              }
+            }
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
-                ? yield* guardUserInputCancellations(input.events)
-                : input.events,
+                ? yield* guardUserInputCancellations(events)
+                : events,
             );
             const storedEvents = yield* eventStore.append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
