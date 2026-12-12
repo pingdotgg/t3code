@@ -34,7 +34,11 @@ function previewText(node: Node, githubEmoji: boolean, inCode: boolean): string 
   if (node instanceof Text)
     return githubEmoji && !inCode ? expandGithubEmojiAliases(node.data) : node.data;
   if (node instanceof Element) {
-    if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
+    // An inline image separates the words around it.
+    if (node.tagName === "IMG") {
+      const alt = node.getAttribute("alt");
+      return alt === null ? " " : ` ${alt} `;
+    }
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return "";
   } else if (!(node instanceof DocumentFragment)) return "";

@@ -10,6 +10,8 @@ it.each([
   ],
   ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
   ["Ship it :tada: but keep `:tada:`", "Ship it 🎉 but keep :tada:"],
+  ['Linux<img src="linux.svg">Windows', "Linux Windows"],
+  ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
 ])("previews %s as one line of readable text", (body, expected) => {
   expect(pullRequestCommentPreview(body, "github")).toBe(expected);
 });
