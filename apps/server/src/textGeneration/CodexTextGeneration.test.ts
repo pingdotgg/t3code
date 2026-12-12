@@ -52,6 +52,7 @@ interface FakeCodexInput {
   exitCode?: number;
   stderr?: string;
   reconnecting?: boolean;
+  turnFailedMessage?: string;
   requireImage?: boolean;
   requireServiceTier?: string;
   requireReasoningEffort?: string;
@@ -222,6 +223,11 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
               "await new Promise(() => {})",
             ]
           : []),
+        ...(input.turnFailedMessage === undefined
+          ? []
+          : [
+              `console.log(JSON.stringify({ type: "turn.failed", error: { message: ${JSON.stringify(input.turnFailedMessage)} } }))`,
+            ]),
         'if (check.stderr !== null) process.stderr.write(check.stderr + "\\n");',
         'if (outputPath !== null) NodeFS.writeFileSync(outputPath, check.output + "\\n");',
         "process.exitCode = check.exitCode;",
@@ -299,6 +305,28 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           .pipe(Effect.flip);
         expect(error.reason).toBe("usage_limit");
       }),
+    ),
+  );
+
+  it.effect("keeps a raw provider error body out of the naming error detail", () =>
+    withFakeCodexEnv(
+      {
+        output: "",
+        exitCode: 1,
+        turnFailedMessage: "invalid_request_error: bad input at /v1/responses?secret=sentinel",
+      },
+      (generation) =>
+        Effect.gen(function* () {
+          const error = yield* generation
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Fix the parser",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+          expect(error.detail).not.toContain("sentinel");
+          expect(error.reason).toBeUndefined();
+        }),
     ),
   );
 

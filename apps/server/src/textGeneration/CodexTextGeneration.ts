@@ -473,7 +473,17 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       if (exitCode !== 0) {
         const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
-        const detail = naming && stdoutDetail ? stdoutDetail : stderrDetail || stdoutDetail;
+        // JSON error events can carry raw provider response bodies: only a fixed detail leaves here.
+        if (naming && stdoutDetail) {
+          return yield* new TextGenerationError({
+            operation,
+            detail: /\b(?:401|403|unauthori[sz]ed|forbidden)\b/i.test(stdoutDetail)
+              ? "Codex CLI request was refused as unauthorized."
+              : `Codex CLI command failed with code ${exitCode}.`,
+            cause: stdoutDetail,
+          });
+        }
+        const detail = stderrDetail || stdoutDetail;
         return yield* new TextGenerationError({
           operation,
           detail:
