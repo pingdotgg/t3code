@@ -249,6 +249,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var nextWrite = ContinuousClock.now
     let exportResult = exportLabel()
     private let readingStatus = promptLabel("", style: .footnote)
+    private let fileContext = UILabel()
+    private var actionsForSheet: (() -> UIMenu?)?
+    private lazy var optionsButton = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), primaryAction:
+        UIAction(title: String(localized: "File actions")) { [weak self] _ in
+            guard let self, !saving, let menu = actionsForSheet?() else { return }
+            showFileActions(menu)
+        })
     private let notice = UIButton(type: .system)
     private lazy var noNotice = notice.heightAnchor.constraint(equalToConstant: 0)
     private var noticeAction: UIAction?
@@ -403,8 +410,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         view.addSubview(columns)
         text.columns = columns
         readingStatus.textAlignment = .center
-        let status = UIStackView(arrangedSubviews: [readingStatus, exportResult])
+        fileContext.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13), maximumPointSize: 19)
+        fileContext.adjustsFontForContentSizeCategory = true
+        fileContext.isHidden = fileContext.text == nil
+        fileContext.textAlignment = .center
+        fileContext.lineBreakMode = .byTruncatingMiddle
+        fileContext.accessibilityTraits = [.header, .staticText]
+        let status = UIStackView(arrangedSubviews: [fileContext, readingStatus, exportResult])
         status.axis = .vertical
+        status.setCustomSpacing(5, after: fileContext)
         status.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(status)
         notice.translatesAutoresizingMaskIntoConstraints = false
@@ -729,7 +743,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         document = nil
         removeTable()
         navigationItem.pinnedTrailingGroup = nil
-        navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu([]) }
+        setFileMenu { [weak self] in self?.fileMenu([]) }
         if !keepingPosition { text.attributedText = nil }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
         request = Task { [weak self, files, path, editKey, serverCopy] in
@@ -831,11 +845,48 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return location
     }
 
+    // A system menu can cross the hinge at large text sizes. Keep these actions
+    // with the file, including when Duo unfolds with the sheet open.
+    private func setFileMenu(_ make: @escaping () -> UIMenu?) {
+        if enclosingWorkspace?.hasHinge == true {
+            navigationItem.titleMenuProvider = nil
+            actionsForSheet = make
+            var leading = navigationItem.leftBarButtonItems ?? []
+            if !leading.contains(optionsButton) {
+                optionsButton.accessibilityLabel = String(localized: "File actions")
+                leading.append(optionsButton)
+                navigationItem.leftBarButtonItems = leading
+            }
+        } else {
+            navigationItem.titleMenuProvider = { _ in make() }
+        }
+    }
+
+    private func showFileActions(_ menu: UIMenu) {
+        let page = FileActionList(title: title)
+        let items = menu.children.flatMap { ($0 as? UIMenu)?.children ?? [$0] }
+        page.show(items.compactMap { $0 as? UIAction }, in: menu.title) { [weak self] in
+            guard let self else { return false }
+            return viewIfLoaded?.window != nil && !saving
+        }
+        presentWorkspaceSheet(page)
+    }
+
+    func updateFileContext(onDuo: Bool) {
+        if onDuo {
+            fileContext.text = [fileStatus, visibleApprovalText(fileIdentity)].compactMap { $0 }.joined(separator: " · ")
+        } else {
+            let file = displayPath
+            fileContext.text = file == title ? nil : visibleApprovalText(file)
+        }
+        fileContext.isHidden = fileContext.text == nil
+    }
+
     private func updateFileStatus() {
         if #available(iOS 26, *), let tools = navigationController as? ThreadTools {
             tools.updateMachineSubtitle(self)
         } else if edit != nil || fileStatus != nil {
-            readingStatus.text = "\(machine) · \(fileSubtitle)"
+            readingStatus.text = edit != nil ? visibleApprovalText(fileIdentity) : "\(machine) · \(fileSubtitle)"
             return
         }
         if edit != nil { readingStatus.text = nil }
@@ -936,7 +987,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func fileMenu(_ actions: [UIMenuElement]) -> UIMenu {
-        let copy = UIAction(title: String(localized: "Copy Path"), subtitle: path,
+        let copy = UIAction(title: String(localized: "Copy Path"), subtitle: visibleApprovalText(path),
                             image: UIImage(systemName: "doc.on.doc")) { [path] _ in
             UIPasteboard.general.string = path
         }
@@ -944,9 +995,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let copyRoot = UIAction(title: String(localized: "Copy checkout path"), subtitle: visibleApprovalText(CheckoutPath.menuPath(checkout)),
                                 image: UIImage(systemName: "folder")) { _ in UIPasteboard.general.string = checkout }
         copyRoot.accessibilityValue = visibleApprovalText(checkout)
-        var items = [copy] + actions + [copyRoot]
+        var items: [UIMenuElement] = actions + [copyRoot]
         if edit != nil || (!renderedMarkdown && !prefersTable) {
-            items.insert(ReadingPreferences.wrappingAction, at: 1)
+            items.insert(ReadingPreferences.wrappingAction, at: 0)
         }
         if files.environment.permissions.contains("filesystem:write") {
             let allowed = !offersCopy
@@ -956,7 +1007,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }, at: 0)
         }
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
-            items.insert(action, at: 0)
+            let exit = UIAction(title: String(localized: "Close tools"), image: action.image) { _ in
+                action.performWithSender(nil, target: nil)
+            }
+            items.insert(exit, at: 0)
         }
         if edit != nil, text.isEditable {
             let replace = UIAction(title: String(localized: "Replace"), image: UIImage(systemName: "arrow.left.arrow.right")) {
@@ -982,6 +1036,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 [weak self] _ in self?.done()
             }, at: 0)
         }
+        items.insert(copy, at: 0)
         let branch: String
         if case .git = document?.writes.checkout { branch = document?.writes.checkout.map { " · " + $0.name } ?? "" }
         else { branch = "" }
@@ -1093,7 +1148,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             actions.insert(toggle, at: 0)
         }
-        navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu(actions) }
+        setFileMenu { [weak self] in self?.fileMenu(actions) }
         (navigationController as? ThreadTools)?.updateCloseButton()
         setFileAction(editButton)
         updateFileStatus()
@@ -1389,7 +1444,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             done(self?.copyActions ?? [])
         }])
         copiesButton.accessibilityIdentifier = "file.copies"
-        navigationItem.titleMenuProvider = { [weak self] _ in
+        setFileMenu { [weak self] in
             guard let self, !saving else { return nil }
             return fileMenu(editActions())
         }
@@ -1776,6 +1831,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         showsDone = operation != .sending && !needsRecovery
         placeEditorAction(button)
         doneButton.isEnabled = !saving
+        optionsButton.isEnabled = !saving
         button.isEnabled = operation != .local
         button.customView?.isUserInteractionEnabled = !saving
         let enabled = canEditDraft && operation != .local

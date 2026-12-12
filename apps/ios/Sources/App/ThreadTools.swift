@@ -267,7 +267,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
               close.accessibilityIdentifier == "tools.close" else { return }
         // Keep Close in the file or diff menu when Back already takes a slot.
         let narrow = view.bounds.width < 560 || window.traitCollection.horizontalSizeClass == .compact
-        let hasMenu = page.navigationItem.titleMenuProvider != nil
+        let hasMenu = page is SourceFileViewController || page.navigationItem.titleMenuProvider != nil
             || (page is GitDiffViewController && page.navigationItem.rightBarButtonItem?.menu != nil)
         let compact = narrow && viewControllers.count > 1 && hasMenu
         if close.isHidden != compact { close.isHidden = compact }
@@ -382,7 +382,10 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         case let review as ReviewDetailViewController:
             review.updateLocation()
             return
-        case let file as SourceFileViewController: detail = file.fileSubtitle
+        case let file as SourceFileViewController:
+            if #available(iOS 26, *) { file.updateFileContext(onDuo: workspace.hasHinge) }
+            if workspace.hasHinge { return }
+            detail = file.fileSubtitle
         case let folder as FilesViewController:
             let project = checkoutName(rpc: folder.files.rpc, directory: folder.files.cwd)
             detail = folder.watchStopped ? String(localized: "Not live") + " · " + project : project

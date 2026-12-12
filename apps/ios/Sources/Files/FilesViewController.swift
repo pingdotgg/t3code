@@ -106,6 +106,34 @@ struct WorkspaceFiles {
     }
 }
 
+final class FileActionList: SettingsList {
+    init(title: String?) {
+        super.init(style: .insetGrouped)
+        self.title = title
+        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+            self?.dismiss(animated: true)
+        })
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ actions: [UIAction], in heading: String, canPerform: @escaping () -> Bool) {
+        contentUnavailableConfiguration = nil
+        let rows: [Row] = actions.filter { !$0.attributes.contains(.disabled) }.map { action in
+            let color: UIColor = action.attributes.contains(.destructive) ? .systemRed : .label
+            let text = action.state == .on ? String(localized: "On") : action.subtitle
+            var row = Row(action.title, detail: text, color: color) { [weak self] in
+                self?.dismiss(animated: true) {
+                    if canPerform() { action.performWithSender(nil, target: nil) }
+                }
+            }
+            row.thumbnail = action.image
+            return row
+        }
+        sections = [.init(heading, rows)]
+    }
+}
+
 final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private static let created = Notification.Name("FilesViewController.created")
 

@@ -112,6 +112,7 @@ final class ToolPane: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .appBackground
         switcher.distribution = .fillEqually
+        switcher.maximumContentSizeCategory = .large
         switcher.addInteraction(UILargeContentViewerInteraction())
         switcher.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(switcher)
