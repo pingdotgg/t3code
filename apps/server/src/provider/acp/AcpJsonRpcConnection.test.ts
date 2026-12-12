@@ -33,6 +33,118 @@ const mockRuntimeOptions = {
   authMethodId: "test",
 } satisfies AcpSessionRuntime.AcpSessionRuntimeOptions;
 
+// Minimal controllable ACP agent that allows overlapping prompts within and across sessions.
+const controllableAcpAgentScript = `
+const readline = require("node:readline");
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const prompts = new Map();
+readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        agentInfo: { name: "controllable-test-agent", version: "0.0.0" },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "session-1" } });
+    return;
+  }
+  if (msg.method === "session/load") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "session/prompt") {
+    const key = msg.params.prompt[0].text;
+    if (key === "steer-rejected") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: { code: -32600, message: "session already has an active prompt" },
+      });
+      return;
+    }
+    prompts.set(key, { id: msg.id, sessionId: msg.params.sessionId });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "prompt-received:" + key },
+        },
+      },
+    });
+    return;
+  }
+  if (msg.method === "session/cancel") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "cancel-received:" + msg.params.sessionId },
+        },
+      },
+    });
+    return;
+  }
+  if (msg.method === "_test/emit-chunk") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: msg.params.text },
+        },
+      },
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "_test/finish-prompt") {
+    const entry = prompts.get(msg.params.key);
+    if (!entry) {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: { code: -32602, message: "missing prompt " + msg.params.key },
+      });
+      return;
+    }
+    prompts.delete(msg.params.key);
+    if (msg.params.error) {
+      send({ jsonrpc: "2.0", id: entry.id, error: msg.params.error });
+    } else {
+      send({
+        jsonrpc: "2.0",
+        id: entry.id,
+        result: { stopReason: msg.params.stopReason ?? "end_turn" },
+      });
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    return;
+  }
+});
+`;
+
+const controllableRuntimeOptions = {
+  ...mockRuntimeOptions,
+  spawn: { command: process.execPath, args: ["-e", controllableAcpAgentScript] },
+} satisfies AcpSessionRuntime.AcpSessionRuntimeOptions;
+
 // The spawner extends the real process environment, so the test must set it there.
 const setProcessEnv = (name: string, value: string) => {
   const previous = process.env[name];
@@ -202,6 +314,405 @@ describe("AcpSessionRuntime", () => {
       expect(yield* Fiber.join(replacement)).toMatchObject({ stopReason: "end_turn" });
       expect(promptRequests).toBe(2);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("waits for a released prompt to finish native cancellation before another prompt", () =>
+    Effect.gen(function* () {
+      const toolStarted = yield* Deferred.make<void>();
+      const cancelReceived = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      const events: Array<AcpSessionRuntime.AcpSessionRuntimeEvent> = [];
+      let promptRequests = 0;
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
+        },
+        cancelBehavior: "wait-for-prompt",
+        requestLogger: (event) =>
+          Effect.sync(() => {
+            if (event.method === "session/prompt" && event.status === "started") {
+              promptRequests += 1;
+            }
+          }),
+      });
+      yield* runtime.getEvents().pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "EventStreamBarrier") {
+            return Deferred.succeed(event.acknowledge, undefined);
+          }
+          events.push(event);
+          if (event._tag === "ToolCallUpdated" && event.toolCall.status === "inProgress") {
+            return Deferred.succeed(toolStarted, undefined);
+          }
+          if (event._tag === "ThoughtDelta" && event.text === "native-cancel-received") {
+            return Deferred.succeed(cancelReceived, undefined);
+          }
+          return Effect.void;
+        }),
+        Effect.forkChild,
+      );
+      yield* runtime.start();
+      const prompt = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "first" }] }, { released })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(toolStarted);
+      yield* Deferred.succeed(released, undefined);
+
+      const steerError = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "steer" }] })
+        .pipe(Effect.flip);
+      expect(steerError).toMatchObject({ _tag: "AcpRequestError" });
+
+      const cancellation = yield* runtime.cancel.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(cancelReceived);
+      const replacement = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "next" }] })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+
+      expect(prompt.pollUnsafe()).toBeUndefined();
+      expect(cancellation.pollUnsafe()).toBeUndefined();
+      expect(promptRequests).toBe(2);
+
+      yield* runtime.request("_test/finish-cancel", {});
+      yield* Fiber.join(cancellation);
+
+      expect(yield* Fiber.join(prompt)).toEqual({
+        stopReason: "cancelled",
+        _meta: { nativeCancel: true },
+      });
+      expect(
+        events.some(
+          (event) =>
+            event._tag === "ToolCallUpdated" &&
+            event.toolCall.status === "failed" &&
+            event.toolCall.detail === "Cancelled.",
+        ),
+      ).toBe(true);
+      const cancelledDelta = events.find(
+        (event) => event._tag === "ContentDelta" && event.text === "Request cancelled.",
+      );
+      expect(cancelledDelta?._tag).toBe("ContentDelta");
+      if (cancelledDelta?._tag === "ContentDelta") {
+        expect(
+          events.filter(
+            (event) =>
+              event._tag === "AssistantItemCompleted" && event.itemId === cancelledDelta.itemId,
+          ),
+        ).toHaveLength(1);
+      }
+      expect(yield* Fiber.join(replacement)).toMatchObject({ stopReason: "end_turn" });
+      expect(promptRequests).toBe(3);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("retires the runtime when a released prompt does not finish native cancellation", () =>
+    Effect.gen(function* () {
+      const toolStarted = yield* Deferred.make<void>();
+      const cancelReceived = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      const terminated = yield* Deferred.make<EffectAcpErrors.AcpError>();
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
+        },
+        cancelBehavior: "wait-for-prompt",
+        cancelTimeout: "5 seconds",
+        onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
+      });
+      yield* runtime.getEvents().pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "EventStreamBarrier") {
+            return Deferred.succeed(event.acknowledge, undefined);
+          }
+          if (event._tag === "ToolCallUpdated" && event.toolCall.status === "inProgress") {
+            return Deferred.succeed(toolStarted, undefined);
+          }
+          if (event._tag === "ThoughtDelta" && event.text === "native-cancel-received") {
+            return Deferred.succeed(cancelReceived, undefined);
+          }
+          return Effect.void;
+        }),
+        Effect.forkChild,
+      );
+      yield* runtime.start();
+      const prompt = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "first" }] }, { released })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(toolStarted);
+      yield* Deferred.succeed(released, undefined);
+
+      const steerError = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "steer" }] })
+        .pipe(Effect.flip);
+      expect(steerError).toMatchObject({ _tag: "AcpRequestError" });
+
+      const cancellation = yield* runtime.cancel.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(cancelReceived);
+      expect(cancellation.pollUnsafe()).toBeUndefined();
+
+      yield* TestClock.adjust("5 seconds");
+      const cancelError = yield* Fiber.join(cancellation).pipe(Effect.flip);
+      expect(cancelError).toMatchObject({
+        _tag: "AcpTransportError",
+        method: "session/cancel",
+      });
+      expect(yield* Deferred.await(terminated)).toBe(cancelError);
+      expect(Exit.isFailure(yield* Fiber.await(prompt))).toBe(true);
+      expect(
+        yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "must not run" }] })
+          .pipe(Effect.flip),
+      ).toBe(cancelError);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect.each(["wait-for-prompt", "interrupt"] as const)(
+    "scopes cancellation to the active session when a prior session still has a released prompt (%s)",
+    (cancelBehavior) =>
+      Effect.gen(function* () {
+        const promptAReceived = yield* Deferred.make<void>();
+        const promptBReceived = yield* Deferred.make<void>();
+        const cancelReceived = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        const runtime = yield* AcpSessionRuntime.make({
+          ...controllableRuntimeOptions,
+          cancelBehavior,
+          cancelTimeout: "5 seconds",
+        });
+        yield* runtime.getEvents().pipe(
+          Stream.runForEach((event) => {
+            if (event._tag === "EventStreamBarrier") {
+              return Deferred.succeed(event.acknowledge, undefined);
+            }
+            if (event._tag === "ThoughtDelta" && event.text === "prompt-received:prompt-a") {
+              return Deferred.succeed(promptAReceived, undefined);
+            }
+            if (event._tag === "ThoughtDelta" && event.text === "prompt-received:prompt-b") {
+              return Deferred.succeed(promptBReceived, undefined);
+            }
+            if (event._tag === "ThoughtDelta" && event.text === "cancel-received:session-2") {
+              return Deferred.succeed(cancelReceived, undefined);
+            }
+            return Effect.void;
+          }),
+          Effect.forkChild,
+        );
+        yield* runtime.start();
+        const promptA = yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "prompt-a" }] }, { released })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(promptAReceived);
+        yield* Deferred.succeed(released, undefined);
+
+        yield* runtime.loadSession("session-2");
+        const promptB = yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "prompt-b" }] })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(promptBReceived);
+
+        const cancellation = yield* runtime.cancel.pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(cancelReceived);
+        if (cancelBehavior === "wait-for-prompt") {
+          expect(cancellation.pollUnsafe()).toBeUndefined();
+          yield* runtime.request("_test/finish-prompt", {
+            key: "prompt-b",
+            stopReason: "cancelled",
+          });
+        }
+        yield* Fiber.join(cancellation);
+        expect(yield* Fiber.join(promptB)).toEqual({ stopReason: "cancelled" });
+        expect(promptA.pollUnsafe()).toBeUndefined();
+
+        yield* runtime.request("_test/finish-prompt", {
+          key: "prompt-a",
+          stopReason: "end_turn",
+        });
+        expect(yield* Fiber.join(promptA)).toEqual({ stopReason: "end_turn" });
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "keeps the assistant segment open while another prompt in the same session is still pending",
+    () =>
+      Effect.gen(function* () {
+        const promptAReceived = yield* Deferred.make<void>();
+        const promptBReceived = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        const events: Array<AcpSessionRuntime.AcpSessionRuntimeEvent> = [];
+        const runtime = yield* AcpSessionRuntime.make({
+          ...controllableRuntimeOptions,
+          cancelBehavior: "wait-for-prompt",
+        });
+        yield* runtime.getEvents().pipe(
+          Stream.runForEach((event) => {
+            if (event._tag === "EventStreamBarrier") {
+              return Deferred.succeed(event.acknowledge, undefined);
+            }
+            events.push(event);
+            if (event._tag === "ThoughtDelta" && event.text === "prompt-received:prompt-a") {
+              return Deferred.succeed(promptAReceived, undefined);
+            }
+            if (event._tag === "ThoughtDelta" && event.text === "prompt-received:prompt-b") {
+              return Deferred.succeed(promptBReceived, undefined);
+            }
+            return Effect.void;
+          }),
+          Effect.forkChild,
+        );
+        yield* runtime.start();
+        const promptA = yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "prompt-a" }] }, { released })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(promptAReceived);
+        yield* Deferred.succeed(released, undefined);
+
+        const promptB = yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "prompt-b" }] })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(promptBReceived);
+
+        yield* runtime.request("_test/emit-chunk", { sessionId: "session-1", text: "Hello" });
+        yield* runtime.request("_test/finish-prompt", {
+          key: "prompt-b",
+          stopReason: "end_turn",
+        });
+        expect(yield* Fiber.join(promptB)).toEqual({ stopReason: "end_turn" });
+
+        yield* runtime.request("_test/emit-chunk", { sessionId: "session-1", text: " " });
+        yield* runtime.request("_test/emit-chunk", { sessionId: "session-1", text: "world" });
+        yield* runtime.request("_test/finish-prompt", {
+          key: "prompt-a",
+          stopReason: "end_turn",
+        });
+        expect(yield* Fiber.join(promptA)).toEqual({ stopReason: "end_turn" });
+        yield* runtime.drainEvents;
+
+        const deltas = events.filter((event) => event._tag === "ContentDelta");
+        expect(deltas.map((event) => event.text)).toEqual(["Hello", " ", "world"]);
+        const itemIds = new Set(deltas.map((event) => event.itemId));
+        expect(itemIds.size).toBe(1);
+        const [itemId] = [...itemIds];
+        expect(
+          events.filter(
+            (event) => event._tag === "AssistantItemCompleted" && event.itemId === itemId,
+          ),
+        ).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "ignores a released prompt error on cancel when the current prompt confirms cancellation",
+    () =>
+      Effect.gen(function* () {
+        const promptAReceived = yield* Deferred.make<void>();
+        const promptBReceived = yield* Deferred.make<void>();
+        const promptCReceived = yield* Deferred.make<void>();
+        const firstCancelReceived = yield* Deferred.make<void>();
+        const secondCancelReceived = yield* Deferred.make<void>();
+        const releasedA = yield* Deferred.make<void>();
+        const releasedC = yield* Deferred.make<void>();
+        let cancelCount = 0;
+        const runtime = yield* AcpSessionRuntime.make({
+          ...controllableRuntimeOptions,
+          cancelBehavior: "wait-for-prompt",
+          cancelTimeout: "5 seconds",
+        });
+        yield* runtime.getEvents().pipe(
+          Stream.runForEach((event) => {
+            if (event._tag === "EventStreamBarrier") {
+              return Deferred.succeed(event.acknowledge, undefined);
+            }
+            if (event._tag === "ThoughtDelta" && event.text === "prompt-received:prompt-a") {
+              return Deferred.succeed(promptAReceived, undefined);
+            }
+            if (event._tag === "ThoughtDelta" && event.text === "prompt-received:prompt-b") {
+              return Deferred.succeed(promptBReceived, undefined);
+            }
+            if (event._tag === "ThoughtDelta" && event.text === "prompt-received:prompt-c") {
+              return Deferred.succeed(promptCReceived, undefined);
+            }
+            if (event._tag === "ThoughtDelta" && event.text === "cancel-received:session-1") {
+              cancelCount += 1;
+              return Deferred.succeed(
+                cancelCount === 1 ? firstCancelReceived : secondCancelReceived,
+                undefined,
+              );
+            }
+            return Effect.void;
+          }),
+          Effect.forkChild,
+        );
+        yield* runtime.start();
+
+        // Both a released prompt and a current prompt are open; cancel still waits for both,
+        // but succeeds when the current prompt confirms cancellation and only the released one errors.
+        const promptA = yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "prompt-a" }] }, { released: releasedA })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(promptAReceived);
+        yield* Deferred.succeed(releasedA, undefined);
+
+        const promptB = yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "prompt-b" }] })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(promptBReceived);
+
+        const firstCancel = yield* runtime.cancel.pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(firstCancelReceived);
+        yield* runtime.request("_test/finish-prompt", {
+          key: "prompt-b",
+          stopReason: "cancelled",
+        });
+        expect(yield* Fiber.join(promptB)).toEqual({ stopReason: "cancelled" });
+        expect(firstCancel.pollUnsafe()).toBeUndefined();
+
+        yield* runtime.request("_test/finish-prompt", {
+          key: "prompt-a",
+          error: { code: -32800, message: "Prompt superseded" },
+        });
+        yield* Fiber.join(firstCancel);
+        expect(yield* Fiber.join(promptA).pipe(Effect.flip)).toMatchObject({
+          _tag: "AcpRequestError",
+          code: -32800,
+        });
+
+        // When only a released prompt remains open, its cancellation error still propagates.
+        const promptC = yield* runtime
+          .prompt({ prompt: [{ type: "text", text: "prompt-c" }] }, { released: releasedC })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(promptCReceived);
+        yield* Deferred.succeed(releasedC, undefined);
+        expect(
+          yield* runtime
+            .prompt({ prompt: [{ type: "text", text: "steer-rejected" }] })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "AcpRequestError", code: -32600 });
+
+        const secondCancel = yield* runtime.cancel.pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(secondCancelReceived);
+        yield* runtime.request("_test/finish-prompt", {
+          key: "prompt-c",
+          error: { code: -32603, message: "Cancel failed" },
+        });
+        expect(yield* Fiber.join(secondCancel).pipe(Effect.flip)).toMatchObject({
+          _tag: "AcpRequestError",
+          code: -32603,
+        });
+        expect(yield* Fiber.join(promptC).pipe(Effect.flip)).toMatchObject({
+          _tag: "AcpRequestError",
+          code: -32603,
+        });
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("reports an idle child exit and rejects later prompts", () =>

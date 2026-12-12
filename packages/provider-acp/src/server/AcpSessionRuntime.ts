@@ -1281,11 +1281,26 @@ interface EnsureActiveAssistantSegmentResult {
 }
 
 interface AcpActivePrompt {
+  readonly sessionId: string;
   readonly fiber: Fiber.Fiber<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
   readonly completed: Deferred.Deferred<void>;
   /** Settles once the prompt is queued to the agent, or its call has ended without that. */
   readonly queued: Deferred.Deferred<void>;
+  /** Set once prompt-steer or foreground-idle releases the serialization permit early. */
+  released: boolean;
 }
+
+const hasOpenPromptForSession = (
+  activePrompts: ReadonlySet<AcpActivePrompt>,
+  sessionId: string | undefined,
+): boolean => {
+  for (const activePrompt of activePrompts) {
+    if (sessionId === undefined || activePrompt.sessionId === sessionId) {
+      return true;
+    }
+  }
+  return false;
+};
 
 // A fiber stopped before its call began never settles queued, so its end counts too.
 const awaitPromptQueued = (prompt: AcpActivePrompt) =>
@@ -1336,7 +1351,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const promptSerializationSemaphore = yield* Semaphore.make(1);
   const sessionLoadSemaphore = yield* Semaphore.make(1);
   const promptDispatchSemaphore = yield* Semaphore.make(1);
-  const activePromptRef = yield* Ref.make<Option.Option<AcpActivePrompt>>(Option.none());
+  // Tracks every open prompt, including ones released by a prompt-steer, so cancel awaits all of them.
+  const activePromptsRef = yield* Ref.make<ReadonlySet<AcpActivePrompt>>(new Set());
   const assistantUpdatesOpenRef = yield* Ref.make(true);
   const sessionLoadGateRef = yield* Ref.make<Option.Option<SessionLoadGate>>(Option.none());
   // When replay idle makes a loaded session usable first, the agent's real
@@ -2636,7 +2652,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const acknowledge = yield* Deferred.make<void>();
     yield* notificationSemaphore.withPermit(
       Effect.gen(function* () {
-        if (Option.isNone(yield* Ref.get(activePromptRef))) {
+        const startState = yield* Ref.get(startStateRef);
+        const currentSessionId =
+          startState._tag === "Started" ? startState.result.sessionId : undefined;
+        if (!hasOpenPromptForSession(yield* Ref.get(activePromptsRef), currentSessionId)) {
           yield* Ref.set(assistantUpdatesOpenRef, false);
           yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
         }
@@ -2664,45 +2683,97 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
+  const finishActivePrompt = Effect.fn("AcpSessionRuntime.finishActivePrompt")(function* (
+    activePrompt: AcpActivePrompt,
+    exit: Exit.Exit<unknown, unknown>,
+  ) {
+    if (
+      options.cancelBehavior === "wait-for-prompt" &&
+      Exit.isFailure(exit) &&
+      Cause.hasInterrupts(exit.cause)
+    ) {
+      yield* retireRuntime(
+        new EffectAcpErrors.AcpTransportError({
+          method: "session/prompt",
+          detail: "The ACP prompt stopped before the agent confirmed completion.",
+          cause: undefined,
+        }),
+      );
+    }
+    yield* Fiber.interrupt(activePrompt.fiber).pipe(Effect.ignore);
+    const hasRemainingForSession = yield* Ref.modify(activePromptsRef, (current) => {
+      const next = new Set(current);
+      next.delete(activePrompt);
+      return [hasOpenPromptForSession(next, activePrompt.sessionId), next] as const;
+    });
+    const startState = yield* Ref.get(startStateRef);
+    if (
+      Exit.isSuccess(exit) &&
+      !hasRemainingForSession &&
+      startState._tag === "Started" &&
+      startState.result.sessionId === activePrompt.sessionId
+    ) {
+      yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
+    }
+    yield* Deferred.succeed(activePrompt.completed, undefined);
+  });
+
   const cancel = Effect.gen(function* () {
     const started = yield* getStartedState;
-    const activePrompt = yield* Ref.get(activePromptRef);
     const cancelPayload = {
       sessionId: started.sessionId,
       ...(options.cancelMeta === undefined ? {} : { _meta: options.cancelMeta }),
     } satisfies EffectAcpSchema.CancelNotification;
+    const activePrompts = [...(yield* Ref.get(activePromptsRef))]
+      .filter((activePrompt) => activePrompt.sessionId === cancelPayload.sessionId)
+      .map((activePrompt) => ({
+        activePrompt,
+        released: activePrompt.released,
+      }));
     // An agent drops a cancel that reaches it before the prompt it targets, so the cancel waits
-    // until the prompt is queued, for at most the cancel timeout.
-    const promptQueued = Option.isSome(activePrompt)
-      ? awaitPromptQueued(activePrompt.value).pipe(
-          Effect.timeoutOption(options.cancelTimeout ?? defaultCancelTimeout),
-        )
-      : Effect.void;
+    // until every open prompt in this session is queued, for at most the cancel timeout.
+    const promptsQueued =
+      activePrompts.length > 0
+        ? Effect.forEach(activePrompts, ({ activePrompt }) => awaitPromptQueued(activePrompt), {
+            concurrency: "unbounded",
+            discard: true,
+          }).pipe(Effect.timeoutOption(options.cancelTimeout ?? defaultCancelTimeout))
+        : Effect.void;
     if (options.cancelBehavior !== "wait-for-prompt") {
       if (options.interruptPromptOnCancel === false) {
-        yield* promptQueued;
+        yield* promptsQueued;
         return yield* acp.agent.cancel(cancelPayload);
       }
-      if (Option.isSome(activePrompt)) {
-        yield* Fiber.interrupt(activePrompt.value.fiber).pipe(Effect.ignore);
-      }
+      yield* Effect.forEach(
+        activePrompts,
+        ({ activePrompt }) => Fiber.interrupt(activePrompt.fiber).pipe(Effect.ignore),
+        { concurrency: "unbounded", discard: true },
+      );
       // Write cancel before a replacement prompt can reach the agent.
       yield* acp.agent.cancel(cancelPayload).pipe(Effect.ignore);
       return;
     }
 
-    yield* promptQueued;
+    yield* promptsQueued;
     yield* acp.agent.cancel(cancelPayload);
-    if (Option.isNone(activePrompt)) {
+    if (activePrompts.length === 0) {
       return;
     }
     const completed = yield* Effect.gen(function* () {
-      const result = yield* Fiber.await(activePrompt.value.fiber);
-      yield* Deferred.await(activePrompt.value.completed);
+      const results = yield* Effect.forEach(
+        activePrompts,
+        ({ activePrompt, released }) =>
+          Effect.gen(function* () {
+            const result = yield* Fiber.await(activePrompt.fiber);
+            yield* Deferred.await(activePrompt.completed);
+            return { released, result } as const;
+          }),
+        { concurrency: "unbounded" },
+      );
       if (Option.isNone(yield* Ref.get(terminationErrorRef))) {
         yield* drainEvents;
       }
-      return result;
+      return results;
     }).pipe(Effect.timeoutOption(options.cancelTimeout ?? defaultCancelTimeout));
     if (Option.isNone(completed)) {
       const error = new EffectAcpErrors.AcpTransportError({
@@ -2714,8 +2785,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       yield* retireRuntime(error);
       return yield* error;
     }
-    if (Exit.isFailure(completed.value)) {
-      return yield* Effect.failCause(completed.value.cause);
+    // Wait for every open prompt in this session (including released ones), but only let a
+    // released prompt's failure fail cancel when no unreleased current prompt remains to confirm
+    // the cancellation (or when the runtime itself terminated).
+    const runtimeTerminated = Option.isSome(yield* Ref.get(terminationErrorRef));
+    const currentResults = completed.value.filter((entry) => !entry.released);
+    const relevantResults =
+      runtimeTerminated || currentResults.length === 0 ? completed.value : currentResults;
+    const failed = relevantResults.find((entry) => Exit.isFailure(entry.result));
+    if (failed !== undefined && Exit.isFailure(failed.result)) {
+      return yield* Effect.failCause(failed.result.cause);
     }
   });
 
@@ -2933,87 +3012,83 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       Effect.andThen(runLoggedRequest("logout", {}, acp.agent.logout({}))),
     ),
     prompt: (payload, promptOptions?) =>
-      promptSerializationSemaphore
-        .withPermit(
-          Effect.acquireUseRelease(
-            promptDispatchSemaphore.withPermit(
-              Effect.gen(function* () {
-                const started = yield* getStartedState;
-                yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
-                yield* Ref.set(assistantUpdatesOpenRef, true);
-                const requestPayload = {
-                  sessionId: started.sessionId,
-                  ...payload,
-                } satisfies EffectAcpSchema.PromptRequest;
-                const completed = yield* Deferred.make<void>();
-                const queued = yield* Deferred.make<void>();
-                const fiber = yield* runLoggedRequest(
-                  "session/prompt",
-                  requestPayload,
-                  acp.agent
-                    .prompt(requestPayload)
-                    .pipe(
-                      Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
-                      Effect.ensuring(Deferred.succeed(queued, undefined)),
-                    ),
-                ).pipe(Effect.forkIn(runtimeScope));
-                const active = { fiber, completed, queued } satisfies AcpActivePrompt;
-                yield* Ref.set(activePromptRef, Option.some(active));
-                if (promptOptions?.dispatched) {
-                  yield* Deferred.succeed(promptOptions.dispatched, undefined);
-                }
-                return active;
-              }).pipe(notificationSemaphore.withPermit),
-            ),
-            (activePrompt) => {
-              const settled = joinPrompt(activePrompt.fiber).pipe(
-                Effect.tap(() =>
-                  closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef }),
-                ),
-                Effect.map((response) => ({ _tag: "Settled" as const, response })),
-              );
-              return promptOptions?.released === undefined
-                ? settled
-                : Effect.raceFirst(
-                    settled,
-                    Deferred.await(promptOptions.released).pipe(
-                      Effect.as({ _tag: "Released" as const, fiber: activePrompt.fiber }),
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const permitScope = yield* Scope.make();
+          return yield* Effect.gen(function* () {
+            yield* restore(
+              promptSerializationSemaphore
+                .takeScoped(1)
+                .pipe(Effect.provideService(Scope.Scope, permitScope)),
+            );
+            return yield* Effect.acquireUseRelease(
+              promptDispatchSemaphore.withPermit(
+                Effect.gen(function* () {
+                  const started = yield* getStartedState;
+                  yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
+                  yield* Ref.set(assistantUpdatesOpenRef, true);
+                  const requestPayload = {
+                    sessionId: started.sessionId,
+                    ...payload,
+                  } satisfies EffectAcpSchema.PromptRequest;
+                  const completed = yield* Deferred.make<void>();
+                  const queued = yield* Deferred.make<void>();
+                  const fiber = yield* runLoggedRequest(
+                    "session/prompt",
+                    requestPayload,
+                    acp.agent
+                      .prompt(requestPayload)
+                      .pipe(
+                        Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
+                        Effect.ensuring(Deferred.succeed(queued, undefined)),
+                      ),
+                  ).pipe(Effect.forkIn(runtimeScope));
+                  const active: AcpActivePrompt = {
+                    sessionId: requestPayload.sessionId,
+                    fiber,
+                    completed,
+                    queued,
+                    released: false,
+                  };
+                  yield* Ref.update(activePromptsRef, (current) => {
+                    const next = new Set(current);
+                    next.add(active);
+                    return next;
+                  });
+                  if (promptOptions?.dispatched) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  return active;
+                }).pipe(notificationSemaphore.withPermit),
+              ),
+              (activePrompt) =>
+                Effect.gen(function* () {
+                  const settled = joinPrompt(activePrompt.fiber);
+                  if (promptOptions?.released === undefined) {
+                    return yield* restore(settled);
+                  }
+                  const outcome = yield* restore(
+                    Effect.raceFirst(
+                      settled.pipe(
+                        Effect.map((response) => ({ _tag: "Settled" as const, response })),
+                      ),
+                      Deferred.await(promptOptions.released).pipe(
+                        Effect.as({ _tag: "Released" as const }),
+                      ),
                     ),
                   );
-            },
-            (activePrompt, result) =>
-              Effect.gen(function* () {
-                if (Exit.isSuccess(result) && result.value._tag === "Released") {
-                  yield* Ref.set(activePromptRef, Option.none());
-                  yield* Deferred.succeed(activePrompt.completed, undefined);
-                  return;
-                }
-                if (
-                  options.cancelBehavior === "wait-for-prompt" &&
-                  Exit.isFailure(result) &&
-                  Cause.hasInterrupts(result.cause)
-                ) {
-                  yield* retireRuntime(
-                    new EffectAcpErrors.AcpTransportError({
-                      method: "session/prompt",
-                      detail: "The ACP prompt stopped before the agent confirmed completion.",
-                      cause: undefined,
-                    }),
-                  );
-                }
-                yield* Fiber.interrupt(activePrompt.fiber).pipe(Effect.ignore);
-                yield* Ref.set(activePromptRef, Option.none());
-                yield* Deferred.succeed(activePrompt.completed, undefined);
-              }),
-          ),
-        )
-        .pipe(
-          Effect.flatMap((outcome) =>
-            outcome._tag === "Settled"
-              ? Effect.succeed(outcome.response)
-              : joinPrompt(outcome.fiber),
-          ),
-        ),
+                  if (outcome._tag === "Settled") {
+                    return outcome.response;
+                  }
+                  activePrompt.released = true;
+                  yield* Scope.close(permitScope, Exit.void);
+                  return yield* restore(joinPrompt(activePrompt.fiber));
+                }),
+              (activePrompt, exit) => finishActivePrompt(activePrompt, exit),
+            );
+          }).pipe(Effect.ensuring(Scope.close(permitScope, Exit.void)));
+        }),
+      ),
     // A cancel that waits for its prompt holds the dispatch permit, so a next prompt cannot reach
     // the agent ahead of it and take the cancel meant for the prompt before.
     cancel:
