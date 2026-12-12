@@ -36,6 +36,7 @@ import {
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
+  pendingUserInputTakesNote,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -544,6 +545,24 @@ export function usePendingThreadRequests(input: {
   const onSelectActivePendingUserInputOption = (questionId: string, optionValue: string) => {
     if (!activePendingUserInput) {
       return false;
+    }
+    const selectedQuestion = activePendingUserInput.questions.find(
+      (entry) => entry.id === questionId,
+    );
+    if (selectedQuestion && pendingUserInputTakesNote(selectedQuestion)) {
+      // The typed note and its attachments stay with the checked options.
+      setPendingUserInputAnswersByRequestId((existing) => ({
+        ...existing,
+        [activePendingRequestKey]: {
+          ...existing[activePendingRequestKey],
+          [questionId]: togglePendingUserInputOptionSelection(
+            selectedQuestion,
+            existing[activePendingRequestKey]?.[questionId],
+            optionValue,
+          ),
+        },
+      }));
+      return true;
     }
     // The option replaces the custom answer. Anything typed there is the user's text, so it
     // goes back to the thread draft instead of vanishing, with what was attached to it.

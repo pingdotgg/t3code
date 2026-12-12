@@ -63,6 +63,7 @@ import {
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { pendingUserInputTakesNote } from "@t3tools/client-runtime/state/pending-user-input";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
@@ -1485,6 +1486,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const activePendingQuestionTakesNote =
+    activePendingProgress?.activeQuestion != null &&
+    pendingUserInputTakesNote(activePendingProgress.activeQuestion);
   const showComposerTopDrawer = pendingUserInputs.length > 0;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
@@ -3435,15 +3439,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       runtimeMode: compatibleRuntimeMode,
       runtimeModeCeilingDenial,
       runtimeModeLimits,
-      // Writing to customAnswer clears selected options and is ignored when selections are required.
+      // Writing to customAnswer clears selected options and is ignored when selections are
+      // required, unless the question keeps typed text as a note beside its options.
       canInsertComposerText:
         canInsertComposerText &&
-        (activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
-        !(
-          activePendingProgress?.activeQuestion?.multiSelect === true &&
-          activePendingProgress.activeQuestion.required === true &&
-          activePendingProgress.activeQuestion.minSelections !== undefined
-        ),
+        (activePendingQuestionTakesNote ||
+          ((activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
+            !(
+              activePendingProgress?.activeQuestion?.multiSelect === true &&
+              activePendingProgress.activeQuestion.required === true &&
+              activePendingProgress.activeQuestion.minSelections !== undefined
+            ))),
       target,
     });
 
@@ -4798,7 +4804,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? gt`Choose an option above`
                               : activePendingProgress.activeQuestion?.options.length === 0
                                 ? gt`Type your answer`
-                                : gt`Type your own answer, or leave this blank to use the selected option`
+                                : activePendingQuestionTakesNote
+                                  ? gt`Type your own answer, or a note to send with the checked options`
+                                  : gt`Type your own answer, or leave this blank to use the selected option`
                             : projectSelectionRequired
                               ? gt`Choose a project above to start a thread`
                               : showProviderUnavailable
