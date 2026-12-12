@@ -34,6 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
@@ -245,7 +246,7 @@ const directoryModels = (directory: string): ReadonlyArray<ProviderReplayEntry> 
 ];
 
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
-const policy = (runtimeMode: "full-access" | "approval-required" = "full-access") => ({
+const policy = (runtimeMode: "full-access" | "approval-required" | "auto" = "full-access") => ({
   runtimeMode,
   interactionMode: "default" as const,
   cwd: WORK,
@@ -272,7 +273,7 @@ const providerThread = (now: DateTime.Utc): OrchestrationV2ProviderThread => ({
 const turnInput = (
   thread: OrchestrationV2ProviderThread,
   modelSelection: ModelSelection = bigPickle,
-  runtimeMode: "full-access" | "approval-required" = "full-access",
+  runtimeMode: "full-access" | "approval-required" | "auto" = "full-access",
 ) => ({
   appThread: {
     title: TITLE,
@@ -315,7 +316,14 @@ const agentList = {
       description: "The default agent.",
       mode: "primary",
       hidden: false,
-      permissions: [{ action: "*", resource: "*", effect: "allow" }, ...buildPaths],
+      permissions: [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "shell", resource: "*", effect: "ask" },
+        { action: "shell", resource: "rm *", effect: "allow" },
+        { action: "shell", resource: "printf *", effect: "allow" },
+        { action: "shell", resource: "*", effect: "deny" },
+        ...buildPaths,
+      ],
     },
   ],
 };
@@ -323,6 +331,19 @@ const supervisedRules = [
   { action: "shell", resource: "*", effect: "ask" },
   { action: "edit", resource: "*", effect: "ask" },
   { action: "external_directory", resource: "*", effect: "ask" },
+  ...buildPaths,
+  ...mcpRules,
+];
+// Auto keeps the shared asks, then the agent's rules in native order (last match wins), minus
+// the catch-all allow so Auto stays stricter than Full access.
+const autoRules = [
+  { action: "shell", resource: "*", effect: "ask" },
+  { action: "edit", resource: "*", effect: "ask" },
+  { action: "external_directory", resource: "*", effect: "ask" },
+  { action: "shell", resource: "*", effect: "ask" },
+  { action: "shell", resource: "rm *", effect: "allow" },
+  { action: "shell", resource: "printf *", effect: "allow" },
+  { action: "shell", resource: "*", effect: "deny" },
   ...buildPaths,
   ...mcpRules,
 ];
@@ -366,6 +387,11 @@ const resumed = (
     readonly contextUsage?: OrchestrationV2ProviderThread["contextUsage"];
     readonly external?: boolean;
     readonly supervised?: boolean;
+    readonly auto?: boolean;
+    /** OpenCode's parent session, as for a subagent restored after a restart. */
+    readonly parentID?: string;
+    /** Replaces the listed agents and the rules T3 is expected to write for them. */
+    readonly agents?: { readonly list: typeof agentList; readonly rules: ReadonlyArray<unknown> };
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly borrowers?: { current: number };
@@ -381,7 +407,10 @@ const resumed = (
       [
         ...opening,
         out("session.get", { sessionID: SESSION }),
-        replyData("session.get", sessionInfo()),
+        replyData(
+          "session.get",
+          sessionInfo(options?.parentID === undefined ? {} : { parentID: options.parentID }),
+        ),
         ...noOpenRequests,
         ...(options?.version === "2.2.5" || options?.version === "2.2.6"
           ? [out("rpc.call", "<any>"), reply("rpc.call", { output: null })]
@@ -395,11 +424,19 @@ const resumed = (
                   : emptyShellInventory),
               ])),
         ...withInstructions([
-          ...(options?.supervised === true
+          ...(options?.supervised === true || options?.auto === true
             ? [
                 out("agent.list", "<any>"),
-                reply("agent.list", agentList),
-                out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+                reply("agent.list", options?.agents?.list ?? agentList),
+                out("session.update", {
+                  sessionID: SESSION,
+                  // A restored child never takes its agent's native rules, even in Auto.
+                  permissions:
+                    options?.agents?.rules ??
+                    (options?.auto === true && options.parentID === undefined
+                      ? autoRules
+                      : supervisedRules),
+                }),
                 reply("session.update", null),
               ]
             : []),
@@ -439,7 +476,13 @@ const resumed = (
       },
       threadId,
       modelSelection: bigPickle,
-      runtimePolicy: policy(options?.supervised === true ? "approval-required" : "full-access"),
+      runtimePolicy: policy(
+        options?.auto === true
+          ? "auto"
+          : options?.supervised === true
+            ? "approval-required"
+            : "full-access",
+      ),
     });
     return { runtime, thread };
   });
@@ -1415,52 +1458,71 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
-  it.effect("gives a background subagent the rules of a mode changed while it runs", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        ...backgroundLaunch(CHILD),
-        event("session.execution.succeeded", { sessionID: SESSION }),
-        out("agent.list", "<any>"),
-        reply("agent.list", agentList),
-        out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
-        reply("session.update", null),
-        out("session.update", {
-          sessionID: CHILD,
-          permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
-        }),
-        reply("session.update", null),
-        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-        promptAccepted,
-        event("session.execution.succeeded", { sessionID: SESSION }),
-      ]);
-      const firstEnded = yield* Deferred.make<void>();
-      const ended = yield* runtime.events.pipe(
-        Stream.filter(
-          (
-            event,
-          ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
-            event.type === "turn.terminal",
-        ),
-        Stream.tap(() => Deferred.succeed(firstEnded, undefined)),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* runtime.startTurn(withLineage(thread));
-      yield* Deferred.await(firstEnded);
-      yield* runtime.startTurn({
-        ...withLineage(thread),
-        runId: RunId.make("run:opencode2-adapter:2"),
-        runOrdinal: 2,
-        providerTurnOrdinal: 2,
-        attemptId: RunAttemptId.make("attempt:opencode2-adapter:2"),
-        runtimePolicy: policy("approval-required"),
-      });
-      assert.deepEqual(
-        [...(yield* Fiber.join(ended))].map((terminal) => terminal.status),
-        ["completed", "completed"],
-      );
-    }),
+  it.effect.each(["approval-required", "auto"] as const)(
+    "gives a background subagent the %s rules of a mode changed while it runs",
+    (mode) =>
+      Effect.gen(function* () {
+        // Built-in subagents such as explore ship their own allows; Auto must not copy them.
+        const general = {
+          ...agentList.data[0]!,
+          id: "general",
+          name: "General",
+          mode: "subagent",
+          permissions: [
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "shell", resource: "*", effect: "allow" },
+            { action: "external_directory", resource: "*", effect: "allow" },
+          ],
+        };
+        const { runtime, thread } = yield* resumed([
+          ...backgroundLaunch(CHILD),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          out("agent.list", "<any>"),
+          reply("agent.list", { ...agentList, data: [...agentList.data, general] }),
+          out("session.update", {
+            sessionID: SESSION,
+            permissions: mode === "auto" ? autoRules : supervisedRules,
+          }),
+          reply("session.update", null),
+          out("session.update", {
+            sessionID: CHILD,
+            permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
+          }),
+          reply("session.update", null),
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ]);
+        const firstEnded = yield* Deferred.make<void>();
+        const ended = yield* runtime.events.pipe(
+          Stream.filter(
+            (
+              event,
+            ): event is Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { type: "turn.terminal" }
+            > => event.type === "turn.terminal",
+          ),
+          Stream.tap(() => Deferred.succeed(firstEnded, undefined)),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(withLineage(thread));
+        yield* Deferred.await(firstEnded);
+        yield* runtime.startTurn({
+          ...withLineage(thread),
+          runId: RunId.make("run:opencode2-adapter:2"),
+          runOrdinal: 2,
+          providerTurnOrdinal: 2,
+          attemptId: RunAttemptId.make("attempt:opencode2-adapter:2"),
+          runtimePolicy: policy(mode),
+        });
+        assert.deepEqual(
+          [...(yield* Fiber.join(ended))].map((terminal) => terminal.status),
+          ["completed", "completed"],
+        );
+      }),
   );
 
   const returnedRunning = (id: string): ProviderReplayEntry => ({
@@ -2138,6 +2200,98 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
+  const narrowedPaths = [
+    { action: "external_directory", resource: "/tmp/*", effect: "allow" },
+    { action: "external_directory", resource: "/tmp/private/*", effect: "deny" },
+  ];
+  it.effect.each<{ readonly case: string; readonly options: Parameters<typeof resumed>[1] }>([
+    { case: "applies the selected agent's action-specific native rules", options: {} },
+    {
+      // The path allow is not repeated after the deny, which would let /tmp/private through.
+      case: "keeps a native path deny after the allow it narrows",
+      options: {
+        agents: {
+          list: {
+            ...agentList,
+            data: [
+              {
+                ...agentList.data[0]!,
+                permissions: [{ action: "*", resource: "*", effect: "allow" }, ...narrowedPaths],
+              },
+            ],
+          },
+          rules: [...autoRules.slice(0, 3), ...narrowedPaths, ...mcpRules],
+        },
+      },
+    },
+    {
+      // `resumed` expects the plain asks for a session with a parent.
+      case: "skips native rules for a subagent session restored after a restart",
+      options: { parentID: "ses_parent" },
+    },
+  ])("Auto $case", ({ options }) =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { ...options, auto: true },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread, bigPickle, "auto"));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
+  it.effect("Auto in plan mode keeps the plan agent's narrower native denies", () =>
+    Effect.gen(function* () {
+      const [build] = agentList.data;
+      const planRules = [
+        { action: "edit", resource: "/plans/*", effect: "allow" },
+        { action: "edit", resource: "/plans/secret.md", effect: "deny" },
+        { action: "external_directory", resource: "/tmp/*", effect: "allow" },
+        { action: "external_directory", resource: "/tmp/private/*", effect: "deny" },
+      ];
+      const planAgent = {
+        ...build!,
+        id: "plan",
+        name: "Plan",
+        permissions: [{ action: "*", resource: "*", effect: "allow" }, ...planRules],
+      };
+      const { runtime, thread } = yield* resumed([
+        out("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
+        reply("session.switchAgent", null),
+        out("agent.list", "<any>"),
+        reply("agent.list", { ...agentList, data: [build!, planAgent] }),
+        out("session.update", {
+          sessionID: SESSION,
+          // Plan's edit deny is followed by the native edit rules again, denies included, and
+          // path allows are not repeated past the native denies they narrow.
+          permissions: [
+            ...autoRules.slice(0, 3),
+            ...planRules,
+            { action: "edit", resource: "*", effect: "deny" },
+            ...planRules.slice(0, 2),
+            ...mcpRules,
+          ],
+        }),
+        reply("session.update", null),
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread, bigPickle, "auto");
+      yield* runtime.startTurn({
+        ...input,
+        runtimePolicy: { ...input.runtimePolicy, interactionMode: "plan" as const },
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
   it.effect("declines a form T3 cannot show with the reason, instead of leaving it open", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
@@ -2259,34 +2413,39 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       assert.equal((yield* Fiber.join(terminal))?.status, "completed");
     }),
   );
-  it.effect("allows a thread's other folders, except ones whose path would match siblings", () =>
-    Effect.gen(function* () {
-      const permissions = [
-        ...supervisedRules.slice(0, 3),
-        { action: "external_directory", resource: "/repos/api/*", effect: "allow" },
-        ...supervisedRules.slice(3),
-      ];
-      const runtime = yield* openCode2ReplayRuntime([
-        ...opening,
-        out("agent.list", "<any>"),
-        reply("agent.list", agentList),
-        out("session.create", {
-          location: { directory: WORK },
-          model: { providerID: "opencode", id: "big-pickle" },
-          permissions,
-        }),
-        replyData("session.create", sessionInfo({ permissions })),
-      ]);
-      const created = yield* runtime.ensureThread({
-        threadId,
-        modelSelection: bigPickle,
-        runtimePolicy: {
-          ...policy("approval-required"),
-          workspace: { folders: [], extraRoots: ["/repos/api/", "/repos/api?", "/repos/a*"] },
-        },
-      });
-      assert.equal(created.nativeThreadRef?.nativeId, SESSION);
-    }),
+  it.effect.each(["approval-required", "auto"] as const)(
+    "allows a thread's other folders in %s, except ones whose path would match siblings",
+    (mode) =>
+      Effect.gen(function* () {
+        // Folders follow Auto's native rules, so a native external_directory ask cannot undo them.
+        const base = mode === "auto" ? autoRules : supervisedRules;
+        const at = mode === "auto" ? 3 + 4 + buildPaths.length : 3;
+        const permissions = [
+          ...base.slice(0, at),
+          { action: "external_directory", resource: "/repos/api/*", effect: "allow" },
+          ...base.slice(at),
+        ];
+        const runtime = yield* openCode2ReplayRuntime([
+          ...opening,
+          out("agent.list", "<any>"),
+          reply("agent.list", agentList),
+          out("session.create", {
+            location: { directory: WORK },
+            model: { providerID: "opencode", id: "big-pickle" },
+            permissions,
+          }),
+          replyData("session.create", sessionInfo({ permissions })),
+        ]);
+        const created = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: {
+            ...policy(mode),
+            workspace: { folders: [], extraRoots: ["/repos/api/", "/repos/api?", "/repos/a*"] },
+          },
+        });
+        assert.equal(created.nativeThreadRef?.nativeId, SESSION);
+      }),
   );
   const reconnected = (
     active: Record<string, unknown>,
@@ -2946,6 +3105,115 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       );
     }),
   );
+
+  it.effect("Auto reloads native rules after a reconnect", () =>
+    Effect.gen(function* () {
+      const [build] = agentList.data;
+      const denied = { action: "shell", resource: "rm *", effect: "deny" };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+          promptAccepted,
+          ...reconnected({}, "succeeded"),
+          out("agent.list", "<any>"),
+          reply("agent.list", {
+            ...agentList,
+            data: [{ ...build, permissions: [...build!.permissions, denied] }],
+          }),
+          out("session.update", {
+            sessionID: SESSION,
+            permissions: [...autoRules.slice(0, -mcpRules.length), denied, ...mcpRules],
+          }),
+          reply("session.update", null),
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { auto: true },
+      );
+      for (let turn = 0; turn < 2; turn++) {
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn(turnInput(thread, bigPickle, "auto"));
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }
+    }),
+  );
+
+  it.effect("Auto relists native rules when a reconnect overtakes the agent list", () => {
+    // Logged when the adapter discards the old server's list.
+    let markDiscarded = () => {};
+    const discarded = new Promise<void>((resolve) => (markDiscarded = resolve));
+    return Effect.gen(function* () {
+      const [build] = agentList.data;
+      const allowed = { action: "shell", resource: "rm *", effect: "allow" };
+      const denied = { action: "shell", resource: "rm *", effect: "deny" };
+      const paths: Array<string> = [];
+      const reconnectDone = yield* Deferred.make<void>();
+      // Hold the first agent list until the server it came from is being replaced.
+      const { runtime, thread } = yield* resumed(
+        [
+          out("agent.list", "<any>"),
+          reply("agent.list", {
+            ...agentList,
+            data: [{ ...build!, permissions: [...build!.permissions, allowed] }],
+          }),
+          // The server exits before the list returns. No turn is running yet, so there is nothing
+          // to recover; the held list is discarded and relisted on the new server.
+          { type: "runtime_exit", status: "success" } as const,
+          out("event.subscribe"),
+          out("agent.list", "<any>"),
+          reply("agent.list", {
+            ...agentList,
+            data: [{ ...build!, permissions: [...build!.permissions, denied] }],
+          }),
+          out("session.update", {
+            sessionID: SESSION,
+            permissions: [...autoRules.slice(0, -mcpRules.length), denied, ...mcpRules],
+          }),
+          reply("session.update", null),
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        {
+          beforeResponse: (path) =>
+            Effect.gen(function* () {
+              paths.push(path);
+              // Release the old server's list while the new server's stream is still opening, and
+              // switch over only once the adapter has discarded it, so the stream-loss check alone
+              // must catch it.
+              if (
+                path.endsWith("/event") &&
+                paths.filter((p) => p.endsWith("/event")).length === 2
+              ) {
+                yield* Deferred.succeed(reconnectDone, undefined);
+                yield* Effect.promise(() => discarded);
+              }
+              if (
+                path.endsWith("/agent") &&
+                paths.filter((p) => p.endsWith("/agent")).length === 1
+              ) {
+                yield* Deferred.await(reconnectDone);
+              }
+            }),
+        },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread, bigPickle, "auto"));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed", paths.join(" "));
+    }).pipe(
+      Effect.provide(
+        Logger.layer(
+          [
+            Logger.make(({ message }) => {
+              if (String(message).includes("Discarded OpenCode agent rules")) markDiscarded();
+            }),
+          ],
+          { mergeWithExisting: true },
+        ),
+      ),
+    );
+  });
 
   it.effect("continues a reply still streaming at reconnect from the text already shown", () =>
     Effect.gen(function* () {

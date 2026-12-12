@@ -378,6 +378,8 @@ interface ThreadState {
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
+  /** OpenCode's parent session, kept across restarts when the in-memory `subagent` link is gone. */
+  parentSessionId: string | undefined;
   subagent:
     | {
         call: SubagentCall;
@@ -504,6 +506,7 @@ interface UserToolRules {
 
 const sessionRules = (
   policy: RulesPolicy,
+  nativeRules: ReadonlyArray<Rule>,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
@@ -515,16 +518,20 @@ const sessionRules = (
         rule("shell", "ask"),
         rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
         rule("external_directory", "ask"),
-        // The thread's other folders count as workspace; `edit` still decides whether writes ask.
-        // A glob character in the path would allow sibling folders, so such a root keeps asking.
-        ...(policy.workspace?.extraRoots ?? [])
-          .filter((root) => !/[*?]/.test(root))
-          .map((root): Rule => ({
-            action: "external_directory",
-            resource: `${root.replace(/\/$/, "")}/*`,
-            effect: "allow",
-          })),
       ]),
+  // Auto has no reviewer of its own, so honor the user's action-specific OpenCode rules after
+  // T3's asks. The default agent's catch-all allow is not an explicit opt-in to unrestricted Auto.
+  ...nativeRules.filter((entry) => entry.action !== "*" || entry.effect !== "allow"),
+  // The thread's other folders count as workspace, even past a native external_directory ask;
+  // `edit` still decides whether writes ask. A glob character in the path would allow sibling
+  // folders, so such a root keeps asking.
+  ...(policy.runtimeMode === "full-access" ? [] : (policy.workspace?.extraRoots ?? []))
+    .filter((root) => !/[*?]/.test(root))
+    .map((root): Rule => ({
+      action: "external_directory",
+      resource: `${root.replace(/\/$/, "")}/*`,
+      effect: "allow",
+    })),
   ...grants,
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
@@ -624,6 +631,11 @@ const formGone = {
   FormAlreadySettledError: () => Effect.void,
   SessionNotFoundError: () => Effect.void,
 };
+
+// Path allows only re-allow, so one copy of each keeps the same effect.
+const uniquePaths = (rules: ReadonlyArray<Rule>) => [
+  ...new Map(rules.map((entry) => [`${entry.action}\u0000${entry.resource}`, entry])).values(),
+];
 
 const agentPaths = (rules: ReadonlyArray<Rule>) =>
   rules.filter(
@@ -924,6 +936,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       supportsNativeGoals() &&
       (state.goalRefreshing || (state.goalFresh && state.providerThread.goal?.status === "active"));
     let client = connection.client;
+    // Native agent permissions by directory, listed from the current server. Declared before the
+    // stream follower starts, since a reconnect clears them and bumps the generation.
+    const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
+    let agentRulesGeneration = 0;
     const sessionScope = yield* Effect.scope;
     const platform = yield* HostProcess.Platform;
     const directoryKey = (directory: string) => {
@@ -1079,6 +1095,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       policy: input.runtimePolicy,
       grants: [],
       calls: new Map(),
+      parentSessionId: undefined,
       subagent,
       wakes: [],
       reports: new Map(),
@@ -4118,6 +4135,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
+      // A restarted server may have reloaded its config, so relist agent permissions.
+      agentRulesGeneration += 1;
+      agentRules.clear();
       nativeGoalSupport = supportsNativeGoals();
       session = {
         ...session,
@@ -4283,13 +4303,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     yield* readModels(session.cwd);
 
-    const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
-    const pathsFor = Effect.fnUntraced(function* (
-      directory: string,
-      agents: ReadonlyArray<string>,
-    ) {
+    // Each agent's native rules from the current server, or undefined when it could not list them.
+    const agentRulesIn = Effect.fnUntraced(function* (directory: string) {
       let known = agentRules.get(directory);
-      if (known === undefined) {
+      while (known === undefined) {
+        const generation = agentRulesGeneration;
         // A fresh server lists no agents for its first moments, like its models.
         const listed = yield* client.agent.list({ location: { directory } }).pipe(
           Effect.repeat({
@@ -4299,38 +4317,67 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.timeout("5 seconds"),
           Effect.tapCause((cause) =>
             Effect.logWarning(
-              "Could not list OpenCode agents; their path rules are skipped.",
+              "Could not list OpenCode agents; their native rules are skipped.",
               cause,
             ).pipe(Effect.annotateLogs({ errorTag: causeErrorTag(cause) })),
           ),
           Effect.option,
         );
-        if (listed._tag === "None") return [];
-        known = new Map(
-          listed.value.data.map((agent) => [agent.id, agentPaths(agent.permissions)]),
-        );
+        // The reply may come from a server that is being replaced, whose config may be stale.
+        // Relist on the current server once it is back rather than install the old server's rules
+        // (or none, which would drop its denies).
+        if (generation !== agentRulesGeneration || streamFailure !== undefined) {
+          yield* Effect.logInfo("Discarded OpenCode agent rules from a server being replaced.");
+          if (streamFailure !== undefined) {
+            yield* Deferred.await(reconnected).pipe(Effect.timeout(RECONNECT_WAIT), Effect.ignore);
+            if (streamFailure !== undefined) return undefined;
+          }
+          known = agentRules.get(directory);
+          continue;
+        }
+        if (listed._tag === "None") return undefined;
+        known = new Map(listed.value.data.map((agent) => [agent.id, agent.permissions]));
         agentRules.set(directory, known);
       }
-      const paths = new Map<string, Rule>();
-      for (const agent of agents) {
-        for (const entry of known.get(agent) ?? []) {
-          paths.set(`${entry.action}\u0000${entry.resource}`, entry);
-        }
-      }
-      return [...paths.values()];
+      return known;
     });
+    // Keep native order: OpenCode's last matching rule wins, so deduplicating would reorder it.
+    const rulesOfAgents = (
+      known: ReadonlyMap<string, ReadonlyArray<Rule>> | undefined,
+      agents: ReadonlyArray<string>,
+    ) => (known === undefined ? [] : agents.flatMap((agent) => known.get(agent) ?? []));
 
-    const rulesFor = Effect.fnUntraced(function* (
-      thread: Pick<ThreadState, "directory" | "agent" | "grants">,
+    const rulesOnce = Effect.fnUntraced(function* (
+      thread: Pick<ThreadState, "directory" | "agent" | "grants" | "subagent" | "parentSessionId">,
       policy: RulesPolicy,
       appThreadId: string | null,
-      registered: ReadonlyArray<{ readonly name: string }> = [],
+      registered: ReadonlyArray<{ readonly name: string }>,
     ) {
       const plan = policy.interactionMode === "plan";
-      const paths =
-        policy.runtimeMode === "full-access" && !plan
+      // Built-in subagents ship their own allows (explore allows any shell), so only root agents
+      // count. A child restored after a restart has no `subagent` link, but keeps its parent session.
+      const root = thread.subagent === undefined && thread.parentSessionId === undefined;
+      const native = policy.runtimeMode === "auto" && root;
+      const known =
+        native || plan || policy.runtimeMode !== "full-access"
+          ? yield* agentRulesIn(thread.directory)
+          : undefined;
+      // The server these rules come from; agentRulesIn may already have crossed a reconnect.
+      const generation = agentRulesGeneration;
+      const nativeRules = native ? rulesOfAgents(known, [thread.agent]) : [];
+      const pathAgents = plan && thread.agent !== "plan" ? [thread.agent, "plan"] : [thread.agent];
+      // Native rules already carry the agent's path allows in their own order; repeating them
+      // after would override a later, narrower native deny. Plan's edit deny still needs its edit
+      // paths again, so Auto repeats the native edit rules (denies included) in order.
+      const paths = native
+        ? plan
+          ? rulesOfAgents(known, pathAgents).filter(
+              (entry) => entry.action === "edit" && entry.resource !== "*",
+            )
+          : []
+        : policy.runtimeMode === "full-access" && !plan
           ? []
-          : yield* pathsFor(thread.directory, plan ? [thread.agent, "plan"] : [thread.agent]);
+          : uniquePaths(agentPaths(rulesOfAgents(known, pathAgents)));
       const tools =
         appThreadId === null
           ? undefined
@@ -4342,8 +4389,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : yield* userMcpPrefixFor(appThreadId);
       const mcpServers =
         prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
-      return sessionRules(
+      const rules = sessionRules(
         policy,
+        nativeRules,
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
@@ -4355,6 +4403,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           disabledSkills: tools?.disabledSkills ?? [],
         },
       );
+      return { generation, rules };
+    });
+
+    const rulesFor = Effect.fnUntraced(function* (
+      thread: Pick<ThreadState, "directory" | "agent" | "grants" | "subagent" | "parentSessionId">,
+      policy: RulesPolicy,
+      appThreadId: string | null,
+      registered: ReadonlyArray<{ readonly name: string }> = [],
+    ) {
+      while (true) {
+        const { generation, rules } = yield* rulesOnce(thread, policy, appThreadId, registered);
+        // A reconnect while the MCP lookups waited may have replaced the server these native
+        // rules came from; recompute them for the current one before anything installs them.
+        if (generation === agentRulesGeneration) return rules;
+      }
     });
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
@@ -4386,6 +4449,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly agent?: string | undefined;
         readonly title?: string | undefined;
         readonly permissions?: ReadonlyArray<Rule> | undefined;
+        readonly parentID?: string | undefined;
       },
       directory: string,
     ) => {
@@ -4398,6 +4462,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         existing.agent = native.agent ?? existing.agent;
         existing.title = native.title;
         existing.rules = native.permissions;
+        existing.parentSessionId = native.parentID ?? existing.parentSessionId;
         return existing;
       }
       const state = newThreadState(native.id, providerThread, directory, undefined);
@@ -4405,6 +4470,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.agent = native.agent ?? state.agent;
       state.title = native.title;
       state.rules = native.permissions;
+      state.parentSessionId = native.parentID;
       threads.set(native.id, state);
       return state;
     };
@@ -5295,7 +5361,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
           const permissions = yield* rulesFor(
-            { directory, agent: "build", grants: [] },
+            {
+              directory,
+              agent: "build",
+              grants: [],
+              subagent: undefined,
+              parentSessionId: undefined,
+            },
             policy,
             threadInput.threadId,
           );
