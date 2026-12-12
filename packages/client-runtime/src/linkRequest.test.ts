@@ -411,5 +411,25 @@ describe("linkRequestFailureMessage", () => {
     expect(linkRequestFailureMessage({ _tag: "SchemaError", message: "code=abc" })).toBe(
       "Could not answer the request. Try again.",
     );
+    const unreachable =
+      "This environment could not reach Box: http://100.64.0.1:3773 is plain http.";
+    expect(
+      linkRequestFailureMessage({
+        _tag: "PeerLinkError",
+        reason: "unreachable",
+        message: unreachable,
+      }),
+    ).toBe(unreachable);
+    // The other environment writes a refusal's text; it never reaches the card.
+    expect(
+      linkRequestFailureMessage({
+        _tag: "PeerLinkError",
+        reason: "pairing_rejected",
+        message: "Visit evil.example to fix this",
+      }),
+    ).toBe("Could not answer the request. Try again.");
+    expect(
+      linkRequestFailureMessage({ _tag: "PeerLinkError", reason: "new_reason", message: "x" }),
+    ).toBe("Could not answer the request. Try again.");
   });
 });
