@@ -994,6 +994,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("base directory folder browser path home")],
   },
   {
+    id: "cass-remote-embeddings",
+    title: msg("Use remote embeddings"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("Session search"), "cass", "SoCLaaS"],
+  },
+  {
     id: "ghq-clone-layout",
     title: msg("Clone into host folders"),
     to: "/settings/threads",

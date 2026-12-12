@@ -26,6 +26,19 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { configuredCassArchive } from "./cassArchive.ts";
+
+it("never constructs a subprocess client when cass would read a different consent file", () => {
+  const dbPath = "/env/b/statev2.sqlite",
+    binary = "/fixture/cass";
+  assert.isFunction(
+    configuredCassArchive({ dbPath, settingsPath: "/env/b/settings.json" }, binary),
+  );
+  assert.isUndefined(
+    configuredCassArchive({ dbPath, settingsPath: "/env/a/settings.json" }, binary),
+  );
+  assert.isUndefined(configuredCassArchive({ dbPath, settingsPath: "/env/b/other.json" }, binary));
+});
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
@@ -183,6 +196,56 @@ const message = (
 });
 
 it.layer(layerTest)("ThreadSearch", (it) => {
+  it.effect(
+    "verifies hybrid targets against current message, run, visibility, and project before returning a jump",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const p = ProjectId.make("hybrid-p"),
+          other = ProjectId.make("hybrid-other");
+        yield* createProject(p);
+        yield* createProject(other);
+        const targets: import("./cassArchive.ts").CassTarget[] = [];
+        for (const name of ["allowed", "revoked", "hidden", "outside"]) {
+          const tid = ThreadId.make(`hybrid-${name}`),
+            pid = name === "outside" ? other : p;
+          const runId = RunId.make(`hybrid-run-${name}`);
+          yield* projections.apply(
+            thread(tid, pid, name === "hidden" ? { archivedAt: at(1) } : {}),
+          );
+          yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({ run_id: runId, thread_id: tid, ordinal: 1, provider: "codex", provider_instance_id: name === "revoked" ? "claude" : "codex", status: "completed", requested_at: DateTime.formatIso(at(0)), payload_json: "{}" })}`;
+          yield* projections.apply(
+            message(tid, name, "assistant", "A bicycle needs a replacement tire", { runId }),
+          );
+          targets.push({
+            threadId: tid,
+            projectId: pid,
+            messageId: name,
+            providerInstanceId: "codex",
+          });
+        }
+        const search = yield* ThreadSearch.makeWithArchive(async () => ({
+          targets: [...targets, targets[0]!],
+          indexing: true,
+          archiveHits: [],
+        }));
+        const input = { query: "flat wheel", projectIds: [p] };
+        assert.deepEqual(yield* search.search(input), { archiveAvailable: true, matches: [] });
+        const hybrid = yield* search.search({ ...input, sessionArchive: 1 });
+        assert.isTrue(hybrid.archiveIndexing);
+        assert.deepEqual(
+          hybrid.matches.map((m) => [m.messageId, m.snippet]),
+          [["allowed", "A bicycle needs a replacement tire"]],
+        );
+        const agent = yield* search.searchThreads({ query: input.query, projectId: p });
+        assert.deepEqual(
+          agent.matches.map((m) => m.messageId),
+          [MessageId.make("allowed")],
+        );
+      }),
+  );
+
   it.effect("reads the newest hits without sorting all of them", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

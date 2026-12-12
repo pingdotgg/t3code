@@ -4802,6 +4802,8 @@ export type OrchestrationV2GetWorktreeThreadIdsInput =
  */
 export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   ...OrchestrationSearchThreadsInput.fields,
+  /** A separate query so archive latency never blocks native matches. */
+  sessionArchive: Schema.optionalKey(NonNegativeInt),
   olderSettledBefore: Schema.optionalKey(IsoDateTime),
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
   /** The client's name for this environment, which its own ranking also matches. */

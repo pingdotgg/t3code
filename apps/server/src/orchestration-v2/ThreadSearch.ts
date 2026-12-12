@@ -14,6 +14,8 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { ServerConfig } from "../config.ts";
+import { configuredCassArchive, type StandaloneArchiveHit } from "./cassArchive.ts";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -494,6 +496,7 @@ export interface ThreadSearchHit {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
+  readonly messageId?: MessageId;
   readonly source: "title" | OrchestrationThreadSearchSource;
   readonly snippet?: string;
   readonly messageCreatedAt?: string | null;
@@ -505,7 +508,7 @@ export class ThreadSearch extends Context.Service<
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
       input: OrchestrationSearchThreadsInput &
-        Pick<OrchestrationV2SearchThreadsInput, "projectIds">,
+        Pick<OrchestrationV2SearchThreadsInput, "projectIds" | "sessionArchive">,
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -513,7 +516,13 @@ export class ThreadSearch extends Context.Service<
      */
     readonly searchThreads: (
       input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
-    ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
+    ) => Effect.Effect<
+      {
+        readonly matches: ReadonlyArray<ThreadSearchHit>;
+        readonly archiveHits?: ReadonlyArray<StandaloneArchiveHit>;
+      },
+      ThreadSearchError
+    >;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
      * receive for a query: the best title, branch, pull request and project matches, ranked as
@@ -560,10 +569,12 @@ const isUntouchedAutomated = (
   ((createdBy !== null && createdBy !== undefined && createdBy !== "user") ||
     hasAnyUserRoleMessage > 0);
 
-/** @public */
-export const make = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+export const makeWithArchive = Effect.fn("ThreadSearch.make")(function* (
+  archive?: ReturnType<typeof configuredCassArchive>,
+) {
+  const sql = yield* SqlClient.SqlClient;
   const searchRows = SqlSchema.findAll({
     Request: SearchRequest,
     Result: SearchRow,
@@ -795,8 +806,62 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const searchArchive = Effect.fn("ThreadSearch.archive")(function* (
+    input: OrchestrationSearchThreadsInput & Pick<OrchestrationV2SearchThreadsInput, "projectIds">,
+  ) {
+    if (!archive || messageSearchTokens(input.query).exact) return { matches: [] };
+    const result = yield* Effect.tryPromise({
+      try: (signal) => archive(input.query, signal),
+      catch: () => "unavailable" as const,
+    }).pipe(Effect.orElseSucceed(() => ({ targets: [], indexing: false })));
+    // Use only identifiers from cass. All displayed text, roles, and visibility come from
+    // this environment's current projection. Never infer a target from transcript text.
+    const rows =
+      result.targets.length === 0
+        ? []
+        : yield* read(sql<typeof SearchRow.Type>`
+      SELECT messages.message_id AS messageId, threads.thread_id AS threadId,
+        threads.project_id AS projectId, messages.role AS source,
+        json_extract(messages.payload_json, '$.text') AS text, messages.created_at AS messageCreatedAt
+      FROM json_each(${encodeJson(result.targets)}) AS hit
+      JOIN orchestration_v2_projection_messages AS messages ON messages.message_id = json_extract(hit.value, '$.messageId') AND messages.thread_id = json_extract(hit.value, '$.threadId')
+      JOIN orchestration_v2_projection_threads AS threads ON threads.thread_id = messages.thread_id AND threads.project_id = json_extract(hit.value, '$.projectId')
+      JOIN projection_projects AS projects ON projects.project_id = threads.project_id AND projects.deleted_at IS NULL
+      JOIN orchestration_v2_projection_runs AS runs ON runs.thread_id = messages.thread_id AND runs.run_id = COALESCE(messages.run_id, (
+        SELECT min(i.run_id) FROM orchestration_v2_projection_turn_items AS i
+        WHERE i.thread_id = messages.thread_id AND i.type = messages.role || '_message' AND json_valid(i.payload_json) AND json_extract(i.payload_json, '$.messageId') = messages.message_id
+        HAVING count(DISTINCT i.run_id) = 1 AND count(*) = count(i.run_id)
+      )) AND runs.provider_instance_id = json_extract(hit.value, '$.providerInstanceId') AND runs.status NOT IN ('rolled_back','cancelled')
+      WHERE ${searchableThreadCondition(sql)} AND ${indexedMessageCondition(sql)} AND messages.message_id NOT LIKE 'async-answer:%'
+        AND (${input.projectIds === undefined ? 1 : 0} OR threads.project_id IN (SELECT value FROM json_each(${encodeJson(input.projectIds ?? [])})))
+      ORDER BY hit.key
+    `);
+    const seen = new Set<ThreadId>();
+    const matches = rows.flatMap(({ text, ...row }, index) => {
+      if (seen.has(row.threadId)) return [];
+      seen.add(row.threadId);
+      return [
+        {
+          ...row,
+          snippet: buildSearchSnippet(withoutWebhookUrlToken(plainSearchText(text)), 0),
+          quality: 0.2 / (1 + index),
+          archiveMatch: true,
+        },
+      ];
+    });
+    return { matches: matches.slice(0, input.limit ?? 50), archiveIndexing: result.indexing };
+  });
+
   const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectIds: input.projectIds ?? null });
+    input.sessionArchive
+      ? searchArchive(input)
+      : searchMessages({ ...input, projectIds: input.projectIds ?? null }).pipe(
+          Effect.map((result) =>
+            archive && !messageSearchTokens(input.query).exact
+              ? { ...result, archiveAvailable: true }
+              : result,
+          ),
+        );
 
   const emptyLatest = { latestUserMessageAt: null, hasAnyUserRoleMessage: 0 } as const;
   const rankTitles = Effect.fn("ThreadSearch.rankTitles")(function* <Row>(input: {
@@ -894,16 +959,49 @@ export const make = Effect.gen(function* () {
       excludedThreadIds: shown,
       picks: false,
     });
-    const messageHits = matches
+    const archiveResult = yield* searchArchive({
+      query: input.query,
+      ...(input.projectId ? { projectIds: [input.projectId] } : {}),
+    });
+    const nativeIds = new Set(matches.map((m) => m.threadId));
+    const messageHits = [
+      ...matches,
+      ...archiveResult.matches.filter((m) => !shown.has(m.threadId) && !nativeIds.has(m.threadId)),
+    ]
       .filter((match) => titleById.has(match.threadId))
-      .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
-        ...match,
+      .map((match) => ({
+        threadId: match.threadId,
+        projectId: match.projectId,
+        source: match.source,
+        snippet: match.snippet,
+        messageId: match.messageId,
+        messageCreatedAt: match.messageCreatedAt,
         title: titleById.get(match.threadId)!,
       }));
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
     const messageSlots = Math.min(messageHits.length, Math.floor(limit / 5));
+    let archiveHits: StandaloneArchiveHit[] = [];
+    if (archive) {
+      const workspace = input.projectId
+        ? (yield* read(
+            sql<{
+              root: string;
+            }>`SELECT workspace_root AS root FROM projection_projects WHERE project_id = ${input.projectId} AND deleted_at IS NULL`,
+          ))[0]?.root
+        : null;
+      if (workspace || !input.projectId) {
+        const standalone = yield* Effect.tryPromise({
+          try: (signal) => archive(input.query, signal, { workspace: workspace ?? null }),
+          catch: () => "unavailable" as const,
+        }).pipe(Effect.orElseSucceed(() => ({ archiveHits: [] })));
+        archiveHits = standalone.archiveHits
+          .slice(0, limit)
+          .map((hit) => ({ ...hit, snippet: withoutWebhookUrlToken(hit.snippet) }));
+      }
+    }
     return {
+      ...(archiveHits.length ? { archiveHits } : {}),
       matches: [...titleHits.slice(0, limit - messageSlots), ...messageHits].slice(0, limit),
     };
   });
@@ -968,6 +1066,11 @@ export const make = Effect.gen(function* () {
   });
 
   return ThreadSearch.of({ search, searchThreads, searchOlderSettled });
+});
+
+export const make = Effect.gen(function* () {
+  const config = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
+  return yield* makeWithArchive(configuredCassArchive(config));
 });
 
 export const layer = Layer.effect(ThreadSearch, make);

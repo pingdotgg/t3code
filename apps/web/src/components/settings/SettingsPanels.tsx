@@ -646,6 +646,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.addProjectBaseDirectory !== DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory
       ? [gt`Add project base directory`]
       : []),
+    ...(settings.cassRemoteEmbeddings ? [gt`Use remote embeddings`] : []),
     ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
       ? [gt`Clone into host folders`]
       : []),
@@ -773,6 +774,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
       newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
       addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
+      cassRemoteEmbeddings: DEFAULT_UNIFIED_SETTINGS.cassRemoteEmbeddings,
       ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
@@ -2013,6 +2015,28 @@ export function ThreadsSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <SettingsSection id="session-search" title={gt`Session search`}>
+        <SettingsRow
+          serverScoped
+          {...setting("cass-remote-embeddings")}
+          settingKeys={["cassRemoteEmbeddings"]}
+          description={
+            <span id="cass-remote-embeddings-disclosure">
+              {gt`When enabled, indexed session text and search queries leave this device and are sent to NUS SoCLaaS. When off, embeddings are computed locally.`}
+            </span>
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["cassRemoteEmbeddings"]}
+              checked={settings.cassRemoteEmbeddings}
+              onCheckedChange={(checked) => updateSettings({ cassRemoteEmbeddings: checked })}
+              aria-label={gt`Use remote embeddings`}
+              aria-describedby="cass-remote-embeddings-disclosure"
+            />
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="new-projects" title={gt`New projects`}>
         <SettingsRow
           serverScoped

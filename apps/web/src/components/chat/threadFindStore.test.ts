@@ -86,6 +86,15 @@ describe("thread find store", () => {
 });
 
 describe("findForMessageMatch", () => {
+  it("opens the exact message found by meaning when the query shares no words", () => {
+    const messageId = MessageId.make("flat-tire");
+    const find = findForMessageMatch(
+      { snippet: "Bicycle tires need air", messageId, archiveMatch: true },
+      "repair a puncture",
+    );
+    expect(find.start?.entryId).toBe(messageId);
+    expect(countThreadSearchOccurrences("Bicycle tires need air", find.query)).toBeGreaterThan(0);
+  });
   it("keeps the last word's decomposed accent in the find a phrase result opens", () => {
     const find = findForMessageMatch({ snippet: "Le Cafe\u0301 ouvert" }, "le cafe");
     expect(find.query).toBe("Le Cafe\u0301");

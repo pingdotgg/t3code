@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { searchThreadList } from "./threadList.ts";
 
@@ -86,6 +86,48 @@ it("merges successful environments, and reports a failure only when none answere
   });
 
   registry.dispose();
+});
+
+it("keeps native hits while the archive loads and refreshes an unfinished index without duplicate thread rows", () => {
+  vi.useFakeTimers();
+  const registry = AtomRegistry.make();
+  try {
+    const nativeHit = {
+      threadId: ThreadId.make("native"),
+      projectId: ProjectId.make("p"),
+      source: "assistant" as const,
+      messageCreatedAt: null,
+      snippet: "fix puncture",
+    };
+    const semanticHit = {
+      ...nativeHit,
+      threadId: ThreadId.make("semantic"),
+      snippet: "install bicycle tire",
+    };
+    const native = Atom.make(AsyncResult.success({ matches: [nativeHit], archiveAvailable: true }));
+    const first = Atom.make<AsyncResult.AsyncResult<OrchestrationSearchThreadsResult, Error>>(
+      AsyncResult.initial(true),
+    );
+    const complete = Atom.make(
+      AsyncResult.success({ matches: [nativeHit, semanticHit], archiveIndexing: false }),
+    );
+    const search = createThreadSearchResultsAtomFamily<Error>({
+      labelPrefix: "test:archive",
+      getSearchAtom: (_env, input) =>
+        !input.sessionArchive ? native : input.sessionArchive === 1 ? first : complete,
+    });
+    const result = search.results(makeThreadSearchKey([envA], "fix puncture"));
+    registry.mount(result);
+    expect(registry.get(result).matches.map((m) => m.threadId)).toEqual(["native"]);
+    registry.set(first, AsyncResult.success({ matches: [nativeHit], archiveIndexing: true }));
+    expect(registry.get(result).archiveIndexing).toBe(true);
+    vi.runAllTimers();
+    expect(registry.get(result).matches.map((m) => m.threadId)).toEqual(["native", "semantic"]);
+    expect(registry.get(result).archiveIndexing).not.toBe(true);
+  } finally {
+    registry.dispose();
+    vi.useRealTimers();
+  }
 });
 
 it("asks environments that omit older settled threads for their rows, with the caller's scope", () => {
