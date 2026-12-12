@@ -109,18 +109,17 @@ describe("VS Code theme import", () => {
     ).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("falls back to the editor background when the type is missing or odd", () => {
-    const untyped = parseVsCodeThemeFile({
-      name: "Untyped",
-      colors: { "editor.background": "#fdfdfd", "editor.foreground": "#202020" },
-    });
-    expect(untyped.appearance).toBe("light");
-    const hc = parseVsCodeThemeFile({
-      name: "High contrast",
-      type: "hc-light",
-      colors: { "editor.background": "#ffffff" },
-    });
-    expect(hc.appearance).toBe("light");
+  it("takes light or dark from the manifest's uiTheme, then the editor background", () => {
+    // Tokyo Night Light ships "type": "dark"; VS Code reads only the manifest.
+    const file = {
+      name: "Tokyo Night Light",
+      type: "dark",
+      colors: { "editor.background": "#e6e7ed", "editor.foreground": "#343b59" },
+    };
+    expect(parseThemeImport(JSON.stringify(file)).appearance).toBe("light");
+    expect(parseVsCodeThemeFile({ ...file, uiTheme: "hc-black" }).appearance).toBe("dark");
+    const dark = { name: "Dark", colors: { "editor.background": "#1d1d1d" } };
+    expect(parseVsCodeThemeFile({ ...dark, uiTheme: "vs" }).appearance).toBe("light");
   });
 
   it("keeps the theme's syntax colors with TextMate precedence", () => {
