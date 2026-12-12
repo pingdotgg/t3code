@@ -1,4 +1,5 @@
 // table with the same native bindings the source reads.
+import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -119,49 +120,78 @@ describe("isSourceInstalled", () => {
 
 const firefox = BROWSER_IMPORT_SOURCES.find((source) => source.id === "firefox")!;
 
-describe("Firefox Snap profiles", () => {
+const zen = BROWSER_IMPORT_SOURCES.find((source) => source.id === "zen")!;
+
+describe("isSourceRunning", () => {
   it.effect.skipIf(!symlinksSupported)(
-    "finds Snap profiles with or without profiles.ini and checks their locks",
+    "does not block running Chromium, Firefox, or Zen profiles on macOS and Linux",
     () =>
       run(
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
-          const home = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "t3code-firefox-snap-",
-          });
-          const context = yield* sourcePathContext.pipe(
-            Effect.provideService(HostProcess.Environment, { HOME: home }),
-            Effect.provideService(HostProcess.Platform, "linux"),
-          );
-          const root = context.path.join(home, "snap", "firefox", "common", ".mozilla", "firefox");
-          const directory = context.path.join(root, "abcd.default");
-          yield* fileSystem.makeDirectory(directory, { recursive: true });
-          yield* writeFirefoxCookieDatabase(`${directory}/cookies.sqlite`, 2, 1);
-          yield* fileSystem.writeFileString(
-            `${root}/profiles.ini`,
-            "[Profile0]\nName=Personal\nIsRelative=1\nPath=abcd.default\n",
-          );
-
-          assert.isTrue(yield* isSourceInstalled(firefox, context));
-          assert.deepEqual(yield* listSourceProfiles(firefox, context), [
-            { directory, name: "Personal", cookieCount: 2 },
-          ]);
-          assert.equal(
-            yield* resolveCookieDatabase(firefox, context, directory),
-            context.path.join(directory, "cookies.sqlite"),
-          );
-          assert.isFalse(yield* isSourceRunning(firefox, context));
-          yield* fileSystem.symlink("foreign-host:+4242", `${directory}/lock`);
-          assert.isTrue(yield* isSourceRunning(firefox, context));
-          yield* fileSystem.remove(`${directory}/lock`);
-          assert.isFalse(yield* isSourceRunning(firefox, context));
-
-          yield* fileSystem.remove(`${root}/profiles.ini`);
-          assert.deepEqual(yield* listSourceProfiles(firefox, context), [
-            { directory, name: "abcd.default", cookieCount: 2 },
-          ]);
+          for (const platform of ["darwin", "linux"] as const) {
+            const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-running-" });
+            const context = yield* sourcePathContext.pipe(
+              Effect.provideService(HostProcess.Environment, { HOME: home }),
+              Effect.provideService(HostProcess.Platform, platform),
+            );
+            // Live locks as each browser leaves them while it runs.
+            const chromiumRoot = helium.userDataDirectory(context)!;
+            yield* fileSystem.makeDirectory(`${chromiumRoot}/Default`, { recursive: true });
+            yield* writeCookieDatabase(`${chromiumRoot}/Default/Cookies`, 1);
+            yield* fileSystem.symlink(
+              `${NodeOS.hostname()}-${process.pid}`,
+              `${chromiumRoot}/SingletonLock`,
+            );
+            assert.isFalse(yield* isSourceRunning(helium, context));
+            for (const source of [firefox, zen]) {
+              const profile = `${source.userDataDirectory(context)!}/live.default`;
+              yield* fileSystem.makeDirectory(profile, { recursive: true });
+              yield* writeFirefoxCookieDatabase(`${profile}/cookies.sqlite`, 1, 0);
+              yield* fileSystem.symlink(`127.0.0.1:+${process.pid}`, `${profile}/lock`);
+              assert.isFalse(yield* isSourceRunning(source, context));
+            }
+          }
         }),
       ),
+  );
+});
+
+describe("Firefox Snap profiles", () => {
+  it.effect("finds Snap profiles with or without profiles.ini", () =>
+    run(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const home = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3code-firefox-snap-",
+        });
+        const context = yield* sourcePathContext.pipe(
+          Effect.provideService(HostProcess.Environment, { HOME: home }),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+        const root = context.path.join(home, "snap", "firefox", "common", ".mozilla", "firefox");
+        const directory = context.path.join(root, "abcd.default");
+        yield* fileSystem.makeDirectory(directory, { recursive: true });
+        yield* writeFirefoxCookieDatabase(`${directory}/cookies.sqlite`, 2, 1);
+        yield* fileSystem.writeFileString(
+          `${root}/profiles.ini`,
+          "[Profile0]\nName=Personal\nIsRelative=1\nPath=abcd.default\n",
+        );
+
+        assert.isTrue(yield* isSourceInstalled(firefox, context));
+        assert.deepEqual(yield* listSourceProfiles(firefox, context), [
+          { directory, name: "Personal", cookieCount: 2 },
+        ]);
+        assert.equal(
+          yield* resolveCookieDatabase(firefox, context, directory),
+          context.path.join(directory, "cookies.sqlite"),
+        );
+        yield* fileSystem.remove(`${root}/profiles.ini`);
+        assert.deepEqual(yield* listSourceProfiles(firefox, context), [
+          { directory, name: "abcd.default", cookieCount: 2 },
+        ]);
+      }),
+    ),
   );
 });
 
