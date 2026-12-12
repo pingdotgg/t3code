@@ -12774,7 +12774,6 @@
   "fc276e57fc0e5c99": "Não foi possível compartilhar o link",
   "3e1fb0fa426dd629": "Copie o link em vez disso.",
   "c0a91279ab9b7a3e": "Envie para uma pessoa. O link só pode ser usado uma vez e expira em 24 horas.",
-  "356ec2ce33231586": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Cada mensagem enviada por ele aguarda sua ação.",
   "11bb30071c8d00e4": "O link só pode ser usado uma vez e expira em 24 horas.",
   "f174b5d3c91658f9": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
   "a87c05459518cd4a": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
@@ -14123,5 +14122,12 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remover da fila",
-  "a8edc9a3b31cf829": "Remover da fila?"
+  "a8edc9a3b31cf829": "Remover da fila?",
+  "7cabeda5bdf173f0": "Acesso total",
+  "e216f702052633c6": "Pode ver",
+  "e3f57126370cc9fe": "Envia mensagens ao agente, para turnos e responde às perguntas e aprovações do agente.",
+  "b49abdf3a27ec668": "Acompanha a thread ao vivo. Não pode enviar mensagens nem agir nela.",
+  "f34e197d74be0d3a": "O convidado usa o agente na máquina da thread com o modo de permissão da thread, como você. Compartilhe acesso total só com alguém a quem você confiaria essa máquina.",
+  "db66114e7d349bd3": "Esta máquina usa uma versão mais antiga do T3 Code, então cada mensagem do convidado aguarda sua aprovação.",
+  "776cfc95597953df": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Só você pode mudar com quem ela é compartilhada ou parar de compartilhar."
 }

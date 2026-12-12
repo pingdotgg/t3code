@@ -12820,7 +12820,6 @@
   "fc276e57fc0e5c99": "Link konnte nicht geteilt werden",
   "3e1fb0fa426dd629": "Kopiere ihn stattdessen.",
   "c0a91279ab9b7a3e": "Sende ihn an eine Person. Er kann einmal verwendet werden und läuft nach 24 Stunden ab.",
-  "356ec2ce33231586": "Der Gast sieht den Thread genauso wie du, einschließlich Befehlsausgaben und der Überlegungen des Agenten. Jede Nachricht, die der Gast sendet, wartet auf dich.",
   "11bb30071c8d00e4": "Der Link kann einmal verwendet werden und läuft nach 24 Stunden ab.",
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "a87c05459518cd4a": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
@@ -14177,5 +14176,12 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
-  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?"
+  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
+  "7cabeda5bdf173f0": "Vollzugriff",
+  "e216f702052633c6": "Kann ansehen",
+  "e3f57126370cc9fe": "Sendet Nachrichten an den Agenten, stoppt Durchläufe und beantwortet Fragen und Genehmigungen des Agenten.",
+  "b49abdf3a27ec668": "Verfolgt den Thread live. Der Gast kann keine Nachrichten senden und nichts darin tun.",
+  "f34e197d74be0d3a": "Der Gast steuert den Agenten auf dem Rechner des Threads mit dessen Berechtigungsmodus, so wie du. Gib Vollzugriff nur jemandem, dem du diesen Rechner anvertraust.",
+  "db66114e7d349bd3": "Auf diesem Rechner läuft eine ältere Version von T3 Code, daher wartet jede Nachricht des Gasts auf deine Genehmigung.",
+  "776cfc95597953df": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgaben und der Überlegungen des Agenten. Nur du kannst ändern, mit wem er geteilt wird, oder das Teilen beenden."
 }

@@ -13814,7 +13814,6 @@
   "fc276e57fc0e5c99": "Nie udało się udostępnić linku",
   "3e1fb0fa426dd629": "Skopiuj go zamiast tego.",
   "c0a91279ab9b7a3e": "Wyślij go jednej osobie. Działa raz i wygasa po 24 godzinach.",
-  "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wyjściem poleceń i rozumowaniem agenta. Każda wiadomość, którą wyśle, czeka na Ciebie.",
   "11bb30071c8d00e4": "Link działa raz i wygasa po 24 godzinach.",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "a87c05459518cd4a": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
@@ -15232,5 +15231,12 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
-  "a8edc9a3b31cf829": "Usuń z kolejki?"
+  "a8edc9a3b31cf829": "Usuń z kolejki?",
+  "7cabeda5bdf173f0": "Pełny dostęp",
+  "e216f702052633c6": "Może wyświetlać",
+  "e3f57126370cc9fe": "Wysyła wiadomości do agenta, zatrzymuje tury i odpowiada na pytania i prośby o zatwierdzenie agenta.",
+  "b49abdf3a27ec668": "Ogląda wątek na żywo. Nie może wysyłać wiadomości ani nic w nim robić.",
+  "f34e197d74be0d3a": "Gość uruchamia agenta na komputerze wątku z trybem uprawnień wątku, tak jak ty. Udostępniaj pełny dostęp tylko osobie, której powierzyłbyś ten komputer.",
+  "db66114e7d349bd3": "Na tym komputerze działa starsza wersja T3 Code, więc każda wiadomość gościa czeka na twoją akceptację.",
+  "776cfc95597953df": "Gość widzi wątek tak jak ty, w tym wyniki poleceń i rozumowanie agenta. Tylko ty możesz zmienić, komu go udostępniasz, lub zakończyć udostępnianie."
 }
