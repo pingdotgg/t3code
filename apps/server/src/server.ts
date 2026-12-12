@@ -31,7 +31,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
+import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -934,11 +934,30 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provide(NetService.layer),
 );
 
+// What a client needs to reach the host and open its socket; RPCs on the socket keep their own gate.
+const connectionHttpRoutes: ReadonlySet<string> = new Set([
+  "GET /.well-known/t3/environment",
+  "GET /api/auth/session",
+  "POST /api/auth/browser-session",
+  "POST /oauth/token",
+  "POST /api/auth/websocket-ticket",
+  "POST /api/auth/websocket-ticket/rpc",
+  "POST /api/t3-connect/health",
+  "POST /api/t3-connect/mint-credential",
+  "GET /ws",
+]);
+
 const layerCommandReadiness = HttpRouter.middleware(
   (httpEffect) =>
-    Effect.flatMap(ServerRuntimeStartup.ServerRuntimeStartup, (startup) =>
-      startup.awaitCommandReady.pipe(Effect.orDie, Effect.andThen(httpEffect)),
-    ),
+    Effect.gen(function* () {
+      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const route = `${request.method} ${request.url.split("?", 1)[0]}`;
+      yield* (
+        connectionHttpRoutes.has(route) ? startup.awaitConnectionReady : startup.awaitCommandReady
+      ).pipe(Effect.orDie);
+      return yield* httpEffect;
+    }),
   { global: true },
 );
 
@@ -1065,6 +1084,7 @@ const layerMakeServer = Layer.unwrap(
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home.
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    const updateTrial = yield* pendingServiceUpdateExists;
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
@@ -1170,13 +1190,25 @@ const layerMakeServer = Layer.unwrap(
           ),
           Effect.asVoid,
         );
-        // Trials own cleanup immediately after the old server exits, retaining tunnels for commit/rollback unless explicitly stopped.
-        // Other runtimes wait for activation so failed standbys cannot tear down active tunnels.
-        const cleanupBeforeActivation = yield* pendingServiceUpdateExists;
+        // Trials own cleanup immediately after the old server exits, retaining tunnels for commit/rollback unless explicitly stopped,
+        // and start the tunnel only once the launcher commits so a rolled-back trial cannot tear down the old runtime's tunnel.
+        const cleanupBeforeActivation = updateTrial;
         if (cleanupBeforeActivation) {
           yield* Effect.addFinalizer(() => releaseManagedTunnel);
         }
-        yield* ServerActivation.forkParked(
+        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+        // Other runtimes start it once clients can connect, without waiting for startup recovery.
+        const forkManagedTunnel = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          cleanupBeforeActivation
+            ? ServerActivation.forkParked(effect)
+            : startup.awaitConnectionReady.pipe(
+                Effect.andThen(effect),
+                Effect.catchTags({ ServerRuntimeStartupError: () => Effect.void }),
+                ServerActivation.withoutParentSpan,
+                Effect.forkScoped,
+                Effect.asVoid,
+              );
+        yield* forkManagedTunnel(
           Effect.gen(function* () {
             if (!cleanupBeforeActivation) {
               yield* Effect.addFinalizer(() => releaseManagedTunnel);
@@ -1369,6 +1401,7 @@ const layerMakeServer = Layer.unwrap(
     );
 
     const layerRuntimeServices = ServerRuntimeStartup.layerWithOptions({
+      holdConnectionsUntilActivation: updateTrial,
       activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
       abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
       awaitTailscaleServePublished: Deferred.await(tailscaleServePublished),

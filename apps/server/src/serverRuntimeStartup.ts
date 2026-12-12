@@ -75,6 +75,7 @@ export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeS
 export class ServerRuntimeStartup extends Context.Service<
   ServerRuntimeStartup,
   {
+    readonly awaitConnectionReady: Effect.Effect<void, ServerRuntimeStartupError>;
     readonly awaitCommandReady: Effect.Effect<void, ServerRuntimeStartupError>;
     readonly markHttpListening: Effect.Effect<void>;
     readonly enqueueCommand: <A, E>(
@@ -434,6 +435,7 @@ export const openStartupBrowser = Effect.gen(function* () {
 
 interface StartupOptions {
   readonly activate?: Effect.Effect<void>;
+  readonly holdConnectionsUntilActivation?: boolean;
   readonly awaitAuxiliaryParked?: Effect.Effect<void>;
   readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
   readonly abort?: (error: ServerRuntimeStartupError) => Effect.Effect<void>;
@@ -508,18 +510,19 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
 
   const commandGate = yield* makeCommandGate;
   const httpListening = yield* Deferred.make<void>();
+  const connectionReady = yield* Deferred.make<void, ServerRuntimeStartupError>();
   const effectWorkerFiber = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
-      yield* commandGate.failCommandReady(
-        new ServerRuntimeStartupError({
-          mode: serverConfig.mode,
-          host: serverConfig.host ?? null,
-          port: serverConfig.port,
-          cause: "Server runtime is shutting down.",
-        }),
-      );
+      const shuttingDown = new ServerRuntimeStartupError({
+        mode: serverConfig.mode,
+        host: serverConfig.host ?? null,
+        port: serverConfig.port,
+        cause: "Server runtime is shutting down.",
+      });
+      yield* Deferred.fail(connectionReady, shuttingDown);
+      yield* commandGate.failCommandReady(shuttingDown);
       const workerFiber = yield* Ref.getAndSet(effectWorkerFiber, null);
       if (workerFiber !== null) {
         yield* Fiber.interrupt(workerFiber).pipe(Effect.ignore);
@@ -569,6 +572,12 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         ),
       ),
     );
+
+    // Descriptor, auth and the socket handshake need only settings, while recovery below can take
+    // minutes on a large database. An update trial accepts nothing until the launcher commits it.
+    if (options?.holdConnectionsUntilActivation !== true) {
+      yield* Deferred.succeed(connectionReady, undefined);
+    }
 
     const welcomeBase = yield* resolveWelcomeBase;
     const environment = yield* serverEnvironment.getDescriptor;
@@ -728,6 +737,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     );
 
     yield* options?.activate ?? Effect.void;
+    yield* Deferred.succeed(connectionReady, undefined);
     yield* Effect.logDebug("Accepting commands");
     yield* commandGate.signalCommandReady;
     yield* Effect.logDebug("startup phase: publishing ready event");
@@ -770,6 +780,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         return Effect.logError("server runtime startup failed", {
           cause: Cause.pretty(startupExit.cause),
         }).pipe(
+          Effect.andThen(Deferred.fail(connectionReady, error)),
           Effect.andThen(commandGate.failCommandReady(error)),
           Effect.andThen(options?.abort?.(error) ?? Effect.void),
         );
@@ -778,6 +789,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   );
 
   return {
+    awaitConnectionReady: Deferred.await(connectionReady),
     awaitCommandReady: commandGate.awaitCommandReady,
     markHttpListening: Deferred.succeed(httpListening, undefined),
     enqueueCommand: commandGate.enqueueCommand,

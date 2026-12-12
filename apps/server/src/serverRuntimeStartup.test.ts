@@ -13,6 +13,7 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
@@ -59,8 +60,13 @@ it.effect.each([
   "launch-failure",
   "project-failure",
   "project-refused",
-] as const)("keeps bootstrap launch failures separate from project failures: %s", (scenario) =>
+  "slow-recovery",
+  "slow-recovery-update-trial",
+] as const)("orders startup readiness and keeps bootstrap failures apart: %s", (scenario) =>
   Effect.gen(function* () {
+    const slowRecovery = scenario === "slow-recovery" || scenario === "slow-recovery-update-trial";
+    const recoveryStarted = yield* Deferred.make<void>();
+    const allowRecovery = yield* Deferred.make<void>();
     const projectId = ProjectId.make("bootstrap-project");
     const instanceId = ProviderInstanceId.make(
       scenario === "disabled-default" ? "custom" : "codex",
@@ -118,7 +124,12 @@ it.effect.each([
         importPendingTranscripts: Effect.succeed(imports),
       }),
       Layer.mock(ProviderRuntimeRecovery.ProviderRuntimeRecoveryService)({
-        recover: Effect.succeed(recovery),
+        recover: slowRecovery
+          ? Deferred.succeed(recoveryStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(allowRecovery)),
+              Effect.as(recovery),
+            )
+          : Effect.succeed(recovery),
         prepareForShutdown: Effect.void,
         reconcile: () => Effect.succeed(recovery),
       }),
@@ -231,6 +242,25 @@ it.effect.each([
     yield* Effect.gen(function* () {
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       yield* startup.markHttpListening;
+      if (slowRecovery) {
+        yield* Deferred.await(recoveryStarted);
+        const connecting = yield* Effect.forkChild(startup.awaitConnectionReady, {
+          startImmediately: true,
+        });
+        const commanding = yield* Effect.forkChild(startup.awaitCommandReady, {
+          startImmediately: true,
+        });
+        // Clients can reach and authenticate to the host while recovery runs, except in an
+        // update trial, which accepts nothing until the launcher commits it.
+        if (scenario === "slow-recovery") {
+          yield* Fiber.join(connecting);
+        } else {
+          assert.isUndefined(connecting.pollUnsafe());
+        }
+        assert.isUndefined(commanding.pollUnsafe());
+        yield* Deferred.succeed(allowRecovery, undefined);
+        yield* Fiber.join(connecting);
+      }
       const ready = yield* Effect.exit(startup.awaitCommandReady);
       assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
       const welcome = events.find((event) => event.type === "welcome");
@@ -252,7 +282,11 @@ it.effect.each([
         }
       }
     }).pipe(
-      Effect.provide(ServerRuntimeStartup.layerWithOptions().pipe(Layer.provide(dependencies))),
+      Effect.provide(
+        ServerRuntimeStartup.layerWithOptions({
+          holdConnectionsUntilActivation: scenario === "slow-recovery-update-trial",
+        }).pipe(Layer.provide(dependencies)),
+      ),
       Effect.provideService(ServerActivation, Effect.never),
     );
   }),

@@ -145,7 +145,7 @@ import {
   HttpServerRespondable,
   HttpServerResponse,
 } from "effect/http";
-import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+import { RpcGroup, RpcMiddleware, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
@@ -1200,8 +1200,28 @@ function projectFileFailureContext(
 
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
+// The socket opens before startup recovery finishes, so only the calls a client needs to finish
+// connecting run before commands are accepted.
+const connectionRpcMethods: ReadonlySet<string> = new Set([
+  WS_METHODS.serverProbe,
+  WS_METHODS.serverGetConfig,
+  WS_METHODS.subscribeServerConfig,
+  WS_METHODS.subscribeServerLifecycle,
+]);
+
+class RpcCommandReadiness extends RpcMiddleware.Service<RpcCommandReadiness>()(
+  "t3/server/RpcCommandReadiness",
+) {}
+
+const rpcCommandReadinessLayer = (startup: ServerRuntimeStartup.ServerRuntimeStartup["Service"]) =>
+  Layer.succeed(RpcCommandReadiness)((effect, { rpc }) =>
+    connectionRpcMethods.has(rpc._tag)
+      ? effect
+      : startup.awaitCommandReady.pipe(Effect.orDie, Effect.andThen(effect)),
+  );
+
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
-const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
+const ServerWsRpcGroup = WsRpcGroup.middleware(RpcCommandReadiness).middleware(RpcInstrumentation);
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
@@ -4745,6 +4765,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4793,7 +4814,8 @@ export const layer = Layer.unwrap(
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
             Effect.provide(
-              Layer.merge(
+              Layer.mergeAll(
+                rpcCommandReadinessLayer(startup),
                 RpcAuthorization.layer(session.scopes, (method, payload) => {
                   // Anonymous product signal: the feature and its enum variant,
                   // credited to the connecting client's surface only.
