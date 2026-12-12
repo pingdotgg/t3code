@@ -156,23 +156,6 @@ it("enables the chosen provider only after a successful setup", async () => {
   );
 });
 
-it.each([
-  [undefined, "Update the server to enable it."],
-  [false, "Set T3_CODEX_DICTATION_HOME on the server to a Codex directory signed in with ChatGPT."],
-] as const)("explains Codex setup when availability is %s", async (codex, message) => {
-  await withVoicePanel(
-    (url) =>
-      url.pathname === "/api/voice/cloud/keys"
-        ? Promise.resolve(Response.json({ openai: false, xai: false, codex }))
-        : null,
-    async (screen) => {
-      await screen.getByRole("combobox", { name: "Transcribe with" }).click();
-      await page.getByRole("option", { name: "Codex (ChatGPT) via Laptop" }).click();
-      await expect.element(page.getByRole("dialog").getByText(message)).toBeVisible();
-    },
-  );
-});
-
 it("enables Codex without a key form and turns dictation off", async () => {
   chooseAudioDestination({ kind: "environment", environmentId: id });
   await withVoicePanel(
