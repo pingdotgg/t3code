@@ -1503,8 +1503,9 @@ function ComposerPromptEditorTiptapInner(
       sourceType?.isInSet($pasteFrom.marks()) &&
       !paste.context?.records.length &&
       !pastedText.includes("\n") &&
-      collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0 &&
-      slashSkillMatches(pastedText, (name) => skillLabelFor(name) !== null).length === 0
+      (isInCode(view) ||
+        (collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0 &&
+          slashSkillMatches(pastedText, (name) => skillLabelFor(name) !== null).length === 0))
     ) {
       view.dispatch(
         markAsClipboardEdit(

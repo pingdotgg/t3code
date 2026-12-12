@@ -409,6 +409,24 @@ it.each(["$babysit now", "/babysit now"])(
   },
 );
 
+it.each(["$babysit now ", "/babysit now "])(
+  "pastes %j into shown inline code as text",
+  async (pasted) => {
+    await using screen = await mountEditor("`run here`", true, [babysit]);
+    const { editor } = screen;
+    // The first move shows the code source; the second puts the caret after "`run ".
+    await act(async () => {
+      editor.commands.setTextSelection(4);
+    });
+    await act(async () => {
+      editor.commands.setTextSelection(6);
+    });
+    await pastePlainText(editor, pasted);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`\`run ${pasted}here\``);
+    expect(skillChipCount(editor)).toBe(0);
+  },
+);
+
 it("leaves a /name the parent sets as text, so the editor matches the draft", async () => {
   const editorFor = (value: string) => (
     <ComposerPromptEditor
@@ -441,6 +459,8 @@ it.each([
   ["src/babysit ", "src/babysit ", 0],
   ["/babysit:", "/babysit:", 0],
   ["**note** run /babysit check", "**note** run $babysit check", 1],
+  ["`run $babysit now`", "`run $babysit now`", 0],
+  ["`run /babysit now`", "`run /babysit now`", 0],
 ])("types %j as %j with %i skill chip", async (typed, expected, chipCount) => {
   await using screen = await mountEditor("", true, [babysit]);
   const { editor } = screen;

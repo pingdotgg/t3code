@@ -1958,13 +1958,12 @@ export function typedSkillChipReplacements(
       const rest = map.value.slice(end);
       const from = rest !== "" && rest !== ":" ? textPosAt(map, start, end) : null;
       const atom = atomJsonForSegment({ type: "skill", name, source: `/${name}` }, chips);
-      const marks = from === null ? [] : doc.nodeAt(from)!.marks;
-      // A `/name` in code is code, and shown Markdown source may be code once the caret leaves it.
-      const literal = marks.some(
-        ({ type }) => type.name === "code" || type.name === MARKDOWN_SOURCE_MARK,
+      if (from === null || !atom) return [];
+      const node = doc.type.schema.nodes[atom.type]!.create(
+        atom.attrs,
+        null,
+        doc.nodeAt(from)!.marks,
       );
-      if (from === null || !atom || literal) return [];
-      const node = doc.type.schema.nodes[atom.type]!.create(atom.attrs, null, marks);
       return [{ from, to: from + end - start, node }];
     },
   );
@@ -1973,7 +1972,19 @@ export function typedSkillChipReplacements(
       ({ node }) => node.type.name === "composer-skill",
     ),
     ...slash,
-  ].sort((left, right) => right.from - left.from);
+  ]
+    .filter(({ from }) => !mayBeCode(doc, from))
+    .sort((left, right) => right.from - left.from);
+}
+
+// Shown Markdown source may be code once the caret leaves it, and an unclosed backtick may still close.
+function mayBeCode(doc: ProseMirrorNode, pos: number): boolean {
+  const literal = doc
+    .nodeAt(pos)!
+    .marks.some(({ type }) => type.name === "code" || type.name === MARKDOWN_SOURCE_MARK);
+  const $pos = doc.resolve(pos);
+  const before = $pos.parent.textBetween(0, $pos.parentOffset, undefined, "\uFFFC");
+  return literal || before.split("`").length % 2 === 0;
 }
 
 // Run ends belong to the next run, except code ends must stay inside their closing fence.
