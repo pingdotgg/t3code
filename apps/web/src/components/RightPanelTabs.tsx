@@ -1150,23 +1150,25 @@ function RightPanelTab(
   const tabActivityState = sideChatState ?? subagentsTabState;
   const content = (
     <>
-      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
-        <SurfaceIcon
-          surface={surface}
-          previewUrl={props.previewUrl}
-          previewCapturedUrl={props.previewCapturedUrl}
-          theme={props.theme}
-          environmentId={props.environmentId}
-          pullRequestStatusSeed={props.pullRequestStatusSeed}
-          subagentsStatus={props.subagentsStatus}
-        />
-        {props.pending ? (
-          <span
-            className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
-            aria-hidden
+      <span className="pointer-events-none flex size-4 shrink-0 items-center justify-center">
+        <span className="relative flex size-3 items-center justify-center">
+          <SurfaceIcon
+            surface={surface}
+            previewUrl={props.previewUrl}
+            previewCapturedUrl={props.previewCapturedUrl}
+            theme={props.theme}
+            environmentId={props.environmentId}
+            pullRequestStatusSeed={props.pullRequestStatusSeed}
+            subagentsStatus={props.subagentsStatus}
           />
-        ) : null}
-      </PanelTabCloseButton>
+          {props.pending ? (
+            <span
+              className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
+              aria-hidden
+            />
+          ) : null}
+        </span>
+      </span>
       {audio === "none" || !audioRuntimeTabId ? null : (
         <SharedTooltipTrigger
           render={
@@ -1224,7 +1226,7 @@ function RightPanelTab(
                   onStartRename(surface.id);
                 }
               }}
-              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
+              className="cursor-pointer flex min-w-0 items-center pr-0.5 before:absolute before:inset-0 before:-z-10 before:rounded-md"
               aria-pressed={props.active || props.selected}
               aria-label={
                 tabActivityState === null
@@ -1258,6 +1260,7 @@ function RightPanelTab(
           }
         />
       )}
+      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)} />
     </>
   );
   return (
@@ -1275,7 +1278,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
           ? "bg-accent text-foreground"
