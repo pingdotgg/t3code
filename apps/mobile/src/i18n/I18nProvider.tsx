@@ -2,12 +2,13 @@ import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
+import { setActiveLocale } from "./messages";
 
 // Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
 // Required on demand: Metro runs every statically imported module at startup, and only one
@@ -70,6 +71,10 @@ function DisplayedLocale(props: {
   if (displayedLocale === props.catalogLocale && formattingLocale !== props.formattingLocale) {
     setFormattingLocale(props.formattingLocale);
   }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relay device registration reads and subscribes to the committed UI locale outside React
+  useEffect(() => {
+    setActiveLocale(displayedLocale);
+  }, [displayedLocale]);
   return (
     <FormattingLocaleContext value={formattingLocale}>{props.children}</FormattingLocaleContext>
   );

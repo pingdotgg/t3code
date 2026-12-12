@@ -1,4 +1,5 @@
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
+import { agentActivityCopy, liveActivityCopy } from "./agentActivityCopy.ts";
 import { ThreadId } from "@t3tools/contracts";
 import type {
   RelayAgentActivityAggregateState,
@@ -134,12 +135,14 @@ const target: LiveActivities.TargetRow = {
   push_token: null,
   push_to_start_token: "start-token",
   preferences_json: enabledPreferences,
+  locale: null,
   activity_push_token: "activity-token",
   remote_start_queued_at: null,
   remote_started_at: "1970-01-01T00:00:00.000Z",
   ended_at: null,
   last_aggregate_json: null,
   last_live_activity_delivery_at: null,
+  last_delivered_locale: null,
 };
 
 function layerFor(input: {
@@ -545,6 +548,91 @@ describe("ApnsDeliveries", () => {
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
   });
 
+  it.effect("queues alert notifications in the device's language", () => {
+    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    const approvalRow = { ...aggregate.activities[0]!, phase: "waiting_for_approval" as const };
+    const completedRow = { ...approvalRow, phase: "completed" as const };
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.sendForTarget({
+        target: {
+          ...target,
+          locale: "zh-Hans-CN",
+          push_token: "apns-device-token",
+          push_to_start_token: null,
+          activity_push_token: null,
+          remote_started_at: null,
+        },
+        aggregate,
+        state: { ...state, phase: "waiting_for_input" },
+        nowMs: 5_000,
+      });
+      expect(queuedJobs[0]?.payload.notification).toMatchObject({
+        title: "Thread",
+        body: "待输入：Project",
+      });
+      expect(
+        AgentActivityAlerts.alertForActivityRows(
+          [approvalRow, approvalRow],
+          agentActivityCopy("pl"),
+        )?.title,
+      ).toBe("2 agenty wymagają uwagi");
+      expect(
+        AgentActivityAlerts.alertForActivityRows(
+          Array.from({ length: 5 }, () => completedRow),
+          agentActivityCopy("pl"),
+        )?.title,
+      ).toBe("5 agentów ukończyło pracę");
+    }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
+  });
+
+  it.effect("writes Live Activity content in the device's language", () => {
+    const requests: HttpClientRequest.HttpClientRequest[] = [];
+    const signedUpdate = signApnsDeliveryJob({
+      secret: config.apnsDeliveryJobSigningSecret,
+      payload: makeApnsDeliveryJobPayload({
+        kind: "live_activity_update",
+        userId: target.user_id,
+        deviceId: target.device_id,
+        token: "activity-token",
+        aggregate,
+        createdAt: state.updatedAt,
+        expiresAt: "1970-01-01T00:10:00.000Z",
+        jobId: "job-update-zh",
+      }),
+    });
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      expect((yield* deliveries.processSignedJob(yield* signedUpdate)).ok).toBe(true);
+      const request = requests[0]!;
+      expect(request.body._tag).toBe("Uint8Array");
+      if (request.body._tag === "Uint8Array") {
+        const { aps } = JSON.parse(new TextDecoder().decode(request.body.body));
+        const props = JSON.parse(aps["content-state"].props);
+        expect(props.activities[0].status).toBe("工作中");
+        expect(props.text).toMatchObject({
+          workCompleted: "智能体工作已完成",
+          activeAgents: { "1": "1 个活跃智能体" },
+        });
+        expect(Object.keys(props.text.activeAgents)).toEqual(["1"]);
+      }
+      expect(liveActivityCopy("en")).toBeUndefined();
+      expect(liveActivityCopy(null)).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts: [],
+          config: signingConfig,
+          currentTargets: [{ ...target, locale: "zh" }],
+          execute: (request) =>
+            Effect.sync(() => {
+              requests.push(request);
+              return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+            }),
+        }),
+      ),
+    );
+  });
   it.effect.each([
     { phase: "running", updatedAt: state.updatedAt, disabled: false, sends: false },
     { phase: "completed", updatedAt: state.updatedAt, disabled: false, sends: false },
@@ -1032,6 +1120,34 @@ describe("fast completion delivery", () => {
       ).toBe(true);
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs, currentTargets: [device] })));
   });
+  it.effect("repaints an unchanged card once after the device switches language", () => {
+    const queuedJobs: SignedApnsDeliveryJob[] = [];
+    const painted = {
+      ...target,
+      last_aggregate_json: JSON.stringify(aggregate),
+      last_live_activity_delivery_at: "1970-01-01T00:00:00.000Z",
+      last_delivered_locale: "en",
+    };
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.sendForTarget({
+        target: { ...painted, locale: "en" },
+        aggregate,
+        nowMs: 0,
+        replay: true,
+      });
+      expect(queuedJobs).toHaveLength(0);
+      yield* deliveries.sendForTarget({
+        target: { ...painted, locale: "zh" },
+        aggregate,
+        nowMs: 0,
+        replay: true,
+      });
+      expect(queuedJobs).toHaveLength(1);
+      expect(queuedJobs[0]?.payload.alert).toBeUndefined();
+    }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
+  });
+
   it.effect("replays a newly visible completion without alerting", () => {
     const queuedJobs: SignedApnsDeliveryJob[] = [];
     const done = {
@@ -1125,6 +1241,86 @@ describe("signed APNs registration metadata", () => {
           execute: (request) =>
             Effect.sync(() => {
               requests.push(request);
+              return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+            }),
+        }),
+      ),
+    );
+  });
+
+  it.effect("re-localizes queued push notifications using the current device locale", () => {
+    const attempts: DeliveryAttempts.DeliveryAttemptInput[] = [];
+    const bodies: Array<Record<string, unknown>> = [];
+    const currentState: RelayAgentActivityState = {
+      ...state,
+      phase: "waiting_for_input",
+      headline: "Input",
+      deepLink: "/threads/thread",
+    };
+    const payload = makeApnsDeliveryJobPayload({
+      kind: "push_notification",
+      userId: target.user_id,
+      deviceId: target.device_id,
+      token: "unchanged-token",
+      aggregate: null,
+      notification: {
+        title: "Thread",
+        body: "Input: Project",
+        environmentId: currentState.environmentId,
+        threadId: currentState.threadId,
+        deepLink: currentState.deepLink,
+        phase: currentState.phase,
+        updatedAt: currentState.updatedAt,
+      },
+      createdAt: "1970-01-01T00:00:00.000Z",
+      expiresAt: "1970-01-01T00:10:00.000Z",
+      jobId: "relocalize-push-notification",
+    });
+    const signed = signApnsDeliveryJob({
+      secret: config.apnsDeliveryJobSigningSecret,
+      payload,
+    });
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      const result = yield* deliveries.processSignedJob(yield* signed);
+      expect(result.ok).toBe(true);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toMatchObject({
+        aps: {
+          alert: {
+            title: "Thread",
+            body: "待输入：Project",
+          },
+        },
+        body: {
+          environmentId: "env",
+          threadId: "thread",
+          deepLink: "/threads/thread",
+        },
+      });
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts,
+          config: signingConfig,
+          currentActivityStates: [currentState],
+          currentTargets: [
+            {
+              ...target,
+              push_token: "unchanged-token",
+              locale: "zh",
+            },
+          ],
+          execute: (request) =>
+            Effect.sync(() => {
+              if (request.body._tag === "Uint8Array") {
+                bodies.push(
+                  JSON.parse(new TextDecoder().decode(request.body.body)) as Record<
+                    string,
+                    unknown
+                  >,
+                );
+              }
               return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
             }),
         }),
