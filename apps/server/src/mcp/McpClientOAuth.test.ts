@@ -31,6 +31,8 @@ const oauthServer = (
     readonly issuer?: string;
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
+    /** What the registration endpoint refuses with, instead of registering a client. */
+    readonly registrationError?: { readonly error: string; readonly error_description: string };
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
      * Connect), or only in the challenge to an unauthenticated request. */
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
@@ -100,7 +102,11 @@ const oauthServer = (
                     : {}),
                 });
               }
-              if (path === "/register") return json(201, { client_id: "registered" });
+              if (path === "/register") {
+                return options.registrationError !== undefined
+                  ? json(400, options.registrationError)
+                  : json(201, { client_id: "registered" });
+              }
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
@@ -305,6 +311,29 @@ it.effect("shows only standard OAuth error codes from a token endpoint", () =>
     const error = yield* Effect.flip(oauth.complete(server, callback.toString()));
     assert.notInclude(error.detail, "upstream.example");
     assert.include(error.detail, "didn't accept the sign-in");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("says why a server refused to register T3 Code, and where to add a client ID", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({
+      registrationError: {
+        error: "invalid_client_metadata",
+        error_description: "Dynamic registration is not available for this client.",
+      },
+    });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "meta-ads",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const error = yield* Effect.flip(oauth.start(server));
+    assert.ok(
+      error.detail.includes("invalid_client_metadata") ||
+        error.detail.includes("Dynamic registration is not available for this client."),
+      `the server's reason is missing: ${error.detail}`,
+    );
+    assert.include(error.detail, "client ID");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

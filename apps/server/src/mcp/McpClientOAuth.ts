@@ -97,6 +97,13 @@ const OAUTH_ERROR_CODES: ReadonlySet<string> = new Set([
   "server_error",
   "temporarily_unavailable",
 ]);
+/** RFC 7591 registration error codes, shown under the same rule as token errors. */
+const REGISTRATION_ERROR_CODES: ReadonlySet<string> = new Set([
+  "invalid_redirect_uri",
+  "invalid_client_metadata",
+  "invalid_software_statement",
+  "unapproved_software_statement",
+]);
 const DISCOVERY_TTL_MS = 10 * 60_000;
 /** Metadata and token responses are small JSON; a larger body is not one T3 will hold. */
 const MAX_RESPONSE_BYTES = 256 * 1024;
@@ -479,7 +486,12 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(() => fail(server, `Couldn't reach ${server.name}'s sign-in server.`)));
     const clientId = stringOf(response.body?.client_id);
     if (clientId === undefined) {
-      return yield* fail(server, `${server.name} didn't register T3 Code as a client.`);
+      const sent = stringOf(response.body?.error);
+      const code = sent !== undefined && REGISTRATION_ERROR_CODES.has(sent) ? ` (${sent})` : "";
+      return yield* fail(
+        server,
+        `${server.name} didn't register T3 Code as a client${code}. Edit the server, set Client registration to Manual, and enter a client ID you registered with it.`,
+      );
     }
     return { clientId, issuedClientSecret: stringOf(response.body?.client_secret) };
   });
