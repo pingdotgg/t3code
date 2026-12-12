@@ -984,25 +984,38 @@ const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string
   complete: msg("Goal complete"),
 };
 
-function formatGoalTokens(tokens: number): string {
+const goalTokenFormats = new Map<string, Intl.NumberFormat>();
+
+function formatGoalMillions(value: number, locale: string | undefined): string {
+  const key = locale ?? "";
+  let format = goalTokenFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false });
+    goalTokenFormats.set(key, format);
+  }
+  return format.format(value);
+}
+
+function formatGoalTokens(tokens: number, locale: string | undefined): string {
   if (tokens < 1_000) return `${tokens}`;
   const thousands = Math.round(tokens / 1_000);
   if (thousands < 1_000) return `${thousands}k`;
-  return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+  return `${formatGoalMillions(Math.round(tokens / 100_000) / 10, locale)}m`;
 }
 
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
   resolve: M = mFallback,
+  locale?: string,
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {
     usage.push(
       goal.tokenBudget == null
-        ? resolve(msg`${{ used: formatGoalTokens(goal.tokensUsed) }} tokens`)
+        ? resolve(msg`${{ used: formatGoalTokens(goal.tokensUsed, locale) }} tokens`)
         : resolve(
-            msg`${{ used: formatGoalTokens(goal.tokensUsed) }} / ${{ budget: formatGoalTokens(goal.tokenBudget) }} tokens`,
+            msg`${{ used: formatGoalTokens(goal.tokensUsed, locale) }} / ${{ budget: formatGoalTokens(goal.tokenBudget, locale) }} tokens`,
           ),
     );
   }

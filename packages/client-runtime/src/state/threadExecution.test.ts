@@ -24,6 +24,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
+  presentProviderGoal,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
@@ -456,5 +457,18 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
     );
+  });
+});
+
+describe("presentProviderGoal", () => {
+  it("formats million-scale tokens with the locale's decimal separator", () => {
+    const goal = {
+      objective: "Ship it",
+      status: "active",
+      tokensUsed: 1_450_000,
+      tokenBudget: 2_000_000,
+    } as const;
+    expect(presentProviderGoal(goal, true, undefined, "de").usage).toBe("1,5m / 2m tokens");
+    expect(presentProviderGoal(goal, true, undefined, "en").usage).toBe("1.5m / 2m tokens");
   });
 });
