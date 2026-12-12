@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 import {
+  projectListScope,
   selectEnvironmentAxis,
   selectProjectAxis,
   settingsScopeEnvironmentLabels,
@@ -27,5 +28,14 @@ describe("settings scope axes", () => {
       { primary: "devbox", secondary: "old" },
       { primary: "devbox", secondary: "new" },
     ]);
+  });
+
+  it("leads back to the project list only from a picked project's Projects page", () => {
+    const picked = { project: "app", checkout: "app@first", machine: "first" };
+    expect(projectListScope("/settings/projects", picked)).toEqual({ machine: "first" });
+    expect(projectListScope("/settings/projects/", picked)).toEqual({ machine: "first" });
+    // Elsewhere the picked project carries over to Projects, and the list needs no way back.
+    expect(projectListScope("/settings/general", picked)).toBeNull();
+    expect(projectListScope("/settings/projects", { machine: "first" })).toBeNull();
   });
 });

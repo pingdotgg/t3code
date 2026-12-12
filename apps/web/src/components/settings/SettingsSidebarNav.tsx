@@ -70,6 +70,8 @@ import {
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
+import { projectListScope } from "./settingsScopeAxis";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
@@ -145,6 +147,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navArea = workspaceAreaProps("settings-nav", 0, gt`Settings sections`);
   const navigate = useNavigate();
   const preloadSection = useSettingsSectionPrefetch();
+  const scope = useOptionalSettingsScope();
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -217,6 +220,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   const handleSectionClick = (to: SettingsPath) => {
     setCompactSearchOpen(false);
+    const listScope =
+      to === "/settings/projects" && scope ? projectListScope(pathname, scope.search) : null;
+    if (scope && listScope) {
+      scope.selectScope(listScope);
+      return;
+    }
     void navigate({
       to,
       hash: "",
