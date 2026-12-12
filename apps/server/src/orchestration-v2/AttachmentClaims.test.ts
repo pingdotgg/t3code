@@ -70,6 +70,36 @@ describe("AttachmentClaims", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "refreshes extracted RTF text when claiming a pending upload from before the update",
+    () =>
+      Effect.gen(function* () {
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const id = ChatAttachmentId.make(createPendingAttachmentId("rtf"));
+        const path = NodePath.join(attachmentsDir, `${id}.rtf`);
+        const source = String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}}\f0 \'a6\'a7}`;
+        NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+        NodeFS.writeFileSync(path, source);
+        NodeFS.writeFileSync(`${path}.txt`, "¦§");
+
+        const claimed = yield* claimPendingAttachments({
+          threadId: "thread-claims-rtf",
+          attachments: [
+            {
+              type: "file",
+              id,
+              name: "legacy.rtf",
+              mimeType: "application/rtf",
+              sizeBytes: source.length,
+            },
+          ],
+        });
+
+        expect(claimed.claimedPaths).toHaveLength(2);
+        expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("ії");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rejects a size mismatch and cleans up earlier claims from the batch", () =>
     Effect.gen(function* () {
       const good = yield* stagePendingUpload({
