@@ -16,6 +16,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -2188,4 +2189,111 @@ it.live("a queue stopped while its thread waits to move arrives held", () =>
       expect(there.runs).toMatchObject([{ status: "queued", queueHeld: true }]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "moving a thread after its latest turn was interrupted transfers and displays the interrupted work",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const releases = yield* Queue.unbounded<void>();
+        const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+        yield* linkTo(a.links, b, "full-access");
+
+        const running = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+        const activeRun = (yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        )).runs.at(-1)!;
+        const now = yield* DateTime.now;
+        yield* a.sink.write({
+          events: [
+            {
+              id: EventId.make("event:interrupted-command"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:interrupted-command"),
+                threadId,
+                runId: activeRun.id,
+                nodeId: activeRun.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 50,
+                status: "completed",
+                title: "Ran command",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "command_execution",
+                input: "git commit -m 'partial work'",
+                output: "[main abc1234] partial work",
+                exitCode: 0,
+              },
+            },
+            {
+              id: EventId.make("event:interrupted-file-change"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:interrupted-file-change"),
+                threadId,
+                runId: activeRun.id,
+                nodeId: activeRun.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 51,
+                status: "completed",
+                title: "Changed files",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "file_change",
+                fileName: "hosts/david-mb/misc/screen-studio.nix",
+                additions: 45,
+                deletions: 0,
+              },
+            },
+          ],
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("command:stop-before-move"),
+          threadId,
+        });
+        yield* Queue.offer(releases, undefined);
+        yield* Fiber.join(running);
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.id === activeRun.id && run.status === "interrupted"),
+        );
+
+        const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        expect(moved.state).toBe("departed");
+        if (moved.state !== "departed") return;
+
+        const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+        const summaryItem = there.turnItems.find(
+          (item) => item.type === "assistant_message" && item.text.includes("Turn interrupted"),
+        );
+        expect(summaryItem).toMatchObject({
+          type: "assistant_message",
+          phase: "final_answer",
+        });
+        expect(summaryItem?.type === "assistant_message" ? summaryItem.text : "").toContain(
+          "git commit -m 'partial work'",
+        );
+        expect(summaryItem?.type === "assistant_message" ? summaryItem.text : "").toContain(
+          "hosts/david-mb/misc/screen-studio.nix (+45/-0)",
+        );
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
