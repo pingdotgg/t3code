@@ -203,6 +203,10 @@ When a preview asks for a file password, enter it and select **Unlock**. T3 Code
 
 Select an image or video attachment or link to preview it.
 
+On web and desktop, select the pencil in an image preview to draw (`D`), add an arrow (`A`), draw a rectangle (`R`), type a label (`T`), or erase a mark (`E`). Click the outline to erase an arrow or rectangle. Use `Cmd/Ctrl+Z` to undo and `Cmd/Ctrl+Shift+Z` to redo.
+
+For a draft attachment, **Done** saves the marks on that attachment. For a sent image or a file preview, **Add to chat** puts a marked-up copy in your draft. The original stays unchanged.
+
 - **Web and desktop**: Right-click media to save it or copy its path/URL.
 - **Mobile**: Long-press a thumbnail and choose **Save or share**.
 

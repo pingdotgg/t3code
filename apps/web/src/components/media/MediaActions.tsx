@@ -105,11 +105,15 @@ export function useMediaActions(source: MediaActionSource) {
   const save = async () => {
     await downloadMedia(await actionUrl(), mediaFileName(source));
   };
+  const readImagePng = async () => {
+    assertCanReadMedia();
+    return readMediaPng(source.copyImageSrc ?? (await actionUrl()));
+  };
   const copyImage = async () => {
     assertCanReadMedia();
     const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
     if (desktop) {
-      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
+      const png = await readImagePng();
       await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
       return;
     }
@@ -119,10 +123,7 @@ export function useMediaActions(source: MediaActionSource) {
       );
     }
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
-    const png = source.copyImageSrc
-      ? readMediaPng(source.copyImageSrc)
-      : actionUrl().then(readMediaPng);
-    await focusedClipboard().write([new ClipboardItem({ "image/png": png })]);
+    await focusedClipboard().write([new ClipboardItem({ "image/png": readImagePng() })]);
   };
   const readAttachmentFile = async () => {
     const blob = await readMediaBlob(await actionUrl());
@@ -133,7 +134,7 @@ export function useMediaActions(source: MediaActionSource) {
         : null;
     return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
   };
-  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
+  return { save, copyImage, readImagePng, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
 export function MediaActions({

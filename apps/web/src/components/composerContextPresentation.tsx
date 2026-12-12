@@ -491,15 +491,23 @@ function ComposerPreviewAnnotationDetails({
   const gt = useGT();
   const m = useMessages();
   const summary = previewAnnotationTooltip(annotation, m);
-  const screenshotUrl = annotation.screenshot?.dataUrl || screenshot?.previewUrl;
+  const actions = use(ComposerContextActionsContext);
+  const screenshotUrl = screenshot?.previewUrl || annotation.screenshot?.dataUrl;
   return (
     <div className="overflow-hidden rounded-lg border border-border/70 bg-background/70">
       {screenshotUrl ? (
-        <img
-          src={screenshotUrl}
-          alt={gt`Annotated preview crop`}
-          className="max-h-64 w-full border-border/70 border-b bg-muted object-contain"
-        />
+        <button
+          type="button"
+          className="block w-full enabled:cursor-zoom-in"
+          disabled={!screenshot}
+          onClick={() => actions.expandImage(annotation.id)}
+        >
+          <img
+            src={screenshotUrl}
+            alt={gt`Annotated preview crop`}
+            className="max-h-64 w-full border-border/70 border-b bg-muted object-contain"
+          />
+        </button>
       ) : (
         <div className="border-border/70 border-b bg-muted/40 px-3 py-2 text-secondary-label text-xs">
           <T>Screenshot unavailable</T>

@@ -8683,6 +8683,7 @@
   ],
   "5c08b15651d839e7": [["shortcut"], " to undo"],
   "c9d86f68f5e2e61f": "Undo",
+  "beb5e887d05e6b3a": "Redo",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
   "1cb8a5dbdef2d085": ["Clipboard API is unavailable while copying ", ["target"], "."],
   "7ee89f8b69b18700": ["Failed to copy ", ["target"], " to the clipboard."],

@@ -247,6 +247,10 @@ describe("ExpandedImageDialog", () => {
     await vi.waitFor(() => expect(rectangles()).toHaveLength(0));
     await userEvent.click(screen.getByRole("button", { name: "Undo" }));
     await vi.waitFor(() => expect(rectangles()).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: "Redo" }));
+    await vi.waitFor(() => expect(rectangles()).toHaveLength(0));
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => expect(rectangles()).toHaveLength(1));
 
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());

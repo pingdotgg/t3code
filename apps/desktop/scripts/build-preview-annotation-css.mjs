@@ -13,15 +13,20 @@ const outputPath = NodePath.join(appRoot, "src", "preview", "AnnotationStyles.ge
 const require = NodeModule.createRequire(import.meta.url);
 const tailwindRoot = NodePath.dirname(require.resolve("tailwindcss/package.json"));
 
-const [annotationSource, preloadSource, themeSource, preflightSource] = await Promise.all([
-  NodeFSP.readFile(sourcePath, "utf8"),
-  NodeFSP.readFile(preloadPath, "utf8"),
-  NodeFSP.readFile(NodePath.join(tailwindRoot, "theme.css"), "utf8"),
-  NodeFSP.readFile(NodePath.join(tailwindRoot, "preflight.css"), "utf8"),
-]);
+const [annotationSource, preloadSource, drawingSource, themeSource, preflightSource] =
+  await Promise.all([
+    NodeFSP.readFile(sourcePath, "utf8"),
+    NodeFSP.readFile(preloadPath, "utf8"),
+    NodeFSP.readFile(NodePath.join(appRoot, "src", "preview", "AnnotationDrawing.ts"), "utf8"),
+    NodeFSP.readFile(NodePath.join(tailwindRoot, "theme.css"), "utf8"),
+    NodeFSP.readFile(NodePath.join(tailwindRoot, "preflight.css"), "utf8"),
+  ]);
 
 const candidates = new Set(
-  Array.from(preloadSource.matchAll(/!?-?[A-Za-z0-9_:@/.[\]()%,-]+/g), (match) => match[0]),
+  Array.from(
+    `${preloadSource}\n${drawingSource}`.matchAll(/!?-?[A-Za-z0-9_:@/.[\]()%,-]+/g),
+    (match) => match[0],
+  ),
 );
 const compilerInput = [
   themeSource,
