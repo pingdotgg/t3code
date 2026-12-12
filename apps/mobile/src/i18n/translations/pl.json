@@ -3618,6 +3618,8 @@
   "bff221736dc3a885": "Wybierz pliki",
   "cfa7bb72203c70a8": "Dodaj załącznik",
   "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
+  "63834f264cece188": ["Prośba o sekret od ", ["title"]],
+  "01eae46254ff5d73": ["Prośba o powiązanie od ", ["title"]],
   "fe3bfcfb45f5b2b3": "Wybierz, jak wysłać tę wiadomość",
   "58340a699c9ec941": "Czat boczny",
   "84f4cf2931251360": "Wyślij feedback, aby odrzucić to żądanie",
@@ -13347,6 +13349,20 @@
   "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
   "9230d94c079eb365": [
     "Zatwierdzenie od ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bcd31c8cbebad726": [
+    "Prośba o sekret od ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "db8cc98dff911201": [
+    "Prośba o powiązanie od ",
     {
       "i": 1,
       "v": "v"

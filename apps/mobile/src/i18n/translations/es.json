@@ -3497,6 +3497,8 @@
   "bff221736dc3a885": "Elegir archivos",
   "cfa7bb72203c70a8": "Añadir adjunto",
   "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
+  "63834f264cece188": ["Solicitud de secreto de ", ["title"]],
+  "01eae46254ff5d73": ["Solicitud de vinculación de ", ["title"]],
   "fe3bfcfb45f5b2b3": "Elige cómo enviar este mensaje",
   "58340a699c9ec941": "Chat lateral",
   "84f4cf2931251360": "Envía comentarios para rechazar esta solicitud",
@@ -12335,6 +12337,20 @@
   "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
   "9230d94c079eb365": [
     "Aprobación de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bcd31c8cbebad726": [
+    "Solicitud de secreto de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "db8cc98dff911201": [
+    "Solicitud de vinculación de ",
     {
       "i": 1,
       "v": "v"

@@ -52,13 +52,7 @@ export function SecretRequestCard(props: {
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
-    return (
-      <PendingSecretRequestForm
-        environmentId={props.environmentId}
-        item={item}
-        iconColor={props.iconColor}
-      />
-    );
+    return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
   }
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
@@ -76,10 +70,9 @@ export function SecretRequestCard(props: {
   );
 }
 
-function PendingSecretRequestForm(props: {
+export function PendingSecretRequestForm(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
-  readonly iconColor: ColorValue;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -276,7 +269,7 @@ function PendingSecretRequestForm(props: {
           <SymbolView
             name={PRIVATE_SYMBOL}
             size={13}
-            tintColor={props.iconColor}
+            tintColorClassName="accent-icon-subtle"
             type="monochrome"
           />
           <Text className="flex-1 font-sans text-xs text-foreground-muted">

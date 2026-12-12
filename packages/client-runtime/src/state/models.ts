@@ -222,6 +222,8 @@ export interface EnvironmentThreadShell {
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
+  /** A secret or link card that only the user can answer. */
+  readonly hasPendingUserOnlyInput?: boolean;
   readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
   /** Guest messages waiting for the owner to send or dismiss. */
@@ -411,6 +413,7 @@ export function presentThreadShell(
     // Async questions count too, so a thread with any open question leaves Working. So does a
     // wait on work only the user can finish; that has no card, and its own end wakes the agent.
     hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUserAction,
+    hasPendingUserOnlyInput: thread.pendingRuntimeRequest?.userOnly === true,
     pendingUserInputAt,
     pendingSubagentRequest,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,

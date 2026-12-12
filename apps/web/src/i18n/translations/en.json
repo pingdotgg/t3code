@@ -9370,9 +9370,25 @@
   "95021203628e2378": "Revert files too",
   "c1c9ebabaa960f8c": "Revert and keep changes",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
+  "63834f264cece188": ["Secret request from ", ["title"]],
+  "01eae46254ff5d73": ["Link request from ", ["title"]],
   "a78c8455ab1af621": "Failed to submit approval decision.",
   "3c3c80c2618f768d": [
     "Approval needed from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2781d95a8aa73b7a": [
+    "Secret needed from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "68615bb2982c5bfc": [
+    "Link needed from ",
     {
       "i": 1,
       "v": "v"

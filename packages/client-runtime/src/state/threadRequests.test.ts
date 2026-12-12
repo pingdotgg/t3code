@@ -17,9 +17,11 @@ import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import type { SecretRequestItem } from "../secretRequest.ts";
 import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
+  createChildThreadUserOnlyCardsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
   approvalTextParts,
@@ -470,6 +472,60 @@ it("loads only child approvals and retains their destination across environments
   );
   expect(registry.get(approvalsAtom(parent))).toEqual([]);
   expect(readDetails).not.toHaveBeenCalled();
+  unmount();
+  registry.dispose();
+});
+
+it("loads secret cards only from children waiting on one, for the parent to answer", () => {
+  const environmentId = EnvironmentId.make("local");
+  const parent = { environmentId, threadId: ThreadId.make("parent") };
+  const asking = ThreadId.make("asking-child");
+  const questioning = ThreadId.make("questioning-child");
+  const card: SecretRequestItem = {
+    id: TurnItemId.make("secret"),
+    threadId: asking,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "waiting",
+    title: null,
+    startedAt: v2Now,
+    completedAt: null,
+    updatedAt: v2Now,
+    type: "secret_request",
+    label: "Demo API token",
+    reason: "Needed to call the API",
+    secretStatus: "pending",
+  };
+  const shell = presentThreadShell(environmentId, v2ThreadShell);
+  const children = Atom.make([
+    {
+      ...shell,
+      id: asking,
+      title: "Asking",
+      hasPendingUserInput: true,
+      hasPendingUserOnlyInput: true,
+    },
+    { ...shell, id: questioning, title: "Questioning", hasPendingUserInput: true },
+  ]);
+  const cards = Atom.family((_key: string) => Atom.make<ReadonlyArray<SecretRequestItem>>([card]));
+  const readCards = vi.fn((ref: ScopedThreadRef) => cards(threadKey(ref)));
+  const secretsAtom = createChildThreadUserOnlyCardsAtom({
+    childThreadInputsAtom: () => children,
+    pendingUserOnlyCardsAtom: readCards,
+  });
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(secretsAtom(parent));
+  expect(registry.get(secretsAtom(parent))).toEqual([
+    { thread: { environmentId, threadId: asking }, title: "Asking", item: card },
+  ]);
+  expect(readCards.mock.calls.map(([ref]) => ref.threadId)).toEqual([asking]);
+  registry.set(cards(threadKey({ environmentId, threadId: asking })), []);
+  expect(registry.get(secretsAtom(parent))).toEqual([]);
   unmount();
   registry.dispose();
 });

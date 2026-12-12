@@ -9603,9 +9603,25 @@
   "95021203628e2378": "Auch Dateien zurücksetzen",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
+  "63834f264cece188": ["Geheimnisanfrage von ", ["title"]],
+  "01eae46254ff5d73": ["Verknüpfungsanfrage von ", ["title"]],
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
   "3c3c80c2618f768d": [
     "Genehmigung nötig für ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2781d95a8aa73b7a": [
+    "Geheimnis nötig für ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "68615bb2982c5bfc": [
+    "Verknüpfung nötig für ",
     {
       "i": 1,
       "v": "v"

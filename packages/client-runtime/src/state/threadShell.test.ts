@@ -424,6 +424,39 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("keeps a subagent's link card under its parent after the subagent's run ends", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = v2ThreadShell;
+    const child = {
+      ...root,
+      id: ThreadId.make("child"),
+      creationSource: "mcp" as const,
+      status: "completed" as const,
+      activityRunStatus: null,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "subagent" as const,
+      },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("link-card"),
+        kind: "user_input" as const,
+        createdAt: v2Now,
+        blocking: true,
+        userOnly: true,
+      },
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
+    const parent = { environmentId, threadId: root.id };
+    expect(registry.get(threads.threadShellAtom(parent))?.pendingSubagentRequest).toBe(
+      "user_input",
+    );
+    expect(registry.get(threads.childThreadInputsAtom(parent)).map((thread) => thread.id)).toEqual([
+      child.id,
+    ]);
+    registry.dispose();
+  });
+
   it("rolls a side chat's questions and approvals up to its parent row", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;

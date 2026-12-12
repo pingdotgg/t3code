@@ -3467,6 +3467,8 @@
   "bff221736dc3a885": "Välj filer",
   "cfa7bb72203c70a8": "Lägg till bilaga",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
+  "63834f264cece188": ["Begäran om hemlighet från ", ["title"]],
+  "01eae46254ff5d73": ["Länkbegäran från ", ["title"]],
   "fe3bfcfb45f5b2b3": "Välj hur meddelandet ska skickas",
   "58340a699c9ec941": "Sidochatt",
   "84f4cf2931251360": "Skicka feedback för att avböja den här begäran",
@@ -12225,6 +12227,20 @@
   "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
   "9230d94c079eb365": [
     "Godkännande från ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bcd31c8cbebad726": [
+    "Begäran om hemlighet från ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "db8cc98dff911201": [
+    "Länkbegäran från ",
     {
       "i": 1,
       "v": "v"

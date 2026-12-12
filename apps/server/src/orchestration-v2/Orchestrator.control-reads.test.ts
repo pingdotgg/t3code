@@ -1571,6 +1571,171 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
+it.effect(
+  "tells the parent, without a value, that its delegated task waits on a secret or link card",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("thread:secret-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-secret-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:secret"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-secret-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:secret-parent"),
+        text: "Delegate the sign-in",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-secret-task"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Sign in to the API",
+        completionWake: "settled_only",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+      const childRun = (yield* projections.getThreadRecords(task.childThreadId!, ["runs"]))
+        .runs[0]!;
+      const now = yield* DateTime.now;
+      const card = (eventId: string, secretStatus: "pending" | "saved") =>
+        ({
+          id: EventId.make(eventId),
+          type: "turn-item.updated",
+          threadId: task.childThreadId!,
+          runId: childRun.id,
+          nodeId: childRun.rootNodeId!,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:secret-card"),
+            threadId: task.childThreadId!,
+            runId: childRun.id,
+            nodeId: childRun.rootNodeId!,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: secretStatus === "pending" ? "waiting" : "completed",
+            title: "Demo API token",
+            startedAt: now,
+            completedAt: secretStatus === "pending" ? null : now,
+            updatedAt: now,
+            type: "secret_request",
+            label: "Demo API token",
+            reason: "Needed to call the API",
+            secretStatus,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+      const pending = card("event:secret-pending", "pending");
+      yield* eventSink.write({ events: [pending] });
+      yield* reactor.handle(pending);
+      yield* reactor.handle(pending);
+
+      const notices = (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
+        (message) => message.notification !== undefined,
+      );
+      assert.lengthOf(notices, 1);
+      assert.include(notices[0]!.text, "waiting for the user to answer a secret request");
+      // The coordinator gets no way to answer it.
+      assert.notInclude(notices[0]!.text, "t3_pending_request");
+      assert.deepEqual(notices[0]!.notification, {
+        source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId! },
+        outcome: "updated",
+        summary: 'Delegated task "Sign in to the API" is waiting for a secret',
+      });
+      const noticeRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.find(
+        (run) => run.userMessageId === notices[0]!.id,
+      )!;
+      assert.equal(noticeRun.status, "queued");
+
+      const saved = card("event:secret-saved", "saved");
+      yield* eventSink.write({ events: [saved] });
+      yield* reactor.handle(saved);
+      assert.equal(
+        (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.find(
+          (run) => run.id === noticeRun.id,
+        )?.status,
+        "cancelled",
+      );
+
+      const link = (eventId: string, linkStatus: "pending" | "declined") =>
+        ({
+          ...pending,
+          id: EventId.make(eventId),
+          payload: {
+            id: TurnItemId.make("item:link-card"),
+            threadId: task.childThreadId!,
+            runId: childRun.id,
+            nodeId: childRun.rootNodeId!,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: linkStatus === "pending" ? "waiting" : "cancelled",
+            title: null,
+            startedAt: now,
+            completedAt: linkStatus === "pending" ? null : now,
+            updatedAt: now,
+            type: "link_request",
+            reason: "Needed to run the tests there",
+            hint: "vps",
+            linkStatus,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+      const linkPending = link("event:link-pending", "pending");
+      yield* eventSink.write({ events: [linkPending] });
+      yield* reactor.handle(linkPending);
+      yield* reactor.handle(linkPending);
+      const linkNotices = (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
+        (message) => message.notification?.summary.includes("environment link") === true,
+      );
+      assert.lengthOf(linkNotices, 1);
+      assert.include(linkNotices[0]!.text, "asked the user to link another environment");
+      assert.notInclude(linkNotices[0]!.text, "t3_pending_request");
+      const linkRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.find(
+        (run) => run.userMessageId === linkNotices[0]!.id,
+      )!;
+      assert.equal(linkRun.status, "queued");
+      const declined = link("event:link-declined", "declined");
+      yield* eventSink.write({ events: [declined] });
+      yield* reactor.handle(declined);
+      assert.equal(
+        (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.find(
+          (run) => run.id === linkRun.id,
+        )?.status,
+        "cancelled",
+      );
+    }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
+);
+
 it.effect.each([false])("drops a stale question wake (missed terminal event: %s)", (missedEvent) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

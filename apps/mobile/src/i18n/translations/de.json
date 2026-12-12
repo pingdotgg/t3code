@@ -3472,6 +3472,8 @@
   "bff221736dc3a885": "Dateien auswählen",
   "cfa7bb72203c70a8": "Anhang hinzufügen",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
+  "63834f264cece188": ["Geheimnisanfrage von ", ["title"]],
+  "01eae46254ff5d73": ["Verknüpfungsanfrage von ", ["title"]],
   "fe3bfcfb45f5b2b3": "Wähle, wie diese Nachricht gesendet wird",
   "58340a699c9ec941": "Nebenchat",
   "84f4cf2931251360": "Sende Feedback, um diese Anfrage abzulehnen",
@@ -12359,6 +12361,20 @@
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
   "9230d94c079eb365": [
     "Genehmigung von ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bcd31c8cbebad726": [
+    "Geheimnisanfrage von ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "db8cc98dff911201": [
+    "Verknüpfungsanfrage von ",
     {
       "i": 1,
       "v": "v"

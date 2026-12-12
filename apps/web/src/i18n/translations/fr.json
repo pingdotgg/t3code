@@ -9575,6 +9575,8 @@
   "95021203628e2378": "Annuler aussi les fichiers",
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
+  "63834f264cece188": ["Demande de secret de ", ["title"]],
+  "01eae46254ff5d73": ["Demande d’association de ", ["title"]],
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "3c3c80c2618f768d": [
     "Approbation requise par ",
@@ -9582,6 +9584,20 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "2781d95a8aa73b7a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a besoin d’un secret"
+  ],
+  "68615bb2982c5bfc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a besoin d’une association"
   ],
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
   "410ca2b79a82f31f": [

@@ -9469,6 +9469,8 @@
   "95021203628e2378": "Återställ även filer",
   "c1c9ebabaa960f8c": "Återställ och behåll ändringar",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
+  "63834f264cece188": ["Begäran om hemlighet från ", ["title"]],
+  "01eae46254ff5d73": ["Länkbegäran från ", ["title"]],
   "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
   "3c3c80c2618f768d": [
     "Godkännande behövs från ",
@@ -9476,6 +9478,20 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "2781d95a8aa73b7a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " behöver en hemlighet"
+  ],
+  "68615bb2982c5bfc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " behöver en länk"
   ],
   "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
   "410ca2b79a82f31f": [

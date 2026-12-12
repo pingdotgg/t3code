@@ -18,6 +18,8 @@ import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.
 import type { EnvironmentThreadShell } from "./models.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
+import type { LinkRequestItem } from "../linkRequest.ts";
+import type { SecretRequestItem } from "../secretRequest.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -660,5 +662,55 @@ export function createChildThreadApprovalsAtom(input: {
     });
   });
   const empty = Atom.make<ReadonlyArray<ChildThreadApproval>>([]);
+  return (ref: ScopedThreadRef | null) => (ref === null ? empty : family(threadKey(ref)));
+}
+
+/** A card only the user can answer: an agent's coordinator never can. */
+export type UserOnlyCardItem = SecretRequestItem | LinkRequestItem;
+
+export interface ChildThreadUserOnlyCard {
+  readonly thread: ScopedThreadRef;
+  readonly title: string;
+  readonly item: UserOnlyCardItem;
+}
+
+/** A delegated child's secret and link cards, answered from its parent as they would be in the child. */
+export function createChildThreadUserOnlyCardsAtom(input: {
+  readonly childThreadInputsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly pendingUserOnlyCardsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<UserOnlyCardItem>>;
+}) {
+  const family = Atom.family((key: string) => {
+    let previous: ReadonlyArray<ChildThreadUserOnlyCard> = [];
+    return Atom.make((get) => {
+      const next = get(input.childThreadInputsAtom(parseThreadKey(key))).flatMap((child) => {
+        if (child.hasPendingUserOnlyInput !== true) return [];
+        const thread = { environmentId: child.environmentId, threadId: child.id };
+        return get(input.pendingUserOnlyCardsAtom(thread)).map((item) => ({
+          thread,
+          title: child.title,
+          item,
+        }));
+      });
+      if (
+        next.length === previous.length &&
+        next.every((entry, index) => {
+          const old = previous[index]!;
+          return (
+            old.item === entry.item &&
+            old.title === entry.title &&
+            threadKey(old.thread) === threadKey(entry.thread)
+          );
+        })
+      )
+        return previous;
+      previous = next;
+      return next;
+    });
+  });
+  const empty = Atom.make<ReadonlyArray<ChildThreadUserOnlyCard>>([]);
   return (ref: ScopedThreadRef | null) => (ref === null ? empty : family(threadKey(ref)));
 }

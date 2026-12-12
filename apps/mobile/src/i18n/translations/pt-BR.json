@@ -3495,6 +3495,8 @@
   "bff221736dc3a885": "Escolher arquivos",
   "cfa7bb72203c70a8": "Adicionar anexo",
   "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
+  "63834f264cece188": ["Solicitação de segredo de ", ["title"]],
+  "01eae46254ff5d73": ["Solicitação de vínculo de ", ["title"]],
   "fe3bfcfb45f5b2b3": "Escolha como enviar esta mensagem",
   "58340a699c9ec941": "Chat paralelo",
   "84f4cf2931251360": "Envie um feedback para recusar esta solicitação",
@@ -12318,6 +12320,20 @@
   "a78c8455ab1af621": "Falha ao enviar a decisão de aprovação.",
   "9230d94c079eb365": [
     "Aprovação de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bcd31c8cbebad726": [
+    "Solicitação de segredo de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "db8cc98dff911201": [
+    "Solicitação de vínculo de ",
     {
       "i": 1,
       "v": "v"

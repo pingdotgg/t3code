@@ -159,8 +159,10 @@ const requestOf = (thread: OrchestrationV2ThreadShell): PendingSubagentRequest |
   return kind === "user_input" ? "user_input" : "approval";
 };
 
-// A wait only the user can end has no card and outlives the child's run; its end wakes the child.
+// A link card, or a wait only the user can end, outlives the child's run; its answer reaches
+// the child.
 const waitsOnUser = (thread: OrchestrationV2ThreadShell) =>
+  thread.pendingRuntimeRequest?.userOnly === true ||
   backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
 
 /** Provider-native
@@ -775,7 +777,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           }
         }
       }
-      // Indicators read only ids, titles and the request kind, so other shell
+      // Indicators read only ids, titles and the request kinds, so other shell
       // updates keep the old array.
       if (
         previous.length === next.length &&
@@ -784,7 +786,8 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.environmentId === next[index]?.environmentId &&
             thread.id === next[index]?.id &&
             thread.title === next[index]?.title &&
-            thread.hasPendingApprovals === next[index]?.hasPendingApprovals,
+            thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
+            thread.hasPendingUserOnlyInput === next[index]?.hasPendingUserOnlyInput,
         )
       ) {
         return previous;

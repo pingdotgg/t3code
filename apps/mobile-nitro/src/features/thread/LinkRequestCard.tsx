@@ -140,7 +140,7 @@ export function LinkRequestCard(props: {
   );
 }
 
-function PendingLinkRequest(props: {
+export function PendingLinkRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: LinkRequestItem;
 }) {
