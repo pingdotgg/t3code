@@ -42,7 +42,7 @@ export interface EnvironmentUsageStatus {
   readonly summary: UsageSummary | null;
 }
 
-function usageWindowAvailability(
+export function usageWindowAvailability(
   input: UsageSummaryInput,
   phase: EnvironmentConnectionPhase,
   readInitialConfig: () => ServerConfig | null,
@@ -56,7 +56,7 @@ function usageWindowAvailability(
   return phase === "connecting" || phase === "reconnecting" ? "pending" : "disconnected";
 }
 
-export const usageByWindowAtom = Atom.family((windowKey: string) =>
+const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
