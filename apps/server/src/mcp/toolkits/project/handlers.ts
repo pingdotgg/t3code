@@ -809,11 +809,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           .pipe(
             Effect.mapError((error) =>
               error._tag === "OrchestratorMcpFailure"
-                ? new OrchestratorMcpFailure({
-                    code: error.code,
-                    message: error.message,
-                    refusedHandoffId: input.source.handoffId,
-                  })
+                ? error
                 : new OrchestratorMcpFailure({
                     code:
                       error._tag === "ThreadImportProjectMismatchError" ||

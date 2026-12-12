@@ -762,8 +762,8 @@ const make = Effect.gen(function* () {
       });
     });
     const result = yield* Effect.gen(function* () {
-      // Older versions saved no branch inventory. First look for their import. If absent,
-      // replace the entire upload once, never attaching new refs to the old bundle.
+      // Older versions saved no branch inventory. A replacement upload must carry its
+      // own refs, but its refusal cannot rule out the original import still landing.
       const legacy = confirming !== undefined && handoff.phase === undefined;
       if (legacy) {
         const landed = yield* findImport;
@@ -844,13 +844,8 @@ const make = Effect.gen(function* () {
         phase: "importing",
         ...(bundle === undefined ? {} : { sentBundle: bundle }),
       } as const;
-      if (!confirming || legacy) {
-        yield* setHandoff(
-          threadId,
-          "departing",
-          importing,
-          legacy ? "recover-import" : "confirming-import",
-        ).pipe(
+      if (!confirming) {
+        yield* setHandoff(threadId, "departing", importing, "confirming-import").pipe(
           Effect.tap(() => Effect.sync(() => recovering.set(threadId, handoff.handoffId))),
           Effect.uninterruptible,
         );
@@ -859,14 +854,15 @@ const make = Effect.gen(function* () {
       if (
         reply._tag === "Failure" &&
         reply.failure.code === "orchestration_error" &&
-        handoff.phase !== "confirming"
+        handoff.phase !== "confirming" &&
+        !legacy
       ) {
         confirming = { ...importing, phase: "confirming" };
         yield* setHandoff(threadId, "departing", confirming, "confirming");
         reply = yield* Effect.result(importThere);
       }
       if (reply._tag === "Success") return reply.success;
-      if (reply.failure.refusedHandoffId === handoff.handoffId) {
+      if (!legacy && reply.failure.refusedHandoffId === handoff.handoffId) {
         confirming = undefined;
       } else if (confirming && reply.failure.code !== "orchestration_error") {
         // A new link can read the old link's import but cannot continue it. A refusal

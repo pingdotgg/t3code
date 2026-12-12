@@ -34,6 +34,7 @@ import { FetchHttpClient } from "effect/http";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
+import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -1092,7 +1093,7 @@ it.live.each(["initial move", "retry after a lost import reply"] as const)(
             .pipe(Effect.flip);
           expect(failed.message).toContain("worktree location is not usable");
         } else {
-          // What an earlier attempt whose import reply was lost leaves behind.
+          // The original attempt spent the upload under the import lock but lost its reply.
           yield* a.orchestrator.dispatch({
             type: "thread.handoff.update",
             commandId: CommandId.make("command:handoff:fenced"),
@@ -1105,6 +1106,13 @@ it.live.each(["initial move", "retry after a lost import reply"] as const)(
               label: "Box",
               projectId: ProjectId.make("project:box"),
               confirmingImport: true,
+              phase: "confirming",
+              sentBundle: {
+                attachmentId: createPendingAttachmentId("bundle"),
+                branch: null,
+                tip: "a".repeat(40),
+                snapshot: "b".repeat(40),
+              },
             },
           });
           yield* a.handoff.settle(threadId);

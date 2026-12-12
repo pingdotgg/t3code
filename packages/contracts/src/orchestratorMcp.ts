@@ -1186,7 +1186,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
-    /** Only a refusal inside the destination's import lock establishes that this move did not land. */
+    /** The destination found no import under its lock and this upload cannot be used again. */
     refusedHandoffId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   },
 ) {}
