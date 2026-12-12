@@ -361,6 +361,38 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
 
+const visibleMessageCondition = (sql: SqlClient.SqlClient) => sql`
+  -- Answers to an agent's question show inside its question card, where
+  -- neither find nor a jump can reach them.
+  messages.message_id NOT LIKE 'async-answer:%'
+  -- Nor can they reach a rolled-back turn, or a message of a stopped turn
+  -- that no shown item carries, such as a queued prompt that never ran.
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_runs AS runs
+    WHERE runs.run_id = messages.run_id
+      AND (
+        runs.status = 'rolled_back'
+        OR (
+          runs.status = 'cancelled'
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+            -- Seeks migration 94's message index rather than reading every item of
+            -- the run; + drops the column's affinity, which would stop the seek.
+            WHERE items.thread_id = messages.thread_id
+              AND items.type IN ('user_message', 'assistant_message')
+              AND json_valid(items.payload_json)
+              AND json_extract(items.payload_json, '$.messageId') = +messages.message_id
+              AND items.run_id = runs.run_id
+              AND (
+                json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
+                OR json_extract(runs.payload_json, '$.startedAt') IS NOT NULL
+              )
+          )
+        )
+      )
+  )
+`;
+
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
@@ -375,7 +407,10 @@ export const messageHitsQuery = (
     projectIds,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
-) => sql`
+) => {
+  // The recent rowid range skips sorting a busy project. Older eligible rows fill any unused slots.
+  const scopedScan = match === null && projectIds !== null;
+  return sql`
     WITH eligible AS MATERIALIZED (
       SELECT threads.thread_id, threads.project_id
       FROM orchestration_v2_projection_threads AS threads
@@ -388,6 +423,33 @@ export const messageHitsQuery = (
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     )
     ${
+      scopedScan
+        ? sql`
+          , scan_boundary AS MATERIALIZED (
+            SELECT coalesce(max(rowid), 0) - ${2 * MESSAGE_SCAN_LIMIT} AS rowid
+            FROM orchestration_v2_projection_messages
+          ), recent AS MATERIALIZED (
+            SELECT messages.rowid AS messageRowid
+            FROM orchestration_v2_projection_messages AS messages
+            CROSS JOIN eligible ON eligible.thread_id = messages.thread_id
+            WHERE messages.rowid > (SELECT rowid FROM scan_boundary)
+              AND ${indexedMessageCondition(sql)} AND ${visibleMessageCondition(sql)}
+            ORDER BY messages.rowid DESC
+            LIMIT ${MESSAGE_SCAN_LIMIT}
+          ), older AS MATERIALIZED (
+            SELECT messages.rowid AS messageRowid
+            FROM eligible
+            CROSS JOIN orchestration_v2_projection_messages AS messages
+              ON messages.thread_id = eligible.thread_id
+            WHERE messages.rowid <= (SELECT rowid FROM scan_boundary)
+              AND ${indexedMessageCondition(sql)} AND ${visibleMessageCondition(sql)}
+            ORDER BY messages.rowid DESC
+            LIMIT (SELECT ${MESSAGE_SCAN_LIMIT} - count(*) FROM recent)
+          )
+        `
+        : sql``
+    }
+    ${
       match === null
         ? sql`
           SELECT
@@ -399,11 +461,23 @@ export const messageHitsQuery = (
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE ${indexedMessageCondition(sql)}
-            -- A scan reads every message it passes, so it stops at the newest ones.
-            AND messages.rowid > (
-              SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
-            ) - ${MESSAGE_SCAN_LIMIT}
+          WHERE ${
+            scopedScan
+              ? sql`
+                messages.rowid IN (
+                  SELECT messageRowid FROM recent
+                  UNION ALL
+                  SELECT messageRowid FROM older
+                )
+              `
+              : sql`
+                ${indexedMessageCondition(sql)}
+                -- Keep the bounded rowid scan for unscoped search.
+                AND messages.rowid > (
+                  SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
+                ) - ${MESSAGE_SCAN_LIMIT}
+              `
+          }
         `
         : sql`
           SELECT
@@ -427,35 +501,7 @@ export const messageHitsQuery = (
             AND ${nonPlaceholderMessageCondition(sql)}
         `
     }
-      -- Answers to an agent's question show inside its question card, where
-      -- neither find nor a jump can reach them.
-      AND messages.message_id NOT LIKE 'async-answer:%'
-      -- Nor can they reach a rolled-back turn, or a message of a stopped turn
-      -- that no shown item carries, such as a queued prompt that never ran.
-      AND NOT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs AS runs
-        WHERE runs.run_id = messages.run_id
-          AND (
-            runs.status = 'rolled_back'
-            OR (
-              runs.status = 'cancelled'
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items AS items
-                -- Seeks migration 94's message index rather than reading every item of
-                -- the run; + drops the column's affinity, which would stop the seek.
-                WHERE items.thread_id = messages.thread_id
-                  AND items.type IN ('user_message', 'assistant_message')
-                  AND json_valid(items.payload_json)
-                  AND json_extract(items.payload_json, '$.messageId') = +messages.message_id
-                  AND items.run_id = runs.run_id
-                  AND (
-                    json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
-                    OR json_extract(runs.payload_json, '$.startedAt') IS NOT NULL
-                  )
-              )
-            )
-          )
-      )
+      ${scopedScan ? sql`` : sql`AND ${visibleMessageCondition(sql)}`}
       AND NOT EXISTS (
         -- The text read once, not once per check.
         SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
@@ -479,6 +525,7 @@ export const messageHitsQuery = (
     ORDER BY ${match === null ? sql`messages.rowid` : sql`orchestration_v2_message_search.rowid`} DESC
     LIMIT ${hitLimit}
   `;
+};
 
 const TitleCandidateRow = Schema.Struct({
   thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),

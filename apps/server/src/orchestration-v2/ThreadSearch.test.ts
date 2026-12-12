@@ -700,6 +700,73 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
   );
 });
 
+it.layer(layerTest)("ThreadSearch scoped message scans", (it) => {
+  it.effect("does not let out-of-scope or invisible messages fill the scan window", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:scan-scope");
+      const otherProject = ProjectId.make("project:scan-other");
+      const old = ThreadId.make("thread:scan-old");
+      const recent = ThreadId.make("thread:scan-recent");
+      const other = ThreadId.make("thread:scan-other");
+      const receipt = MessageId.make("scan-receipt");
+      const now = DateTime.formatIso(at(5));
+      yield* createProject(project);
+      yield* createProject(otherProject);
+      yield* Effect.forEach(
+        [
+          thread(old, project),
+          message(old, receipt, "user", "新版收據尚未確認"),
+          thread(recent, project),
+          thread(other, otherProject),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      const insertNoise = (
+        threadId: ThreadId,
+        first: number,
+        last: number,
+        role: "user" | "system",
+      ) => sql`
+        WITH RECURSIVE n(i) AS (SELECT ${first} UNION ALL SELECT i + 1 FROM n WHERE i < ${last})
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        SELECT ${threadId} || '-' || i, ${threadId}, ${role}, 0, ${now}, ${now},
+          json_object('text', 'unrelated notes')
+        FROM n
+      `;
+      const messageIds = (query: string, projectIds?: ReadonlyArray<ProjectId>) =>
+        search
+          .search({ query, ...(projectIds === undefined ? {} : { projectIds }) })
+          .pipe(Effect.map(({ matches }) => matches.map((match) => match.messageId)));
+      yield* insertNoise(other, 1, 19_999, "user");
+      assert.deepEqual(yield* messageIds("收據", [project]), [receipt]);
+      assert.deepEqual(yield* messageIds("新版收據", [project]), [receipt]);
+
+      yield* insertNoise(other, 20_000, 20_000, "user");
+      assert.deepEqual(yield* messageIds("收據"), []);
+      assert.deepEqual(yield* messageIds("新版收據", [project]), [receipt]);
+      assert.deepEqual(yield* messageIds("收據", [project]), [receipt]);
+
+      yield* projections.apply(message(recent, "scan-recent", "user", "unrelated notes"));
+      assert.deepEqual(yield* messageIds("收據", [project]), [receipt]);
+      yield* insertNoise(recent, 1, 20_000, "system");
+      assert.deepEqual(yield* messageIds("收據", [project]), [receipt]);
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_messages SET role = 'assistant'
+        WHERE thread_id = ${recent} AND role = 'system'
+      `;
+      assert.deepEqual(yield* messageIds("收據", [project]), []);
+      assert.deepEqual(yield* messageIds("新版收據", [project]), [receipt]);
+    }),
+  );
+});
+
 it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
   it.effect("returns older settled title matches in scope, then older message hits", () =>
     Effect.gen(function* () {
