@@ -272,6 +272,10 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   });
+  if (outcome.failure !== null) {
+    chips.restore();
+    return outcome;
+  }
   armLiveActivityForLocalWork({
     environmentId,
     threadTitle: title,
@@ -283,7 +287,7 @@ export async function startNewChat(input: {
       void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
     }
   }
-  return { failure: null, queued: outcome.queued };
+  return outcome;
 }
 
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */
