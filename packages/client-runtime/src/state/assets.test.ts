@@ -250,8 +250,20 @@ describe("desktop-local media fallback", () => {
   const threadId = ThreadId.make("remote-thread");
 
   // The remote is missing every file; the desktop has one at every absolute path.
-  const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* () {
+  const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* (
+    initialLocal: {
+      readonly environmentId: EnvironmentId;
+      readonly httpBaseUrl: string;
+    } | null = {
+      environmentId: local,
+      httpBaseUrl: "https://media-local.test",
+    },
+  ) {
     const calls: Array<EnvironmentId> = [];
+    const requestedResources: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly resource: AssetResource;
+    }> = [];
     const supervisor = (environmentId: EnvironmentId) =>
       Effect.gen(function* () {
         const session = {
@@ -259,6 +271,7 @@ describe("desktop-local media fallback", () => {
             [WS_METHODS.assetsCreateUrl]: ({ resource }: { resource: AssetResource }) =>
               Effect.suspend(() => {
                 calls.push(environmentId);
+                requestedResources.push({ environmentId, resource });
                 return environmentId === remote
                   ? Effect.fail(new AssetWorkspaceAssetNotFoundError({ resource }))
                   : Effect.succeed({ relativeUrl: "/api/assets/t/local.png", expiresAt: 4e12 });
@@ -310,9 +323,10 @@ describe("desktop-local media fallback", () => {
     } as unknown as Registry);
     const registry = AtomRegistry.make();
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const localMediaEnvironment = Atom.make(initialLocal);
     const atoms = createAssetEnvironmentAtoms(
       Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
-      Atom.make({ environmentId: local, httpBaseUrl: "https://media-local.test" }),
+      localMediaEnvironment,
     );
     const load = (source: string) => {
       const media = resolveMediaSource(source, { threadId, workspaceRoot: "/tmp/repo" });
@@ -326,7 +340,7 @@ describe("desktop-local media fallback", () => {
         Effect.map((result) => ({ loaded: result._tag === "Success", calls: [...calls] })),
       );
     };
-    return { load };
+    return { load, registry, atoms, localMediaEnvironment, requestedResources };
   });
 
   it.effect("keeps a relative Markdown image on the thread's environment", () =>
@@ -339,6 +353,153 @@ describe("desktop-local media fallback", () => {
         calls: [remote, local],
       });
     }),
+  );
+
+  it.effect("ignores structurally identical local media environment updates", () =>
+    Effect.gen(function* () {
+      const { registry, atoms, localMediaEnvironment, requestedResources } = yield* makeFallback();
+      const resource: AssetResource = {
+        _tag: "media-file",
+        threadId,
+        path: "/tmp/repo/docs/report.png",
+      };
+      const query = atoms.createUrl({ environmentId: remote, input: { resource } });
+      const unmount = registry.mount(query);
+      yield* Effect.addFinalizer(() => Effect.sync(unmount));
+
+      const initial = yield* AtomRegistry.getResult(registry, query, {
+        suspendOnWaiting: true,
+      }).pipe(Effect.result);
+      expect(initial._tag).toBe("Success");
+      expect(requestedResources).toEqual([
+        { environmentId: remote, resource },
+        { environmentId: local, resource },
+      ]);
+
+      requestedResources.length = 0;
+      registry.set(localMediaEnvironment, {
+        environmentId: local,
+        httpBaseUrl: "https://media-local.test",
+      });
+      const after = yield* AtomRegistry.getResult(registry, query, {
+        suspendOnWaiting: true,
+      }).pipe(Effect.result);
+      expect(after._tag).toBe("Success");
+      expect(requestedResources).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "refreshes only remote non-hostOnly media queries when local media environment becomes available or changes URL",
+    () =>
+      Effect.gen(function* () {
+        const { registry, atoms, localMediaEnvironment, requestedResources } =
+          yield* makeFallback(null);
+        const remoteResource: AssetResource = {
+          _tag: "media-file",
+          threadId,
+          path: "/tmp/repo/docs/report.png",
+        };
+        const hostOnlyResource: AssetResource = {
+          _tag: "media-file",
+          threadId,
+          path: "/tmp/repo/docs/host-only.png",
+          hostOnly: true,
+        };
+        const localResource: AssetResource = {
+          _tag: "media-file",
+          threadId,
+          path: "/tmp/repo/docs/local-only.png",
+        };
+        const remoteQuery = atoms.createUrl({
+          environmentId: remote,
+          input: { resource: remoteResource },
+        });
+        const hostOnlyQuery = atoms.createUrl({
+          environmentId: remote,
+          input: { resource: hostOnlyResource },
+        });
+        const localQuery = atoms.createUrl({
+          environmentId: local,
+          input: { resource: localResource },
+        });
+        const unmountRemote = registry.mount(remoteQuery);
+        const unmountHostOnly = registry.mount(hostOnlyQuery);
+        const unmountLocal = registry.mount(localQuery);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmountRemote();
+            unmountHostOnly();
+            unmountLocal();
+          }),
+        );
+
+        expect(
+          (yield* AtomRegistry.getResult(registry, remoteQuery, { suspendOnWaiting: true }).pipe(
+            Effect.result,
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* AtomRegistry.getResult(registry, hostOnlyQuery, { suspendOnWaiting: true }).pipe(
+            Effect.result,
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* AtomRegistry.getResult(registry, localQuery, { suspendOnWaiting: true }).pipe(
+            Effect.result,
+          ))._tag,
+        ).toBe("Success");
+
+        requestedResources.length = 0;
+        registry.set(localMediaEnvironment, {
+          environmentId: local,
+          httpBaseUrl: "https://media-local.test",
+        });
+        const recovered = yield* AtomRegistry.getResult(registry, remoteQuery, {
+          suspendOnWaiting: true,
+        }).pipe(Effect.result);
+        expect(recovered._tag).toBe("Success");
+        if (recovered._tag === "Success") {
+          expect(recovered.success.relativeUrl).toBe(
+            "https://media-local.test/api/assets/t/local.png",
+          );
+        }
+        yield* AtomRegistry.getResult(registry, hostOnlyQuery, { suspendOnWaiting: true }).pipe(
+          Effect.result,
+        );
+        yield* AtomRegistry.getResult(registry, localQuery, { suspendOnWaiting: true }).pipe(
+          Effect.result,
+        );
+        expect(requestedResources).toEqual([
+          { environmentId: remote, resource: remoteResource },
+          { environmentId: local, resource: remoteResource },
+        ]);
+
+        requestedResources.length = 0;
+        registry.set(localMediaEnvironment, {
+          environmentId: local,
+          httpBaseUrl: "https://media-local-2.test",
+        });
+        const updated = yield* AtomRegistry.getResult(registry, remoteQuery, {
+          suspendOnWaiting: true,
+        }).pipe(Effect.result);
+        expect(updated._tag).toBe("Success");
+        if (updated._tag === "Success") {
+          expect(updated.success.relativeUrl).toBe(
+            "https://media-local-2.test/api/assets/t/local.png",
+          );
+        }
+        yield* AtomRegistry.getResult(registry, hostOnlyQuery, { suspendOnWaiting: true }).pipe(
+          Effect.result,
+        );
+        yield* AtomRegistry.getResult(registry, localQuery, { suspendOnWaiting: true }).pipe(
+          Effect.result,
+        );
+        expect(requestedResources).toEqual([
+          { environmentId: remote, resource: remoteResource },
+          { environmentId: local, resource: remoteResource },
+        ]);
+      }),
   );
 });
 

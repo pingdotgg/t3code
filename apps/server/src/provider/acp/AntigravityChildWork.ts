@@ -11,6 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import type { AcpSubagentTranscriptEntry } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -1694,117 +1695,117 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
  * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
  * records prove nothing.
  */
-export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
-  function* (input: {
-    readonly profileDirectory: string;
-    readonly rootSessionId: string;
-    readonly toolCallIds: ReadonlyArray<string>;
-    readonly childSessionIds?: ReadonlyMap<string, string>;
-  }) {
-    if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return [];
-    const read = async (): Promise<ReadonlyArray<string>> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return [];
-      const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
-      const swarmMembers = await readDiskSwarmMembersByConversationId(
-        profileRoot,
-        input.rootSessionId,
-      );
-      if (detachedChildIds === undefined && swarmMembers.size === 0) return [];
-      const childIds = new Set<string>();
-      let swarmCount = 0;
-      for (const [convId, member] of swarmMembers) {
-        if (member.killed || member.parked || member.stopped) continue;
-        if (swarmCount >= MAX_DETACHED_CHILDREN) break;
-        swarmCount += 1;
-        childIds.add(convId);
-      }
-      for (const convId of detachedChildIds ?? []) {
-        childIds.add(convId);
-      }
-      let reported: ReadonlyMap<string | undefined, number> | null | undefined;
-      const getReported = async (): Promise<ReadonlyMap<string | undefined, number> | null> => {
-        if (reported === undefined) {
-          try {
-            reported = await readLastReportTimes(profileRoot, input.rootSessionId);
-          } catch {
-            // Fail closed for classic children without discarding confirmed roster matches.
-            reported = null;
-          }
-        }
-        return reported;
-      };
-      const taskIdsByChildSessionId = new Map<string, Array<string>>();
-      if (input.childSessionIds !== undefined) {
-        for (const [taskId, childSessionId] of input.childSessionIds) {
-          if (!input.toolCallIds.includes(taskId)) continue;
-          const list = taskIdsByChildSessionId.get(childSessionId);
-          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
-          else list.push(taskId);
+export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork", {
+  attributes: routineSpan,
+})(function* (input: {
+  readonly profileDirectory: string;
+  readonly rootSessionId: string;
+  readonly toolCallIds: ReadonlyArray<string>;
+  readonly childSessionIds?: ReadonlyMap<string, string>;
+}) {
+  if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return [];
+  const read = async (): Promise<ReadonlyArray<string>> => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return [];
+    const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
+    const swarmMembers = await readDiskSwarmMembersByConversationId(
+      profileRoot,
+      input.rootSessionId,
+    );
+    if (detachedChildIds === undefined && swarmMembers.size === 0) return [];
+    const childIds = new Set<string>();
+    let swarmCount = 0;
+    for (const [convId, member] of swarmMembers) {
+      if (member.killed || member.parked || member.stopped) continue;
+      if (swarmCount >= MAX_DETACHED_CHILDREN) break;
+      swarmCount += 1;
+      childIds.add(convId);
+    }
+    for (const convId of detachedChildIds ?? []) {
+      childIds.add(convId);
+    }
+    let reported: ReadonlyMap<string | undefined, number> | null | undefined;
+    const getReported = async (): Promise<ReadonlyMap<string | undefined, number> | null> => {
+      if (reported === undefined) {
+        try {
+          reported = await readLastReportTimes(profileRoot, input.rootSessionId);
+        } catch {
+          // Fail closed for classic children without discarding confirmed roster matches.
+          reported = null;
         }
       }
-      const atWork = new Set<string>();
-      for (const childId of childIds) {
-        const swarmMember = swarmMembers.get(childId);
-        if (
-          swarmMember !== undefined &&
-          (swarmMember.killed || swarmMember.parked || swarmMember.stopped)
-        ) {
-          continue;
-        }
-        // `manage_subagents` kill only marks the record; a killed child never reports.
-        const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
-        if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-        let childMessages: ReadonlyArray<ChildMessage> | undefined;
-        // Swarm workers report board notices into the coordinator inbox while still active;
-        // live roster state in members.json takes precedence over historical inbox entries.
-        if (swarmMember === undefined) {
-          const reportedAt = await getReported();
-          if (reportedAt === null) continue;
-          if (reportedAt.has(childId)) {
-            try {
-              childMessages = await readInbox(profileRoot, childId);
-            } catch {
-              continue;
-            }
-            if (!instructedSinceReport(reportedAt, childId, childMessages, input.rootSessionId)) {
-              continue;
-            }
-          }
-        }
-        let matchedDirectly = false;
-        const directTaskId = `swarm:${childId}`;
-        if (input.toolCallIds.includes(directTaskId)) {
-          atWork.add(directTaskId);
-          matchedDirectly = true;
-        }
-        for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
-          atWork.add(taskId);
-          matchedDirectly = true;
-        }
-        if (swarmMember !== undefined && matchedDirectly) continue;
-        if (childMessages === undefined) {
+      return reported;
+    };
+    const taskIdsByChildSessionId = new Map<string, Array<string>>();
+    if (input.childSessionIds !== undefined) {
+      for (const [taskId, childSessionId] of input.childSessionIds) {
+        if (!input.toolCallIds.includes(taskId)) continue;
+        const list = taskIdsByChildSessionId.get(childSessionId);
+        if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
+        else list.push(taskId);
+      }
+    }
+    const atWork = new Set<string>();
+    for (const childId of childIds) {
+      const swarmMember = swarmMembers.get(childId);
+      if (
+        swarmMember !== undefined &&
+        (swarmMember.killed || swarmMember.parked || swarmMember.stopped)
+      ) {
+        continue;
+      }
+      // `manage_subagents` kill only marks the record; a killed child never reports.
+      const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
+      if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+      let childMessages: ReadonlyArray<ChildMessage> | undefined;
+      // Swarm workers report board notices into the coordinator inbox while still active;
+      // live roster state in members.json takes precedence over historical inbox entries.
+      if (swarmMember === undefined) {
+        const reportedAt = await getReported();
+        if (reportedAt === null) continue;
+        if (reportedAt.has(childId)) {
           try {
             childMessages = await readInbox(profileRoot, childId);
           } catch {
             continue;
           }
-        }
-        for (const message of childMessages) {
-          const launch = detachedLaunchCall(message, input.rootSessionId);
-          if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
-            atWork.add(launch.id);
+          if (!instructedSinceReport(reportedAt, childId, childMessages, input.rootSessionId)) {
+            continue;
           }
         }
       }
-      return [...atWork];
-    };
-    return yield* Effect.tryPromise({
-      try: read,
-      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  },
-);
+      let matchedDirectly = false;
+      const directTaskId = `swarm:${childId}`;
+      if (input.toolCallIds.includes(directTaskId)) {
+        atWork.add(directTaskId);
+        matchedDirectly = true;
+      }
+      for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
+        atWork.add(taskId);
+        matchedDirectly = true;
+      }
+      if (swarmMember !== undefined && matchedDirectly) continue;
+      if (childMessages === undefined) {
+        try {
+          childMessages = await readInbox(profileRoot, childId);
+        } catch {
+          continue;
+        }
+      }
+      for (const message of childMessages) {
+        const launch = detachedLaunchCall(message, input.rootSessionId);
+        if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
+          atWork.add(launch.id);
+        }
+      }
+    }
+    return [...atWork];
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+});
 
 /**
  * `invoke_subagent` children of the session still at work, keyed by their launching tool call id.
@@ -1813,6 +1814,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
  */
 export const readAntigravityDetachedChildrenAtWork = Effect.fn(
   "readAntigravityDetachedChildrenAtWork",
+  { attributes: routineSpan },
 )(function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const read = async () => {

@@ -5,6 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -671,5 +672,7 @@ export const watchAntigravityRunningOutputTokens = Effect.fn(
       accumulatedOutputTokens += delta.added;
     }
     return accumulatedOutputTokens > 0 ? accumulatedOutputTokens : undefined;
-  }).pipe(Effect.withSpan("AntigravityTurnOutcome.readRunningOutputTokens"));
+  }).pipe(
+    Effect.withSpan("AntigravityTurnOutcome.readRunningOutputTokens", { attributes: routineSpan }),
+  );
 });

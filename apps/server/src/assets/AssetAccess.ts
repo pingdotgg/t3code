@@ -43,6 +43,7 @@ import {
   PROJECT_FAVICON_FALLBACK_MARKER,
 } from "@t3tools/shared/projectFavicon";
 import { isNetworkPath } from "@t3tools/shared/path";
+import { routineSpan } from "@t3tools/shared/observability";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -319,25 +320,27 @@ const projectFaviconAsset = Effect.fn("AssetAccess.projectFaviconAsset")(functio
 // Windows' native realpath returns ENOENT on drives without a mount-manager name
 // (some USB and RAM-disk drivers), and UNKNOWN on some FUSE drives (rclone over
 // WinFsp), although the file is readable.
-const canonicalPath = Effect.fn("AssetAccess.canonicalPath")(function* (filePath: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  return yield* fileSystem.realPath(filePath).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound" || error.reason._tag === "Unknown",
-      (error) =>
-        realPathWithoutNativeResolver(filePath).pipe(
-          Effect.filterOrFail(
-            (resolved): resolved is string => resolved !== null,
-            () => error,
+const canonicalPath = Effect.fn("AssetAccess.canonicalPath", { attributes: routineSpan })(
+  function* (filePath: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    return yield* fileSystem.realPath(filePath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound" || error.reason._tag === "Unknown",
+        (error) =>
+          realPathWithoutNativeResolver(filePath).pipe(
+            Effect.filterOrFail(
+              (resolved): resolved is string => resolved !== null,
+              () => error,
+            ),
           ),
-        ),
-    ),
-  );
-});
+      ),
+    );
+  },
+);
 
-const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(function* (
-  filePath: string,
-) {
+const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile", {
+  attributes: routineSpan,
+})(function* (filePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const canonicalFile = yield* ProjectFaviconResolver.optionOnNotFound(canonicalPath(filePath));
   if (Option.isNone(canonicalFile)) return null;
@@ -348,64 +351,62 @@ const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(funct
   return (yield* isServerInternalPath(canonicalFile.value)) ? null : canonicalFile.value;
 });
 
-const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWorkspaceFile")(
-  function* (input: {
-    readonly workspaceRoot: string;
-    readonly relativePath: string;
-    /** The HTML entry's folder, relative to the root, when serving one of its dependencies. */
-    readonly previewBaseRelativePath?: string;
-    /** The request is for the opened page itself, which may be a link to elsewhere in the root. */
-    readonly previewEntry?: boolean;
-  }) {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-    const resolved = yield* workspacePaths.resolveRelativePathWithinRoot(input).pipe(
-      Effect.asSome,
-      Effect.catchTags({
-        WorkspacePathOutsideRootError: () => Effect.succeedNone,
-      }),
+const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWorkspaceFile", {
+  attributes: routineSpan,
+})(function* (input: {
+  readonly workspaceRoot: string;
+  readonly relativePath: string;
+  /** The HTML entry's folder, relative to the root, when serving one of its dependencies. */
+  readonly previewBaseRelativePath?: string;
+  /** The request is for the opened page itself, which may be a link to elsewhere in the root. */
+  readonly previewEntry?: boolean;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+  const resolved = yield* workspacePaths.resolveRelativePathWithinRoot(input).pipe(
+    Effect.asSome,
+    Effect.catchTags({
+      WorkspacePathOutsideRootError: () => Effect.succeedNone,
+    }),
+  );
+  if (Option.isNone(resolved)) return null;
+
+  const [canonicalRoot, canonicalFile] = yield* Effect.all([
+    ProjectFaviconResolver.optionOnNotFound(canonicalPath(input.workspaceRoot)),
+    ProjectFaviconResolver.optionOnNotFound(canonicalPath(resolved.value.absolutePath)),
+  ]);
+  if (Option.isNone(canonicalRoot) || Option.isNone(canonicalFile)) return null;
+
+  const path = yield* Path.Path;
+  const relative = path.relative(canonicalRoot.value, canonicalFile.value);
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  )
+    return null;
+
+  if (input.previewBaseRelativePath !== undefined) {
+    // The opened entry's own folder may be hidden; nothing below it may.
+    const canonicalBase = yield* ProjectFaviconResolver.optionOnNotFound(
+      canonicalPath(path.join(canonicalRoot.value, input.previewBaseRelativePath)),
     );
-    if (Option.isNone(resolved)) return null;
+    const belowBase = Option.isSome(canonicalBase)
+      ? path.relative(canonicalBase.value, canonicalFile.value)
+      : "..";
+    const outsideBase =
+      belowBase === ".." || belowBase.startsWith(`..${path.sep}`) || path.isAbsolute(belowBase);
+    // Only the opened page may resolve outside its folder; the files it loads may not.
+    if (outsideBase && input.previewEntry !== true) return null;
+    if (!isPreviewDependencyPath(outsideBase ? relative : belowBase, path)) return null;
+  }
 
-    const [canonicalRoot, canonicalFile] = yield* Effect.all([
-      ProjectFaviconResolver.optionOnNotFound(canonicalPath(input.workspaceRoot)),
-      ProjectFaviconResolver.optionOnNotFound(canonicalPath(resolved.value.absolutePath)),
-    ]);
-    if (Option.isNone(canonicalRoot) || Option.isNone(canonicalFile)) return null;
-
-    const path = yield* Path.Path;
-    const relative = path.relative(canonicalRoot.value, canonicalFile.value);
-    if (
-      relative === "" ||
-      relative === ".." ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative)
-    )
-      return null;
-
-    if (input.previewBaseRelativePath !== undefined) {
-      // The opened entry's own folder may be hidden; nothing below it may.
-      const canonicalBase = yield* ProjectFaviconResolver.optionOnNotFound(
-        canonicalPath(path.join(canonicalRoot.value, input.previewBaseRelativePath)),
-      );
-      const belowBase = Option.isSome(canonicalBase)
-        ? path.relative(canonicalBase.value, canonicalFile.value)
-        : "..";
-      const outsideBase =
-        belowBase === ".." || belowBase.startsWith(`..${path.sep}`) || path.isAbsolute(belowBase);
-      // Only the opened page may resolve outside its folder; the files it loads may not.
-      if (outsideBase && input.previewEntry !== true) return null;
-      if (!isPreviewDependencyPath(outsideBase ? relative : belowBase, path)) return null;
-    }
-
-    const info = yield* ProjectFaviconResolver.optionOnNotFound(
-      fileSystem.stat(canonicalFile.value),
-    );
-    if (Option.isNone(info) || info.value.type !== "File") return null;
-    const isServerInternalPath = yield* makeIsServerInternalPath;
-    return (yield* isServerInternalPath(canonicalFile.value)) ? null : canonicalFile.value;
-  },
-);
+  const info = yield* ProjectFaviconResolver.optionOnNotFound(fileSystem.stat(canonicalFile.value));
+  if (Option.isNone(info) || info.value.type !== "File") return null;
+  const isServerInternalPath = yield* makeIsServerInternalPath;
+  return (yield* isServerInternalPath(canonicalFile.value)) ? null : canonicalFile.value;
+});
 
 const locateNoiseWorkspaceFile = Effect.fn("AssetAccess.locateNoiseWorkspaceFile")(function* (
   resource: WorkspaceFileResource,
@@ -551,218 +552,218 @@ const readImageDimensionsFromHeader = (filePath: string) =>
     Effect.orElseSucceed((): ImageDimensions | null => null),
   );
 
-const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
-  function* (input: {
-    readonly requestedPath: string;
-    readonly expectedCanonicalPath?: string;
-    readonly workspaceRoot: string | undefined;
-    readonly resource: AssetResource;
-    readonly expiresAt: number;
-  }) {
-    const path = yield* Path.Path;
-    // Resolving a network path makes Windows sign in to its host with the
-    // user's NTLM credentials, so only the thread's own project may be on a share.
-    // Windows reads a `\\?\` path as written, `..` included, so the lookup gets
-    // the resolved path this check approved.
-    const requestedPath = path.resolve(input.requestedPath);
-    if (
-      isNetworkPath(input.requestedPath) &&
-      (input.workspaceRoot === undefined ||
-        !isWithinRoot(path, requestedPath, path.resolve(input.workspaceRoot)))
-    ) {
-      return yield* new AssetWorkspaceAssetNotFoundError({
-        resource: input.resource,
-        checkedPath: input.requestedPath,
-      });
-    }
-    const canonicalFile = yield* resolveCanonicalFile(requestedPath).pipe(
-      Effect.mapError(
-        (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
-      ),
-    );
-    // The workspace caller pins its containment-checked path; never follow a
-    // replacement symlink to a different file during this second resolution.
-    if (
-      !canonicalFile ||
-      (input.expectedCanonicalPath !== undefined && canonicalFile !== input.expectedCanonicalPath)
-    ) {
-      return yield* new AssetWorkspaceAssetNotFoundError({
-        resource: input.resource,
-        checkedPath: input.requestedPath,
-      });
-    }
-    const download =
-      (input.resource._tag === "media-file" || input.resource._tag === "draft-workspace-file") &&
-      input.resource.disposition === "attachment";
-    if (!download && hostPreviewMimeTypeFromExtension(path.extname(canonicalFile)) === null) {
-      return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
-    }
-    const wantsDimensions = HEADER_IMAGE_EXTENSIONS.has(path.extname(canonicalFile).toLowerCase());
-    const opened = yield* openMediaFile(canonicalFile).pipe(
-      Effect.flatMap((file) =>
-        file === null
-          ? Effect.succeed(null)
-          : Effect.map(
-              wantsDimensions
-                ? readImageDimensionsFromOpenFile(canonicalFile, file)
-                : Effect.succeed(null),
-              (dimensions) => ({
-                identity: { device: file.info.dev.toString(), inode: file.info.ino.toString() },
-                fileRevision: mediaFileRevision(file.info),
-                dimensions,
-              }),
-            ),
-      ),
-      Effect.scoped,
-      Effect.mapError(
-        (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
-      ),
-    );
-    if (!opened) {
-      return yield* new AssetWorkspaceAssetNotFoundError({
-        resource: input.resource,
-        checkedPath: input.requestedPath,
-      });
-    }
-    return {
-      claims: {
-        version: 1 as const,
-        kind: "media-file-exact" as const,
-        filePath: canonicalFile,
-        ...(download ? { download: true } : {}),
-        ...opened.identity,
-        expiresAt: input.expiresAt,
-      },
-      fileName: path.basename(canonicalFile),
-      fileRevision: opened.fileRevision,
-      imageDimensions: opened.dimensions,
-    };
-  },
-);
-
-const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileAsset")(
-  function* (input: {
-    readonly workspaceRoot: string;
-    readonly requestedPath: string;
-    readonly resource: AssetResource;
-    readonly expiresAt: number;
-  }) {
-    const path = yield* Path.Path;
-    const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-    const relativePath = path.isAbsolute(input.requestedPath)
-      ? path.relative(input.workspaceRoot, input.requestedPath)
-      : input.requestedPath;
-    const resolved = yield* workspacePaths
-      .resolveRelativePathWithinRoot({ workspaceRoot: input.workspaceRoot, relativePath })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new AssetWorkspacePathValidationError({
-              resource: input.resource,
-              cause,
+const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset", {
+  attributes: routineSpan,
+})(function* (input: {
+  readonly requestedPath: string;
+  readonly expectedCanonicalPath?: string;
+  readonly workspaceRoot: string | undefined;
+  readonly resource: AssetResource;
+  readonly expiresAt: number;
+}) {
+  const path = yield* Path.Path;
+  // Resolving a network path makes Windows sign in to its host with the
+  // user's NTLM credentials, so only the thread's own project may be on a share.
+  // Windows reads a `\\?\` path as written, `..` included, so the lookup gets
+  // the resolved path this check approved.
+  const requestedPath = path.resolve(input.requestedPath);
+  if (
+    isNetworkPath(input.requestedPath) &&
+    (input.workspaceRoot === undefined ||
+      !isWithinRoot(path, requestedPath, path.resolve(input.workspaceRoot)))
+  ) {
+    return yield* new AssetWorkspaceAssetNotFoundError({
+      resource: input.resource,
+      checkedPath: input.requestedPath,
+    });
+  }
+  const canonicalFile = yield* resolveCanonicalFile(requestedPath).pipe(
+    Effect.mapError(
+      (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+    ),
+  );
+  // The workspace caller pins its containment-checked path; never follow a
+  // replacement symlink to a different file during this second resolution.
+  if (
+    !canonicalFile ||
+    (input.expectedCanonicalPath !== undefined && canonicalFile !== input.expectedCanonicalPath)
+  ) {
+    return yield* new AssetWorkspaceAssetNotFoundError({
+      resource: input.resource,
+      checkedPath: input.requestedPath,
+    });
+  }
+  const download =
+    (input.resource._tag === "media-file" || input.resource._tag === "draft-workspace-file") &&
+    input.resource.disposition === "attachment";
+  if (!download && hostPreviewMimeTypeFromExtension(path.extname(canonicalFile)) === null) {
+    return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
+  }
+  const wantsDimensions = HEADER_IMAGE_EXTENSIONS.has(path.extname(canonicalFile).toLowerCase());
+  const opened = yield* openMediaFile(canonicalFile).pipe(
+    Effect.flatMap((file) =>
+      file === null
+        ? Effect.succeed(null)
+        : Effect.map(
+            wantsDimensions
+              ? readImageDimensionsFromOpenFile(canonicalFile, file)
+              : Effect.succeed(null),
+            (dimensions) => ({
+              identity: { device: file.info.dev.toString(), inode: file.info.ino.toString() },
+              fileRevision: mediaFileRevision(file.info),
+              dimensions,
             }),
-        ),
-      );
-    const isDraftMedia =
-      input.resource._tag === "draft-workspace-file" &&
-      (input.resource.disposition === "attachment" ||
-        isWorkspaceAudioPreviewPath(resolved.relativePath) ||
-        isWorkspaceVideoPreviewPath(resolved.relativePath));
-    if (!isDraftMedia && !isWorkspacePreviewEntryPath(resolved.relativePath)) {
-      return yield* new AssetPreviewTypeValidationError({
-        resource: input.resource,
-      });
-    }
-    const canonicalFile = yield* resolveCanonicalWorkspaceFile({
-      workspaceRoot: input.workspaceRoot,
-      relativePath: resolved.relativePath,
-    }).pipe(
+          ),
+    ),
+    Effect.scoped,
+    Effect.mapError(
+      (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+    ),
+  );
+  if (!opened) {
+    return yield* new AssetWorkspaceAssetNotFoundError({
+      resource: input.resource,
+      checkedPath: input.requestedPath,
+    });
+  }
+  return {
+    claims: {
+      version: 1 as const,
+      kind: "media-file-exact" as const,
+      filePath: canonicalFile,
+      ...(download ? { download: true } : {}),
+      ...opened.identity,
+      expiresAt: input.expiresAt,
+    },
+    fileName: path.basename(canonicalFile),
+    fileRevision: opened.fileRevision,
+    imageDimensions: opened.dimensions,
+  };
+});
+
+const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileAsset", {
+  attributes: routineSpan,
+})(function* (input: {
+  readonly workspaceRoot: string;
+  readonly requestedPath: string;
+  readonly resource: AssetResource;
+  readonly expiresAt: number;
+}) {
+  const path = yield* Path.Path;
+  const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+  const relativePath = path.isAbsolute(input.requestedPath)
+    ? path.relative(input.workspaceRoot, input.requestedPath)
+    : input.requestedPath;
+  const resolved = yield* workspacePaths
+    .resolveRelativePathWithinRoot({ workspaceRoot: input.workspaceRoot, relativePath })
+    .pipe(
       Effect.mapError(
         (cause) =>
-          new AssetWorkspaceAssetInspectionError({
+          new AssetWorkspacePathValidationError({
             resource: input.resource,
             cause,
           }),
       ),
     );
-    if (!canonicalFile) {
-      // A link out of the root gets the single-file grant an absolute path would.
-      const linkedFile = yield* resolveCanonicalFile(resolved.absolutePath).pipe(
-        Effect.mapError(
-          (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
-        ),
-      );
-      if (linkedFile) {
-        return yield* finalizeAbsoluteMediaFileAsset({
-          ...input,
-          requestedPath: linkedFile,
-          expectedCanonicalPath: linkedFile,
-        });
-      }
-      return yield* new AssetWorkspaceAssetNotFoundError({
-        resource: input.resource,
-      });
-    }
-    if (isDraftMedia) {
+  const isDraftMedia =
+    input.resource._tag === "draft-workspace-file" &&
+    (input.resource.disposition === "attachment" ||
+      isWorkspaceAudioPreviewPath(resolved.relativePath) ||
+      isWorkspaceVideoPreviewPath(resolved.relativePath));
+  if (!isDraftMedia && !isWorkspacePreviewEntryPath(resolved.relativePath)) {
+    return yield* new AssetPreviewTypeValidationError({
+      resource: input.resource,
+    });
+  }
+  const canonicalFile = yield* resolveCanonicalWorkspaceFile({
+    workspaceRoot: input.workspaceRoot,
+    relativePath: resolved.relativePath,
+  }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new AssetWorkspaceAssetInspectionError({
+          resource: input.resource,
+          cause,
+        }),
+    ),
+  );
+  if (!canonicalFile) {
+    // A link out of the root gets the single-file grant an absolute path would.
+    const linkedFile = yield* resolveCanonicalFile(resolved.absolutePath).pipe(
+      Effect.mapError(
+        (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+      ),
+    );
+    if (linkedFile) {
       return yield* finalizeAbsoluteMediaFileAsset({
         ...input,
-        requestedPath: canonicalFile,
-        expectedCanonicalPath: canonicalFile,
+        requestedPath: linkedFile,
+        expectedCanonicalPath: linkedFile,
       });
     }
-    // The response type follows the file a link points at, so that file must be previewable too.
-    if (!isWorkspacePreviewEntryPath(canonicalFile)) {
-      return yield* new AssetPreviewTypeValidationError({
-        resource: input.resource,
-      });
-    }
-    const canonicalWorkspaceRoot = yield* canonicalPath(input.workspaceRoot).pipe(
-      Effect.mapError(
-        (cause) =>
-          new AssetWorkspaceResolutionError({
-            resource: input.resource,
-            cause,
-          }),
-      ),
-    );
-    const imageDimensions = HEADER_IMAGE_EXTENSIONS.has(
-      path.extname(resolved.relativePath).toLowerCase(),
-    )
-      ? yield* readImageDimensionsFromHeader(canonicalFile)
-      : null;
-    if (!/\.html?$/i.test(resolved.relativePath)) {
-      return {
-        claims: {
-          version: 1 as const,
-          kind: "workspace-file-exact" as const,
-          workspaceRoot: canonicalWorkspaceRoot,
-          relativePath: resolved.relativePath,
-          expiresAt: input.expiresAt,
-        },
-        fileName: path.basename(resolved.relativePath),
-        imageDimensions,
-        fileRevision: undefined,
-      };
-    }
-    const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
+    return yield* new AssetWorkspaceAssetNotFoundError({
+      resource: input.resource,
+    });
+  }
+  if (isDraftMedia) {
+    return yield* finalizeAbsoluteMediaFileAsset({
+      ...input,
+      requestedPath: canonicalFile,
+      expectedCanonicalPath: canonicalFile,
+    });
+  }
+  // The response type follows the file a link points at, so that file must be previewable too.
+  if (!isWorkspacePreviewEntryPath(canonicalFile)) {
+    return yield* new AssetPreviewTypeValidationError({
+      resource: input.resource,
+    });
+  }
+  const canonicalWorkspaceRoot = yield* canonicalPath(input.workspaceRoot).pipe(
+    Effect.mapError(
+      (cause) =>
+        new AssetWorkspaceResolutionError({
+          resource: input.resource,
+          cause,
+        }),
+    ),
+  );
+  const imageDimensions = HEADER_IMAGE_EXTENSIONS.has(
+    path.extname(resolved.relativePath).toLowerCase(),
+  )
+    ? yield* readImageDimensionsFromHeader(canonicalFile)
+    : null;
+  if (!/\.html?$/i.test(resolved.relativePath)) {
     return {
       claims: {
         version: 1 as const,
-        kind: "workspace-file" as const,
+        kind: "workspace-file-exact" as const,
         workspaceRoot: canonicalWorkspaceRoot,
-        baseRelativePath: path.dirname(resolved.relativePath),
-        entryFileName: path.basename(resolved.relativePath),
+        relativePath: resolved.relativePath,
         expiresAt: input.expiresAt,
       },
       fileName: path.basename(resolved.relativePath),
       imageDimensions,
-      fileRevision: yield* revisions.revision({
-        workspaceRoot: canonicalWorkspaceRoot,
-        entryRelativePath: resolved.relativePath,
-      }),
+      fileRevision: undefined,
     };
-  },
-);
+  }
+  const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
+  return {
+    claims: {
+      version: 1 as const,
+      kind: "workspace-file" as const,
+      workspaceRoot: canonicalWorkspaceRoot,
+      baseRelativePath: path.dirname(resolved.relativePath),
+      entryFileName: path.basename(resolved.relativePath),
+      expiresAt: input.expiresAt,
+    },
+    fileName: path.basename(resolved.relativePath),
+    imageDimensions,
+    fileRevision: yield* revisions.revision({
+      workspaceRoot: canonicalWorkspaceRoot,
+      entryRelativePath: resolved.relativePath,
+    }),
+  };
+});
 
 export function noiseAssetSigningContext(session: {
   readonly proofKeyThumbprint?: string;
@@ -771,7 +772,9 @@ export function noiseAssetSigningContext(session: {
   return JSON.stringify([session.proofKeyThumbprint, [...session.scopes].sort()]);
 }
 
-export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (
+export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl", {
+  attributes: routineSpan,
+})(function* (
   input: {
     readonly resource: AssetResource;
     readonly workspaceRoot?: string;

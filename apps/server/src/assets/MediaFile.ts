@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeStream from "@effect/platform-node/NodeStream";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -57,7 +58,7 @@ const realpathLikeFileSystem = (filePath: string) =>
 export const realPathWithoutNativeResolver = (filePath: string) =>
   Effect.promise(() => realpathLikeFileSystem(filePath).catch(() => null));
 
-export const openMediaFile = Effect.fn("openMediaFile")(function* (
+export const openMediaFile = Effect.fn("openMediaFile", { attributes: routineSpan })(function* (
   filePath: string,
   identity?: { readonly device: string; readonly inode: string },
 ) {

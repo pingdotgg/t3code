@@ -14,6 +14,7 @@ import {
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -229,13 +230,25 @@ export function makeRevisionedAssetUrlFamily(
     family(JSON.stringify([target.environmentId, target.input.resource, target.revision]));
 }
 
+type LocalMediaEnvironment = {
+  readonly environmentId: EnvironmentId;
+  readonly httpBaseUrl: string;
+};
+
 export function createAssetEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
-  localMediaEnvironment?: Atom.Atom<{
-    readonly environmentId: EnvironmentId;
-    readonly httpBaseUrl: string;
-  } | null>,
+  localMediaEnvironment?: Atom.Atom<LocalMediaEnvironment | null>,
 ) {
+  const remoteMediaFallbackSignal = localMediaEnvironment
+    ? Atom.family((environmentId: EnvironmentId) =>
+        Atom.make((get): string | null => {
+          const local = get(localMediaEnvironment);
+          return local === null || local.environmentId === environmentId
+            ? null
+            : `${local.environmentId}\0${local.httpBaseUrl}`;
+        }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS)),
+      )
+    : undefined;
   // A thread with hundreds of images asks for hundreds of URLs at once. Over a slow remote
   // they would all wait on one socket and read as stalled, so each environment gets a few
   // at a time. A query that is interrupted, such as by a new session, gives its slot back.
@@ -248,7 +261,9 @@ export function createAssetEnvironmentAtoms<R, E>(
     }
     return request(WS_METHODS.assetsCreateUrl, input).pipe(limit.withPermit);
   };
-  const execute = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
+  const execute = Effect.fn("assets.createUrl", { attributes: routineSpan })(function* (
+    input: AssetCreateUrlInput,
+  ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const result = yield* mint(supervisor.target.environmentId, input).pipe(Effect.result);
     if (Result.isSuccess(result)) return result.success;
@@ -287,8 +302,10 @@ export function createAssetEnvironmentAtoms<R, E>(
     staleTimeMs: ASSET_URL_REFRESH_INTERVAL_MS,
     idleTtlMs: ASSET_URL_IDLE_TTL_MS,
     refreshIntervalMs: ASSET_URL_REFRESH_INTERVAL_MS,
-    refreshTrigger: ({ input }) =>
-      input.resource._tag === "media-file" ? localMediaEnvironment : undefined,
+    refreshTrigger: ({ environmentId, input }) =>
+      remoteMediaFallbackSignal && input.resource._tag === "media-file" && !input.resource.hostOnly
+        ? remoteMediaFallbackSignal(environmentId)
+        : undefined,
   });
   const createUrlsFamily = Atom.family((key: string) => {
     const [environmentId, resources] = parseAssetCollectionKey(key);
