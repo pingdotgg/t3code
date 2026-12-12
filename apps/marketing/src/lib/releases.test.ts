@@ -52,4 +52,30 @@ describe("createLatestReleaseLoader", () => {
 
     await expect(first).resolves.toBeUndefined();
   });
+
+  it("fetches a fresh release when the page reloads in a tab with a cached one", async () => {
+    vi.resetModules();
+    const cached = { tag_name: "v1.0.0", html_url: "", published_at: "", assets: [] };
+    const fresh = {
+      tag_name: "v1.0.1",
+      html_url: "https://github.com/pingdotgg/t3code/releases/tag/v1.0.1",
+      published_at: "2026-01-02T00:00:00Z",
+      assets: [
+        { name: "T3-Code-1.0.1-x64.exe", browser_download_url: "https://example.com/1.0.1.exe" },
+      ],
+    };
+    const storage = new Map([["t3code-stable-release", JSON.stringify(cached)]]);
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    });
+    vi.stubGlobal("performance", { getEntriesByType: () => [{ type: "reload" }] });
+    const fetchMock = vi.fn(async () => Response.json(fresh));
+    vi.stubGlobal("fetch", fetchMock);
+    const { fetchLatestRelease: fetchAfterReload } = await import("./releases");
+
+    await expect(fetchAfterReload("stable")).resolves.toEqual(fresh);
+    await expect(fetchAfterReload("stable")).resolves.toEqual(fresh);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
