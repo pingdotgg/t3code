@@ -62,6 +62,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
+import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
@@ -74,6 +75,10 @@ export interface EditQueuedRunRequest {
 
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
+
+// The queue is a preview above the composer, so a shorter fold keeps several long messages from crowding the reply.
+const QUEUED_MESSAGE_FOLDED_HEIGHT_REM = 1.5;
+const QUEUED_MESSAGE_FOLD_THRESHOLD_REM = 3;
 
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
@@ -155,12 +160,16 @@ export function QueuedRunsControl({
       return url && resource ? [[resource.attachmentId, url] as const] : [];
     }),
   );
+  const queuedMessageIds = new Set(queued.map(({ run }) => run.userMessageId));
   const optimisticQueued = props.optimisticMessages.filter(
-    (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
+    (message) =>
+      message.inputIntent === "queued_turn" &&
+      !acknowledgedMessageIds.has(message.id) &&
+      !queuedMessageIds.has(message.id),
   );
   const items = [
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
-      key: run.id,
+      key: run.userMessageId,
       message,
       runId: run.id,
       messageId: run.userMessageId,
@@ -697,8 +706,17 @@ function QueuedMessage(props: {
                 ))}
               </span>
             ) : null}
-            {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+            {props.previewText ? (
+              <CollapsibleUserMessageBody
+                collapsible={fold === null}
+                preserveComposerFocus
+                timelineFind={false}
+                foldedHeightRem={QUEUED_MESSAGE_FOLDED_HEIGHT_REM}
+                foldThresholdRem={QUEUED_MESSAGE_FOLD_THRESHOLD_REM}
+              >
+                <QueuedMessageText text={props.previewText} />
+              </CollapsibleUserMessageBody>
+            ) : null}
           </div>
         ) : null}
       </div>
