@@ -262,8 +262,7 @@ export function resolvePreviewMiniPlayerFrame(input: {
     ...player,
   });
   const frame = place(size);
-  if (width !== null || !overlapsObstacle(frame, size, container, obstacles)) return frame;
-  // A stored width keeps its size on purpose.
+  if (!overlapsObstacle(frame, size, container, obstacles)) return frame;
   const area = availableArea(container, obstacles, spanOf(frame.x, size.width));
   return area.height < PREVIEW_MINI_PLAYER_MIN_SIZE.height
     ? frame
