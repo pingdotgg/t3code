@@ -198,26 +198,31 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       snapshotForCwd: (workspaceCwd) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot
-          : Effect.all([
-              snapshot.getSnapshot,
-              discoverPiCommandsForCwd(effectiveConfig, processEnv, workspaceCwd).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderDriverError({
-                      driver: DRIVER_KIND,
-                      instanceId,
-                      detail: "Failed to discover Pi workspace commands.",
-                      cause,
-                    }),
+          : snapshot.getSnapshot.pipe(
+              Effect.flatMap((machineSnapshot) =>
+                discoverPiCommandsForCwd(
+                  effectiveConfig,
+                  processEnv,
+                  machineSnapshot.version,
+                  workspaceCwd,
+                ).pipe(
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderDriverError({
+                        driver: DRIVER_KIND,
+                        instanceId,
+                        detail: "Failed to discover Pi workspace commands.",
+                        cause,
+                      }),
+                  ),
+                  Effect.map((commands) => ({
+                    ...machineSnapshot,
+                    ...commands,
+                    slashCommandsPending: false,
+                  })),
                 ),
               ),
-            ]).pipe(
-              Effect.map(([machineSnapshot, commands]) => ({
-                ...machineSnapshot,
-                ...commands,
-                slashCommandsPending: false,
-              })),
             ),
       orchestrationAdapter,
       textGeneration,

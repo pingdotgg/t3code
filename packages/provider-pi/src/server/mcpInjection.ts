@@ -1,5 +1,6 @@
 import { trimUnescapedCliArgEdges } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
@@ -251,6 +252,17 @@ export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtensio
   return dest;
 });
 
+// Pi exits on an unknown flag, and --no-mcp arrived in Pi 1.0.4.
+const PI_NO_MCP_MIN_VERSION = "1.0.4";
+
+function piAcceptsNoMcp(version: string | null | undefined): boolean {
+  return (
+    version != null &&
+    parseSemver(version) !== null &&
+    compareSemverVersions(version, PI_NO_MCP_MIN_VERSION) >= 0
+  );
+}
+
 export function buildPiRpcLaunch(input: {
   readonly launchArgs: ReadonlyArray<string>;
   readonly environment: NodeJS.ProcessEnv;
@@ -260,7 +272,9 @@ export function buildPiRpcLaunch(input: {
   readonly ephemeral?: boolean;
   // T3 stops these processes as soon as they answer. They run --offline because Pi's startup
   // catalog refresh renews expired OAuth tokens, and a stop mid-request loses the rotated one.
+  // MCP servers refresh their OAuth tokens on connect too, so they stay off as well.
   readonly shortLived?: boolean;
+  readonly piVersion?: string | null | undefined;
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
@@ -286,6 +300,7 @@ export function buildPiRpcLaunch(input: {
         : []),
     ...launchArgs,
     ...(input.shortLived === true && !launchArgs.includes("--offline") ? ["--offline"] : []),
+    ...(input.shortLived === true && piAcceptsNoMcp(input.piVersion) ? ["--no-mcp"] : []),
     // Restrictions must follow launch args so user flags cannot re-enable unattended tools/extensions.
     ...(input.disableExtensions === true ? ["--no-extensions"] : []),
     ...(input.disableTools === true ? ["--no-tools"] : []),
