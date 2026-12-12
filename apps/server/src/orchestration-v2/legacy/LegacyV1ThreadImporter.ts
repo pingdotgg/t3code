@@ -468,11 +468,13 @@ const make = Effect.gen(function* () {
         thread.active_order_key,
         thread.deleted_at,
         projection.payload_json
-      FROM orchestration_v2_legacy_imports AS legacy_import
-      INNER JOIN projection_threads AS thread
-        ON thread.thread_id = legacy_import.thread_id
-      INNER JOIN orchestration_v2_projection_threads AS projection
+      -- Read markers in import order to keep V2 lookups near each other. CROSS JOIN
+      -- checks only imported shells and reads V1 metadata only for repairs.
+      FROM orchestration_v2_legacy_imports AS legacy_import NOT INDEXED
+      CROSS JOIN orchestration_v2_projection_threads AS projection
         ON projection.thread_id = legacy_import.thread_id
+      CROSS JOIN projection_threads AS thread
+        ON thread.thread_id = legacy_import.thread_id
       WHERE json_type(projection.payload_json, '$.pinnedAt') IS NULL
          OR json_type(projection.payload_json, '$.pinOrderKey') IS NULL
          OR json_type(projection.payload_json, '$.snoozedUntil') IS NULL
