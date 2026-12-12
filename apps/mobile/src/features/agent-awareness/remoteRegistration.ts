@@ -447,6 +447,17 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
     return;
   }
 
+  if (persisted && persisted.signature !== signature) {
+    // The relay can commit a send whose response is lost, so the saved record may no longer be
+    // what it holds.
+    yield* storage.clearAgentAwarenessRegistrationRecord.pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          logRegistrationError("clear registration record before send failed", error);
+        }),
+      ),
+    );
+  }
   const client = yield* ManagedRelay.ManagedRelayClient;
   yield* client.registerDevice({
     clerkToken: token,

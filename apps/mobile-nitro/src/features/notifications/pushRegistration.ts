@@ -219,6 +219,9 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
     return true;
   }
   markStartupPhase("Push registration requested");
+  // The relay can commit a send whose response is lost, so the old signature may no longer be
+  // what it holds.
+  acceptedSignature = null;
   const result = await runAtomCommand(appAtomRegistry, registerDevice, {
     clerkToken,
     payload,
@@ -229,8 +232,6 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
     setState({ status: "registered", withPushToken: Boolean(pushToken) });
     return true;
   }
-  // The relay keeps the last accepted registration, and acceptedSignature still names it, so the
-  // next foreground refresh resends this one.
   if (appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
     setState({ status: "failed", withPushToken: false });
   }
