@@ -12120,7 +12120,6 @@
   ],
   "d179fae673996bf1": "Supprime l’entrée du projet et ses fils. Les fichiers sur le disque ne sont pas touchés.",
   "f6847180c0cc3391": ["Supprimer le checkout ", ["path"]],
-  "82c158f932fbb0db": "Choisissez un projet avec le filtre ci-dessus pour gérer son nom, ses checkouts et sa suppression.",
   "fa38c677c3af4f00": "Ce projet n’a aucun checkout dans les environnements connectés sélectionnés. Modifiez le filtre ci-dessus.",
   "4614a422f1430cd7": "Nom",
   "89c5ab924f851b78": "Supprimer le checkout",

@@ -12053,7 +12053,6 @@
   ],
   "d179fae673996bf1": "Exclui a entrada do projeto e as threads dela. Os arquivos no disco não são afetados.",
   "f6847180c0cc3391": ["Remover o checkout ", ["path"]],
-  "82c158f932fbb0db": "Escolha um projeto com o filtro acima para gerenciar o nome, os checkouts e a remoção dele.",
   "fa38c677c3af4f00": "Este projeto não tem checkout nos ambientes conectados selecionados. Altere o filtro acima.",
   "4614a422f1430cd7": "Nome",
   "89c5ab924f851b78": "Remover checkout",

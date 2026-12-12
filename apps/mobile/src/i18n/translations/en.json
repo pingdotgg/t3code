@@ -11875,7 +11875,6 @@
   ],
   "d179fae673996bf1": "Deletes the project entry and its threads. Files on disk are not touched.",
   "f6847180c0cc3391": ["Remove checkout ", ["path"]],
-  "82c158f932fbb0db": "Choose a project with the filter above to manage its name, checkouts and removal.",
   "fa38c677c3af4f00": "This project has no checkout on the selected connected environments. Change the filter above.",
   "4614a422f1430cd7": "Name",
   "89c5ab924f851b78": "Remove checkout",
