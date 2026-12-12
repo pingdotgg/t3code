@@ -124,6 +124,11 @@ function ThreadDetailsPrRows({
   return (
     <>
       {currentRow}
+      <ThreadDetailsMoreButton
+        expanded={expanded}
+        remaining={rest.length}
+        onToggle={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
+      />
       {expanded ? (
         <div data-thread-details-pr-list className="flex flex-col">
           {rest.map((link) => (
@@ -140,11 +145,6 @@ function ThreadDetailsPrRows({
           ))}
         </div>
       ) : null}
-      <ThreadDetailsMoreButton
-        expanded={expanded}
-        remaining={rest.length}
-        onToggle={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
-      />
     </>
   );
 }

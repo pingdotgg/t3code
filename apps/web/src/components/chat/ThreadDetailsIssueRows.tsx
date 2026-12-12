@@ -224,16 +224,16 @@ export function ThreadDetailsIssueRows({
   return (
     <>
       {row(first)}
-      {expanded ? (
-        <div data-thread-details-issue-list className="flex flex-col">
-          {rest.map(row)}
-        </div>
-      ) : null}
       <ThreadDetailsMoreButton
         expanded={expanded}
         remaining={rest.length}
         onToggle={() => setThreadDetailsExpanded(threadRef, "issues", !expanded)}
       />
+      {expanded ? (
+        <div data-thread-details-issue-list className="flex flex-col">
+          {rest.map(row)}
+        </div>
+      ) : null}
     </>
   );
 }
