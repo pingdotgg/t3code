@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
+  listSystemFontFamilies: () => ipcRenderer.invoke(IpcChannels.LIST_SYSTEM_FONT_FAMILIES_CHANNEL),
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
     return typeof result === "string" ? result : null;

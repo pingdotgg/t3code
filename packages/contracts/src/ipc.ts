@@ -1165,6 +1165,11 @@ export interface DesktopBridge {
   getPreferredSystemLanguages: () => readonly string[];
   /** False when the OS turned off middle-click PRIMARY paste (`gtk-enable-primary-paste`). */
   getPrimaryPasteEnabled?: () => boolean;
+  /**
+   * Font families the OS has now. `queryLocalFonts()` keeps the list it built on its first call, so
+   * this is how fonts installed later are found. Empty where the renderer could not draw them yet.
+   */
+  listSystemFontFamilies?: () => Promise<readonly string[]>;
   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
   getLocalEnvironmentEnabled: () => boolean;
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
