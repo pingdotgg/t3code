@@ -923,13 +923,20 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
   };
   const successfulScreenshots = ([call, actions]: (typeof shell)[number]) => {
     const allCaptures = actions.filter((a) => (a.managed || a.raw) && a.args[0] === "screenshot");
-    const captures = allCaptures.filter((a) => a.managed && a.bound);
-    const hasTrailingNonDevice = (action: (typeof allActions)[number]) =>
-      actions.slice(actions.indexOf(action) + 1).some((other) => !other.managed && !other.raw);
+    const captures =
+      call.failed === false
+        ? allCaptures.filter((a) => a.managed && a.bound)
+        : call.failed === true
+          ? allCaptures.filter(
+              (a) =>
+                a.managed &&
+                a.bound &&
+                actions.slice(actions.indexOf(a) + 1).some((other) => !other.managed && !other.raw),
+            )
+          : [];
     if (
-      (call.failed !== false && !(call.failed === true && captures.some(hasTrailingNonDevice))) ||
-      AGENT_DEVICE_ERROR.test(call.output ?? "") ||
       captures.length === 0 ||
+      AGENT_DEVICE_ERROR.test(call.output ?? "") ||
       /"(?:width|height)"\s*:\s*0\b/.test(call.output ?? "")
     )
       return [];
@@ -969,12 +976,7 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
       (path === target || (target.startsWith("$/") && path.endsWith(target.slice(1))));
     return captures.filter((a) => {
       const target = screenshotPath(a);
-      if (
-        !a.unmasked ||
-        (allCaptures.length > 1 && !a.executed) ||
-        (call.failed !== false && !hasTrailingNonDevice(a))
-      )
-        return false;
+      if (!a.unmasked || (allCaptures.length > 1 && !a.executed)) return false;
       return (
         (call.failed === false && paths.length === 0 && a.executed && !a.sequenced) ||
         paths.some(

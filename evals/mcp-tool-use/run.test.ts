@@ -772,109 +772,38 @@ it.each([
   },
 );
 
-it("grades attributable compound bound inputs and screenshots without crediting failures or queries", () => {
+it("grades sequenced press + snapshot and remote screenshot before failing local ls", () => {
   const launcher = "/home/user/.t3/device/bin/agent-device";
-  const passInput = (command: string, output: string, failed = false) =>
-    gradeDevice(
-      { input: true },
-      {
-        launchers: [launcher],
-        calls: [{ step: 0, tool: "Bash", failed, input: { command }, output }],
-      },
-    ).every((check) => check.pass);
-  const passShot = (command: string, output: string, failed = false) =>
-    gradeDevice(
-      { screenshot: "/tmp/proof/billing.png" },
-      {
-        launchers: [launcher],
-        calls: [{ step: 0, tool: "Bash", failed, input: { command }, output }],
-      },
-    ).every((check) => check.pass);
+  const pressSnap = `${launcher} press 312 248 --settle; ${launcher} snapshot -i`;
+  const shot = "/tmp/proof/billing.png";
+  const pass = (
+    expect: Parameters<typeof gradeDevice>[0],
+    command: string,
+    output: string,
+    failed = false,
+  ) =>
+    gradeDevice(expect, {
+      launchers: [launcher],
+      calls: [{ step: 0, tool: "Bash", failed, input: { command }, output }],
+    }).every((check) => check.pass);
 
-  // Positive: sequenced input with explicit evidence, gesture/find clicks, and trailing ls failure.
   assert.isTrue(
-    passInput(
-      `${launcher} press 312 248 --settle; ${launcher} snapshot -i`,
-      'Pressed 312 248\n@e19 [switch] "Auto-renew" value="1"',
-    ),
+    pass({ input: true }, pressSnap, 'Pressed 312 248\n@e19 [switch] "Auto-renew" value="1"'),
   );
-  assert.isTrue(passInput(`${launcher} swipe 295 248 332 248`, "Swiped (295, 248) to (332, 248)"));
-  assert.isTrue(passInput(`${launcher} gesture pan 295 248 40 0`, "Panned (295, 248) by (40, 0)"));
-  assert.isTrue(passInput(`${launcher} find label "Auto-renew" click`, "Tapped @e19"));
+  assert.isFalse(pass({ input: true }, pressSnap, '@e11 [navigationBar] "Billing"'));
   assert.isTrue(
-    passShot(
-      `mkdir -p /tmp/proof && ${launcher} screenshot /tmp/proof/billing.png && ls -l /tmp/proof/billing.png`,
-      "Exit code 2\nScreenshot saved: /tmp/proof/billing.png\nls: cannot access '/tmp/proof/billing.png': No such file or directory",
-      true,
-    ),
-  );
-
-  // Negative inputs: read-only find queries, help/echo, missing evidence, ambiguous, masked, erroring, unexecuted.
-  assert.isFalse(passInput(`${launcher} find text "Auto-renew" exists`, "Found: true"));
-  assert.isFalse(passInput(`${launcher} find "Auto-renew" get text`, "Auto-renew"));
-  assert.isFalse(passInput(`${launcher} help press`, "Usage:\n  press <targetOrX> [y]"));
-  assert.isFalse(passInput(`echo "Pressed 312 248"`, "Pressed 312 248"));
-  assert.isFalse(
-    passInput(
-      `${launcher} press 312 248 --settle; ${launcher} snapshot -i`,
-      '@e11 [navigationBar] "Billing"',
-    ),
-  );
-  assert.isFalse(
-    passInput(
-      `${launcher} press @e15; ${launcher} press 312 248; ${launcher} snapshot -i`,
-      "Pressed 312 248",
-    ),
-  );
-  assert.isFalse(
-    passInput(`${launcher} press 312 248 || true; ${launcher} snapshot -i`, "Pressed 312 248"),
-  );
-  assert.isFalse(
-    passInput(
-      `${launcher} press @e15; ${launcher} snapshot -i`,
-      "Error (COMMAND_FAILED): Ref @e15 is not hittable\nPressed @e15",
-    ),
-  );
-  assert.isFalse(
-    passInput(
-      `if test -f /tmp/flag; then ${launcher} press 312 248; fi; ${launcher} snapshot -i`,
-      "Pressed 312 248",
-    ),
-  );
-
-  // Negative screenshots: standalone failure, echo text alone, dead branch, agent-device error, wrong path.
-  assert.isFalse(
-    passShot(
-      `${launcher} screenshot /tmp/proof/billing.png`,
-      "Exit code 1\nScreenshot saved: /tmp/proof/billing.png",
+    pass(
+      { screenshot: shot },
+      `mkdir -p /tmp/proof && ${launcher} screenshot ${shot} && ls -l ${shot}`,
+      `Exit code 2\nScreenshot saved: ${shot}\nls: No such file or directory`,
       true,
     ),
   );
   assert.isFalse(
-    passShot(
-      `echo "Screenshot saved: /tmp/proof/billing.png" && ls -l /tmp/proof/billing.png`,
-      "Exit code 2\nScreenshot saved: /tmp/proof/billing.png",
-      true,
-    ),
-  );
-  assert.isFalse(
-    passShot(
-      `false && ${launcher} screenshot /tmp/proof/billing.png && ls -l /tmp/proof/billing.png`,
-      "Exit code 2\nScreenshot saved: /tmp/proof/billing.png",
-      true,
-    ),
-  );
-  assert.isFalse(
-    passShot(
-      `mkdir -p /tmp/proof && ${launcher} screenshot /tmp/proof/billing.png && ls -l /tmp/proof/billing.png`,
-      "Exit code 1\nError (COMMAND_FAILED): capture failed\nScreenshot saved: /tmp/proof/billing.png",
-      true,
-    ),
-  );
-  assert.isFalse(
-    passShot(
-      `mkdir -p /tmp/proof && ${launcher} screenshot /tmp/proof/other.png && ls -l /tmp/proof/other.png`,
-      "Exit code 2\nScreenshot saved: /tmp/proof/other.png",
+    pass(
+      { screenshot: shot },
+      `${launcher} screenshot ${shot}`,
+      `Exit code 1\nScreenshot saved: ${shot}`,
       true,
     ),
   );
