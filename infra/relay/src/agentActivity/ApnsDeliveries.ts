@@ -418,6 +418,23 @@ const recoverApnsDeliveryTransportError = (
   );
 };
 
+// Once APNs accepted a delivery the job is finished whatever happens to the relay's own records:
+// failing it would send it, and ring the phone, a second time.
+const logUnrecordedDelivery =
+  (sourceJobId: string) =>
+  <E extends { readonly _tag: string }>(write: Effect.Effect<void, E>): Effect.Effect<void> =>
+    write.pipe(
+      Effect.catch((error) =>
+        Effect.logError("APNs accepted a delivery the relay could not record").pipe(
+          Effect.annotateLogs({
+            error: Redacted.make(error, { label: error._tag }),
+            "error.type": error._tag,
+            "relay.delivery.job_id": sourceJobId,
+          }),
+        ),
+      ),
+    );
+
 interface LiveActivityDeliveryTarget {
   readonly user_id: string;
   readonly device_id: string;
@@ -828,18 +845,17 @@ const make = Effect.gen(function* () {
     });
     if (result.ok) {
       card.accepted = { aggregate, queuedAt: input.queuedAt };
-      // The card changed. Record the attempt first, so a failed save cannot send the job again,
-      // and save even when that record fails, so later alerts compare against what the card shows.
-      const completed = yield* Effect.exit(completeJob);
-      yield* liveActivities.markDelivery({
-        userId: input.target.user_id,
-        deviceId: input.target.device_id,
-        kind: input.kind,
-        aggregate,
-        deliveredAt: iso,
-        queuedAt: input.queuedAt,
-      });
-      yield* completed;
+      yield* completeJob.pipe(logUnrecordedDelivery(input.sourceJobId));
+      yield* liveActivities
+        .markDelivery({
+          userId: input.target.user_id,
+          deviceId: input.target.device_id,
+          kind: input.kind,
+          aggregate,
+          deliveredAt: iso,
+          queuedAt: input.queuedAt,
+        })
+        .pipe(logUnrecordedDelivery(input.sourceJobId));
     } else {
       if (isPermanentApnsTokenFailure(result)) {
         yield* liveActivities.invalidateDeliveryToken({
@@ -1000,10 +1016,11 @@ const make = Effect.gen(function* () {
         invalidatedAt: DateTime.formatIso(now),
       });
     }
-    yield* attempts.completeSourceJob({
+    const completeJob = attempts.completeSourceJob({
       sourceJobId: input.sourceJobId,
       ...deliveryAttemptOutcome(result),
     });
+    yield* result.ok ? completeJob.pipe(logUnrecordedDelivery(input.sourceJobId)) : completeJob;
     return {
       deviceId: input.target.device_id,
       kind: "push_notification" as const,
