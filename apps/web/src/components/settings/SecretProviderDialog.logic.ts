@@ -3,6 +3,7 @@ import {
   SecretProviderKind,
   SecretProviderLabel,
   type SecretProviderConfig,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import {
   OnePasswordAccount,
@@ -22,9 +23,31 @@ type ClassifiedOnePasswordProvider =
       readonly auth: "desktop";
       readonly account: OnePasswordAccount;
     }
-  | { readonly kind: "one_password"; readonly auth: "linux-service-account" };
+  | { readonly kind: "one_password"; readonly auth: "linux-service-account" | "service-account" };
 
 export type SecretProviderAuth = ClassifiedOnePasswordProvider["auth"];
+
+export function serviceAccountAuth(
+  config:
+    | Pick<ServerConfig, "onePasswordServiceAccount" | "onePasswordLocalServiceAccount">
+    | null
+    | undefined,
+) {
+  if (config?.onePasswordLocalServiceAccount) return "service-account";
+  if (config?.onePasswordServiceAccount) return "linux-service-account";
+  return undefined;
+}
+
+export function authLabel(auth: SecretProviderAuth) {
+  switch (auth) {
+    case "desktop":
+      return t("Desktop integration");
+    case "service-account":
+      return t("Service account");
+    case "linux-service-account":
+      return t("Linux service account");
+  }
+}
 
 /** Unknown kinds and configs that no longer decode are shown read-only; removal stays available. */
 export function classifySecretProvider(
@@ -97,7 +120,7 @@ export function secretProviderFromDraft(
 > {
   const label = decodeField(SecretProviderLabel, draft.name, t("Enter a name."));
   const config: Result.Result<OnePasswordSecretProviderConfig, string> =
-    draft.auth === "linux-service-account"
+    draft.auth !== "desktop"
       ? Result.succeed({ auth: draft.auth })
       : Result.map(
           decodeField(OnePasswordAccount, draft.account, t("Enter the 1Password account.")),

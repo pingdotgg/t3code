@@ -536,7 +536,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
-        reason: `Could not read ${resolved.requiredUnreadable.join(", ")} from its secret provider. Unlock it, then refresh.`,
+        reason: `Could not read ${resolved.requiredUnreadable.join(", ")} from its secret provider. Check the reference and vault access, then refresh.`,
       }),
     };
   }

@@ -13,6 +13,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
+  localServiceAccount: false,
   serviceAccountSupported: undefined as boolean | undefined,
   secretProviders: {} as Record<string, SecretProviderConfig>,
   updateSettings: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock(import("./SettingsScopeContext"), () => ({
       connection: { phase: "connected" },
       serverConfig: {
         secretProviderSettings: true,
+        onePasswordLocalServiceAccount: state.localServiceAccount,
         ...(state.serviceAccountSupported === undefined
           ? {}
           : { onePasswordServiceAccount: state.serviceAccountSupported }),
@@ -85,18 +87,50 @@ const authMethod = () => dialog().getByRole("combobox", { name: /Authentication 
 const linuxOption = () => page.getByRole("option", { name: "Linux service account" });
 
 function setup({
+  localServiceAccount = false,
   serviceAccountSupported,
   secretProviders = {},
 }: {
+  localServiceAccount?: boolean;
   serviceAccountSupported?: boolean;
   secretProviders?: Record<string, SecretProviderConfig>;
 } = {}) {
+  state.localServiceAccount = localServiceAccount;
   state.serviceAccountSupported = serviceAccountSupported;
   state.secretProviders = secretProviders;
   state.updateSettings.mockReset();
 }
 
-describe("Linux service account settings", () => {
+describe("1Password service account settings", () => {
+  it("switches a desktop source to unattended access without replacing its references", async () => {
+    setup({
+      localServiceAccount: true,
+      secretProviders: {
+        original: {
+          kind: SecretProviderKind.make("one_password"),
+          label: "Build vault",
+          config: { account: "personal" },
+        },
+      },
+    });
+    await using screen = await render(<SecretsSettingsPanel />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await userEvent.click(authMethod());
+    await userEvent.click(page.getByRole("option", { name: "Service account", exact: true }));
+    await expect.element(dialog().getByLabelText("Account")).not.toBeInTheDocument();
+    await userEvent.click(dialog().getByRole("button", { name: "Save changes" }));
+
+    expect(state.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      secretProviders: {
+        original: {
+          kind: "one_password",
+          label: "Build vault",
+          config: { auth: "service-account" },
+        },
+      },
+    });
+  });
+
   it("adds a service account on a supporting host using the name alone", async () => {
     setup({ serviceAccountSupported: true });
     await using screen = await render(<SecretsSettingsPanel />);

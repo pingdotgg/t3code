@@ -25,7 +25,11 @@ import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { SecretInput } from "./SecretInput";
-import { classifySecretProvider, type SecretProviderAuth } from "./SecretProviderDialog.logic";
+import {
+  classifySecretProvider,
+  serviceAccountAuth,
+  type SecretProviderAuth,
+} from "./SecretProviderDialog.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface SecretSource {
@@ -50,16 +54,13 @@ export function useSecretSources(environmentId: EnvironmentId): ReadonlyArray<Se
       hasFeatureFlag(config, "secretProviders") &&
       config?.secretReferences === true,
   );
-  const serviceAccountSupported = useAtomValue(
-    configAtom,
-    (config) => config?.onePasswordServiceAccount === true,
-  );
+  const supportedAuth = useAtomValue(configAtom, serviceAccountAuth);
   if (!supported) return NO_SECRET_SOURCES;
   return (Object.entries(providers) as Array<[SecretProviderId, SecretProviderConfig]>).flatMap(
     ([id, config]) => {
       const classified = classifySecretProvider(config);
       return classified.kind === "unsupported" ||
-        (classified.auth === "linux-service-account" && !serviceAccountSupported)
+        (classified.auth !== "desktop" && classified.auth !== supportedAuth)
         ? []
         : [{ id, kind: config.kind, label: config.label, auth: classified.auth }];
     },
@@ -253,7 +254,7 @@ export function SecretSourceInput({
   const reference = secret !== undefined && secret.provider === provider ? secret.reference : "";
   const providerSource = availablePendingSource ?? sources.find((source) => source.id === provider);
   const definition = providerSource && builtInSecretProviderDefinitions.find(providerSource.kind);
-  const isServiceAccount = providerSource?.auth === "linux-service-account";
+  const isLinuxServiceAccount = providerSource?.auth === "linux-service-account";
   const label = input["aria-label"] ?? t("Secret");
   const source =
     sources.length === 0 && provider === null ? null : (
@@ -299,7 +300,7 @@ export function SecretSourceInput({
               const decoded = decodeSecretReference({ provider, reference: next });
               if (
                 Option.isNone(decoded) ||
-                (isServiceAccount
+                (isLinuxServiceAccount
                   ? !isOnePasswordLinuxServiceAccountReference(decoded.value.reference)
                   : definition?.isReference(decoded.value.reference) === false)
               ) {
@@ -333,7 +334,7 @@ export function SecretSourceInput({
         </div>
         {rejectedReference !== null ? (
           <p id={referenceErrorId} className="text-2xs text-destructive-foreground">
-            {isServiceAccount
+            {isLinuxServiceAccount
               ? t(
                   "Use a 1Password reference without spaces or query parameters. Use IDs for names with spaces.",
                 )

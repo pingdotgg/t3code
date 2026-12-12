@@ -98,6 +98,9 @@ its `op://` field reference. T3.CodeShip saves the reference and resolves it on
 the environment's host for that provider instance. The provider process receives
 the resolved value.
 
+For unattended access on macOS and Windows, follow the
+[service account setup guide](./secrets-1password-service-account.md).
+
 ### Mac desktop integration
 
 Install 1Password CLI on the Mac, sign in to the 1Password app, and turn on

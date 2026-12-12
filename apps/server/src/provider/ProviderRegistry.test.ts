@@ -1711,7 +1711,7 @@ it.layer(
             assert.equal(livePlan?.auth.status, "authenticated");
             assert.equal(
               livePlan?.payPerUse?.configurationError,
-              "Unlock 1Password, then refresh to read the API credits key.",
+              "Could not read the API credits key from 1Password. Check the reference and vault access, then refresh.",
             );
             assert.equal(livePlan?.payPerUse?.balanceState, "exhausted");
             assert.equal(livePlan?.payPerUse?.grantUsd, 200);
@@ -1888,7 +1888,7 @@ it.layer(
             const updated = emitted.value.find((p) => p.instanceId === livePlanId);
             assert.equal(
               updated?.payPerUse?.configurationError,
-              "Unlock 1Password, then refresh to read the API credits key.",
+              "Could not read the API credits key from 1Password. Check the reference and vault access, then refresh.",
             );
           }).pipe(
             Effect.provide(

@@ -1688,6 +1688,7 @@ export const layerWsRpc = (
       const sharedSettings = yield* SharedSettings.SharedSettings;
 
       const hostEnvironment = yield* HostProcess.Environment;
+      const hostPlatform = yield* HostProcess.Platform;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkBack = yield* PeerLinkBack.PeerLinkBack;
@@ -2066,7 +2067,8 @@ export const layerWsRpc = (
           threadFind: true,
           threadFindProgressive: true,
           secretProviderSettings: true,
-          onePasswordServiceAccount: (yield* HostProcess.Platform) === "linux",
+          onePasswordServiceAccount: hostPlatform === "linux",
+          onePasswordLocalServiceAccount: hostPlatform === "darwin" || hostPlatform === "win32",
           secretReferences: true,
           secretRequestReferences: true,
           mcpBearerTokenVariables: true,

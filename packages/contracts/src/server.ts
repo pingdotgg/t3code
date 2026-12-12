@@ -829,6 +829,8 @@ export const ServerConfig = Schema.Struct({
   secretProviderSettings: Schema.optionalKey(Schema.Boolean),
   /** This host supports reading administrator-approved fields with a Linux 1Password service account. */
   onePasswordServiceAccount: Schema.optionalKey(Schema.Boolean),
+  /** This host reads its 1Password service token from Keychain or Windows DPAPI. */
+  onePasswordLocalServiceAccount: Schema.optionalKey(Schema.Boolean),
   /** Secret settings may point at a secret provider; older servers drop the reference. */
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */

@@ -23,6 +23,7 @@ import { driver } from "./driver.ts";
 const encoder = new TextEncoder();
 const account = OnePasswordAccount.make("my.1password.com");
 const serviceAccount = { auth: "linux-service-account" } as const;
+const localServiceAccount = { auth: "service-account" } as const;
 
 type OpResult = {
   readonly stdout?: string;
@@ -186,6 +187,92 @@ describe("1Password driver", () => {
     }).pipe(Effect.provide(Layer.merge(op.layer, templateFile)));
   });
 
+  it.effect.each(["darwin", "win32"] as const)(
+    "uses only the host service token for unattended reads on %s",
+    (platform) => {
+      const reference = "op://CodeShip/Claude/API key";
+      const token = "ops_test-token";
+      const op = fakeOp((args) =>
+        args.includes("read") ? { stdout: " key\n" } : { stdout: token + "\n" },
+      );
+      return Effect.gen(function* () {
+        assert.isTrue(driver.unattended?.(localServiceAccount));
+        assert.deepStrictEqual(yield* driver.read(localServiceAccount, [reference]), [" key\n"]);
+        assert.lengthOf(op.commands, 2);
+        const [store, read] = op.commands;
+        assert.match(
+          store!.command,
+          platform === "darwin" ? /^\/usr\/bin\/security$/ : /powershell\.exe$/i,
+        );
+        assert.isFalse(store!.options.shell);
+        assert.isFalse(read!.options.extendEnv);
+        assert.isFalse(read!.options.shell);
+        assert.deepStrictEqual(read!.options.env, { OP_SERVICE_ACCOUNT_TOKEN: token });
+        assert.include(read!.args, "--cache=false");
+        assert.equal(read!.args.at(-1), reference);
+        assert.notInclude(JSON.stringify(op.invocations), token);
+        assert.notInclude(JSON.stringify(op.invocations), "--account");
+      }).pipe(
+        Effect.provide(op.layer),
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.provideService(HostProcess.Environment, {
+          OP_CONNECT_TOKEN: "wrong",
+          OP_SESSION_personal: "wrong",
+          OP_SERVICE_ACCOUNT_TOKEN: "wrong",
+          LOCALAPPDATA: "C:\\Users\\Test\\AppData\\Local",
+          SystemRoot: "C:\\Windows",
+          ProgramFiles: "C:\\Program Files",
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps a partial batch on the same service account without prompting or logging credentials",
+    () => {
+      const references = ["op://CodeShip/Claude/credential", "op://Other/Unknown/credential"];
+      const token = "ops_test-token";
+      const op = fakeOp((args) => {
+        if (args.includes("find-generic-password")) return { stdout: token };
+        if (args.at(-1) === references[0]) return { stdout: "first" };
+        return { code: 1, stdout: "partial", stderr: token };
+      });
+      const messages: unknown[] = [];
+      const logger = Logger.make(({ message }) => messages.push(message));
+      return Effect.gen(function* () {
+        assert.deepStrictEqual(yield* driver.read(localServiceAccount, references), [
+          "first",
+          undefined,
+        ]);
+        assert.lengthOf(op.commands, 4);
+        for (const child of op.commands.slice(1)) {
+          assert.deepStrictEqual(child.options.env, { OP_SERVICE_ACCOUNT_TOKEN: token });
+          assert.isFalse(child.options.extendEnv);
+        }
+        assert.notInclude(JSON.stringify(messages), token);
+        assert.notInclude(JSON.stringify(messages), "op://");
+      }).pipe(
+        Effect.provide(Layer.merge(op.layer, Logger.layer([logger], { mergeWithExisting: false }))),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+      );
+    },
+  );
+
+  it.effect("never tries the desktop account if the host token is unavailable", () => {
+    const op = fakeOp(() => ({ code: 44, stdout: "ops_partial", stderr: "private-error" }));
+    return Effect.gen(function* () {
+      assert.deepStrictEqual(
+        yield* driver.read(localServiceAccount, [
+          "op://CodeShip/Claude/key",
+          "op://CodeShip/Other/key",
+        ]),
+        [undefined, undefined],
+      );
+      assert.lengthOf(op.invocations, 1);
+      assert.strictEqual(op.commands[0]?.command, "/usr/bin/security");
+    }).pipe(Effect.provide(op.layer), Effect.provideService(HostProcess.Platform, "darwin"));
+  });
+
   it.effect("reads each Linux service account reference with an isolated sudo invocation", () => {
     const references = ["op://CodeShip/OpenAI/key", "op://CodeShip/Anthropic/key"];
     const op = fakeOp((args) => ({
@@ -252,11 +339,17 @@ describe("1Password driver", () => {
     );
   });
 
-  it.effect("leaves service account reads unresolved outside Linux", () => {
+  it.effect("keeps Linux field grants separate from local service credentials", () => {
     const op = fakeOp(() => ({ stdout: "unexpected" }));
 
     return Effect.gen(function* () {
       const values = yield* driver.read(serviceAccount, ["op://CodeShip/OpenAI/key"]);
+      assert.deepStrictEqual(
+        yield* driver
+          .read(localServiceAccount, ["op://CodeShip/OpenAI/key"])
+          .pipe(Effect.provideService(HostProcess.Platform, "linux")),
+        [undefined],
+      );
 
       assert.deepStrictEqual(values, [undefined]);
       assert.isEmpty(op.invocations);

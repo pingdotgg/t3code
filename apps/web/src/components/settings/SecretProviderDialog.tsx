@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { t } from "~/i18n";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -18,6 +18,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import {
+  authLabel,
   draftFromSecretProvider,
   secretProviderFromDraft,
   type SecretProviderAuth,
@@ -29,14 +30,14 @@ export function SecretProviderDialog({
   onClose,
   environmentId,
   environmentLabel,
-  serviceAccountSupported,
+  serviceAccount,
   existingIds,
   existing,
 }: {
   readonly onClose: () => void;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
-  readonly serviceAccountSupported: boolean;
+  readonly serviceAccount: Exclude<SecretProviderAuth, "desktop"> | undefined;
   readonly existingIds: ReadonlySet<string>;
   readonly existing?: { readonly id: SecretProviderId; readonly config: SecretProviderConfig };
 }) {
@@ -44,9 +45,11 @@ export function SecretProviderDialog({
   const initialDraft = draftFromSecretProvider(existing?.config);
   const [draft, setDraft] = useState(initialDraft);
   const [submitted, setSubmitted] = useState(false);
-  const serviceAccountAllowed =
-    serviceAccountSupported || initialDraft.auth === "linux-service-account";
-  const authUnavailable = draft.auth === "linux-service-account" && !serviceAccountAllowed;
+  const serviceAuth =
+    serviceAccount ??
+    (initialDraft.auth === "service-account" ? "service-account" : "linux-service-account");
+  const authUnavailable =
+    draft.auth !== "desktop" && draft.auth !== serviceAccount && draft.auth !== initialDraft.auth;
   const result = secretProviderFromDraft(
     draft,
     existingIds,
@@ -129,28 +132,54 @@ export function SecretProviderDialog({
                 <SelectTrigger
                   id="secret-provider-auth"
                   aria-invalid={authUnavailable}
-                  aria-describedby={
-                    !serviceAccountSupported ? "secret-provider-auth-unavailable" : undefined
-                  }
+                  aria-describedby="secret-provider-auth-help"
                 >
-                  <SelectValue>
-                    {draft.auth === "desktop"
-                      ? t("Desktop integration")
-                      : t("Linux service account")}
-                  </SelectValue>
+                  <SelectValue>{authLabel(draft.auth)}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value="desktop">{t("Desktop integration")}</SelectItem>
-                  <SelectItem value="linux-service-account" disabled={!serviceAccountAllowed}>
-                    {t("Linux service account")}
+                  <SelectItem value="desktop">{authLabel("desktop")}</SelectItem>
+                  <SelectItem
+                    value={serviceAuth}
+                    disabled={!serviceAccount && initialDraft.auth !== serviceAuth}
+                  >
+                    {authLabel(serviceAuth)}
                   </SelectItem>
+                  {initialDraft.auth !== "desktop" && initialDraft.auth !== serviceAuth ? (
+                    <SelectItem value={initialDraft.auth}>
+                      {authLabel(initialDraft.auth)}
+                    </SelectItem>
+                  ) : null}
                 </SelectPopup>
               </Select>
-              {!serviceAccountSupported ? (
-                <p id="secret-provider-auth-unavailable" className="text-xs text-muted-foreground">
-                  {t("This host does not support Linux service accounts.")}
-                </p>
-              ) : null}
+              <p id="secret-provider-auth-help" className="text-xs text-muted-foreground">
+                {draft.auth === "desktop"
+                  ? t("The 1Password desktop app may ask you to unlock or approve reads.")
+                  : draft.auth !== serviceAccount
+                    ? t("This server cannot use the saved service account method.")
+                    : draft.auth === "service-account"
+                      ? t(
+                          "For unattended reads, store a read-only service account token in the server’s macOS Keychain or Windows DPAPI store. Use references from its vault.",
+                        )
+                      : t(
+                          "Ask the host administrator to set up a 1Password service account and allow the fields CodeShip may read without prompts.",
+                        )}
+                {draft.auth === "service-account" && draft.auth === serviceAccount ? (
+                  <>
+                    {" "}
+                    <InlineButton
+                      render={
+                        <a
+                          href="https://github.com/GigaZoro/CodeShip/blob/main/docs/user/secrets-1password-service-account.md"
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        />
+                      }
+                    >
+                      {t("Read the guide")}
+                    </InlineButton>
+                  </>
+                ) : null}
+              </p>
             </div>
             {draft.auth === "desktop" ? (
               <div className="grid gap-1.5">
@@ -182,13 +211,7 @@ export function SecretProviderDialog({
                   )}
                 </p>
               </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {t(
-                  "Ask the host administrator to set up a 1Password service account and allow the fields CodeShip may read without prompts.",
-                )}
-              </p>
-            )}
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter variant="bare">

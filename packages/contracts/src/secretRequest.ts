@@ -79,7 +79,7 @@ export class SecretRequestError extends Schema.TaggedError<SecretRequestError>()
 ) {
   override get message(): string {
     if (this.reason === "reference_unreadable" && this.provider !== undefined) {
-      return `Could not read the secret from the secret provider "${this.provider}". Unlock it and try again, or enter the value.`;
+      return `Could not read the secret from the secret provider "${this.provider}". Check the reference and vault access, or enter the value.`;
     }
     return SECRET_REQUEST_FAILURE_MESSAGES[this.reason];
   }

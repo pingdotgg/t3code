@@ -8474,6 +8474,8 @@ const catalog: MessageCatalog = {
   "For machines on your local network or tailnet. The machine keeps its own provider credentials.":
     "Для комп’ютерів у вашій локальній мережі або tailnet. Комп’ютер зберігає власні облікові дані провайдерів.",
   "For the new {tracker} account.": "Для нового облікового запису {tracker}.",
+  "For unattended reads, store a read-only service account token in the server’s macOS Keychain or Windows DPAPI store. Use references from its vault.":
+    "Щоб читати дані без підтвердження, збережіть на сервері токен службового облікового запису з доступом лише для читання у В’язці ключів macOS або сховищі DPAPI Windows. Використовуйте посилання з його сховища 1Password.",
   "For your safety, agent sign-ins cannot be approved inside another site.":
     "З міркувань безпеки вхід агента не можна схвалити всередині іншого сайту.",
   "Force Reload": "Примусово перезавантажити",
@@ -14977,6 +14979,7 @@ const catalog: MessageCatalog = {
   servers: "сервери",
   Servers: "Сервери",
   Service: "Сервіс",
+  "Service account": "Службовий обліковий запис",
   Services: "Служби",
   Session: "Сесія",
   "Session minutes": "Хвилин сеансу",
@@ -16760,6 +16763,8 @@ const catalog: MessageCatalog = {
   "The {server} app was closed": "Застосунок {server} закрито",
   "The {term} changed. Refresh before merging.": "{term} змінено. Оновіть перед злиттям.",
   "The {term} could not be opened.": "Не вдалося відкрити {term}.",
+  "The 1Password desktop app may ask you to unlock or approve reads.":
+    "Настільний застосунок 1Password може попросити вас розблокувати сховище або дозволити читання.",
   "the access token saved here": "токен доступу, збережений тут",
   "The account is waiting for available usage.":
     "Обліковий запис очікує на доступний ліміт використання.",
@@ -18030,8 +18035,6 @@ const catalog: MessageCatalog = {
   "This HEIF image has no readable dimensions.":
     "Не вдалося прочитати розміри цього зображення HEIF.",
   "This host could not be read.": "Не вдалося прочитати дані цього хоста.",
-  "This host does not support Linux service accounts.":
-    "Цей хост не підтримує службові облікові записи Linux.",
   "This host keeps no shared record of which files you have read, so these ticks are kept by this environment. They follow you between the apps connected to it, but the host's own web UI will not show them.":
     "Цей хост не веде спільного обліку прочитаних вами файлів, тому позначки зберігає це середовище. Вони синхронізуються між підключеними до нього застосунками, але вебінтерфейс самого хоста їх не показуватиме.",
   "This image could not be loaded.": "Не вдалося завантажити це зображення.",
@@ -18259,6 +18262,8 @@ const catalog: MessageCatalog = {
   "This saved view was removed": "Це збережене подання видалено",
   "This scheduled task no longer exists.": "Цього запланованого завдання більше не існує.",
   "This screen couldn't be displayed": "Не вдалося відобразити цей екран",
+  "This server cannot use the saved service account method.":
+    "Цей сервер не підтримує збережений спосіб входу через службовий обліковий запис.",
   "This server does not accept file attachments right now. Remove the files to send.":
     "Цей сервер зараз не приймає вкладення файлів. Видаліть файли, щоб надіслати.",
   "This server does not support file attachments.": "Цей сервер не підтримує вкладення файлів.",

@@ -28,6 +28,11 @@ vi.mock(import("../../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   const featureFlags = { secretProviders: true };
   const older = Atom.make({ featureFlags, secretReferences: true });
+  const local = Atom.make({
+    featureFlags,
+    secretReferences: true,
+    onePasswordLocalServiceAccount: true,
+  });
   const unsupported = Atom.make({
     featureFlags,
     secretReferences: true,
@@ -41,11 +46,13 @@ vi.mock(import("../../state/server"), async () => {
   return {
     serverEnvironment: {
       configValueAtom: (environmentId: EnvironmentId) =>
-        environmentId === "remote-supported"
-          ? supported
-          : environmentId === "remote-unsupported"
-            ? unsupported
-            : older,
+        environmentId === "remote-local"
+          ? local
+          : environmentId === "remote-supported"
+            ? supported
+            : environmentId === "remote-unsupported"
+              ? unsupported
+              : older,
     } as never,
   };
 });
@@ -56,6 +63,11 @@ vi.mock(import("../../hooks/useSettings"), () => ({
       ...DEFAULT_UNIFIED_SETTINGS,
       secretProviders: {
         [personal]: { kind: sources[0].kind, label: "Personal", config: { account: "personal" } },
+        [SecretProviderId.make("machine")]: {
+          kind: sources[1].kind,
+          label: "Machine",
+          config: { auth: "service-account" },
+        },
         [work]: {
           kind: sources[1].kind,
           label: "Work",
@@ -134,6 +146,7 @@ describe("SecretSourceInput", () => {
     ["remote-older", false],
     ["remote-unsupported", false],
     ["remote-supported", true],
+    ["remote-local", false],
   ] as const)(
     "sets service account availability for new mappings on %s to %s",
     async (host, serviceAccountSupported) => {
@@ -148,6 +161,9 @@ describe("SecretSourceInput", () => {
       await userEvent.click(screen.getByRole("combobox", { name: "API key source" }));
 
       await expect.element(page.getByRole("option", { name: "Personal" })).toBeVisible();
+      const machine = expect.element(page.getByRole("option", { name: "Machine" }));
+      if (host === "remote-local") await machine.toBeVisible();
+      else await machine.not.toBeInTheDocument();
       const option = expect.element(page.getByRole("option", { name: "Work" }));
       if (serviceAccountSupported === true) await option.toBeVisible();
       else await option.not.toBeInTheDocument();

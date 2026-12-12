@@ -27,7 +27,7 @@ const make = Effect.gen(function* () {
     if (value === undefined || value.trim() === "") {
       return {
         _tag: "Failed",
-        detail: `Could not read this secret from "${yield* resolver.label(reference.provider)}". Check the provider's settings and that its store is unlocked.`,
+        detail: `Could not read this secret from "${yield* resolver.label(reference.provider)}". Check the reference and vault access on the server.`,
       } as const;
     }
     yield* providerRegistry.applySecretAndRefresh(reference, value);

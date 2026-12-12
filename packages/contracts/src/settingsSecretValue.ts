@@ -80,7 +80,7 @@ export class SettingsSecretUnresolvedError extends Schema.TaggedError<SettingsSe
   { provider: Schema.String },
 ) {
   override get message(): string {
-    return `Could not read the credential from the secret provider "${this.provider}". Unlock or fix it in Settings, then try again.`;
+    return `Could not read the credential from the secret provider "${this.provider}". Check the reference and vault access, then try again.`;
   }
 }
 

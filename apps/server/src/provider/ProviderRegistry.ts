@@ -664,7 +664,7 @@ export const layer = Layer.effect(
               configurationError =
                 apiKeySecretIssue.status === "reading"
                   ? `Reading API credits key from ${apiKeySecretIssue.providerLabel}…`
-                  : `Unlock ${apiKeySecretIssue.providerLabel}, then refresh to read the API credits key.`;
+                  : `Could not read the API credits key from ${apiKeySecretIssue.providerLabel}. Check the reference and vault access, then refresh.`;
             }
             if (configurationError !== undefined || Option.isNone(apiCredit)) {
               const errorMessage =

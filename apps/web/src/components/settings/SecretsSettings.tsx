@@ -18,7 +18,11 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { SecretProviderDialog } from "./SecretProviderDialog";
-import { classifySecretProvider } from "./SecretProviderDialog.logic";
+import {
+  authLabel,
+  classifySecretProvider,
+  serviceAccountAuth,
+} from "./SecretProviderDialog.logic";
 import { secretProviderUses } from "./SecretsSettings.logic";
 import {
   classifyProviderEnvironmentAccess,
@@ -156,7 +160,7 @@ function EnvironmentSecretProviders({
                           className="max-w-full truncate"
                         />
                       ) : (
-                        t("Linux service account")
+                        authLabel(classified.auth)
                       )}
                     </span>
                   ) : (
@@ -194,7 +198,7 @@ function EnvironmentSecretProviders({
           onClose={() => setDialog(null)}
           environmentId={environmentId}
           environmentLabel={environment.label}
-          serviceAccountSupported={environment.serverConfig?.onePasswordServiceAccount === true}
+          serviceAccount={serviceAccountAuth(environment.serverConfig)}
           existingIds={new Set(Object.keys(providers))}
           {...(editing === undefined ? {} : { existing: editing })}
         />

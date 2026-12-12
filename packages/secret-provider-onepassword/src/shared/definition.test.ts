@@ -4,13 +4,16 @@ import * as Schema from "effect/Schema";
 import { definition, OnePasswordSecretProviderConfig } from "./definition.ts";
 
 describe("1Password definition", () => {
-  it("accepts legacy desktop and token-free Linux service account settings", () => {
+  it("accepts desktop and token-free service account settings", () => {
     const isConfig = Schema.is(OnePasswordSecretProviderConfig);
 
     expect(isConfig({ account: "my.1password.com" })).toBe(true);
     expect(isConfig({ auth: "linux-service-account" })).toBe(true);
     expect(isConfig({ auth: "linux-service-account", account: "my.1password.com" })).toBe(false);
     expect(isConfig({ auth: "linux-service-account", token: "should-not-be-stored" })).toBe(false);
+    expect(isConfig({ auth: "service-account" })).toBe(true);
+    expect(isConfig({ auth: "service-account", account: "personal" })).toBe(false);
+    expect(isConfig({ auth: "service-account", token: "should-not-be-stored" })).toBe(false);
     expect(isConfig({ auth: "unknown-mode", account: "my.1password.com" })).toBe(false);
   });
 

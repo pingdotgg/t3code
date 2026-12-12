@@ -18,13 +18,13 @@ export const OnePasswordAccount = Schema.String.check(
 ).pipe(Schema.brand("OnePasswordAccount"));
 export type OnePasswordAccount = typeof OnePasswordAccount.Type;
 
-const LinuxServiceAccountConfig = Schema.declare(
-  (value): value is { readonly auth: "linux-service-account" } =>
+const ServiceAccountConfig = Schema.declare(
+  (value): value is { readonly auth: "linux-service-account" | "service-account" } =>
     typeof value === "object" &&
     value !== null &&
     "auth" in value &&
     Object.hasOwn(value, "auth") &&
-    value.auth === "linux-service-account" &&
+    (value.auth === "linux-service-account" || value.auth === "service-account") &&
     Reflect.ownKeys(value).length === 1,
 );
 
@@ -33,7 +33,7 @@ export const OnePasswordSecretProviderConfig = Schema.Union([
     account: OnePasswordAccount,
     auth: Schema.optionalKey(Schema.Never),
   }),
-  LinuxServiceAccountConfig,
+  ServiceAccountConfig,
 ]);
 export type OnePasswordSecretProviderConfig = typeof OnePasswordSecretProviderConfig.Type;
 
