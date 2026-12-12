@@ -41,6 +41,8 @@ import {
 import { useAcknowledgeThreadWoke, useThreadActions } from "../../hooks/useThreadActions";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -205,7 +207,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const router = useRouter();
-  const { settleThread, pinThread, confirmAndUnpinThread } = useThreadActions();
+  const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
   const returnToMainWindow = useReturnToMainWindow();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
@@ -729,6 +731,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       );
     };
   const shortcuts = {
+    "thread.markUnread": ({ event }) => {
+      if (
+        !activeThreadShell ||
+        !activeThreadRef ||
+        !canMarkLatestRunUnread(activeThreadShell.latestRun) ||
+        !threadRuntimeCanArchive(activeThreadShell.runtime)
+      )
+        return false;
+      if (!event.repeat) markThreadUnread(activeThreadRef);
+    },
     "thread.settle": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return false;

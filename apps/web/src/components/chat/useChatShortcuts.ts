@@ -212,6 +212,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.toggleMaximized" ||
       command === "terminal.toggle";
     if (isBlockedByOpenLayer && doc.querySelector(OPEN_LAYER) !== null) return;
+    if (
+      (command === "thread.rename" || command === "thread.markUnread") &&
+      doc.querySelector(
+        '[role="dialog"]:not([data-closed]), [role="alertdialog"]:not([data-closed])',
+      )
+    )
+      return;
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
