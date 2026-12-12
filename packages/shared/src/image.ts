@@ -1,8 +1,8 @@
 // Match PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES so unsupported images remain sendable as files.
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   ["gif", "image/gif"],
-  ["jpeg", "image/jpeg"],
   ["jfif", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
   ["jpg", "image/jpeg"],
   ["png", "image/png"],
   ["webp", "image/webp"],
