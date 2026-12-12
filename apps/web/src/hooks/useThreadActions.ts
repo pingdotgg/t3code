@@ -13,6 +13,7 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  GitCommandError,
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
@@ -73,6 +74,8 @@ import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+
+const isGitCommandError = Schema.is(GitCommandError);
 
 export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveBlockedError>()(
   "ThreadArchiveBlockedError",
@@ -778,36 +781,25 @@ export function useThreadActions() {
       );
     }
 
-    if (!shouldDeleteWorktree || !orphanedWorktreePath || !threadProject) {
+    if (!shouldDeleteWorktree || !orphanedWorktreePath || !threadProject || !localApi) {
       return deleteResult;
     }
-    // Another thread may have joined the worktree while the confirmation was open.
-    const survivingLiveThreads = readSurvivingLiveThreads();
-    const survivingArchivedThreads =
-      archivedThread !== null
-        ? readArchivedThreadShells(threadRef.environmentId).filter(
-            (shell) => shell.id !== threadRef.threadId && !removedIds.has(shell.id),
-          )
-        : [];
-    const stillOrphaned = await findOrphanedWorktreePath([
-      { id: threadRef.threadId, worktreePath: orphanedWorktreePath },
-      ...survivingLiveThreads,
-      ...survivingArchivedThreads,
-    ]);
-    if (stillOrphaned === null) {
-      return deleteResult;
-    }
-
-    const removeResult = readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)
-      ? await removeWorktree({
-          environmentId: threadRef.environmentId,
-          input: {
-            cwd: threadProject.workspaceRoot,
-            path: orphanedWorktreePath,
-            force: true,
-          },
-        })
-      : AsyncResult.failure(
+    // Another thread may have joined the worktree during either confirmation.
+    const requestRemoval = async (discardChanges?: string) => {
+      const survivingArchivedThreads =
+        archivedThread !== null
+          ? readArchivedThreadShells(threadRef.environmentId).filter(
+              (shell) => shell.id !== threadRef.threadId && !removedIds.has(shell.id),
+            )
+          : [];
+      const stillOrphaned = await findOrphanedWorktreePath([
+        { id: threadRef.threadId, worktreePath: orphanedWorktreePath },
+        ...readSurvivingLiveThreads(),
+        ...survivingArchivedThreads,
+      ]);
+      if (stillOrphaned === null) return null;
+      if (!readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)) {
+        return AsyncResult.failure(
           Cause.fail(
             new EnvironmentAuthorizationError({
               message: m(msg("This connection can no longer remove worktrees.")),
@@ -815,6 +807,39 @@ export function useThreadActions() {
             }),
           ),
         );
+      }
+      return removeWorktree({
+        environmentId: threadRef.environmentId,
+        input: { cwd: threadProject.workspaceRoot, path: orphanedWorktreePath, discardChanges },
+      });
+    };
+    let removeResult = await requestRemoval();
+    if (removeResult === null) return deleteResult;
+    if (removeResult._tag === "Failure") {
+      const error = squashAtomCommandFailure(removeResult);
+      if (isGitCommandError(error) && error.worktreeChanges) {
+        const { paths, count, digest } = error.worktreeChanges;
+        const confirmation = await settlePromise(() =>
+          localApi.dialogs.confirm(
+            [
+              m(msg("Delete the worktree and discard uncommitted changes?")),
+              m(
+                msg`You will permanently lose local changes and untracked files in ${{ path: displayWorktreePath ?? orphanedWorktreePath }}.`,
+              ),
+              "",
+              ...paths.map((file) => `• ${file}`),
+              ...(count > paths.length
+                ? [m(msg`…and ${{ count: count - paths.length }} more`)]
+                : []),
+            ].join("\n"),
+            { variant: "destructive" },
+          ),
+        );
+        if (confirmation._tag === "Failure" || !confirmation.value) return deleteResult;
+        removeResult = await requestRemoval(digest);
+        if (removeResult === null) return deleteResult;
+      }
+    }
     const refreshResult =
       removeResult._tag === "Success"
         ? await refreshVcsStatus({
@@ -831,7 +856,10 @@ export function useThreadActions() {
     if (cleanupFailure) {
       const removalFailed = removeResult._tag === "Failure";
       const error = squashAtomCommandFailure(cleanupFailure);
-      const message = thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
+      const message =
+        removalFailed && isGitCommandError(error)
+          ? error.detail
+          : (thrownErrorMessage(error, m) ?? m(msg("An error occurred.")));
       console.error("Worktree cleanup failed after thread deletion", {
         threadId: threadRef.threadId,
         projectCwd: threadProject.workspaceRoot,

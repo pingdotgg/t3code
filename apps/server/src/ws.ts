@@ -4340,7 +4340,7 @@ export const layerWsRpc = (
             .removeWorktree({
               cwd: input.cwd,
               path: input.path,
-              force: input.force === true,
+              discardChanges: input.discardChanges,
               projectCommands,
             })
             .pipe(
