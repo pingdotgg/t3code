@@ -1044,8 +1044,10 @@ interface ActiveCursorTurn {
   /** The agent's latest turn ended and no new work has started since. */
   turnEnded: boolean;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
-  /** What Cursor billed for this run, summed over its turn-ended updates. */
+  /** What Cursor billed for this run: its turn-ended updates summed, then the run result's total. */
   usage: CursorTurnUsage | undefined;
+  /** The model the SDK ran this turn on; absent while running and when Cursor picked it. */
+  model: string | undefined;
 }
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
@@ -2649,6 +2651,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           status: input.status,
           startedAt: input.context.startedAt,
           completedAt: input.completedAt,
+          ...(input.context.model === undefined ? {} : { model: input.context.model }),
           ...(input.tokenUsage === undefined ? {} : { tokenUsage: input.tokenUsage }),
           ...(input.promptDropped === true ? { promptDropped: true as const } : {}),
           ...(input.completedAt === null || input.context.usage === undefined
@@ -2665,6 +2668,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   ...(input.context.usage.reasoningTokens === undefined
                     ? {}
                     : { reasoningTokens: input.context.usage.reasoningTokens }),
+                  ...(input.context.model === undefined ? {} : { models: [input.context.model] }),
                   hasSubagents: input.context.subagents.size > 0,
                 },
               }),
@@ -3304,6 +3308,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               turnEnded: false,
               session: agent.session,
               usage: undefined,
+              model: undefined,
             };
             yield* Ref.set(activeTurn, context);
             latestRunId = turnInput.runId;
@@ -3361,6 +3366,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     );
                   }
                   if (context !== null) {
+                    // "default" is the SDK's name for letting Cursor pick, not a model.
+                    if (result.model !== undefined && result.model.id !== "default") {
+                      context.model = result.model.id;
+                    }
+                    // The result also counts the model calls of a turn that never ended.
+                    context.usage = result.usage ?? context.usage;
                     const transportFailure = context.assistantReply.failure;
                     const status =
                       transportFailure === undefined ? terminalStatus(context, result) : "failed";
