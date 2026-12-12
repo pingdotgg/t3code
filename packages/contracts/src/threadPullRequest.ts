@@ -4,9 +4,11 @@ import * as Schema from "effect/Schema";
 import {
   GitRefName,
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import {
@@ -86,6 +88,10 @@ export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
+  /** The run that explicitly requested this watch. Its start time still identifies the registration. */
+  adoptedByRunId: Schema.optional(RunId),
+  /** Quiet release owed once runtime policy permits its turn. */
+  pendingGoalReleaseId: Schema.optional(MessageId),
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   passed: Schema.Boolean,

@@ -5,6 +5,9 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
+  NodeId,
+  RunId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
@@ -58,6 +61,7 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { delegatedTaskWillWake, pullRequestWaitRunId } from "./pendingGoalWake.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -1617,6 +1621,44 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
   }),
 );
 
+it("counts a pending successor delivery without counting the current delivery", () => {
+  const parent = RunId.make("delivery-parent");
+  const current = NodeId.make("current-result");
+  const sibling = NodeId.make("successor-result");
+  const records = {
+    thread: { archivedAt: null, deletedAt: null },
+    runs: [
+      {
+        id: parent,
+        delegatedCompletion: {
+          disposition: "open" as const,
+          nextGeneration: 2,
+          delivery: {
+            generation: 1,
+            messageId: MessageId.make("current-delivery"),
+            taskIds: [current],
+          },
+        },
+      },
+    ],
+  };
+  const task = {
+    id: current,
+    runId: parent,
+    origin: "app_owned" as const,
+    status: "completed" as const,
+    completionDelivery: { state: "claimed" as const, observedByRunId: null },
+  };
+  const pending = {
+    ...task,
+    id: sibling,
+    completionDelivery: { state: "pending" as const, observedByRunId: null },
+  };
+  assert.isFalse(delegatedTaskWillWake({ ...records, subagents: [task] }));
+  assert.isTrue(delegatedTaskWillWake({ ...records, subagents: [task, pending] }));
+  assert.isFalse(delegatedTaskWillWake({ ...records, subagents: [{ ...pending, id: current }] }));
+});
+
 it.effect(
   "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close",
   () =>
@@ -1663,6 +1705,443 @@ it.effect(
         );
 
         assert.isFalse(yield* captured!.hasPendingWake!);
+
+        // A PR watch can be the only remaining wake after delivery work returns.
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const link = {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+          source: "agent" as const,
+          linkedAt: DateTime.formatIso(now),
+          stack: null,
+          snapshot: null,
+        };
+        const watch = {
+          startedAt: link.linkedAt,
+          headSha: null,
+          failedChecks: [],
+          passed: false,
+          passedChecks: [],
+          remarksThrough: link.linkedAt,
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+          checksPending: true,
+        };
+        const parentRun = {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          providerThreadId: idAllocator.derive.providerThread({
+            driver: CODEX_DRIVER,
+            nativeThreadId: "native-thread",
+          }),
+          userMessageId: MessageId.make("watch-request"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running" as const,
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        };
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: parentRun,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.pull-request-synced",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...(yield* makeThreadCreatedEvent({ idAllocator, threadId, now })).payload,
+                pullRequests: [
+                  { ...link, watch },
+                  {
+                    ...link,
+                    number: 41,
+                    url: "https://github.com/acme/app/pull/41",
+                    endedWatch: { ...watch, adoptedByRunId: runId, checksPending: false },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        const updateWatch = (
+          next: (typeof watch & { adoptedByRunId?: typeof runId }) | undefined,
+        ) =>
+          Effect.gen(function* () {
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  type: "thread.pull-request-link-updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...link, ...(next ? { watch: next } : { endedWatch: watch }) },
+                },
+              ],
+            });
+          });
+        assert.isTrue(yield* captured!.hasPendingWake!);
+        // Checks-only watches remain linked after CI settles. Such a link cannot hold the goal.
+        yield* updateWatch({ ...watch, checksPending: false });
+        assert.isFalse(yield* captured!.hasPendingWake!);
+        // A watch belonging to a previous run cannot stall a new, unrelated task.
+        yield* updateWatch({ ...watch, startedAt: "1969-12-31T23:59:59Z" });
+        assert.isFalse(yield* captured!.hasPendingWake!);
+        yield* updateWatch({ ...watch, startedAt: "1969-12-31T23:59:59Z", adoptedByRunId: runId });
+        assert.isTrue(
+          yield* captured!.hasPendingWake!,
+          "this run explicitly renewed the old watch",
+        );
+        const deliveredAt = DateTime.add(now, { seconds: 5 });
+        const completedAt = DateTime.add(now, { seconds: 1 });
+        const deliveryId = idAllocator.derive.run({ threadId, ordinal: 3 });
+        const messageId = MessageId.make("delivery-result");
+        const wakeMessage = {
+          id: messageId,
+          threadId,
+          runId: deliveryId,
+          nodeId: null,
+          role: "user" as const,
+          createdBy: "agent" as const,
+          creationSource: "server" as const,
+          text: "Delivery finished",
+          attachments: [],
+          streaming: false,
+          createdAt: deliveredAt,
+          updatedAt: deliveredAt,
+        };
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: completedAt,
+              payload: { ...parentRun, status: "completed", completedAt },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...parentRun,
+                id: deliveryId,
+                ordinal: 3,
+                startedAt: deliveredAt,
+                requestedAt: deliveredAt,
+                userMessageId: messageId,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...wakeMessage,
+                delegatedCompletion: {
+                  parentRunId: runId,
+                  generation: 1,
+                  taskIds: [idAllocator.derive.rootNode({ runId })],
+                },
+              },
+            },
+          ],
+        });
+        yield* updateWatch(watch);
+        assert.isTrue(
+          yield* captured!.hasPendingWake!,
+          "the result delivery inherits the parent's PR wait",
+        );
+        yield* updateWatch({
+          ...watch,
+          startedAt: DateTime.formatIso(DateTime.add(now, { seconds: 3 })),
+        });
+        assert.isFalse(yield* captured!.hasPendingWake!, "a watch added between runs is unrelated");
+        yield* updateWatch({ ...watch, checksPending: false });
+        assert.isFalse(
+          yield* captured!.hasPendingWake!,
+          "finished checks release the delivery run",
+        );
+        yield* updateWatch(undefined);
+        assert.isFalse(yield* captured!.hasPendingWake!);
+
+        // A monitor turn for the first PR still owns the second PR's pending checks.
+        yield* updateWatch({ ...watch, adoptedByRunId: runId });
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const { thread, runs } = yield* store.getThreadRecords(threadId, ["runs"]);
+        for (const text of ["/goal", "/goal pause", "/goal resume", "/compact", "/goal clear"]) {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "message.updated",
+                threadId,
+                runId: deliveryId,
+                occurredAt: deliveredAt,
+                payload: {
+                  ...wakeMessage,
+                  text,
+                  createdBy: text === "/compact" ? "agent" : "user",
+                  creationSource: text === "/compact" ? "server" : "web",
+                },
+              },
+            ],
+          });
+          assert.equal(
+            yield* pullRequestWaitRunId(
+              runs,
+              thread,
+              thread.pullRequests?.filter((pr) => pr.watch !== undefined) ?? [],
+              store,
+            ),
+            text === "/goal clear" ? undefined : runId,
+            `wait owner after ${text}`,
+          );
+          if (text === "/goal resume") {
+            yield* updateWatch({ ...watch, adoptedByRunId: deliveryId });
+            assert.isTrue(
+              yield* captured!.hasPendingWake!,
+              "the resumed provider is waiting on its own PR",
+            );
+            const resumed = yield* store.getThread(threadId);
+            assert.equal(
+              yield* pullRequestWaitRunId(
+                runs,
+                resumed,
+                resumed.pullRequests?.filter((pr) => pr.watch) ?? [],
+                store,
+              ),
+              deliveryId,
+            );
+            yield* updateWatch({ ...watch, adoptedByRunId: runId });
+          }
+        }
+        // A provider restart creates a new run with a system message and a durable source run.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...wakeMessage,
+                notification: {
+                  source: { kind: "system" },
+                  outcome: "updated",
+                  summary: "Provider restarted",
+                },
+              },
+            },
+          ],
+        });
+        const afterRestart = runs.map((run) =>
+          run.id === deliveryId ? { ...run, restartContinuationOfRunId: runId } : run,
+        );
+        const waiting = thread.pullRequests?.filter((pr) => pr.watch) ?? [];
+        assert.equal(
+          yield* pullRequestWaitRunId(afterRestart, thread, waiting, store),
+          deliveryId,
+          "restart inherits the PR wait",
+        );
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...wakeMessage,
+                notification: {
+                  source: { kind: "command" },
+                  sourceRunId: runId,
+                  outcome: "completed",
+                  summary: "Command finished",
+                },
+              },
+            },
+          ],
+        });
+        assert.isTrue(
+          yield* captured!.hasPendingWake!,
+          "the background command wake keeps the PR wait",
+        );
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...wakeMessage,
+                notification: {
+                  source: { kind: "subagent", childThreadId: ThreadId.make("native-child") },
+                  sourceRunId: runId,
+                  outcome: "completed",
+                  summary: "Child finished",
+                },
+              },
+            },
+          ],
+        });
+        assert.isTrue(
+          yield* captured!.hasPendingWake!,
+          "native child result inherits the parent wait",
+        );
+        const nextGoalId = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const nextGoalMessageId = MessageId.make("replacement-goal");
+        const queuedAt = DateTime.add(now, { seconds: 2 });
+        const nextGoal = {
+          ...parentRun,
+          id: nextGoalId,
+          ordinal: 2,
+          userMessageId: nextGoalMessageId,
+          status: "queued" as const,
+          requestedAt: queuedAt,
+          startedAt: null,
+        };
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: nextGoalId,
+              occurredAt: queuedAt,
+              payload: nextGoal,
+            },
+          ],
+        });
+        for (const origin of [
+          "monitor",
+          "legacy-monitor",
+          "user",
+          "inspected",
+          "idle-compact",
+          "replaced",
+          "direct-replaced",
+          "command-replaced",
+          "readopted",
+        ] as const) {
+          const monitor = origin !== "user";
+          if (origin === "inspected" || origin === "idle-compact" || origin === "replaced") {
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  type: "run.updated",
+                  threadId,
+                  runId: nextGoalId,
+                  occurredAt: queuedAt,
+                  payload: {
+                    ...nextGoal,
+                    status: "completed",
+                    startedAt: queuedAt,
+                    completedAt: queuedAt,
+                  },
+                },
+                {
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  type: "message.updated",
+                  threadId,
+                  runId: nextGoalId,
+                  occurredAt: queuedAt,
+                  payload: {
+                    ...wakeMessage,
+                    id: nextGoalMessageId,
+                    runId: nextGoalId,
+                    createdBy: origin === "idle-compact" ? "agent" : "user",
+                    creationSource: origin === "idle-compact" ? "server" : "web",
+                    text:
+                      origin === "idle-compact"
+                        ? "/compact"
+                        : origin === "inspected"
+                          ? "/goal"
+                          : "/goal A different objective",
+                    createdAt: queuedAt,
+                    updatedAt: queuedAt,
+                  },
+                },
+              ],
+            });
+          }
+          const firstPr = {
+            host: link.host,
+            repository: link.repository,
+            number: origin === "direct-replaced" ? 42 : 41,
+            headSha: null,
+            // Only the legacy wake still has its original registration in the thread.
+            watchStartedAt:
+              origin === "direct-replaced" || origin === "legacy-monitor"
+                ? watch.startedAt
+                : DateTime.formatIso(completedAt),
+          };
+          if (origin === "readopted") yield* updateWatch({ ...watch, adoptedByRunId: nextGoalId });
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "message.updated",
+                threadId,
+                runId: deliveryId,
+                occurredAt: deliveredAt,
+                payload: monitor
+                  ? {
+                      ...wakeMessage,
+                      notification: {
+                        source:
+                          origin === "command-replaced"
+                            ? { kind: "command" }
+                            : { kind: "monitor", pullRequest: firstPr },
+                        ...(origin !== "legacy-monitor" && { sourceRunId: runId }),
+                        outcome: "completed",
+                        summary: "First PR checks finished",
+                      },
+                    }
+                  : {
+                      ...wakeMessage,
+                      createdBy: "user",
+                      creationSource: "web",
+                      text: "Start another task",
+                    },
+              },
+            ],
+          });
+          assert.equal(
+            yield* captured!.hasPendingWake!,
+            monitor &&
+              origin !== "replaced" &&
+              origin !== "direct-replaced" &&
+              origin !== "command-replaced",
+            `sibling wait after ${origin}`,
+          );
+        }
 
         yield* manager.close(providerSessionId);
         assert.isUndefined(yield* mcpSessions.read(threadId));

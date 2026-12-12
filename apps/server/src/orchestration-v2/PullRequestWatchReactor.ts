@@ -12,6 +12,7 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { pendingPullRequestRelease } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
@@ -389,6 +390,40 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ? {}
         : { wake: { ...wake, messageId: MessageId.make(`message:pr-watch:${uuid}`) } }),
     });
+  });
+
+  let retryFailures = new Set<MessageId>();
+  let recoverReleases = true;
+  const retryPendingReleases = Effect.fn("PullRequestWatchReactor.retryPendingReleases")(function* (
+    thread: Pick<ProjectionStore.ProjectionThreadPullRequests, "id" | "pullRequests">,
+    failedOnly?: ReadonlySet<MessageId>,
+  ) {
+    for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
+      const pending = pendingPullRequestRelease(link);
+      const id = pending?.pendingGoalReleaseId;
+      if (!pending || !id || (failedOnly && !failedOnly.has(id))) continue;
+      const uuid = yield* random.uuidV4();
+      yield* engine
+        .dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`server:retry-pr-release:${uuid}`),
+          threadId: thread.id,
+          ...identityOf(link),
+          startedAt: pending.startedAt,
+          watch: null,
+          retryGoalRelease: true,
+        })
+        .pipe(
+          Effect.tap(() => Effect.sync(() => void retryFailures.delete(id))),
+          Effect.catchCause((cause) =>
+            Effect.sync(() => void retryFailures.add(id)).pipe(
+              Effect.andThen(
+                logFailure("pull request release retry failed", { threadId: thread.id })(cause),
+              ),
+            ),
+          ),
+        );
+    }
   });
 
   const giveUp = (target: WatchTarget, cause: Cause.Cause<PullRequestService.PullRequestError>) => {
@@ -817,6 +852,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const pass = Effect.fnUntraced(function* (changed: string | undefined) {
     held = [];
     const threads = yield* projections.getThreadsWithPullRequests();
+    if (changed === undefined && (recoverReleases || retryFailures.size)) {
+      const failedOnly = recoverReleases ? undefined : retryFailures;
+      recoverReleases = false;
+      retryFailures = new Set();
+      yield* Effect.forEach(threads, (thread) => retryPendingReleases(thread, failedOnly), {
+        discard: true,
+      });
+    }
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
         link.watch === undefined ||
@@ -1037,6 +1080,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     // sweep would otherwise be taken as old news and never wake the thread.
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
+        if (event.type === "thread.runtime-mode-updated")
+          return retryPendingReleases(event.payload);
         if (event.type !== "thread.pull-request-synced") return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))

@@ -7187,15 +7187,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             : entry,
         ),
       });
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("attempt-command-completion-wake"),
-          text: BG_PROMPT,
-        }),
-      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-command-completion-wake"),
+        text: BG_PROMPT,
+      });
+      yield* harness.runtime.startTurn(turnInput);
       const commands = () =>
         harness.events.flatMap((event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
@@ -7205,6 +7204,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.until(
         () => harness.continuationRequests.length === 1 && commands().length === 2,
       );
+      assert.equal(harness.continuationRequests[0]?.notification?.sourceRunId, turnInput.runId);
       // Restart recovery reads this to keep the wake the restart cut.
       assert.deepEqual(commands(), [
         ["running", "always"],
@@ -10353,6 +10353,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.equal(harness.subagentUpdates().at(-1)?.subagent.status, "completed");
       assert.lengthOf(harness.continuationRequests, 1);
       assert.include(harness.continuationRequests[0]?.detail, "NATIVE_CHILD_16900_DONE");
+      assert.equal(
+        harness.continuationRequests[0]?.notification?.sourceRunId,
+        RunId.make("run-attempt-codex-late-child"),
+      );
       assert.equal(harness.continuationRequests[0]?.delivery, "message_text");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
@@ -12021,15 +12025,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
-    it.effect("pauses a goal at once while a delegated task will wake the thread", () =>
+    const resumePaths = ["automatic", "explicit"] as const;
+    it.effect.each(resumePaths)("pauses a goal at once and resumes it (%s)", (resume) =>
       Effect.gen(function* () {
         const lookupStarted = yield* Deferred.make<void>();
         const lookupAnswered = yield* Deferred.make<void>();
-        const turnStart = (id: number, text: string) =>
+        const turnStart = (id: number, text?: string) =>
           Effect.map(
             CodexAdapterV2.buildCodexTurnStartParams({
               nativeThreadId,
-              codexInput: [{ type: "text", text }],
+              codexInput: text === undefined ? [] : [{ type: "text", text }],
               runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
               modelSelection: CODEX_TEST_MODEL_SELECTION,
               hasT3Mcp: true,
@@ -12046,15 +12051,29 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ...sessionStart,
             yield* turnStart(3, "Delegate and wait"),
             ...withReplayRequestId(
-              codexReplayPreamble({ nativeThreadId, nativeTurnId: "goal-turn", prompt: "" }).slice(
-                6,
-              ),
+              codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "goal-turn",
+                prompt: "",
+              }).slice(6),
               3,
             ),
             notification("goal active", "thread/goal/updated", {
               threadId: nativeThreadId,
               turnId: "goal-turn",
               goal: codexGoal("active", 10),
+            }),
+            notification("empty final while waiting", "item/completed", {
+              threadId: nativeThreadId,
+              turnId: "goal-turn",
+              completedAtMs: 1782622441000,
+              item: {
+                type: "agentMessage",
+                id: "waiting-empty",
+                text: "",
+                phase: "final_answer",
+                memoryCitation: null,
+              },
             }),
             notification("turn done", "turn/completed", {
               threadId: nativeThreadId,
@@ -12094,13 +12113,27 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               { threadId: nativeThreadId },
               { goal: codexGoal("paused", 10) },
             ),
-            yield* turnStart(8, "Child finished"),
+            yield* turnStart(8, resume === "explicit" ? undefined : "Child finished"),
             ...withReplayRequestId(
-              codexReplayPreamble({ nativeThreadId, nativeTurnId: "wake-turn", prompt: "" }).slice(
-                6,
-              ),
+              codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "wake-turn",
+                prompt: "",
+              }).slice(6),
               8,
             ),
+            notification("empty final before activation", "item/completed", {
+              threadId: nativeThreadId,
+              turnId: "wake-turn",
+              completedAtMs: 1782622442000,
+              item: {
+                type: "agentMessage",
+                id: "empty-wake-final",
+                text: "",
+                phase: "final_answer",
+                memoryCitation: null,
+              },
+            }),
             ...request(
               9,
               "thread/goal/set",
@@ -12115,6 +12148,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
+        let wakeReads = 0;
         yield* (yield* McpProviderSessions.McpProviderSessions).set({
           environmentId: EnvironmentId.make("test"),
           threadId: harness.threadId,
@@ -12123,13 +12157,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
-          hasPendingWake: Deferred.succeed(lookupStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(lookupAnswered)),
-            Effect.as(true),
-          ),
+          hasPendingWake: Effect.suspend(() => {
+            wakeReads++;
+            return wakeReads === 2
+              ? Deferred.succeed(lookupStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(lookupAnswered)),
+                  Effect.as(true),
+                )
+              : Effect.succeed(true);
+          }),
         });
         yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "Delegate and wait"));
         yield* Deferred.await(lookupStarted);
+        assert.isEmpty(harness.terminalEvents());
         yield* Deferred.succeed(lookupAnswered, undefined);
         // Settles without waiting out the continuation grace.
         yield* harness.firstTerminal;
@@ -12152,10 +12192,30 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           [1],
         );
 
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.role === "assistant" &&
+              event.message.text === "",
+          ),
+        );
         // Inspecting the goal must not cancel its resume on the wake.
-        yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal"));
-        yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "Child finished"));
+        if (resume === "automatic")
+          yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal"));
+        yield* harness.runtime.startTurn(
+          yield* goalTurnInput(harness, resume === "explicit" ? "/goal resume" : "Child finished"),
+        );
         yield* harness.until(() => providerGoals(harness.events).at(-1) === "active");
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.role === "assistant" &&
+              event.message.text === "",
+          ),
+        );
+        assert.isAtLeast(wakeReads, 3, "the wake final checks while activation is pending");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
