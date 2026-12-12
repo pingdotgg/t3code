@@ -46,7 +46,7 @@ const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map([
   ["\ue0bf", { kind: "stroke", points: [[0, 0], [1, 1]] }],
 ]);
 
-function cssColor(color: GhosttyColor): string {
+export function cssColor(color: GhosttyColor): string {
   return `rgb(${color.r}, ${color.g}, ${color.b})`;
 }
 
