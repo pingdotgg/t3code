@@ -47,27 +47,9 @@ const spawnHook = vi.hoisted(() => ({
   current: undefined as ((child: NodeChildProcess.ChildProcess) => void) | undefined,
 }));
 
-const failRm = vi.hoisted(() => ({ path: undefined as string | undefined }));
-
-const slowRm = vi.hoisted(() => ({
-  path: undefined as string | undefined,
-  started: undefined as (() => void) | undefined,
-  wait: undefined as Promise<void> | undefined,
+vi.mock("node:fs/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof NodeFSP>()),
 }));
-
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFSP>();
-  const rm: typeof actual.rm = async (path, options) => {
-    if (path === slowRm.path) {
-      slowRm.started?.();
-      await slowRm.wait;
-    }
-    return path === failRm.path
-      ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }))
-      : actual.rm(path, options);
-  };
-  return { ...actual, rm };
-});
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeChildProcess>();
@@ -773,18 +755,20 @@ process.exit(0);
   );
 
   it.effect(
-    "keeps a pending update while owned and rolls a failed resumed trial back to the other owner's writes",
+    "keeps a pending update while owned and preserves the owner's writes after interrupted backup cleanup",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-reclaim-update-" });
         const statePath = path.join(root, "runtime", "service-state.json");
+        const backupDir = path.join(root, "runtime", "db-backup", "update-1");
         const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
         const databasePath = path.join(root, "userdata", "state.sqlite");
         const startsPath = path.join(root, "starts.log");
         yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
         yield* fs.writeFileString(databasePath, "before update");
+        yield* fs.writeFileString(`${databasePath}-wal`, "old WAL");
         for (const version of ["1.0.0", "1.1.0"]) {
           yield* writeFakeRuntime(
             fs,
@@ -846,24 +830,42 @@ process.exit(0);
           yield* Effect.promise(() => readServiceState(statePath)),
           { stateDirOwnerPollMs: 10 },
         );
+        // Interrupt recursive cleanup after it has removed only the main database.
+        const rm = NodeFSP.rm;
+        using cleanup = vi.spyOn(NodeFSP, "rm").mockImplementation(async (target, options) => {
+          if (options?.recursive && typeof target === "string" && target.startsWith(backupDir)) {
+            const main = path.join(target, "database");
+            if (NodeFS.existsSync(main)) {
+              await rm(main);
+              throw new Error("Interrupted backup cleanup");
+            }
+          }
+          return rm(target, options);
+        });
         const running = launcher.run();
         yield* Effect.promise(() => refused.promise);
+        cleanup.mockRestore();
         const idle = yield* Effect.promise(() => readServiceState(statePath));
-        assert.strictEqual(idle.activeVersion, "1.0.0");
-        assert.strictEqual(idle.update?.status, "pending");
-        assert.isFalse(yield* fs.exists(path.join(root, "runtime", "db-backup", "update-1")));
+        const backupPublished = yield* fs.exists(backupDir);
+        const stagedWal = yield* fs.exists(path.join(`${backupDir}.staging`, "database-wal"));
 
         yield* fs.writeFileString(databasePath, "written by the other owner");
+        yield* fs.remove(`${databasePath}-wal`);
         otherOwner.close();
         yield* Effect.promise(() => active.promise);
         yield* Effect.promise(() => launcher.stop("SIGTERM"));
         yield* Effect.promise(() => running);
 
         const state = yield* Effect.promise(() => readServiceState(statePath));
+        assert.isFalse(backupPublished);
+        assert.isTrue(stagedWal);
+        assert.strictEqual(idle.activeVersion, "1.0.0");
+        assert.strictEqual(idle.update?.status, "pending");
         assert.strictEqual(state.activeVersion, "1.0.0");
         assert.strictEqual(state.update?.status, "rolled-back");
         assert.strictEqual(yield* fs.readFileString(startsPath), "1.1.0\n1.0.0\n");
         assert.strictEqual(yield* fs.readFileString(databasePath), "written by the other owner");
+        assert.isFalse(yield* fs.exists(`${databasePath}-wal`));
       }),
   );
 
