@@ -1,11 +1,11 @@
 name: Fork nightly
 
-# Builds main as it is and publishes the Linux x64 CLI, the macOS
-# arm64 CLI and the macOS arm64 desktop app as the prerelease fork-v<version>,
-# where <version> is the newest upstream nightly merged into it. fork-kit
-# (fork-kit.yml) merges each upstream nightly into main through a
-# checked pull request, so nothing is merged here. A failed check or build
-# publishes nothing, so the previous release stays.
+# Builds main as it is and publishes the Linux x64 CLI, the Linux x64 desktop
+# AppImage, the macOS arm64 CLI and the macOS arm64 desktop app as the
+# prerelease fork-v<version>, where <version> is the newest upstream nightly
+# merged into it. fork-kit (fork-kit.yml) merges each upstream nightly into
+# main through a checked pull request, so nothing is merged here. A failed
+# check or build publishes nothing, so the previous release stays.
 #
 # A push to the feature branch cannot start this workflow by itself: push runs
 # use the workflow files of the pushed branch. Fork check (fork-check.yml on
@@ -98,7 +98,7 @@ jobs:
           if [[ "$FORCE" != true ]] && release=$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json body,assets 2>/dev/null); then
             body=$(jq -r .body <<<"$release")
             assets=$(jq -c '[.assets[].name]' <<<"$release")
-            want=$(jq -nc --arg v "$version" '["t3-\($v)-linux-x64.tar.gz", "t3-\($v)-darwin-arm64.tar.gz", "T3-Code-\($v)-arm64.zip"]')
+            want=$(jq -nc --arg v "$version" '["t3-\($v)-linux-x64.tar.gz", "T3-Code-\($v)-x86_64.AppImage", "t3-\($v)-darwin-arm64.tar.gz", "T3-Code-\($v)-arm64.zip"]')
             if grep -Fxq "Upstream: $tag ($upstream_sha)" <<<"$body" \
               && grep -Fxq "$FEATURE_REF: $feature_sha" <<<"$body" \
               && [[ $(jq -n --argjson a "$assets" --argjson w "$want" '($w - $a) == []') == true ]]; then
@@ -191,17 +191,17 @@ jobs:
           retention-days: 1
 
   linux:
-    name: Build the Linux x64 CLI
+    name: Build the Linux x64 CLI and app
     needs: [prepare, bundle]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env: *merge_env
     steps:
       - *merge
       - *public_config
       - uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=t3... --filter=@t3tools/scripts...
+          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -221,8 +221,13 @@ jobs:
             mkdir -p "$client/.vite"
             mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
           fi
-      - name: Install patchelf
-        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+      - name: Install Linux packaging tools and desktop libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 xvfb
+          if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get install -y imagemagick
+          fi
       - &build_cli
         name: Build and smoke-test the CLI archive
         shell: bash
@@ -251,6 +256,50 @@ jobs:
         with:
           name: cli-linux-x64
           path: release-cli/t3-${{ env.VERSION }}-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      # The build takes its update feed from T3CODE_DESKTOP_UPDATE_REPOSITORY or
+      # GITHUB_REPOSITORY. With neither set it writes no app-update.yml, and the
+      # app turns automatic updates off ("no update feed is configured").
+      - name: Build the desktop app without an update feed
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+        run: |
+          set -euo pipefail
+          env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY \
+            vp run dist:desktop:artifact --platform linux --target AppImage --arch x64 \
+              --build-version "$VERSION" --skip-build --verbose
+      - name: Check the app has no update feed and opens
+        run: |
+          set -euo pipefail
+          ls -l release
+          appimage=$(find release -maxdepth 1 -name '*.AppImage' -print -quit)
+          [[ -f "$appimage" ]]
+          chmod +x "$appimage"
+          work="$RUNNER_TEMP/linux-app"
+          rm -rf "$work" && mkdir -p "$work" release-app
+          (cd "$work" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null)
+          if [[ -e "$work/squashfs-root/resources/app-update.yml" ]]; then
+            echo "::error::The app carries an update feed:"
+            cat "$work/squashfs-root/resources/app-update.yml"
+            exit 1
+          fi
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check" \
+            --executable "$work/squashfs-root/t3code"
+          cp "$appimage" "release-app/T3-Code-$VERSION-x86_64.AppImage"
+      - name: Upload launch check output
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-launch-check-linux-x64
+          path: ${{ runner.temp }}/desktop-launch-check
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-linux-x64
+          path: release-app/T3-Code-${{ env.VERSION }}-x86_64.AppImage
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -352,7 +401,7 @@ jobs:
         run: |
           set -euo pipefail
           cd assets
-          files=("t3-$VERSION-linux-x64.tar.gz" "t3-$VERSION-darwin-arm64.tar.gz" "T3-Code-$VERSION-arm64.zip")
+          files=("t3-$VERSION-linux-x64.tar.gz" "T3-Code-$VERSION-x86_64.AppImage" "t3-$VERSION-darwin-arm64.tar.gz" "T3-Code-$VERSION-arm64.zip")
           ls -l
           sha256sum "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
