@@ -352,7 +352,7 @@ final class GitCommitReview: UIViewController {
 
     func setAction(_ title: String, enabled: Bool = false, notice: String? = nil,
                    informational: Bool = false, perform: (() -> Void)? = nil) {
-        warning.textColor = informational ? .secondaryLabel : .warningInk
+        warning.textColor = informational ? .appText.withAlphaComponent(0.72) : .warningInk
         warning.text = notice
         noticeArea.isHidden = notice == nil
         noticeArea.contentOffset = .zero

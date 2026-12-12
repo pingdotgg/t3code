@@ -33,18 +33,11 @@ final class SourceReplacement: UIStackView {
     init(replace: @escaping () -> Void, replaceAll: @escaping () -> Void) {
         super.init(frame: .zero)
         spacing = 4
-        field.placeholder = String(localized: "Replacement")
-        field.accessibilityLabel = field.placeholder
         field.borderStyle = .roundedRect
+        FindBar.configure(field, placeholder: String(localized: "Replacement"))
         field.clearButtonMode = .whileEditing
         field.adjustsFontSizeToFitWidth = true
         field.minimumFontSize = 15
-        field.autocapitalizationType = .none
-        field.autocorrectionType = .no
-        field.smartDashesType = .no
-        field.smartQuotesType = .no
-        field.smartInsertDeleteType = .no
-        field.returnKeyType = .done
         field.setContentHuggingPriority(UILayoutPriority(249), for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addArrangedSubview(field)

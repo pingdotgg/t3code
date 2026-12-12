@@ -21,20 +21,24 @@ class FindBar: UIView, UITextFieldDelegate {
     var showsPart: Bool { false }
     var onVisibilityChange: ((Bool) -> Void)?
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isHidden = true
-        let placeholder = String(localized: "Find")
-        field.textColor = .label
-        field.backgroundColor = .secondarySystemBackground
+    static func configure(_ field: UITextField, placeholder: String) {
+        field.textColor = .appText
+        field.backgroundColor = .appPanel
         field.attributedPlaceholder = NSAttributedString(
-            string: placeholder, attributes: [.foregroundColor: UIColor.label.withAlphaComponent(0.72)])
+            string: placeholder, attributes: [.foregroundColor: UIColor.appText.withAlphaComponent(0.72)])
         field.accessibilityLabel = placeholder
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.smartDashesType = .no
         field.smartQuotesType = .no
+        field.smartInsertDeleteType = .no
         field.returnKeyType = .done
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        Self.configure(field, placeholder: String(localized: "Find"))
         field.delegate = self
         field.addTarget(self, action: #selector(editedQuery), for: .editingChanged)
         addSubview(field)
