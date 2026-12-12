@@ -79,4 +79,21 @@ describe("deriveTasks", () => {
     );
     expect(tasks.map((task) => task.manager.id)).toEqual(["sub"]);
   });
+
+  it("connects forks, and forks of forks, to the task", () => {
+    const forkOf = (id: string, sourceId: string) => ({
+      ...rootThread(id, "2026-01-01T00:00:00.000Z"),
+      forkedFrom: { type: "run", threadId: ThreadId.make(sourceId) },
+    });
+    const tasks = deriveTasks(
+      [
+        rootThread("task", "2026-01-01T00:00:00.000Z"),
+        forkOf("fork", "task"),
+        forkOf("fork-of-fork", "fork"),
+        forkOf("other", "plain"),
+      ] as unknown as EnvironmentThreadShell[],
+      specsFor(".t3/specs/task.md"),
+    );
+    expect(tasks[0]!.forks.map((fork) => fork.id)).toEqual(["fork", "fork-of-fork"]);
+  });
 });

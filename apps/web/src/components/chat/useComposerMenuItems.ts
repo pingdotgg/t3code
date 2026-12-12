@@ -76,6 +76,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  forkAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderSkills,
@@ -96,6 +97,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly forkAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -299,6 +301,17 @@ export function useComposerMenuItems({
                 command: "clear",
                 label: "/clear",
                 description: gt`Start a fresh session; earlier messages stay visible`,
+              },
+            ] as const)
+          : []),
+        ...(forkAvailable
+          ? ([
+              {
+                id: "slash:fork",
+                type: "slash-command",
+                command: "fork",
+                label: "/fork",
+                description: gt`Fork this thread into a new thread from its last response`,
               },
             ] as const)
           : []),

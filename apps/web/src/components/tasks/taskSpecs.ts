@@ -12,8 +12,15 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
+import { environmentThreadShells } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { parseTaskSpecPath, TASK_SPEC_ROOT, type TaskSpec } from "./tasks.logic";
+import {
+  deriveTasks,
+  parseTaskSpecPath,
+  TASK_SPEC_ROOT,
+  type Task,
+  type TaskSpec,
+} from "./tasks.logic";
 
 const listing = (environmentId: EnvironmentId, cwd: string, directoryPath: string) =>
   projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
@@ -74,6 +81,31 @@ const EMPTY_SPECS_ATOM = Atom.make<TaskSpecs>({ specs: new Map(), loading: false
 /** Spec files of every unarchived project. */
 export function useAllTaskSpecs(): TaskSpecs {
   return useAtomValue(allSpecsAtom);
+}
+
+/** Quiet shells hold still while threads stream, so this derives again only on real changes. */
+const allTasksAtom = Atom.make((get) =>
+  deriveTasks(get(environmentThreadShells.quietThreadShellsAtom), get(allSpecsAtom).specs),
+).pipe(Atom.withLabel("tasks:all"));
+
+export function useAllTasks(): ReadonlyArray<Task> {
+  return useAtomValue(allTasksAtom);
+}
+
+/** The task or subtask a thread manages, or null. */
+const taskAtom = Atom.family((key: string) =>
+  Atom.make((get): Task | null => {
+    for (const task of get(allTasksAtom)) {
+      for (const candidate of [task, ...task.subtasks]) {
+        if (candidate.key === key) return candidate;
+      }
+    }
+    return null;
+  }).pipe(Atom.withLabel(`tasks:one:${key}`)),
+);
+
+export function useTask(ref: ScopedThreadRef): Task | null {
+  return useAtomValue(taskAtom(threadKey(ref)));
 }
 
 /** The thread's spec file in its project, or null. */

@@ -30,7 +30,7 @@ export function isWorkerThread(
   );
 }
 
-function isThreadBusy(
+export function isThreadBusy(
   shell: Pick<
     EnvironmentThreadShell,
     "runtime" | "hasPendingApprovals" | "hasPendingUserInput" | "pendingSubagentRequest"
@@ -113,11 +113,13 @@ export function parseTaskSpecPath(
   };
 }
 
-/** A manager thread, the workers it started with delegate_task, and its subtasks. */
+/** A manager thread, its forks, the workers it started with delegate_task, and its subtasks. */
 export interface Task {
   readonly key: string;
   readonly manager: EnvironmentThreadShell;
   readonly spec: TaskSpec | null;
+  /** Threads forked from the manager, and forks of those forks. */
+  readonly forks: ReadonlyArray<EnvironmentThreadShell>;
   readonly workers: ReadonlyArray<TaskWorker>;
   readonly subtasks: ReadonlyArray<Task>;
   readonly active: boolean;
@@ -142,6 +144,28 @@ export function deriveTasks(
   const tasks: Task[] = [];
   for (const environmentShells of shellsByEnvironment.values()) {
     const workersByParent = groupWorkersByParent(environmentShells, (shell) => shell.source);
+    const forksBySource = new Map<ThreadId, EnvironmentThreadShell[]>();
+    for (const shell of environmentShells) {
+      if (shell.archivedAt !== null || shell.forkedFrom?.type !== "run") continue;
+      const sourceId = shell.forkedFrom.threadId;
+      const siblings = forksBySource.get(sourceId);
+      if (siblings) siblings.push(shell);
+      else forksBySource.set(sourceId, [shell]);
+    }
+    const collectForks = (managerId: ThreadId) => {
+      const forks: EnvironmentThreadShell[] = [];
+      const seen = new Set<ThreadId>([managerId]);
+      const queue = [managerId];
+      for (const sourceId of queue) {
+        for (const fork of forksBySource.get(sourceId) ?? []) {
+          if (seen.has(fork.id)) continue;
+          seen.add(fork.id);
+          forks.push(fork);
+          queue.push(fork.id);
+        }
+      }
+      return forks;
+    };
     const own = new Map<ThreadId, Task>();
     for (const manager of environmentShells) {
       if (manager.archivedAt !== null || !isListedThreadLineage(manager.lineage)) continue;
@@ -152,15 +176,18 @@ export function deriveTasks(
       const key = threadKey({ environmentId: manager.environmentId, threadId: manager.id });
       const spec = specs.get(key) ?? null;
       if (workers.length === 0 && spec === null) continue;
+      const forks = collectForks(manager.id);
+      const sessions = [...forks, ...workers.map(({ shell }) => shell)];
       own.set(manager.id, {
         key,
         manager,
         spec,
+        forks,
         workers,
         subtasks: [],
-        active: isThreadBusy(manager) || workers.some(({ shell }) => isThreadBusy(shell)),
-        updatedAt: workers.reduce(
-          (latest, { shell }) => (shell.updatedAt > latest ? shell.updatedAt : latest),
+        active: isThreadBusy(manager) || sessions.some(isThreadBusy),
+        updatedAt: sessions.reduce(
+          (latest, shell) => (shell.updatedAt > latest ? shell.updatedAt : latest),
           manager.updatedAt,
         ),
       });
@@ -192,6 +219,49 @@ export function deriveTasks(
 }
 
 const byUpdatedAt = (left: Task, right: Task) => right.updatedAt.localeCompare(left.updatedAt);
+
+export type TaskSessionKind = "fork" | "worker" | "subtask";
+
+/** A thread connected to a task, other than its manager. */
+export interface TaskSession {
+  readonly shell: EnvironmentThreadShell;
+  readonly kind: TaskSessionKind;
+  /** 0 under the manager; a subtask's workers sit one level deeper. */
+  readonly depth: number;
+  readonly specPath?: string | undefined;
+}
+
+/** Forks, then workers, then each subtask followed by its workers. */
+export function taskSessions(task: Task): TaskSession[] {
+  return [
+    ...task.forks.map((shell) => ({ shell, kind: "fork" as const, depth: 0 })),
+    ...task.workers.map(({ shell, depth }) => ({ shell, kind: "worker" as const, depth })),
+    ...task.subtasks.flatMap((subtask) => [
+      { shell: subtask.manager, kind: "subtask" as const, depth: 0, specPath: subtask.spec?.path },
+      ...subtask.workers.map(({ shell, depth }) => ({
+        shell,
+        kind: "worker" as const,
+        depth: depth + 1,
+      })),
+    ]),
+  ];
+}
+
+/** The task or subtask whose manager is the given thread. */
+export function findTask(
+  tasks: ReadonlyArray<Task>,
+  environmentId: string,
+  threadId: string,
+): Task | undefined {
+  for (const task of tasks) {
+    const found = [task, ...task.subtasks].find(
+      (candidate) =>
+        candidate.manager.environmentId === environmentId && candidate.manager.id === threadId,
+    );
+    if (found) return found;
+  }
+  return undefined;
+}
 
 /** Fuzzy match on the task title and project name, best match first. */
 export function filterTasks<T extends { readonly title: string }>(

@@ -9,11 +9,7 @@ import { isElectron } from "../../env";
 import { resolveShortcutCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
-import {
-  useAllEnvironmentShellsBootstrapped,
-  useProjects,
-  useQuietThreadShells,
-} from "../../state/entities";
+import { useAllEnvironmentShellsBootstrapped, useProjects } from "../../state/entities";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
@@ -35,8 +31,8 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { NewTaskDialog } from "./NewTaskDialog";
 import { TaskDetail } from "./TaskDetail";
 import { TaskStatus, TruncatedText } from "./TaskPresentation";
-import { deriveTasks, filterTasks, type Task } from "./tasks.logic";
-import { useAllTaskSpecs, useOpenTaskThread } from "./taskSpecs";
+import { filterTasks, findTask, type Task } from "./tasks.logic";
+import { useAllTasks, useAllTaskSpecs, useOpenTaskThread } from "./taskSpecs";
 
 export interface TasksSearch {
   readonly env?: string | undefined;
@@ -118,10 +114,9 @@ export function TasksPage() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const connectedIds = useConnectedEnvironmentIds();
-  const shells = useQuietThreadShells();
   const projects = useProjects();
   const specs = useAllTaskSpecs();
-  const tasks = deriveTasks(shells, specs.specs);
+  const tasks = useAllTasks();
   const openThread = useOpenTaskThread();
   const projectNames = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project.title]),
@@ -144,9 +139,7 @@ export function TasksPage() {
   const explicit =
     search.env === undefined || search.thread === undefined
       ? undefined
-      : tasks.find(
-          (task) => task.manager.environmentId === search.env && task.manager.id === search.thread,
-        );
+      : findTask(tasks, search.env, search.thread);
   const selected = explicit ?? ordered[0];
   const highlighted = ordered.find((task) => task.key === highlightKey) ?? selected;
 

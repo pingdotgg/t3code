@@ -38,6 +38,22 @@ export function WorkerTag() {
   );
 }
 
+export function ManagerTag() {
+  return (
+    <Badge variant="secondary" size="sm">
+      <T context="tag on the thread that runs a task and starts its workers">manager</T>
+    </Badge>
+  );
+}
+
+export function ForkTag() {
+  return (
+    <Badge variant="secondary" size="sm">
+      <T context="tag on a thread forked from a task's thread">fork</T>
+    </Badge>
+  );
+}
+
 export function SubtaskTag() {
   return (
     <Badge variant="outline" size="sm">

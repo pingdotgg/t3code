@@ -1554,13 +1554,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return mapping;
   })();
 
-  const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+  const leaveSidebar = () => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
     if (isMobile) {
       setOpenMobile(false);
     }
+  };
+  const navigateToTask = (threadRef: ScopedThreadRef) => {
+    leaveSidebar();
+    void router.navigate({
+      to: "/task",
+      search: { env: threadRef.environmentId, thread: threadRef.threadId },
+    });
+  };
+  const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+    leaveSidebar();
     return router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
@@ -3833,6 +3843,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           timestampFormat={timestampFormat}
                           onThreadClick={handleThreadClickStable}
                           onThreadActivate={navigateToThread}
+                          onTaskActivate={navigateToTask}
                           onStartRename={startThreadRename}
                           onRenameTitleChange={setRenamingTitle}
                           onCommitRename={commitThreadRename}

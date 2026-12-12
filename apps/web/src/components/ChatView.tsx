@@ -3422,6 +3422,17 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
+  // `/fork` forks from the last finished response, like that response's own fork button.
+  const lastForkableRun = embedded
+    ? undefined
+    : serverProjection?.runs.findLast((run) => run.status === "completed");
+  const forkSessionStable = useStableCallback(() => {
+    if (lastForkableRun === undefined) return;
+    void onForkFromRunStable({
+      sourceThreadId: lastForkableRun.threadId,
+      runId: lastForkableRun.id,
+    });
+  });
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
@@ -4383,6 +4394,9 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
+                                }
+                                onForkSession={
+                                  lastForkableRun === undefined ? undefined : forkSessionStable
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered &&
