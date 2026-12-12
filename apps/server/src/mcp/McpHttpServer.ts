@@ -88,6 +88,10 @@ import { CompanyChannelsToolkit } from "./toolkits/companyChannels/tools.ts";
 import * as CompanyChannelsHandlers from "./toolkits/companyChannels/handlers.ts";
 import { ConnectorsToolkit } from "./toolkits/connectors/tools.ts";
 import * as ConnectorsHandlers from "./toolkits/connectors/handlers.ts";
+import { DecisionQueueToolkit } from "./toolkits/decisionQueue/tools.ts";
+import * as DecisionQueueHandlers from "./toolkits/decisionQueue/handlers.ts";
+import * as DecisionQueueStore from "../t4/policy/DecisionQueueStore.ts";
+import * as PolicyKernelService from "../t4/policy/PolicyKernelService.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -1589,6 +1593,11 @@ const layerCompanyChannelsToolkit = toolkitRegistration(
 
 const layerConnectorsToolkit = toolkitRegistration(ConnectorsToolkit, ConnectorsHandlers.layer);
 
+const layerDecisionQueueToolkit = toolkitRegistration(
+  DecisionQueueToolkit,
+  DecisionQueueHandlers.layer,
+).pipe(Layer.provide(PolicyKernelService.layer.pipe(Layer.provide(DecisionQueueStore.layer))));
+
 const layerCompanyBrainToolkit = toolkitRegistration(
   CompanyBrainToolkit,
   CompanyBrainHandlers.layer,
@@ -1684,6 +1693,7 @@ export const layerTools = Layer.mergeAll(
   layerCompanyChannelsToolkit,
   layerConnectorsToolkit,
   layerCompanyBrainToolkit,
+  layerDecisionQueueToolkit,
 );
 
 const enabledWhenFallbackClient = {
