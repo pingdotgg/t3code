@@ -65,6 +65,8 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
 
 Import `t3.json` scripts or define local actions in **Settings → Projects → Actions** (run them from the thread details panel, command palette, or [keybindings](./keybindings.md) via `script.<id>.run`).
 
+Only one action per project can have `runOnSettle` enabled. If you need several cleanup steps, put them in the same script.
+
 | Field                 | Description                                                                                                                                                                                   |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                | Display name in the actions menu.                                                                                                                                                             |

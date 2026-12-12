@@ -5,7 +5,7 @@ import {
   type ModelSelection,
   type ProjectIconOverride,
   ProjectId,
-  type ProjectScript,
+  ProjectScript,
   type ProjectTrackedFolder,
   SCRIPT_RUN_COMMAND_PATTERN,
   type ThreadEnvMode,
@@ -110,6 +110,11 @@ export interface ProjectCommandState {
 
 const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
+const hasAtMostOneSettleScript = Schema.is(
+  Schema.Array(ProjectScript).check(
+    Schema.makeFilter((scripts) => scripts.filter((script) => script.runOnSettle).length <= 1),
+  ),
+);
 
 /** Read state and commit the planned event under the project lock. */
 export function planProjectCommand(input: {
@@ -136,7 +141,7 @@ export function planProjectCommand(input: {
           workspaceRoot,
           conflictingProjectId: state.workspaceOwner.projectId,
         });
-  const invalidScriptId = (
+  const validateScripts = (
     scripts: ReadonlyArray<ProjectScript> | undefined,
     existingIds?: ReadonlySet<string>,
   ) => {
@@ -147,6 +152,11 @@ export function planProjectCommand(input: {
           `Script IDs must be 1-${MAX_SCRIPT_ID_LENGTH} lowercase letters, digits or hyphens, starting with a letter or digit (got ${script.id.length} characters).`,
         );
       }
+    }
+    if (!hasAtMostOneSettleScript(scripts)) {
+      return invariant(
+        "Only one project script can have runOnSettle enabled. Combine the commands in one script.",
+      );
     }
     return undefined;
   };
@@ -169,7 +179,7 @@ export function planProjectCommand(input: {
           `Project '${command.projectId}' already exists and cannot be created twice.`,
         );
       }
-      const scriptError = invalidScriptId(command.scripts);
+      const scriptError = validateScripts(command.scripts);
       if (scriptError !== undefined) return scriptError;
       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
       if (conflict !== undefined) return Result.fail(conflict);
@@ -204,7 +214,7 @@ export function planProjectCommand(input: {
       }
       if (command.scripts !== undefined) {
         // Allow editing or removing persisted invalid script ids, while rejecting new invalid ids.
-        const scriptError = invalidScriptId(
+        const scriptError = validateScripts(
           command.scripts,
           new Set(project.scripts.map((script) => script.id)),
         );
