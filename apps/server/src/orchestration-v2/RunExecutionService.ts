@@ -114,6 +114,11 @@ const NATIVE_SUBAGENT_TURN_ORIGIN: ProviderUsageAnalytics.ProviderTurnOrigin = {
   subagent: true,
 };
 
+interface DroppedPromptInputs {
+  readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+}
+
 const backgroundCapableTurnItemTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
   "command_execution",
   "dynamic_tool",
@@ -672,11 +677,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
-  /** Restores inline context handoffs if the provider drops this turn's prompt before persisting it. */
-  readonly loadDroppedInlineHandoffs?: () => Effect.Effect<
-    ReadonlyArray<OrchestrationV2ContextHandoff>,
-    never
-  >;
+  /**
+   * Inline context handoffs and turn items to put back, written with the terminal, if the provider
+   * drops this turn's prompt before persisting it.
+   */
+  readonly loadDroppedPromptInputs?: () => Effect.Effect<DroppedPromptInputs, never>;
   /**
    * Stored rows of a thread's unsettled work. Work a dead runtime left is ended from these, since
    * Stop may have settled it after the snapshots this run holds.
@@ -766,7 +771,7 @@ export const layer: Layer.Layer<
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
-        readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
+        readonly restored?: DroppedPromptInputs;
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
@@ -785,20 +790,32 @@ export const layer: Layer.Layer<
         };
         const allocateEventId = () => idAllocator.allocate.event({ threadId: input.run.threadId });
         const buildRestoredHandoffEvents = () =>
-          input.terminal.promptDropped === true &&
-          input.restoredHandoffs !== undefined &&
-          input.restoredHandoffs.length > 0
-            ? Effect.forEach(input.restoredHandoffs, (handoff) =>
-                Effect.map(allocateEventId(), (id) => ({
-                  id,
-                  type: "context-handoff.updated" as const,
-                  threadId: input.run.threadId,
-                  runId: input.run.id,
-                  providerInstanceId: input.run.providerInstanceId,
-                  occurredAt: completedAt,
-                  payload: { ...handoff, updatedAt: completedAt },
-                })),
-              )
+          input.terminal.promptDropped === true && input.restored !== undefined
+            ? Effect.all([
+                Effect.forEach(input.restored.handoffs, (handoff) =>
+                  Effect.map(allocateEventId(), (id) => ({
+                    id,
+                    type: "context-handoff.updated" as const,
+                    threadId: input.run.threadId,
+                    runId: input.run.id,
+                    providerInstanceId: input.run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: { ...handoff, updatedAt: completedAt },
+                  })),
+                ),
+                Effect.forEach(input.restored.turnItems, (item) =>
+                  Effect.map(allocateEventId(), (id) => ({
+                    id,
+                    type: "turn-item.updated" as const,
+                    threadId: input.run.threadId,
+                    runId: input.run.id,
+                    ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                    providerInstanceId: input.run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: { ...item, updatedAt: completedAt },
+                  })),
+                ),
+              ]).pipe(Effect.map(([handoffs, turnItems]) => [...handoffs, ...turnItems]))
             : Effect.succeed([]);
         const shouldFinalizeRun =
           input.shouldFinalizeRun === undefined ? true : yield* input.shouldFinalizeRun();
@@ -1338,10 +1355,10 @@ export const layer: Layer.Layer<
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(
             function* (settledTerminal: ProviderTerminalEvent) {
-              const restoredHandoffs =
+              const restored =
                 settledTerminal.promptDropped === true &&
-                input.loadDroppedInlineHandoffs !== undefined
-                  ? yield* input.loadDroppedInlineHandoffs()
+                input.loadDroppedPromptInputs !== undefined
+                  ? yield* input.loadDroppedPromptInputs()
                   : undefined;
               return yield* writeFinalRunEvents({
                 run: input.run,
@@ -1372,7 +1389,7 @@ export const layer: Layer.Layer<
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
-                ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
+                ...(restored === undefined ? {} : { restored }),
                 terminal: settledTerminal,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
@@ -2210,9 +2227,9 @@ export const layer: Layer.Layer<
                   const droppedPrompt =
                     (yield* Ref.get(terminalEvent))?.promptDropped === true ||
                     rootProviderTurn?.promptDropped === true;
-                  const recoveredHandoffs =
-                    droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
-                      ? yield* input.loadDroppedInlineHandoffs()
+                  const restored =
+                    droppedPrompt && input.loadDroppedPromptInputs !== undefined
+                      ? yield* input.loadDroppedPromptInputs()
                       : undefined;
                   const lostToolCalls = runtimeLost
                     ? yield* loadLostRootToolCalls.pipe(
@@ -2240,9 +2257,7 @@ export const layer: Layer.Layer<
                       },
                       openRunOwnedSubagents: openSubagents,
                       ...(snapshot === null ? {} : { abandonedProviderTurn: snapshot }),
-                      ...(recoveredHandoffs === undefined
-                        ? {}
-                        : { restoredHandoffs: recoveredHandoffs }),
+                      ...(restored === undefined ? {} : { restored }),
                       lostToolCalls,
                       completedAt,
                       terminal: {

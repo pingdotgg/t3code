@@ -3015,11 +3015,13 @@ export const layer: Layer.Layer<
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
-      // Only an accepted prompt read the carried steers: a refused start leaves them pending, and a
-      // prompt the provider drops on its terminal puts them back, so the run's end requeues them.
+      // Only a prompt the provider accepted read the carried steers: a refused or skipped start
+      // leaves them pending, and a prompt dropped on the terminal puts them back with it.
+      let carriedPromptSent = false;
       let carriedSteersRead = false;
-      const writeCarriedSteers = Effect.fn("ProviderTurnStartService.writeCarriedSteers")(
-        function* (read: boolean) {
+      const markCarriedSteersRead = inlineDeliveryLock.withPermits(1)(
+        Effect.gen(function* () {
+          if (unreadSteers.length === 0 || !carriedPromptSent || promptDroppedOnTerminal) return;
           const at = yield* DateTime.now;
           yield* eventSink.write({
             events: yield* Effect.forEach(unreadSteers, (item) =>
@@ -3033,27 +3035,16 @@ export const layer: Layer.Layer<
                   ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
                   providerInstanceId: run.providerInstanceId,
                   occurredAt: at,
-                  payload: read
-                    ? { ...item, status: "completed", completedAt: at, updatedAt: at }
-                    : { ...item, updatedAt: at },
+                  payload: { ...item, status: "completed", completedAt: at, updatedAt: at },
                 }),
               ),
             ),
           });
-          carriedSteersRead = read;
-        },
-        (effect, read) =>
-          effect.pipe(
-            Effect.catchCause(() =>
-              Effect.logWarning("Failed to record restart-carried steers", { runId: run.id, read }),
-            ),
+          carriedSteersRead = true;
+        }).pipe(
+          Effect.catchCause(() =>
+            Effect.logWarning("Failed to record restart-carried steers as read", { runId: run.id }),
           ),
-      );
-      const markCarriedSteersRead = inlineDeliveryLock.withPermits(1)(
-        Effect.suspend(() =>
-          unreadSteers.length === 0 || promptDroppedOnTerminal
-            ? Effect.void
-            : writeCarriedSteers(true),
         ),
       );
       // A turn recovered in a fresh native session delivers to that session instead.
@@ -3144,6 +3135,11 @@ export const layer: Layer.Layer<
                     : { inlineContextLength: text.length - userText.length }),
                 });
           yield* operation.pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                carriedPromptSent = true;
+              }),
+            ),
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
@@ -3332,9 +3328,15 @@ export const layer: Layer.Layer<
           : {
               ...pendingContextSession,
               startTurn: (turnInput: Parameters<typeof session.startTurn>[0]) =>
-                pendingContextSession
-                  .startTurn(turnInput)
-                  .pipe(Effect.tap(() => markCarriedSteersRead)),
+                pendingContextSession.startTurn(turnInput).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      // Without pending context the start goes straight to the provider.
+                      if (!carriesPendingContext) carriedPromptSent = true;
+                    }),
+                  ),
+                  Effect.tap(() => markCarriedSteersRead),
+                ),
             };
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
@@ -3376,12 +3378,14 @@ export const layer: Layer.Layer<
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         loadRunInterruptReason: runControls.loadRunInterruptReason,
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
-        loadDroppedInlineHandoffs: () =>
+        loadDroppedPromptInputs: () =>
           inlineDeliveryLock.withPermits(1)(
-            Effect.gen(function* () {
+            Effect.sync(() => {
               promptDroppedOnTerminal = true;
-              if (carriedSteersRead) yield* writeCarriedSteers(false);
-              return inlineDeliveredHandoffs;
+              return {
+                handoffs: inlineDeliveredHandoffs,
+                turnItems: carriedSteersRead ? unreadSteers : [],
+              };
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
