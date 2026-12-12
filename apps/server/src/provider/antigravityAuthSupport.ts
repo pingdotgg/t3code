@@ -238,6 +238,24 @@ function antigravityEnvironment(
   };
 }
 
+const loginDisplayKeys = new Set(["DISPLAY", "WAYLAND_DISPLAY"]);
+const loginHomeKeys = new Set(["HOME", "USERPROFILE"]);
+
+/**
+ * `agy acp --login` refuses while `$HOME/.gemini/antigravity-unified-session` exists, even with
+ * --gemini-dir, so the driver passes an empty `home` only then: macOS finds the Keychain the sign-in
+ * may be saved to through the real HOME. Without a display it prints the link instead of a browser.
+ */
+export function antigravityLoginEnvironment(env: NodeJS.ProcessEnv, home: string | undefined) {
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    const upper = key.toUpperCase();
+    if (loginDisplayKeys.has(upper) || (home !== undefined && loginHomeKeys.has(upper))) continue;
+    environment[key] = value;
+  }
+  return home === undefined ? environment : { ...environment, HOME: home, USERPROFILE: home };
+}
+
 /** Bundled Python may look for certificates at paths absent on this Linux distribution. */
 export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle")(function* (
   platform: NodeJS.Platform,

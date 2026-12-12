@@ -59,6 +59,7 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityLoginEnvironment,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -865,8 +866,10 @@ export const AntigravityDriver: ProviderDriver<
       const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
-      // Without a display it prints the link only, instead of opening a browser on this machine.
-      const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
+      const unifiedSession = yield* fileSystem
+        .exists(path.join(userHome, ".gemini", "antigravity-unified-session"))
+        .pipe(Effect.orElseSucceed(() => false));
+      const env = antigravityLoginEnvironment(spawn.env ?? {}, unifiedSession ? cwd : undefined);
       const resolvedLogin = yield* resolveSpawnCommand(spawn.command, [...spawn.args, "--login"], {
         env,
       }).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
