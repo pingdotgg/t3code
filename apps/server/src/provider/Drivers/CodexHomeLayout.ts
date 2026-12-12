@@ -39,13 +39,19 @@ function isPrivateEntryName(entryName: string): boolean {
 }
 
 // Finder maintains metadata separately for each directory, including shadow homes.
-const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
-// Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
-const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
-  "mcp-oauth-locks",
-  "thread-writer-locks",
+const SHADOW_LOCAL_ENTRY_NAMES = new Set([
+  "log",
+  "memories",
+  "tmp",
+  ".DS_Store",
+  "db-backups",
   ".sqlite-maintenance.lock",
 ]);
+// Codex creates databases lazily. Mirroring individual files can pair one home's database
+// with the other home's transaction log, even if the log did not exist during setup.
+const SQLITE_ENTRY = /^(.*\.sqlite)(?:-(?:wal|shm|journal))?$/iu;
+// Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
+const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set(["mcp-oauth-locks", "thread-writer-locks"]);
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
   const expanded =
@@ -139,6 +145,15 @@ export class CodexShadowHomeEntryConflictError extends Schema.TaggedError<CodexS
   }
 }
 
+export class CodexShadowHomeSqliteConflictError extends Schema.TaggedError<CodexShadowHomeSqliteConflictError>()(
+  "CodexShadowHomeSqliteConflictError",
+  { ...CodexShadowHomeContext, entryName: Schema.String },
+) {
+  override get message(): string {
+    return `Codex cannot safely open '${this.entryName}' in '${this.effectiveHomePath}'. A SQLite link or separate transaction file could split the database from its WAL. Stop Codex and back up this home and '${this.sharedHomePath}'. Recover any separate WAL or journal before removing old SQLite links or choosing a fresh shadow home. T3 left the SQLite files unchanged.`;
+  }
+}
+
 export class CodexShadowHomePrivateEntrySymlinkError extends Schema.TaggedError<CodexShadowHomePrivateEntrySymlinkError>()(
   "CodexShadowHomePrivateEntrySymlinkError",
   {
@@ -156,6 +171,7 @@ export const CodexShadowHomeError = Schema.Union([
   CodexShadowHomeFileSystemError,
   CodexShadowHomePathConflictError,
   CodexShadowHomeEntryConflictError,
+  CodexShadowHomeSqliteConflictError,
   CodexShadowHomePrivateEntrySymlinkError,
 ]);
 export type CodexShadowHomeError = typeof CodexShadowHomeError.Type;
@@ -212,6 +228,63 @@ const readLinkState = Effect.fn("CodexHomeLayout.readLinkState")(function* (inpu
     }),
   );
 });
+
+export const inspectCodexShadowHome = Effect.fn("CodexHomeLayout.inspectCodexShadowHome")(
+  function* (layout: CodexHomeLayout) {
+    const { sharedHomePath, effectiveHomePath } = layout;
+    if (layout.mode !== "authOverlay" || !effectiveHomePath) return [];
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const windows = yield* HostProcess.isWindows;
+    const homes = { sharedHomePath, effectiveHomePath };
+    const entries = yield* fileSystem.readDirectory(effectiveHomePath).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.succeed([])
+            : new CodexShadowHomeFileSystemError({
+                ...homes,
+                operation: "readDirectory",
+                path: effectiveHomePath,
+                cause,
+              }),
+      }),
+    );
+
+    // POSIX SQLite resolves an existing database link before opening its sidecars. Windows
+    // derives them from the supplied path, so even a lone legacy database link is unsafe.
+    const databases = new Map<string, boolean>();
+    const sidecars = [];
+    for (const entryName of entries) {
+      const database = SQLITE_ENTRY.exec(entryName)?.[1];
+      if (!database) continue;
+      const state = yield* readLinkState({
+        fileSystem,
+        ...homes,
+        entryName,
+        linkPath: path.join(effectiveHomePath, entryName),
+      });
+      if (state._tag === "Missing") continue;
+      const linked = state._tag === "Symlink";
+      if (
+        linked &&
+        (windows ||
+          path.resolve(effectiveHomePath, state.target) !== path.join(sharedHomePath, entryName))
+      ) {
+        return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
+      }
+      const key = windows ? database.toLowerCase() : database;
+      if (entryName === database) databases.set(key, linked);
+      else sidecars.push({ entryName, key, linked });
+    }
+    for (const { entryName, key, linked } of sidecars) {
+      if (databases.get(key) !== linked) {
+        return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
+      }
+    }
+    return entries;
+  },
+);
 
 const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
@@ -411,27 +484,30 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { concurrency: "unbounded" },
   );
 
-  const readDirectoryEntries = (directoryPath: string) =>
-    fileSystem.readDirectory(directoryPath).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          new CodexShadowHomeFileSystemError({
-            sharedHomePath: layout.sharedHomePath,
-            effectiveHomePath,
-            operation: "readDirectory",
-            path: directoryPath,
-            cause,
-          }),
-      }),
-    );
+  const sharedEntries = fileSystem.readDirectory(layout.sharedHomePath).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        new CodexShadowHomeFileSystemError({
+          sharedHomePath: layout.sharedHomePath,
+          effectiveHomePath,
+          operation: "readDirectory",
+          path: layout.sharedHomePath,
+          cause,
+        }),
+    }),
+  );
 
   const [sharedEntryNames, shadowEntryNames] = yield* Effect.all(
-    [readDirectoryEntries(layout.sharedHomePath), readDirectoryEntries(effectiveHomePath)],
+    [sharedEntries, inspectCodexShadowHome(layout)],
     { concurrency: "unbounded" },
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
-    if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+    if (
+      !isPrivateEntryName(entryName) &&
+      !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
+      !SQLITE_ENTRY.test(entryName)
+    ) {
       entries.add(entryName);
     }
   }

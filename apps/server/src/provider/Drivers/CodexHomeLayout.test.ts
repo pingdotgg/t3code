@@ -5,10 +5,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CodexSettings } from "@t3tools/contracts";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
+  CodexShadowHomeSqliteConflictError,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
@@ -127,30 +129,71 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
 
     it.effect.skipIf(!symlinksSupported)(
-      "replaces a Codex-created local sqlite maintenance lock with the shared lock",
+      "keeps lazily created SQLite databases, sidecars and maintenance locks in their own homes",
       () =>
         Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
+          const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
-          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
-          const shadowHome = path.join(shadowRoot, "shadow");
-          const sharedLock = path.join(sharedHome, ".sqlite-maintenance.lock");
-          const shadowLock = path.join(shadowHome, ".sqlite-maintenance.lock");
-
-          yield* writeTextFile(sharedLock, "");
-          yield* writeTextFile(shadowLock, "");
-
+          const homePath = yield* makeTempDir("t3code-codex-shared-");
+          const shadowHomePath = yield* makeTempDir("t3code-codex-shadow-");
           const layout = yield* resolveCodexHomeLayout(
-            decodeCodexSettings({
-              homePath: sharedHome,
-              shadowHomePath: shadowHome,
-            }),
+            decodeCodexSettings({ homePath, shadowHomePath }),
           );
-
+          yield* writeTextFile(path.join(homePath, "state_5.sqlite"), "shared");
           yield* materializeCodexShadowHome(layout);
+          expect(yield* fs.exists(path.join(shadowHomePath, "state_5.sqlite"))).toBe(false);
 
-          expect(yield* fileSystem.readLink(shadowLock)).toBe(sharedLock);
+          const entries = [
+            "turn_metadata_1.sqlite",
+            "turn_metadata_1.sqlite-wal",
+            "turn_metadata_1.sqlite-shm",
+            ".sqlite-maintenance.lock",
+          ];
+          for (const name of entries) {
+            yield* writeTextFile(path.join(homePath, name), "a");
+            yield* writeTextFile(path.join(shadowHomePath, name), "b");
+          }
+          yield* materializeCodexShadowHome(layout);
+          yield* materializeCodexShadowHome(layout);
+          for (const name of entries) {
+            expect(yield* fs.readFileString(path.join(homePath, name))).toBe("a");
+            expect(yield* fs.readFileString(path.join(shadowHomePath, name))).toBe("b");
+          }
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "stops before opening a legacy database link that would split the WAL",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const homePath = yield* makeTempDir("t3code-codex-shared-");
+          const shadowHomePath = yield* makeTempDir("t3code-codex-shadow-");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath, shadowHomePath }),
+          );
+          const shared = path.join(homePath, "state_5.sqlite");
+          const link = path.join(shadowHomePath, "state_5.sqlite");
+          yield* writeTextFile(shared, "base");
+          yield* fs.symlink(shared, link);
+
+          const setup = materializeCodexShadowHome(layout);
+          yield* setup.pipe(Effect.provideService(HostProcess.Platform, "linux"));
+          const windows = yield* setup.pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.flip,
+          );
+          expect(windows).toBeInstanceOf(CodexShadowHomeSqliteConflictError);
+
+          yield* writeTextFile(link + "-wal", "uncheckpointed");
+          const mixed = yield* setup.pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.flip,
+          );
+          expect(mixed).toBeInstanceOf(CodexShadowHomeSqliteConflictError);
+          expect(yield* fs.readLink(link)).toBe(shared);
+          expect(yield* fs.readFileString(link + "-wal")).toBe("uncheckpointed");
         }),
     );
 

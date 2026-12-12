@@ -30,10 +30,13 @@ CODEX_HOME=~/.codex_personal codex login
 ![Settings → Providers with a Codex instance selected; its CODEX_HOME path and Shadow home path fields are highlighted](./images/provider-instance-card.webp)
 
 - Both instances must share the same **CODEX_HOME path**. Keep the shadow directory fresh—don't copy your full Codex home into it.
+- Sessions stay shared. Each home keeps its new SQLite databases and transaction files together by default. T3 Code leaves existing databases in place.
 - The shadow account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
 - Use a separate **CODEX_HOME path** (no shadow home) if you want completely isolated sessions.
 
 To switch accounts mid-thread, pick another compatible Codex instance sharing the same **CODEX_HOME path** from the model picker.
+
+If T3 Code reports an unsafe SQLite layout, stop all Codex processes and back up both homes, including links and any `-wal`, `-shm`, and `-journal` files. A separate WAL can contain committed work missing from the database. Keep the originals together for recovery. To start again without changing either copy, choose a new, empty shadow home and sign in there. On Windows, even an old link to a database with no current WAL can cause the next write to use a separate WAL.
 
 ## Connect a ChatGPT account
 

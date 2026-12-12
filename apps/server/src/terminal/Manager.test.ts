@@ -2222,6 +2222,7 @@ it.layer(
   it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
+      const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
@@ -2229,6 +2230,7 @@ it.layer(
           TerminalManager.resolveProviderInstanceTerminalEnvironment({
             deriveProviderInstanceConfigMap,
             serverSettings,
+            fileSystem,
             path,
             rawProviderInstanceId,
             env,
@@ -2306,6 +2308,7 @@ it.layer(
       const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
         deriveProviderInstanceConfigMap,
         serverSettings,
+        fileSystem: yield* FileSystem.FileSystem,
         path,
         rawProviderInstanceId: "configured_home",
         env: undefined,
