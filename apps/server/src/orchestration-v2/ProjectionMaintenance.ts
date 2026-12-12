@@ -15,9 +15,11 @@ import {
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
+  COLD_REASONING_TRIGGER_BYTES,
   COLD_TURN_ITEM_TRIGGER_BYTES,
   compactTurnItemForColdStorage,
   hasInlineToolOutputImage,
+  isPreservedRichDynamicToolItem,
 } from "./WireProjection.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<
@@ -697,6 +699,18 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       if (coldThreads.length === 0) return 0;
 
       const findPreservedImageTurnItemIds = Effect.fnUntraced(function* (threadId: string) {
+        const quickIds = yield* sql<{ readonly turn_item_id: string }>`
+          SELECT ti.turn_item_id
+          FROM orchestration_v2_projection_turn_items AS ti
+          WHERE ti.thread_id = ${threadId}
+            AND ti.type = 'dynamic_tool'
+            AND instr(ti.payload_json, '"image"') > 0
+          ORDER BY ti.ordinal DESC, ti.turn_item_id DESC
+          LIMIT ${COLD_PRESERVED_IMAGE_ITEMS_PER_THREAD + 1}
+        `.pipe(NodeSqliteClient.readOnly);
+        if (quickIds.length <= COLD_PRESERVED_IMAGE_ITEMS_PER_THREAD) {
+          return new Set(quickIds.map((row) => row.turn_item_id));
+        }
         const preserved = new Set<string>();
         let imageCursor: { readonly ordinal: number; readonly turnItemId: string } | undefined;
         while (preserved.size < COLD_PRESERVED_IMAGE_ITEMS_PER_THREAD) {
@@ -739,6 +753,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             if (
               decoded._tag === "Some" &&
               decoded.value.type === "dynamic_tool" &&
+              !isPreservedRichDynamicToolItem(decoded.value) &&
               hasInlineToolOutputImage(decoded.value.output)
             ) {
               preserved.add(candidate.turn_item_id);
@@ -772,7 +787,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                     ti.ordinal,
                     ti.updated_at,
                     CASE
-                      WHEN octet_length(ti.payload_json) > ${COLD_TURN_ITEM_MIN_BYTES}
+                      WHEN ti.type IN ('reasoning', 'file_change')
+                        AND octet_length(ti.payload_json) > ${COLD_REASONING_TRIGGER_BYTES}
+                      THEN ti.payload_json
+                      WHEN ti.type NOT IN ('reasoning', 'file_change')
+                        AND octet_length(ti.payload_json) > ${COLD_TURN_ITEM_MIN_BYTES}
                       THEN ti.payload_json
                     END AS payload_json
                   FROM orchestration_v2_projection_turn_items AS ti
@@ -791,7 +810,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                     ti.ordinal,
                     ti.updated_at,
                     CASE
-                      WHEN octet_length(ti.payload_json) > ${COLD_TURN_ITEM_MIN_BYTES}
+                      WHEN ti.type IN ('reasoning', 'file_change')
+                        AND octet_length(ti.payload_json) > ${COLD_REASONING_TRIGGER_BYTES}
+                      THEN ti.payload_json
+                      WHEN ti.type NOT IN ('reasoning', 'file_change')
+                        AND octet_length(ti.payload_json) > ${COLD_TURN_ITEM_MIN_BYTES}
                       THEN ti.payload_json
                     END AS payload_json
                   FROM orchestration_v2_projection_turn_items AS ti

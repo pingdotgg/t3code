@@ -88,6 +88,77 @@ describe("botMention", () => {
       }),
     ).toBeNull();
 
+    for (const nonMention of [
+      "@bot/core fails",
+      "@bot.config.ts needs updating",
+      "@bot-service crashed",
+    ]) {
+      expect(
+        parseLeadingBotMention({
+          text: nonMention,
+          botName: "Bot",
+          botThreadId: BOT_THREAD_ID,
+          environmentId: ENV_ID,
+        }),
+      ).toBeNull();
+      expect(
+        messageMentionsBot({
+          text: `Please inspect ${nonMention}`,
+          botName: "Bot",
+          botThreadId: BOT_THREAD_ID,
+          environmentId: ENV_ID,
+        }),
+      ).toBe(false);
+    }
+
+    for (const nonMention of ["@七喜foo 看看", "@七喜酱 看看"]) {
+      expect(
+        parseLeadingBotMention({
+          text: nonMention,
+          botName: "七喜",
+          botThreadId: BOT_THREAD_ID,
+          environmentId: ENV_ID,
+        }),
+      ).toBeNull();
+    }
+    expect(
+      messageMentionsBot({
+        text: "问一下 @七喜foo 看看",
+        botName: "七喜",
+        botThreadId: BOT_THREAD_ID,
+        environmentId: ENV_ID,
+      }),
+    ).toBe(false);
+    expect(
+      messageMentionsBot({
+        text: "请@七喜帮我检查一下 CI 失败原因",
+        botName: "七喜",
+        botThreadId: BOT_THREAD_ID,
+        environmentId: ENV_ID,
+      }),
+    ).toBe(true);
+
+    const otherThreadHref = formatComposerContextHref(
+      "thread",
+      toKindScopedComposerContextId("thread", `${BOT_THREAD_ID}-other`),
+    );
+    expect(
+      parseLeadingBotMention({
+        text: `[Other](${otherThreadHref}) check this`,
+        botName: "七喜",
+        botThreadId: BOT_THREAD_ID,
+        environmentId: ENV_ID,
+      }),
+    ).toBeNull();
+    expect(
+      messageMentionsBot({
+        text: `See [Other](${otherThreadHref})`,
+        botName: "七喜",
+        botThreadId: BOT_THREAD_ID,
+        environmentId: ENV_ID,
+      }),
+    ).toBe(false);
+
     expect(
       parseLeadingBotMention({
         text: "`@bot` run this",

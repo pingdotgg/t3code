@@ -1,6 +1,7 @@
 import {
   CommandId,
   type MessageId,
+  type NodeId,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -20,6 +21,7 @@ import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 const MAX_DELEGATED_COMPLETION_RETRY_ATTEMPTS = 10;
+const MAX_DELEGATED_COMPLETION_RETRY_CHECK_FAILURES = 3;
 const MAX_DELEGATED_COMPLETION_RETRY_DELAY_MS = 60_000;
 const MAX_MANAGED_WORKTREE_RETRY_ATTEMPTS = 3;
 const MANAGED_WORKTREE_RETRY_BASE_DELAY_MS = 1_000;
@@ -76,14 +78,22 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const retryAttempts = yield* Ref.make(new Map<string, number>());
+    const retryCheckAttempts = yield* Ref.make(new Map<string, number>());
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
-    const clearRetryAttempt = (key: string) =>
-      Ref.update(retryAttempts, (current) => {
+    const deleteRetryEntry = (attempts: Ref.Ref<Map<string, number>>, key: string) =>
+      Ref.update(attempts, (current) => {
         if (!current.has(key)) return current;
         const updated = new Map(current);
         updated.delete(key);
         return updated;
+      });
+
+    const clearRetryCheckAttempt = (key: string) => deleteRetryEntry(retryCheckAttempts, key);
+
+    const clearRetryAttempt = (key: string) =>
+      Effect.all([deleteRetryEntry(retryAttempts, key), clearRetryCheckAttempt(key)], {
+        discard: true,
       });
 
     const releaseRequestLatch = (
@@ -95,12 +105,90 @@ export const layer = Layer.effectDiscard(
           ? request.dispatchIfCurrent(Effect.void)
           : Effect.void;
 
-    const nextRetryDelay = (key: string, worktreeError: boolean) =>
-      Ref.modify(retryAttempts, (current) => {
+    const disposeDelegatedCompletionTasks = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      taskIds: ReadonlyArray<NodeId>,
+      commandName: string,
+    ) {
+      yield* Effect.forEach(
+        taskIds,
+        (taskId) =>
+          ids.allocate
+            .command({
+              fixtureName: "delegated-completion",
+              commandName,
+            })
+            .pipe(
+              Effect.flatMap((disposeCommandId) =>
+                threads.dispatch({
+                  type: "delegated_task.completion-delivery.dispose",
+                  commandId: disposeCommandId,
+                  parentThreadId: threadId,
+                  taskId,
+                }),
+              ),
+            ),
+        { discard: true },
+      );
+    });
+
+    const disposeExhaustedDelegatedCompletion = Effect.fnUntraced(function* (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+      completion: NonNullable<
+        ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
+      >,
+    ) {
+      const projection = yield* threads
+        .getThreadRecords(request.threadId, ["messages", "runs", "providerTurns"], {
+          messageIds: [completion.messageId],
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning(
+                  "orchestration-v2.provider-continuation.delegated-completion-dispose-failed",
+                  {
+                    threadId: request.threadId,
+                    parentRunId: completion.parentRunId,
+                    messageId: completion.messageId,
+                    cause,
+                  },
+                ).pipe(Effect.as(null)),
+          ),
+        );
+      if (projection === null) return;
+      const delivery = currentDelegatedCompletionDelivery(projection, completion);
+      if (delivery === undefined) return;
+      yield* disposeDelegatedCompletionTasks(
+        request.threadId,
+        delivery.taskIds,
+        "dispose-exhausted",
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning(
+                "orchestration-v2.provider-continuation.delegated-completion-dispose-failed",
+                {
+                  threadId: request.threadId,
+                  parentRunId: completion.parentRunId,
+                  messageId: completion.messageId,
+                  cause,
+                },
+              ),
+        ),
+      );
+    });
+
+    const nextBackoffDelay = (
+      attempts: Ref.Ref<Map<string, number>>,
+      key: string,
+      maxAttempts: number,
+      baseDelay: number,
+    ) =>
+      Ref.modify(attempts, (current) => {
         const attempt = current.get(key) ?? 0;
-        const maxAttempts = worktreeError
-          ? MAX_MANAGED_WORKTREE_RETRY_ATTEMPTS
-          : MAX_DELEGATED_COMPLETION_RETRY_ATTEMPTS;
         if (attempt >= maxAttempts) {
           if (!current.has(key)) return [null, current] as const;
           const updated = new Map(current);
@@ -109,12 +197,29 @@ export const layer = Layer.effectDiscard(
         }
         const updated = new Map(current);
         updated.set(key, attempt + 1);
-        const baseDelay = worktreeError ? MANAGED_WORKTREE_RETRY_BASE_DELAY_MS : 100;
         return [
           Math.min(baseDelay * 2 ** Math.min(attempt, 10), MAX_DELEGATED_COMPLETION_RETRY_DELAY_MS),
           updated,
         ] as const;
       });
+
+    const nextRetryDelay = (key: string, worktreeError: boolean) =>
+      nextBackoffDelay(
+        retryAttempts,
+        key,
+        worktreeError
+          ? MAX_MANAGED_WORKTREE_RETRY_ATTEMPTS
+          : MAX_DELEGATED_COMPLETION_RETRY_ATTEMPTS,
+        worktreeError ? MANAGED_WORKTREE_RETRY_BASE_DELAY_MS : 100,
+      );
+
+    const nextRetryCheckDelay = (key: string, worktreeError: boolean) =>
+      nextBackoffDelay(
+        retryCheckAttempts,
+        key,
+        MAX_DELEGATED_COMPLETION_RETRY_CHECK_FAILURES,
+        worktreeError ? MANAGED_WORKTREE_RETRY_BASE_DELAY_MS : 100,
+      );
 
     // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
     const releaseIfNeverStarted = Effect.fn("ProviderContinuationService.releaseIfNeverStarted")(
@@ -236,34 +341,13 @@ export const layer = Layer.effectDiscard(
                     },
                   ).pipe(
                     Effect.andThen(
-                      Effect.forEach(
+                      disposeDelegatedCompletionTasks(
+                        request.threadId,
                         delivery.taskIds,
-                        (taskId) =>
-                          ids.allocate
-                            .command({
-                              fixtureName: "delegated-completion",
-                              commandName: "dispose-disabled",
-                            })
-                            .pipe(
-                              Effect.flatMap((disposeCommandId) =>
-                                threads.dispatch({
-                                  type: "delegated_task.completion-delivery.dispose",
-                                  commandId: disposeCommandId,
-                                  parentThreadId: request.threadId,
-                                  taskId,
-                                }),
-                              ),
-                            ),
-                        { discard: true },
+                        "dispose-disabled",
                       ),
                     ),
-                    Effect.andThen(
-                      request.clearIfCurrent !== undefined
-                        ? request.clearIfCurrent()
-                        : request.dispatchIfCurrent !== undefined
-                          ? request.dispatchIfCurrent(Effect.void)
-                          : Effect.void,
-                    ),
+                    Effect.andThen(releaseRequestLatch(request)),
                   ),
               }),
             );
@@ -330,71 +414,88 @@ export const layer = Layer.effectDiscard(
       Effect.flatMap((request) =>
         dispatchContinuation(request).pipe(
           Effect.catchCause((cause) =>
-            Effect.gen(function* () {
-              yield* Effect.logWarning("orchestration-v2.provider-continuation.dispatch-failed", {
-                threadId: request.threadId,
-                providerThreadId: request.providerThreadId,
-                cause,
-              });
-              if (request.delegatedCompletion !== undefined) {
-                const completion = request.delegatedCompletion;
-                const retryKey = delegatedCompletionRetryKey(request, completion);
-                const worktreeError = hasManagedWorktreeError(Cause.squash(cause));
-                const retryDelay = yield* nextRetryDelay(retryKey, worktreeError);
-                if (retryDelay === null) {
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.gen(function* () {
                   yield* Effect.logWarning(
-                    "orchestration-v2.provider-continuation.retry-exhausted",
+                    "orchestration-v2.provider-continuation.dispatch-failed",
                     {
                       threadId: request.threadId,
                       providerThreadId: request.providerThreadId,
-                      parentRunId: completion.parentRunId,
-                      messageId: completion.messageId,
-                      worktreeError,
+                      cause,
                     },
                   );
-                  yield* releaseRequestLatch(request);
-                  return;
-                }
-                yield* Effect.gen(function* () {
-                  yield* Effect.sleep(`${retryDelay} millis`);
-                  const projection = yield* threads.getThreadRecords(
-                    request.threadId,
-                    ["messages", "runs", "providerTurns"],
-                    {
-                      messageIds: [completion.messageId],
-                    },
-                  );
-                  if (currentDelegatedCompletionDelivery(projection, completion) !== undefined) {
-                    yield* requests.offer(request);
-                  } else {
-                    yield* clearRetryAttempt(retryKey);
-                  }
-                }).pipe(
-                  Effect.catchCause((retryCause) =>
-                    Effect.gen(function* () {
+                  if (request.delegatedCompletion !== undefined) {
+                    const completion = request.delegatedCompletion;
+                    const retryKey = delegatedCompletionRetryKey(request, completion);
+                    const worktreeError = hasManagedWorktreeError(Cause.squash(cause));
+                    const retryDelay = yield* nextRetryDelay(retryKey, worktreeError);
+                    if (retryDelay === null) {
                       yield* Effect.logWarning(
-                        "orchestration-v2.provider-continuation.retry-check-failed",
+                        "orchestration-v2.provider-continuation.retry-exhausted",
                         {
                           threadId: request.threadId,
                           providerThreadId: request.providerThreadId,
-                          cause: retryCause,
+                          parentRunId: completion.parentRunId,
+                          messageId: completion.messageId,
+                          worktreeError,
                         },
                       );
-                      const fallbackDelay = yield* nextRetryDelay(retryKey, false);
-                      if (fallbackDelay === null) {
-                        yield* releaseRequestLatch(request);
-                        return;
+                      yield* clearRetryCheckAttempt(retryKey);
+                      yield* disposeExhaustedDelegatedCompletion(request, completion);
+                      yield* releaseRequestLatch(request);
+                      return;
+                    }
+                    yield* Effect.gen(function* () {
+                      yield* Effect.sleep(`${retryDelay} millis`);
+                      const projection = yield* threads.getThreadRecords(
+                        request.threadId,
+                        ["messages", "runs", "providerTurns"],
+                        {
+                          messageIds: [completion.messageId],
+                        },
+                      );
+                      yield* clearRetryCheckAttempt(retryKey);
+                      if (
+                        currentDelegatedCompletionDelivery(projection, completion) !== undefined
+                      ) {
+                        yield* requests.offer(request);
+                      } else {
+                        yield* clearRetryAttempt(retryKey);
                       }
-                      yield* Effect.sleep(`${fallbackDelay} millis`);
-                      yield* requests.offer(request);
-                    }),
-                  ),
-                  Effect.forkScoped,
-                );
-              } else if (request.clearIfCurrent !== undefined) {
-                yield* request.clearIfCurrent();
-              }
-            }),
+                    }).pipe(
+                      Effect.catchCause((retryCause) =>
+                        Cause.hasInterruptsOnly(retryCause)
+                          ? Effect.interrupt
+                          : Effect.gen(function* () {
+                              yield* Effect.logWarning(
+                                "orchestration-v2.provider-continuation.retry-check-failed",
+                                {
+                                  threadId: request.threadId,
+                                  providerThreadId: request.providerThreadId,
+                                  cause: retryCause,
+                                },
+                              );
+                              const fallbackDelay = yield* nextRetryCheckDelay(
+                                retryKey,
+                                worktreeError,
+                              );
+                              if (fallbackDelay === null) {
+                                yield* clearRetryAttempt(retryKey);
+                                yield* disposeExhaustedDelegatedCompletion(request, completion);
+                                yield* releaseRequestLatch(request);
+                                return;
+                              }
+                              yield* Effect.sleep(`${fallbackDelay} millis`);
+                              yield* requests.offer(request);
+                            }),
+                      ),
+                      Effect.forkScoped,
+                    );
+                  } else if (request.clearIfCurrent !== undefined) {
+                    yield* request.clearIfCurrent();
+                  }
+                }),
           ),
           // A dispatch can wait on its parent's lock, so only its own thread's later requests queue behind it.
           (handled) => continuations.run(request.threadId, handled),

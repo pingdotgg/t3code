@@ -62,6 +62,10 @@ const MobileTransferPreferences = Schema.Struct({
   projectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),
   toolCallVisibility: Schema.optionalKey(ToolCallVisibility),
   workingShelfEnabled: Schema.optionalKey(Schema.Boolean),
+  boringSidebarMultilineRows: Schema.optionalKey(Schema.Boolean),
+  threadContextMenuLayout: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  ),
   useLastProjectForNewThreads: Schema.optionalKey(Schema.Boolean),
   modelFavorites: Schema.optionalKey(ModelFavorites),
   threadListSettledShelfExpanded: Schema.optionalKey(Schema.Boolean),
@@ -81,6 +85,7 @@ const COMMON_CLIENT_PREFERENCES = [
   "toolCallVisibility",
   "branchIssuesExpanded",
   "branchIssuesShowEmpty",
+  "boringSidebarMultilineRows",
 ] as const;
 
 export function mobileClientSettingsForExport(preferences: Preferences): Partial<ClientSettings> {

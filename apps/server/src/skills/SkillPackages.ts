@@ -44,6 +44,7 @@ interface PackageFile {
   readonly path: string;
   readonly hash: string;
   readonly text: string;
+  readonly truncated: boolean;
 }
 export const MAX_SKILL_TEXT_FILE_BYTES = 256 * 1024;
 // Reading a slice of a long document may inspect a bigger file, but never unbounded.
@@ -315,6 +316,7 @@ const make = Effect.gen(function* () {
             path: path.join(relative, name).split(path.sep).join("/"),
             hash: `${info.mode & 0o111}:${digest}`,
             text,
+            truncated: !includeText,
           });
           if (target) {
             yield* fs.writeFile(target, contents);
@@ -516,6 +518,18 @@ const make = Effect.gen(function* () {
       const line = lines[index]!;
       const lineBytes = encoder.encode(line).length;
       if (bytes + lineBytes > MAX_SKILL_TEXT_FILE_BYTES) {
+        if (bytes === 0) {
+          // A single line wider than the chunk limit still returns a valid UTF-8 prefix.
+          let endOffset = 0;
+          let chunkBytes = 0;
+          for (const char of line) {
+            const charBytes = encoder.encode(char).length;
+            if (chunkBytes + charBytes > MAX_SKILL_TEXT_FILE_BYTES) break;
+            chunkBytes += charBytes;
+            endOffset += char.length;
+          }
+          text = line.slice(0, endOffset);
+        }
         truncated = true;
         break;
       }

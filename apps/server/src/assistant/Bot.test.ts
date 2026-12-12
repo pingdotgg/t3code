@@ -1690,28 +1690,29 @@ describe("BotWatchReactor", () => {
           text: "@七喜 帮我盯着这个 PR",
         } as const;
 
-        // The receipt commits, but the first Bot wake dispatch fails after the commit.
-        const first = yield* reactor.routeLeadingMention(mentionInput);
-        assert.isNotNull(first);
-        assert.equal(first!.sequence, 20);
-        const receipt = first!.storedEvents[0]?.event;
+        // First wake fails before committing a receipt, so the caller receives the error and no
+        // false "Sent to Bot" receipt is persisted.
+        const first = yield* reactor.routeLeadingMention(mentionInput).pipe(Effect.result);
+        assert.equal(first._tag, "Failure");
+        assert.equal(committedReceipts.size, 0);
+        assert.equal(dispatchAttempts, 1);
+        assert.equal(wakes.length, 0);
+
+        // Retrying the same commandId delivers the wake and commits the receipt.
+        const retried = yield* reactor.routeLeadingMention(mentionInput);
+        assert.isNotNull(retried);
+        assert.equal(retried!.sequence, 20);
+        const receipt = retried!.storedEvents[0]?.event;
         assert.equal(receipt?.type, "turn-item.updated");
         if (receipt?.type === "turn-item.updated") {
           // A thread with no runs keeps the receipt run-less.
           assert.isNull(receipt.payload.runId);
         }
-        assert.equal(dispatchAttempts, 1);
-        assert.equal(wakes.length, 0);
-
-        // Retrying the same commandId sees `committed: false` but must still deliver the wake.
-        const retried = yield* reactor.routeLeadingMention(mentionInput);
-        assert.isNotNull(retried);
-        assert.equal(retried!.sequence, 20);
         assert.equal(dispatchAttempts, 2);
         assert.equal(wakes.length, 1);
         assert.equal(wakes[0]!.threadId, botThreadId);
 
-        // Once the follow-up completed, replaying the same commandId must not wake Bot again.
+        // Once the wake landed, replaying the same commandId must not wake Bot again.
         const replayed = yield* reactor.routeLeadingMention(mentionInput);
         assert.isNotNull(replayed);
         assert.equal(replayed!.sequence, 20);
@@ -1859,21 +1860,20 @@ describe("BotWatchReactor", () => {
           prepareAttachments: () => {
             claimAttempts += 1;
             return claimAttempts === 1
-              ? Effect.succeed(null)
+              ? Effect.fail("attachment missing")
               : Effect.succeed({ attachments: [claimedAttachment] });
           },
         } as const;
 
-        // The receipt commits, but the claim fails: the wake must not fire and the command must
-        // stay retryable instead of being marked complete without its attachments.
-        const first = yield* reactor.routeLeadingMention(mentionInput);
-        assert.isNotNull(first);
-        assert.equal(first!.sequence, 30);
+        // A failed attachment claim must fail BEFORE committing any receipt or waking Bot.
+        const first = yield* reactor.routeLeadingMention(mentionInput).pipe(Effect.result);
+        assert.equal(first._tag, "Failure");
+        assert.equal(committedReceipts.size, 0);
         assert.equal(claimAttempts, 1);
         assert.equal(dispatchAttempts, 0);
         assert.equal(wakes.length, 0);
 
-        // Retrying the same commandId re-attempts the claim and delivers the attachment.
+        // Retrying the same commandId re-attempts the claim, delivers the attachment, and commits the receipt.
         const retried = yield* reactor.routeLeadingMention(mentionInput);
         assert.isNotNull(retried);
         assert.equal(retried!.sequence, 30);
@@ -1891,6 +1891,114 @@ describe("BotWatchReactor", () => {
         assert.equal(wakes.length, 1);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "anchors leading @bot receipts to the latest visible run instead of rolled_back or queued runs",
+    () =>
+      Effect.gen(function* () {
+        const botThreadId = ThreadId.make("bot:coord-rollback");
+        const codingThreadId = ThreadId.make("thread:coding-rollback");
+        const projectId = ProjectId.make("project:app");
+        const visibleRunId = RunId.make("run:visible-1");
+        const rolledBackRunId = RunId.make("run:rolled-back-2");
+        const queuedRunId = RunId.make("run:queued-3");
+
+        const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [botThreadId, makeThreadShell({ id: botThreadId, projectId, title: "七喜" })],
+          [
+            codingThreadId,
+            makeThreadShell({ id: codingThreadId, projectId, title: "Fix rollback" }),
+          ],
+        ]);
+        const settingsRef = yield* Ref.make<ServerSettingsType>({
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botName: "七喜",
+        });
+
+        const layer = BotWatchReactor.layer.pipe(
+          Layer.provideMerge(MilestoneHub.layer),
+          Layer.provide(
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.empty,
+              dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] } as never),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+              getThreadRecords: () =>
+                Effect.succeed({
+                  runs: [
+                    { id: visibleRunId, ordinal: 1, status: "completed", startedAt: null },
+                    { id: rolledBackRunId, ordinal: 2, status: "rolled_back", startedAt: null },
+                    { id: queuedRunId, ordinal: 3, status: "queued", startedAt: null },
+                  ],
+                }) as never,
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Ref.get(settingsRef),
+              updateSettings: (patch) =>
+                Ref.updateAndGet(settingsRef, (current) => applyBotSettingsPatch(current, patch)),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(ServerEnvironment.ServerEnvironment)({
+              getEnvironmentId: Effect.succeed(ENV_ID),
+            }),
+          ),
+          Layer.provide(Layer.mock(BotService.BotService)({})),
+          Layer.provide(
+            Layer.mock(EventSink.EventSinkV2)({
+              commitCommand: (input) =>
+                Effect.succeed({
+                  committed: true,
+                  cancelledEffectCount: 0,
+                  receipt: {
+                    commandId: input.commandId,
+                    threadId: input.threadId,
+                    commandType: input.commandType,
+                    status: "accepted",
+                    resultSequence: 40,
+                    acceptedAt: input.acceptedAt,
+                    error: null,
+                  },
+                  storedEvents: input.events.map((event) => ({ sequence: 40, event })),
+                } as never),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(IdAllocator.IdAllocatorV2)({
+              allocate: {
+                event: ({ commandId }: { readonly commandId?: CommandId }) =>
+                  Effect.succeed(EventId.make(`event:${String(commandId ?? "none")}`)),
+              } as never,
+              derive: {} as never,
+            }),
+          ),
+          Layer.provide(NodeCrypto.layer),
+        );
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* BotWatchReactor.BotWatchReactor;
+          const result = yield* reactor.routeLeadingMention({
+            commandId: CommandId.make("cmd:rollback-anchor"),
+            messageId: MessageId.make("msg:rollback-anchor"),
+            threadId: codingThreadId,
+            text: "@七喜 看看这里",
+          });
+          assert.isNotNull(result);
+          const receipt = result!.storedEvents[0]?.event;
+          assert.equal(receipt?.type, "turn-item.updated");
+          if (receipt?.type === "turn-item.updated") {
+            assert.equal(receipt.payload.runId, visibleRunId);
+          }
+        }).pipe(Effect.provide(layer));
+      }),
   );
 });
 

@@ -2478,21 +2478,25 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         simultaneousWith={props.simultaneousSwipeGesture}
         threadTitle={thread.title}
       >
-        {(close) => (
-          <Menu
-            accessibilityLabel={rowAccessibilityLabel}
-            actions={
-              triageOnly
-                ? filterThreadListV2RowMenuActions(menuActions, TRIAGE_MENU_ACTION_IDS)
-                : menuActions
-            }
-            longPressAccessibilityLabel={gt`More actions`}
-            onPressAction={handleMenuAction}
-            shouldOpenOnLongPress
-          >
-            {rowContent(close)}
-          </Menu>
-        )}
+        {(close) => {
+          const rowMenuActions = triageOnly
+            ? filterThreadListV2RowMenuActions(menuActions, TRIAGE_MENU_ACTION_IDS)
+            : menuActions;
+          if (rowMenuActions.length === 0) {
+            return rowContent(close);
+          }
+          return (
+            <Menu
+              accessibilityLabel={rowAccessibilityLabel}
+              actions={rowMenuActions}
+              longPressAccessibilityLabel={gt`More actions`}
+              onPressAction={handleMenuAction}
+              shouldOpenOnLongPress
+            >
+              {rowContent(close)}
+            </Menu>
+          );
+        }}
       </ThreadSwipeable>
     </View>
   );

@@ -48,6 +48,9 @@ export function parseBotMentionReceiptMessageId(turnItemId: string): string | nu
 const LEADING_MARKDOWN_LINK = /^@?\[[^[\]\n]{0,512}\]\(([^\s)]{1,240})\)/;
 const LEADING_SEPARATOR = /^[\s,:：，]+/;
 
+const LEADING_TEXT_TRAILING_BOUNDARY = "(?=$|[\\s,:：，;；!！?？)）\\]】。]|\\.(?=$|\\s))";
+const INLINE_TEXT_TRAILING_BOUNDARY = "(?![A-Za-z0-9_/\\-]|\\.[A-Za-z0-9_])";
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -55,8 +58,10 @@ function escapeRegex(value: string): string {
 function hasTextAtMention(text: string, candidate: string): boolean {
   const trimmed = candidate.trim();
   if (trimmed.length === 0) return false;
-  const trailingBoundary = /[A-Za-z0-9_]$/.test(trimmed) ? "(?![A-Za-z0-9_])" : "";
-  const pattern = new RegExp(`(?<![A-Za-z0-9_])@${escapeRegex(trimmed)}${trailingBoundary}`, "giu");
+  const pattern = new RegExp(
+    `(?<![A-Za-z0-9_])@${escapeRegex(trimmed)}${INLINE_TEXT_TRAILING_BOUNDARY}`,
+    "giu",
+  );
   for (const match of text.matchAll(pattern)) {
     if (!isInsideMarkdownCode(text, match.index)) {
       return true;
@@ -68,8 +73,7 @@ function hasTextAtMention(text: string, candidate: string): boolean {
 function matchLeadingTextAtMention(trimmedText: string, candidate: string): number | null {
   const name = candidate.trim();
   if (name.length === 0) return null;
-  const trailingBoundary = /[A-Za-z0-9_]$/.test(name) ? "(?![A-Za-z0-9_])" : "";
-  const pattern = new RegExp(`^@${escapeRegex(name)}${trailingBoundary}`, "iu");
+  const pattern = new RegExp(`^@${escapeRegex(name)}${LEADING_TEXT_TRAILING_BOUNDARY}`, "iu");
   const match = trimmedText.match(pattern);
   return match ? match[0].length : null;
 }
@@ -81,7 +85,7 @@ function contextIdReferencesBot(input: {
   readonly environmentId: EnvironmentId;
 }): boolean {
   const expectedContextId = toKindScopedComposerContextId("thread", input.botThreadId);
-  if (input.contextId === expectedContextId || input.contextId.includes(input.botThreadId)) {
+  if (input.contextId === expectedContextId) {
     return true;
   }
   return (
@@ -168,13 +172,7 @@ export function messageMentionsBot(input: BotMentionMatchInput): boolean {
 
     const expectedContextId = toKindScopedComposerContextId("thread", botThreadId);
     const references = collectComposerContextReferences(text);
-    if (
-      references.some(
-        (ref) =>
-          ref.kind === "thread" &&
-          (ref.contextId === expectedContextId || ref.contextId.includes(botThreadId)),
-      )
-    ) {
+    if (references.some((ref) => ref.kind === "thread" && ref.contextId === expectedContextId)) {
       return true;
     }
 

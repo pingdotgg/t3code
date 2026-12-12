@@ -214,7 +214,7 @@ const SkillAgentEditAction = SkillEditAction.pipe(
         return (
           action.file !== undefined &&
           action.file.length > 0 &&
-          action.file !== "SKILL.md" &&
+          action.file.toLowerCase() !== "skill.md" &&
           action.replaceAll === undefined
         );
       if (hasContent) return action.replaceAll === undefined;
@@ -348,7 +348,14 @@ export const SkillAgentMutation = Schema.Union([
   SkillAgentAction,
   Schema.Struct({
     type: Schema.Literal("batch"),
-    operations: Schema.Array(SkillAgentAction).check(Schema.isMaxLength(200)),
+    operations: Schema.Array(SkillAgentAction).check(
+      Schema.isMaxLength(200),
+      Schema.makeFilter(
+        (operations) =>
+          operations.every((operation) => operation.type !== "edit") ||
+          "Skill edits change the digest and cannot be combined inside a batch; run each edit directly.",
+      ),
+    ),
   }),
 ]);
 export type SkillAgentMutation = typeof SkillAgentMutation.Type;

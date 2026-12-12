@@ -14,6 +14,7 @@ import {
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import { BotPetIcon } from "../bot/BotPetIcon";
+import { setPreferredBotEnvironmentId } from "../../state/bot";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { DEFAULT_BOT_ICON } from "@t3tools/contracts";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
@@ -29,7 +30,7 @@ import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { MaskedView } from "@expo/ui/community/masked-view";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { useIsFocused } from "@react-navigation/native";
+import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   useEffect,
   useId,
@@ -43,6 +44,7 @@ import {
 import {
   Animated as NativeAnimated,
   type ColorValue,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -1210,12 +1212,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         excerpt={notice.botMentionReceipt.excerpt}
         createdAt={row.createdAt}
         iconColor={props.iconSubtleColor}
-        onOpenBot={() =>
-          openLinkedThread({
-            environmentId: String(props.environmentId),
-            threadId: String(notice.botMentionReceipt!.botThreadId),
-          })
-        }
       />
     );
   }
@@ -1947,13 +1943,18 @@ function MobileBotMentionReceiptRow(props: {
   readonly excerpt: string;
   readonly createdAt: string;
   readonly iconColor: ColorValue | undefined;
-  readonly onOpenBot: () => void;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const serverConfig = useEnvironmentServerConfig(props.environmentId);
   const botIcon = serverConfig?.settings.botIcon ?? DEFAULT_BOT_ICON;
   const excerpt = props.excerpt.trim();
   const label = gt`Sent to ${{ name: props.botName }} · supervision on (not added to this thread)`;
+  const openBot = () => {
+    Keyboard.dismiss();
+    setPreferredBotEnvironmentId(props.environmentId);
+    navigation.dispatch(StackActions.push("Bot", { environmentId: props.environmentId }));
+  };
   return (
     <Animated.View
       layout={WORK_LOG_LAYOUT_TRANSITION}
@@ -1964,7 +1965,7 @@ function MobileBotMentionReceiptRow(props: {
         accessibilityRole="link"
         accessibilityLabel={excerpt.length > 0 ? `${label}: ${excerpt}` : label}
         accessibilityHint={gt`Opens ${{ name: props.botName }}`}
-        onPress={props.onOpenBot}
+        onPress={openBot}
       >
         <WorkLogIconSlot>
           <BotPetIcon

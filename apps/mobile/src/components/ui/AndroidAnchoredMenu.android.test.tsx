@@ -457,3 +457,36 @@ it("navigates into a submenu nested inside a displayInline section and returns t
   click("In 1 hour");
   expect(onPressAction).toHaveBeenCalledWith({ nativeEvent: { event: "snooze:1h" } });
 });
+
+it("does not open an overlay or wire long-press when no visible actions exist", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+
+  act(() =>
+    root.render(
+      <>
+        <AndroidAnchoredMenu
+          actions={[{ id: "hidden-only", title: "Hidden", attributes: { hidden: true } }]}
+        >
+          {(open) => <Pressable onPress={open}>Empty trigger</Pressable>}
+        </AndroidAnchoredMenu>
+        <Menu actions={[]} longPressAccessibilityLabel="More actions" shouldOpenOnLongPress>
+          <Pressable>Empty row</Pressable>
+        </Menu>
+        <OverlayPortalHost />
+      </>,
+    ),
+  );
+
+  const buttons = [...container.querySelectorAll("button")];
+  const trigger = buttons.find((node) => node.textContent === "Empty trigger");
+  expect(trigger).toBeDefined();
+  act(() => trigger!.click());
+  // No popup or backdrop button should be mounted inside OverlayPortalHost.
+  expect(container.querySelectorAll("button").length).toBe(buttons.length);
+  const row = buttons.find((node) => node.textContent === "Empty row");
+  expect(row?.getAttribute("data-accessibility-actions")).toBeNull();
+});

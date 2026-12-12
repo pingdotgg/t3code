@@ -2722,6 +2722,32 @@ if (selected === "*" || !selected) {
         expect(discoveredView.files.find((file) => file.path === "SKILL.md")?.after).toContain(
           "Hello world",
         );
+
+        const compactSkill = "---\nname: review\ndescription: Review changes\n---\nCompact\n";
+        const compacted = yield* manager.edit({
+          type: "edit",
+          id: skillId,
+          digest: managedView.digest,
+          content: compactSkill,
+        });
+        yield* manager.edit({
+          type: "edit",
+          id: skillId,
+          digest: compacted.digest,
+          file: "references/oversized.md",
+          content: "x".repeat(9000),
+        });
+        const truncatedSecondary = yield* manager.inspect({
+          type: "view",
+          source: { id: skillId },
+        });
+        expect(truncatedSecondary.files.find((file) => file.path === "SKILL.md")?.after).toBe(
+          compactSkill,
+        );
+        expect(
+          truncatedSecondary.files.find((file) => file.path === "references/oversized.md")?.after,
+        ).toBe("");
+        expect(truncatedSecondary.truncated).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -2912,6 +2938,7 @@ if (selected === "*" || !selected) {
     Effect.gen(function* () {
       const { fs, directory, source, stateDir, target, manager, install } = yield* harness;
       yield* fs.writeFileString(`${source}/blob.bin`, "a\u0000b");
+      yield* fs.writeFile(`${source}/non-utf8.txt`, new Uint8Array([0xff, 0xfe, 0x61]));
       yield* install;
       const id = (yield* manager.snapshot).skills[0]!.id;
       const originalDigest = (yield* manager.snapshot).skills[0]!.activeDigest!;
@@ -2959,6 +2986,14 @@ if (selected === "*" || !selected) {
         { type: "edit", id, digest: advanced.digest, file: "SKILL.md", delete: true },
         "invalid-package",
       );
+      const lowercaseDelete = yield* manager
+        .edit({ type: "edit", id, digest: advanced.digest, file: "skill.md", delete: true })
+        .pipe(Effect.result);
+      expect(lowercaseDelete._tag).toBe("Failure");
+      if (lowercaseDelete._tag === "Failure") {
+        expect(lowercaseDelete.failure.reason).toBe("invalid-package");
+        expect(lowercaseDelete.failure.diagnostics).toBe("SKILL.md cannot be deleted.");
+      }
       yield* reject(
         { type: "edit", id, digest: advanced.digest, content: "x", oldText: "y", newText: "z" },
         "invalid-package",
@@ -3004,6 +3039,20 @@ if (selected === "*" || !selected) {
         { type: "edit", id, digest: advanced.digest, file: "blob.bin", oldText: "a", newText: "c" },
         "invalid-package",
       );
+      yield* reject(
+        {
+          type: "edit",
+          id,
+          digest: advanced.digest,
+          file: "non-utf8.txt",
+          oldText: "a",
+          newText: "b",
+        },
+        "invalid-package",
+      );
+      expect(Array.from(yield* fs.readFile(`${target}/review/non-utf8.txt`))).toEqual([
+        0xff, 0xfe, 0x61,
+      ]);
       yield* reject(
         { type: "edit", id: "missing-skill", digest: advanced.digest, content: "x" },
         "not-found",
@@ -3263,5 +3312,148 @@ if (selected === "*" || !selected) {
       // The original source is untouched by managed edits.
       expect(yield* fs.readFileString(`${source}/SKILL.md`)).toContain("Review it.");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("strips stale pendingActivation on edit so restart does not revert the edit", () =>
+    Effect.gen(function* () {
+      const { fs, target, manager, install, sql, restart } = yield* harness;
+      yield* install;
+      const skill = (yield* manager.snapshot).skills[0]!;
+      const originalDigest = skill.activeDigest!;
+      const originalWorkKey = skill.workKey!;
+      const rows = yield* sql<{ readonly payload: string }>`SELECT payload FROM skill_catalog`;
+      const catalog = JSON.parse(rows[0]!.payload);
+      catalog.skills[0].pendingActivation = {
+        digest: originalDigest,
+        workKey: originalWorkKey,
+      };
+      catalog.skills[0].status = "failed";
+      catalog.skills[0].failureReason = "interrupted";
+      yield* sql`UPDATE skill_catalog SET payload = ${JSON.stringify(catalog)}`;
+
+      const reloaded = yield* restart;
+      const editedText = "---\nname: review\ndescription: Edited\n---\nKeep after restart\n";
+      const edited = yield* reloaded.edit({
+        type: "edit",
+        id: skill.id,
+        digest: originalDigest,
+        content: editedText,
+      });
+      expect((yield* reloaded.snapshot).skills[0]?.pendingActivation).toBeUndefined();
+
+      const afterRestart = yield* restart;
+      yield* afterRestart.drain;
+      expect((yield* afterRestart.snapshot).skills[0]?.activeDigest).toBe(edited.digest);
+      expect(yield* fs.readFileString(`${target}/review/SKILL.md`)).toBe(editedText);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("validates edit actions inside mutate before queueing jobs", () =>
+    Effect.gen(function* () {
+      const { manager, install } = yield* harness;
+      yield* install;
+      const skill = (yield* manager.snapshot).skills[0]!;
+      const jobsBefore = (yield* manager.snapshot).jobs?.length ?? 0;
+      const failed = yield* manager
+        .mutate({
+          type: "batch",
+          operations: [
+            {
+              type: "edit",
+              id: skill.id,
+              digest: skill.activeDigest!,
+              file: "../escape.md",
+              content: "bad",
+            },
+          ],
+        })
+        .pipe(Effect.result);
+      expect(failed._tag).toBe("Failure");
+      if (failed._tag === "Failure") expect(failed.failure.reason).toBe("invalid-package");
+      expect((yield* manager.snapshot).jobs?.length ?? 0).toBe(jobsBefore);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "clears failureDiagnostics and choices on origin rebind while preserving target-disabled and unactivated failures",
+    () =>
+      Effect.gen(function* () {
+        const { source, manager, install, sql, restart } = yield* harness;
+        yield* install;
+        const skill = (yield* manager.snapshot).skills[0]!;
+        const setSkillFields = (patch: Record<string, unknown>) =>
+          Effect.gen(function* () {
+            const rows = yield* sql<{
+              readonly payload: string;
+            }>`SELECT payload FROM skill_catalog`;
+            const catalog = JSON.parse(rows[0]!.payload);
+            catalog.skills[0] = { ...catalog.skills[0], ...patch };
+            yield* sql`UPDATE skill_catalog SET payload = ${JSON.stringify(catalog)}`;
+          });
+
+        // Origin failure with stale diagnostics & choices clears everything on rebind.
+        yield* setSkillFields({
+          status: "failed",
+          failure: "Skill storage could not be accessed.",
+          failureReason: "io",
+          failureDiagnostics: "ENOENT: old path",
+          choices: ["old-choice"],
+        });
+        let active = yield* restart;
+        yield* active.mutate({
+          type: "origin",
+          id: skill.id,
+          sourceId: "local",
+          locator: source,
+          skill: "",
+        });
+        yield* active.drain;
+        let current = (yield* active.snapshot).skills[0]!;
+        expect(current.status).toBe("ready");
+        expect(current.failure).toBeNull();
+        expect(current.failureReason).toBeNull();
+        expect(current.failureDiagnostics).toBeNull();
+        expect(current.choices).toEqual([]);
+
+        // target-disabled is a usage-location failure and must remain failed on origin rebind.
+        yield* setSkillFields({
+          status: "failed",
+          failure: "Selected target is disabled.",
+          failureReason: "target-disabled",
+        });
+        active = yield* restart;
+        yield* active.mutate({
+          type: "origin",
+          id: skill.id,
+          sourceId: "local",
+          locator: source,
+          skill: "",
+        });
+        yield* active.drain;
+        current = (yield* active.snapshot).skills[0]!;
+        expect(current.status).toBe("failed");
+        expect(current.failureReason).toBe("target-disabled");
+
+        // An unactivated failed skill (activeDigest === null) must keep its failure details.
+        yield* setSkillFields({
+          activeDigest: null,
+          status: "failed",
+          failure: "Skill storage could not be accessed.",
+          failureReason: "io",
+        });
+        active = yield* restart;
+        yield* active.mutate({
+          type: "origin",
+          id: skill.id,
+          sourceId: "local",
+          locator: source,
+          skill: "",
+        });
+        yield* active.drain;
+        current = (yield* active.snapshot).skills[0]!;
+        expect(current.status).toBe("failed");
+        expect(current.failure).toBe("Skill storage could not be accessed.");
+        expect(current.failureReason).toBe("io");
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

@@ -841,7 +841,7 @@ const make = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         return nextAt <= now
           ? CYCLE_ACTIVE_INTERVAL_MS
-          : Math.min(CYCLE_IDLE_INTERVAL_MS, nextAt - now);
+          : Math.max(CYCLE_ACTIVE_INTERVAL_MS, Math.min(CYCLE_IDLE_INTERVAL_MS, nextAt - now));
       }),
     );
   });

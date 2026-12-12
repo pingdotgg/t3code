@@ -184,9 +184,14 @@ const make = Effect.gen(function* () {
                 cwd: checkoutRoot,
                 args: ["status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal"],
                 allowNonZeroExit: true,
+                maxOutputBytes: 16 * 1024 * 1024,
               })
               .pipe(Effect.option);
-            if (Option.isNone(listed) || listed.value.exitCode !== 0) {
+            if (
+              Option.isNone(listed) ||
+              listed.value.exitCode !== 0 ||
+              listed.value.stdoutTruncated
+            ) {
               return yield* firstError;
             }
             const resolvedRoot = path.resolve(checkoutRoot);
@@ -573,14 +578,21 @@ const make = Effect.gen(function* () {
     if (blocked !== null) return yield* new ManagedWorktreeError({ detail: blocked });
   });
   // Read-only precheck for listing; returning a reason avoids recording expected busy states as failed trace spans.
-  const idleBlockReasonFromSnapshot = (group: Group, snapshot: IdleSnapshot): string | null => {
+  const idleBlockReasonFromSnapshot = (
+    group: Group,
+    snapshot: IdleSnapshot,
+    options?: { readonly ignorePendingBackgroundTasks?: boolean | undefined },
+  ): string | null => {
     if (group.paths.some((root) => contains(root, snapshot.serverDirectory)))
       return "This worktree hosts the running T3 server.";
     for (const thread of group.threads) {
       if (thread.deletedAt !== null) continue;
       if (snapshot.busyThreadIds.has(thread.id))
         return `${thread.title}: stop the task and cancel queued messages first.`;
-      if (snapshot.pendingBackgroundTaskThreadIds.has(thread.id))
+      if (
+        !options?.ignorePendingBackgroundTasks &&
+        snapshot.pendingBackgroundTaskThreadIds.has(thread.id)
+      )
         return `${thread.title}: background tasks are still running.`;
     }
     if (group.paths.some((root) => snapshot.activeTerminalCwds.some((cwd) => contains(root, cwd))))
@@ -1034,8 +1046,15 @@ const make = Effect.gen(function* () {
       }
     }
     const missing = resources.filter((resource) => !resource.present).length;
-    const restoreIdleReason =
+    const nonBackgroundIdleReason =
       saved !== undefined && idleReason !== null
+        ? idleBlockReasonFromSnapshot(group, context.idleSnapshot, {
+            ignorePendingBackgroundTasks: true,
+          })
+        : idleReason;
+    // Only re-check live idle state when pending background tasks are the sole snapshot blocker.
+    const restoreIdleReason =
+      saved !== undefined && idleReason !== null && nonBackgroundIdleReason === null
         ? yield* idleBlockReason(group, { allowOwedDelegatedCompletion: true }).pipe(
             Effect.catch((cause) => Effect.succeed(failure(cause).message)),
           )

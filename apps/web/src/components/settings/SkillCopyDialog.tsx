@@ -200,7 +200,7 @@ export function SkillCopyDialog({
                   {t("{count} skills", { count: items.length })}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {t("Current version and update source")}
+                  {t("Current version and portable update source")}
                 </span>
               </div>
               {items.map((item) => {

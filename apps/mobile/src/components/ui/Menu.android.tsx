@@ -1,11 +1,14 @@
 import * as Haptics from "expo-haptics";
 import { cloneElement, isValidElement, type ReactElement } from "react";
 import type { AccessibilityActionEvent, PressableProps } from "react-native";
-import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { AndroidAnchoredMenu, hasVisibleMenuActions } from "./AndroidAnchoredMenu.android";
 import type { MenuProps } from "./Menu.types";
 
 export function Menu(props: MenuProps) {
   if (props.shouldOpenOnLongPress && isValidElement(props.children)) {
+    if (!hasVisibleMenuActions(props.actions)) {
+      return props.children;
+    }
     const child = props.children as ReactElement<
       Pick<PressableProps, "accessibilityActions" | "onAccessibilityAction" | "onLongPress">
     >;
