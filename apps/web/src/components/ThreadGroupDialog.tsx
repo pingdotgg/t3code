@@ -108,27 +108,6 @@ export function useSetThreadGroups() {
   };
 }
 
-/** One existing group the add dialog offers: a button row showing the group's name. */
-export function ThreadGroupChoice(props: {
-  group: ThreadGroup;
-  disabled: boolean;
-  onChoose: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={props.disabled}
-      onClick={props.onChoose}
-      className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
-    >
-      <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="truncate" dir={textDirection(props.group.name)}>
-        {props.group.name}
-      </span>
-    </button>
-  );
-}
-
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
   const shells = useThreadShells();
@@ -222,12 +201,18 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                       g.name.toLowerCase().includes(name.trim().toLowerCase()),
                   )
                   .map((g) => (
-                    <ThreadGroupChoice
+                    <button
                       key={g.id}
-                      group={g}
+                      type="button"
                       disabled={busy}
-                      onChoose={() => void apply(g)}
-                    />
+                      onClick={() => void apply(g)}
+                      className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
+                    >
+                      <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate" dir={textDirection(g.name)}>
+                        {g.name}
+                      </span>
+                    </button>
                   ))}
               </div>
             ) : null}
