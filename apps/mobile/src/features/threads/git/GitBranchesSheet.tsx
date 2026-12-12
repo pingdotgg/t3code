@@ -1,3 +1,4 @@
+import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -65,6 +66,7 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
   const [worktreeBaseBranchOverride, setWorktreeBaseBranchOverride] = useState<string | null>(null);
   const worktreeBaseBranch =
     worktreeBaseBranchOverride ?? (currentBranch === null ? "main" : currentBranch);
+  const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranchName, setWorktreeBranchName] = useState("");
 
   const isThisCheckout = (branch: (typeof availableBranches)[number]) =>
@@ -129,11 +131,10 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
           disabled={
             !canChangeThreadBranch ||
             busy ||
-            worktreeBaseBranch.trim().length === 0 ||
+            baseBranch.length === 0 ||
             worktreeBranchName.trim().length === 0
           }
           onPress={() => {
-            const baseBranch = worktreeBaseBranch.trim();
             const newBranch = worktreeBranchName.trim();
             if (baseBranch.length === 0 || newBranch.length === 0) return;
             void gitActions

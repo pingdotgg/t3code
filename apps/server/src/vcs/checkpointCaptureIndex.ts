@@ -174,6 +174,169 @@ export const make = (
     },
   );
 
+  /** Whether a capture stages a path, given from the working-tree root. Undefined to rebuild. */
+  const stagedPaths = (input: {
+    readonly prefix: string;
+    readonly excludePaths: ReadonlyArray<string>;
+  }) => {
+    const excluded = input.excludePaths.map(
+      (entry) => `${input.prefix}${entry.replace(/^\.\//, "").replace(/\/+$/, "")}`,
+    );
+    if (excluded.some((entry) => entry === input.prefix || /(?:^|\/)\.\.(?:\/|$)/.test(entry))) {
+      return undefined;
+    }
+    return (entryPath: string) =>
+      entryPath.startsWith(input.prefix) &&
+      !excluded.some((entry) => entryPath === entry || entryPath.startsWith(`${entry}/`));
+  };
+
+  /**
+   * Of captured paths HEAD lacks, the ones `git add -A` would leave out of a rebuilt index, where
+   * they are untracked: it skips them once ignored, and stages a directory that became a
+   * repository as one gitlink. Undefined when Git cannot say.
+   */
+  const noLongerStaged = Effect.fnUntraced(function* (
+    topLevel: string,
+    paths: ReadonlyArray<string>,
+  ) {
+    // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
+    const stdin = paths.map((entryPath) => `./${entryPath}\0`).join("");
+    const ignored = yield* execute({
+      operation,
+      cwd: topLevel,
+      args: ["check-ignore", "--no-index", "-z", "--stdin"],
+      stdin,
+      allowNonZeroExit: true,
+      maxOutputBytes: Buffer.byteLength(stdin),
+      outputMode: "error",
+    });
+    if (ignored.exitCode > 1) return undefined;
+    const ignoredPaths = new Set(
+      ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
+    );
+    const directories = new Set<string>();
+    for (const entryPath of paths) {
+      for (
+        let end = entryPath.lastIndexOf("/");
+        end > 0 && !directories.has(entryPath.slice(0, end));
+        end = entryPath.lastIndexOf("/", end - 1)
+      ) {
+        directories.add(entryPath.slice(0, end));
+      }
+    }
+    const repositories = new Set<string>();
+    yield* Effect.forEach(
+      directories,
+      (directory) =>
+        fileSystem.exists(path.join(topLevel, directory, ".git")).pipe(
+          Effect.map((exists) => {
+            if (exists) repositories.add(directory);
+          }),
+        ),
+      { concurrency: 64, discard: true },
+    );
+    const insideRepository = (entryPath: string) => {
+      for (
+        let end = entryPath.lastIndexOf("/");
+        end > 0;
+        end = entryPath.lastIndexOf("/", end - 1)
+      ) {
+        if (repositories.has(entryPath.slice(0, end))) return true;
+      }
+      return false;
+    };
+    return new Set(
+      paths.filter((entryPath) => ignoredPaths.has(entryPath) || insideRepository(entryPath)),
+    );
+  });
+
+  /**
+   * Of captured paths HEAD lacks, the ones no longer spelled as on disk. Where the filesystem
+   * ignores case or Unicode normalization, `git add -A` matches a renamed file to the kept entry
+   * and keeps its old spelling; a rebuilt index records the new one.
+   */
+  const respelled = Effect.fn("GitVcsDriver.checkpoints.respelledCapturePaths")(function* (
+    topLevel: string,
+    paths: ReadonlyArray<string>,
+    fingerprint: string,
+    head: string,
+  ) {
+    // The fingerprint starts with the capture's Git config.
+    const ignoreCase = lastConfigValue(fingerprint, "core.ignorecase");
+    const precompose = lastConfigValue(fingerprint, "core.precomposeunicode");
+    const ignoresCase = ignoreCase !== undefined && gitBool(ignoreCase);
+    if (!ignoresCase && precompose === undefined) {
+      return new Set<string>();
+    }
+    // Git reads names from disk as NFC then, so only a change beyond normalization respells.
+    const normalize =
+      precompose !== undefined && gitBool(precompose)
+        ? (name: string) => name.normalize("NFC")
+        : (name: string) => name;
+    const directories = new Set([""]);
+    for (const entryPath of paths) {
+      for (let end = entryPath.indexOf("/"); end !== -1; end = entryPath.indexOf("/", end + 1)) {
+        directories.add(entryPath.slice(0, end));
+      }
+    }
+    const listings = new Map<string, Set<string>>();
+    yield* Effect.forEach(
+      directories,
+      (directory) =>
+        fileSystem.readDirectory(path.join(topLevel, directory)).pipe(
+          Effect.map((names) => {
+            listings.set(directory, new Set(names.map(normalize)));
+          }),
+          Effect.ignore,
+        ),
+      { concurrency: 64, discard: true },
+    );
+    const misspelled = (names: ReadonlyArray<string>, index: number) =>
+      !listings.get(names.slice(0, index).join("/"))?.has(normalize(names[index] ?? ""));
+    const suspects = paths.filter((entryPath) =>
+      entryPath.split("/").some((_name, index, names) => misspelled(names, index)),
+    );
+    const folders = new Set<string>();
+    for (const entryPath of suspects) {
+      const names = entryPath.split("/");
+      for (let index = 0; index < names.length - 1; index += 1) {
+        if (misspelled(names, index)) folders.add(names.slice(0, index + 1).join("/"));
+      }
+    }
+    if (folders.size === 0 || !ignoresCase) return new Set(suspects);
+    // With core.ignorecase, Git spells a new file's folders as HEAD does, whatever the disk
+    // says, so a folder HEAD tracks under this spelling is not a rename.
+    const listed = yield* execute({
+      operation,
+      cwd: topLevel,
+      args: ["ls-tree", "-d", "--name-only", "-z", head, "--", ...folders],
+      env: { GIT_LITERAL_PATHSPECS: "1" },
+      allowNonZeroExit: true,
+      maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+      outputMode: "truncate",
+    });
+    const tracked = new Set<string>();
+    if (listed.exitCode === 0 && !listed.stdoutTruncated) {
+      // A folder listed with one beneath it is reported only through the deeper one.
+      for (const folder of listed.stdout.split("\0")) {
+        for (let end = folder.length; end > 0; end = folder.lastIndexOf("/", end - 1)) {
+          tracked.add(folder.slice(0, end));
+        }
+      }
+    }
+    return new Set(
+      suspects.filter((entryPath) =>
+        entryPath
+          .split("/")
+          .some(
+            (_name, index, names) =>
+              misspelled(names, index) &&
+              (index === names.length - 1 || !tracked.has(names.slice(0, index + 1).join("/"))),
+          ),
+      ),
+    );
+  });
+
   /**
    * Moves the scope's index to `indexFile` and makes it hold exactly what a rebuilt index would
    * before `git add`: HEAD outside the staged pathspec, and inside it every previously captured
@@ -209,15 +372,8 @@ export const make = (
       ) {
         return undefined;
       }
-      const excluded = input.excludePaths.map(
-        (entry) => `${input.prefix}${entry.replace(/^\.\//, "").replace(/\/+$/, "")}`,
-      );
-      if (excluded.some((entry) => entry === input.prefix || /(?:^|\/)\.\.(?:\/|$)/.test(entry))) {
-        return undefined;
-      }
-      const staged = (entryPath: string) =>
-        entryPath.startsWith(input.prefix) &&
-        !excluded.some((entry) => entryPath === entry || entryPath.startsWith(`${entry}/`));
+      const staged = stagedPaths(input);
+      if (staged === undefined) return undefined;
 
       const diff = yield* execute({
         operation,
@@ -266,56 +422,17 @@ export const make = (
       }
 
       if (candidates.length > 0) {
-        // Paths HEAD lacks are untracked to a rebuilt index: add -A skips them once ignored,
-        // and stages a directory that became a repository as one gitlink.
-        // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
-        const stdin = candidates.map((entry) => `./${entry.path}\0`).join("");
-        const ignored = yield* execute({
-          operation,
-          cwd: input.topLevel,
-          args: ["check-ignore", "--no-index", "-z", "--stdin"],
-          stdin,
-          allowNonZeroExit: true,
-          maxOutputBytes: Buffer.byteLength(stdin),
-          outputMode: "error",
-        });
-        if (ignored.exitCode > 1) return undefined;
-        const ignoredPaths = new Set(
-          ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
+        const candidatePaths = candidates.map((entry) => entry.path);
+        const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
+        if (dropped === undefined) return undefined;
+        const renamed = yield* respelled(
+          input.topLevel,
+          candidatePaths,
+          input.fingerprint,
+          input.head,
         );
-        const directories = new Set<string>();
         for (const entry of candidates) {
-          for (
-            let end = entry.path.lastIndexOf("/");
-            end > 0 && !directories.has(entry.path.slice(0, end));
-            end = entry.path.lastIndexOf("/", end - 1)
-          ) {
-            directories.add(entry.path.slice(0, end));
-          }
-        }
-        const repositories = new Set<string>();
-        yield* Effect.forEach(
-          directories,
-          (directory) =>
-            fileSystem.exists(path.join(input.topLevel, directory, ".git")).pipe(
-              Effect.map((exists) => {
-                if (exists) repositories.add(directory);
-              }),
-            ),
-          { concurrency: 64, discard: true },
-        );
-        const insideRepository = (entryPath: string) => {
-          for (
-            let end = entryPath.lastIndexOf("/");
-            end > 0;
-            end = entryPath.lastIndexOf("/", end - 1)
-          ) {
-            if (repositories.has(entryPath.slice(0, end))) return true;
-          }
-          return false;
-        };
-        for (const entry of candidates) {
-          if (ignoredPaths.has(entry.path) || insideRepository(entry.path)) {
+          if (dropped.has(entry.path) || renamed.has(entry.path)) {
             updates.push(`0 ${entry.oid}\t${entry.path}`);
           } else {
             kept.add(entry.oid);
@@ -354,6 +471,124 @@ export const make = (
       return meta.tree;
     },
     Effect.orElseSucceed(() => undefined),
+  );
+
+  /**
+   * Whether a capture now would write `tree` again: the scope's index is the one that wrote it,
+   * and the `git add -A` of a capture would change nothing a rebuilt index would not also hold.
+   * It only reads, so the index stays as it is for the next capture. False when Git cannot say.
+   */
+  const unchanged = Effect.fn("GitVcsDriver.checkpoints.captureIndexUnchanged")(
+    function* <E>(input: {
+      readonly location: Location;
+      /** Read only once the index is known to be the tree's. */
+      readonly fingerprint: Effect.Effect<string, E>;
+      readonly topLevel: string;
+      readonly prefix: string;
+      readonly excludePaths: ReadonlyArray<string>;
+      /** The commit the index was captured on. */
+      readonly head: string;
+      readonly tree: string;
+      readonly indexConfig: ReadonlyArray<string>;
+    }) {
+      const { directory } = input.location;
+      const meta = yield* decodeMeta(
+        yield* fileSystem.readFileString(path.join(directory, "meta.json")),
+      );
+      if (
+        meta.tree !== input.tree ||
+        meta.scope !== input.location.scope ||
+        meta.cwd !== input.location.cwd ||
+        meta.fingerprint !== (yield* input.fingerprint)
+      ) {
+        return false;
+      }
+      const staged = stagedPaths(input);
+      if (staged === undefined) return false;
+      // The first column compares the index with HEAD, the second the files with the index.
+      const status = yield* execute({
+        operation,
+        cwd: input.location.cwd,
+        args: [
+          ...input.indexConfig,
+          "status",
+          "--porcelain=v2",
+          "--branch",
+          "-z",
+          "--no-renames",
+          "--untracked-files=all",
+          // A gitlink records the commit a nested checkout is on, not the files in it.
+          "--ignore-submodules=dirty",
+          "--",
+          ".",
+        ],
+        // A status that refreshes the index would rewrite the timestamp its racy check reads.
+        env: {
+          GIT_INDEX_FILE: path.join(directory, `index.${meta.tree}`),
+          GIT_OPTIONAL_LOCKS: "0",
+        },
+        maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+        outputMode: "truncate",
+      });
+      if (status.stdoutTruncated) return false;
+      let head: string | undefined;
+      const added: string[] = [];
+      const deleted: string[] = [];
+      for (const record of status.stdout.split("\0")) {
+        if (record === "") continue;
+        if (record.startsWith("# ")) {
+          if (record.startsWith("# branch.oid ")) head = record.slice(13);
+          continue;
+        }
+        if (record.startsWith("? ")) {
+          if (staged(record.slice(2))) return false;
+          continue;
+        }
+        // "1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>"; an unmerged entry is a change.
+        const fields = record.split(" ");
+        if (fields[0] !== "1" || fields.length < 9) return false;
+        const [, state = "", , , indexMode] = fields;
+        const entryPath = fields.slice(8).join(" ");
+        if (!staged(entryPath)) {
+          // A capture holds HEAD's entry for a path it does not stage.
+          if (state[0] !== ".") return false;
+          continue;
+        }
+        if (state[1] !== ".") return false;
+        if (state[0] !== "A" && state[0] !== "D") continue;
+        // U+FFFD marks a name that is not UTF-8, which the checks below could not look up.
+        if (entryPath.includes("\uFFFD")) return false;
+        if (state[0] === "D") {
+          deleted.push(entryPath);
+          continue;
+        }
+        // A rebuilt index stages a nested checkout HEAD lacks afresh; claim drops it for that.
+        if (indexMode === "160000") return false;
+        added.push(entryPath);
+      }
+      if (head !== input.head) return false;
+      // Status lists a file that came back as untracked, unless it is ignored; add -A stages it
+      // either way, since HEAD tracks it.
+      const restored = yield* Effect.forEach(
+        deleted,
+        (entryPath) => {
+          const file = path.join(input.topLevel, entryPath);
+          return fileSystem.exists(file).pipe(
+            // A dangling symlink does not exist to a stat that follows it.
+            Effect.flatMap((exists) =>
+              exists ? Effect.succeed(true) : Effect.isSuccess(fileSystem.readLink(file)),
+            ),
+          );
+        },
+        { concurrency: 64 },
+      );
+      if (restored.includes(true)) return false;
+      if (added.length === 0) return true;
+      if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
+        return false;
+      return (yield* noLongerStaged(input.topLevel, added))?.size === 0;
+    },
+    Effect.orElseSucceed(() => false),
   );
 
   /** Throws a capture's index away when `git add` may have trusted stale conversion rules. */
@@ -449,5 +684,5 @@ export const make = (
       ),
   );
 
-  return { locate, fingerprint, claim, attributesChanged, save };
+  return { locate, fingerprint, claim, unchanged, attributesChanged, save };
 };

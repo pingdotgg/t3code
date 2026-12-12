@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures write a native session database.
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
@@ -47,7 +46,7 @@ export const invokeStep = (input: {
       ),
     ),
   );
-export const plannerStep = (callIds: ReadonlyArray<string>) =>
+const plannerStep = (callIds: ReadonlyArray<string>) =>
   proto(field(20, proto(...callIds.map((id) => field(7, toolCall(id))))));
 
 export const transcriptLines = [

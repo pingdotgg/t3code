@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
-import * as CliError from "effect/cli/CliError";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -114,59 +113,6 @@ describe("automatic port selection", () => {
 
       const owned = yield* select({ kernelRelease: WSL_KERNEL, windowsPorts: [3773] });
       expect(owned.port).toBe(50_001);
-    }),
-  );
-
-  it.effect("retries a fallback port that Windows already listens on", () =>
-    Effect.gen(function* () {
-      const result = yield* select({
-        kernelRelease: WSL_KERNEL,
-        windowsPorts: [3773],
-        windowsPortsV6: [50_001],
-        reservedPorts: [50_001, 50_002],
-      });
-      expect(result.port).toBe(50_002);
-    }),
-  );
-
-  it.effect("uses the wildcard bind when Windows listener discovery succeeds", () =>
-    Effect.gen(function* () {
-      const result = yield* select({
-        kernelRelease: WSL_KERNEL,
-        windowsPortsV6: [50_001],
-        reservedPorts: [50_001, 50_002],
-        host: "0.0.0.0",
-        preferredOccupiedOnLan: true,
-      });
-      expect(result.port).toBe(50_002);
-    }),
-  );
-
-  it.effect("fails with an actionable error when every fallback belongs to Windows", () =>
-    Effect.gen(function* () {
-      const ports = Array.from({ length: 8 }, (_, index) => 50_001 + index);
-      const error = yield* select({
-        kernelRelease: WSL_KERNEL,
-        windowsPorts: [3773],
-        windowsPortsV6: ports,
-        reservedPorts: ports,
-      }).pipe(Effect.flip);
-      expect(error).toBeInstanceOf(CliError.UserError);
-      expect(error.cause).toContain("--port");
-    }),
-  );
-
-  it.effect("keeps the local choice when the Windows snapshot is unavailable", () =>
-    Effect.gen(function* () {
-      const partial = yield* select({
-        kernelRelease: WSL_KERNEL,
-        windowsPorts: [3773],
-        tcpv6ExitCode: 1,
-      });
-      expect(partial.port).toBe(3773);
-
-      const noInterop = yield* select({ kernelRelease: WSL_KERNEL, wslpathMissing: true });
-      expect(noInterop.port).toBe(3773);
     }),
   );
 

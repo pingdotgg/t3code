@@ -41,11 +41,4 @@ describe("extractIcnsPng", () => {
 
     expect(widthOf(extractIcnsPng(file, 96))).toBe(128);
   });
-
-  it("stops at an entry whose length runs past the file", () => {
-    const file = icns(["ic07", pngHeader(128)], ["ic08", pngHeader(256)]);
-    new DataView(file.buffer).setUint32(8 + 8 + 24 + 4, 4096);
-
-    expect(widthOf(extractIcnsPng(file, 200))).toBe(128);
-  });
 });

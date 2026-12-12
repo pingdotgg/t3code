@@ -6,12 +6,15 @@ import { m } from "../i18n/messages";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@t3tools/contracts";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
+import { imageMimeType } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
 import {
   convertPastedImagesToAttachments,
+  createComposerFileAttachment,
   createPastedTextComposerAttachment,
   pickComposerFiles,
   pickComposerMedia,
+  type ComposerMediaSource,
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
@@ -23,11 +26,15 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { loadResizeImageAttachments } from "./preferences";
+import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
   readonly serverConfig: ServerConfig | null | undefined;
   readonly locked?: boolean;
+  /** A queued message being edited keeps its attachments outside the draft. */
+  readonly existingAttachmentNames?: ReadonlyArray<string>;
 }) {
   const reservedNames = useRef(new Map<string, Set<string>>());
   const capabilities = props.serverConfig?.environment.capabilities;
@@ -45,7 +52,11 @@ export function useComposerAttachmentActions(props: {
       );
       return 0;
     }
-    return appendComposerDraftAttachments(key, attachments, { appendReference: true, insertion });
+    return appendComposerDraftAttachments(key, attachments, {
+      appendReference: true,
+      skipImageReferencesWithoutText: true,
+      insertion,
+    });
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
   const withDraftOperation = async <T>(key: string, work: (signal: AbortSignal) => Promise<T>) => {
@@ -65,14 +76,16 @@ export function useComposerAttachmentActions(props: {
     ];
     if (problems.length) Dialog.alert(title, problems.join("\n\n"));
   };
-  const onPickDraftMedia = async () => {
+  const onPickDraftMedia = async (source: ComposerMediaSource) => {
     const key = props.draftKey;
     if (!key || props.locked) return;
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerMedia({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+        source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach photo or video")),
@@ -97,6 +110,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerFiles({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         maxBytes,
+        resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach file")),
@@ -111,7 +125,10 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     return withDraftOperation(key, async (signal) => {
       try {
-        const result = await convertPastedImagesToAttachments({ uris });
+        const result = await convertPastedImagesToAttachments({
+          uris,
+          resizeImages: await loadResizeImageAttachments(),
+        });
         const rejected = await append(key, signal, result.attachments, insertion);
         report(m(msg("Could not paste images")), result.error, rejected);
         if (signal.aborted) return false;
@@ -127,15 +144,59 @@ export function useComposerAttachmentActions(props: {
       }
     });
   };
+  const onAttachPreviewFile: AttachPreviewFile = async (loadFile) => {
+    const key = props.draftKey;
+    if (!key || props.locked) return;
+    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    const insertion = captureComposerDraftInsertion(key);
+    await withDraftOperation(key, async (signal) => {
+      const file = await loadFile(signal);
+      if (!file) return;
+      if (signal.aborted) {
+        file.dispose();
+        return;
+      }
+      if (!file.mimeType.startsWith("image/") && imageMimeType(file) === null) {
+        // Videos, PDFs and other files take the file picker's path.
+        if (maxBytes === undefined) {
+          file.dispose();
+          throw new Error(m(msg("This server does not support file attachments.")));
+        }
+        const attachment = await createComposerFileAttachment({
+          uri: file.uri,
+          name: file.name,
+          mimeType: file.mimeType || "application/octet-stream",
+          sizeBytes: null,
+          maxBytes: clampFileAttachmentUploadBytes(maxBytes),
+        }).finally(file.dispose);
+        const rejected = await append(key, signal, [attachment], insertion);
+        if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
+        if (!signal.aborted) report(m(msg("Could not attach file")), null, rejected);
+        return;
+      }
+      const result = await convertPastedImagesToAttachments({
+        uris: [file.uri],
+        previewNames: [file.name],
+        resizeImages: await loadResizeImageAttachments(),
+      }).finally(file.dispose);
+      const rejected = await append(key, signal, result.attachments, insertion);
+      if (!signal.aborted)
+        report(m(msg("Could not attach photo or video")), result.error, rejected);
+    });
+  };
   const onNativePasteText = async (paste: ComposerTextPaste) => {
     const key = props.draftKey;
     if (!key || props.locked) return;
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
     if (maxBytes === undefined) return;
+    // Names still being written are reserved until the draft holds them (or drops them).
     const names = reservedNames.current.get(key) ?? new Set<string>();
     reservedNames.current.set(key, names);
-    for (const attachment of getComposerDraftSnapshot(key).attachments) names.add(attachment.name);
-    const name = nextPastedTextFileName([...names]);
+    const name = nextPastedTextFileName([
+      ...names,
+      ...(props.existingAttachmentNames ?? []),
+      ...getComposerDraftSnapshot(key).attachments.map((attachment) => attachment.name),
+    ]);
     names.add(name);
     await withDraftOperation(key, async (signal) => {
       try {
@@ -156,7 +217,13 @@ export function useComposerAttachmentActions(props: {
           errorDisplayMessage(error, m) ?? m(msg("Try again.")),
         );
       }
-    });
+    }).finally(() => names.delete(name));
   };
-  return { onPickDraftMedia, onPickDraftFiles, onNativePasteImages, onNativePasteText };
+  return {
+    onPickDraftMedia,
+    onPickDraftFiles,
+    onNativePasteImages,
+    onNativePasteText,
+    onAttachPreviewFile,
+  };
 }

@@ -1,3 +1,20 @@
+diff --git a/android/src/main/java/expo/modules/sharing/SharingReactActivityLifecycleListener.kt b/android/src/main/java/expo/modules/sharing/SharingReactActivityLifecycleListener.kt
+index 905790a6bd0cd3325ddaab7189fcf333157c1921..5bdb6656ef949d04cf2ab6761d4ec8b6f78751c7 100644
+--- a/android/src/main/java/expo/modules/sharing/SharingReactActivityLifecycleListener.kt
++++ b/android/src/main/java/expo/modules/sharing/SharingReactActivityLifecycleListener.kt
+@@ -19,6 +19,12 @@ class SharingReactActivityLifecycleListener(activityContext: Context) :
+   }
+ 
+   override fun onCreate(activity: Activity?, misavedInstanceState: Bundle?) {
++    // Expo skips onNewIntent while a delay-load handler (expo-updates in release) holds startup,
++    // which loses a share into a task whose process was killed. ReactActivity then hands the
++    // intent to ComponentActivity, whose listeners still see it.
++    activityContext.get()?.addOnNewIntentListener { intent ->
++      if (isShareIntent(intent)) SharingSingleton.intent = intent
++    }
+     if (activity?.intent != null && isShareIntent(activity.intent)) {
+       SharingSingleton.intent = Intent(activity.intent)
+ 
 diff --git a/android/src/main/java/expo/modules/sharing/SharingRecords.kt b/android/src/main/java/expo/modules/sharing/SharingRecords.kt
 index 1113a0adbb951081dea5214a711fe1dbb5a3e814..e89529a43258ae3bd6ec730c19453aed5e5efac4 100644
 --- a/android/src/main/java/expo/modules/sharing/SharingRecords.kt

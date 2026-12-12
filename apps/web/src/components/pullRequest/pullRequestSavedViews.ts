@@ -10,7 +10,7 @@ import {
   type PullRequestListPreferences,
 } from "./pullRequestListPreferences";
 
-export function pullRequestViewMatches(
+function pullRequestViewMatches(
   view: SavedView<typeof PullRequestListPreferencesSchema.Type>,
   preferences: PullRequestListPreferences,
 ): boolean {

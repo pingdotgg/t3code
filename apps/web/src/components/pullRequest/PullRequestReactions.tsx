@@ -24,6 +24,7 @@ import {
   pullRequestReactionName,
   pullRequestReactionTooltip,
   pullRequestReactionsSignature,
+  retainPendingPullRequestReactions,
 } from "@t3tools/client-runtime/pull-request-reactions";
 
 const PILL_CLASS =
@@ -54,19 +55,25 @@ export function ReactionBar({
   }>({ signature: "", values: EMPTY_PENDING });
 
   const signature = pullRequestReactionsSignature(reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
+  let values = pending.values;
+  if (pending.signature !== signature && values.size > 0) {
+    values = retainPendingPullRequestReactions(reactions, values);
+    setPending({ signature, values });
+  }
   const shown = applyPendingPullRequestReactions(reactions, values);
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
     const entry: PendingPullRequestReaction = { reacted };
     setPending({ signature, values: new Map([...values, [content, entry]]) });
-    if (await onReact(content, reacted)) return;
+    const saved = await onReact(content, reacted);
     setPending((current) => {
       if (current.values.get(content) !== entry) return current;
       const next = new Map(current.values);
-      next.delete(content);
+      if (saved) next.set(content, { ...entry, saved });
+      else next.delete(content);
       return { signature: current.signature, values: next };
     });
+    if (saved) return;
     toastManager.add({ type: "error", title: m(msg("The reaction could not be saved")) });
   };
 
@@ -88,7 +95,7 @@ export function ReactionBar({
               className={cn(
                 PILL_CLASS,
                 reaction.viewerHasReacted
-                  ? "border-primary/60 bg-primary/10 text-foreground"
+                  ? "border-primary/60 bg-primary/10 text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                   : "border-border/70 bg-muted/40 text-muted-foreground",
                 canReact ? "hover:border-primary/60" : "cursor-default",
               )}
@@ -131,7 +138,8 @@ export function ReactionBar({
                     aria-label={pullRequestReactionName(content, messages)}
                     className={cn(
                       "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      reacted && "bg-primary/10",
+                      reacted &&
+                        "bg-primary/10 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                     )}
                     onClick={() => {
                       setPickerOpen(false);

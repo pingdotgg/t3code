@@ -57,7 +57,9 @@ export function composerCodeBlockHighlight(options: {
           key: composerCodeBlockHighlightKey,
 
           state: {
-            init: () => DecorationSet.empty,
+            // A swapped-in draft may hold fences already cached, which no tokenization repaints.
+            init: (_config, state) =>
+              buildDecorations(state, cache, options.resolveTheme(), DecorationSet.empty),
             apply(transaction, value, _oldState, newState) {
               const mapped = value.map(transaction.mapping, transaction.doc);
               if (!transaction.docChanged && !transaction.getMeta(composerCodeBlockHighlightKey)) {
@@ -169,7 +171,7 @@ export function composerCodeBlockHighlight(options: {
 
 type Highlighter = Awaited<ReturnType<typeof getSyntaxHighlighterPromise>>;
 
-export function tokenizeBlock(
+function tokenizeBlock(
   highlighter: Highlighter,
   code: string,
   language: string,

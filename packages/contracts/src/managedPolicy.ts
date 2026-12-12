@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 
@@ -29,7 +29,7 @@ export const ManagedProviderInstance = Schema.Struct({
     ),
   ),
   binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
-  launchArgs: Schema.optionalKey(TrimmedNonEmptyString),
+  launchArgs: Schema.optionalKey(CliArgsString.check(isNonBlank)),
 });
 export type ManagedProviderInstance = typeof ManagedProviderInstance.Type;
 
@@ -85,6 +85,8 @@ export const ManagedPolicyLimits = Schema.Struct({
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  /** `false` turns links to other environments off, existing ones included; they can still be unlinked. */
+  linkedEnvironments: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
@@ -101,6 +103,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  linkedEnvironments: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(
     Schema.Struct({
       /** Absent means every driver is allowed. */
@@ -217,6 +220,7 @@ const CAPABILITY_LABELS = {
   browserCookieImport: "importing browser cookies",
   previewTunnel: "opening this machine's local servers on other devices",
   worktreeLayoutCommands: "project worktree layout commands",
+  linkedEnvironments: "linked environments",
 } as const;
 
 /** Why a capability is unavailable on an environment with `summary`, or undefined when allowed. */

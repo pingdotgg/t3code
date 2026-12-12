@@ -1,14 +1,15 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import type {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListState,
-  ProjectId,
+import {
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
+  type EnvironmentId,
+  type IssueInvolvement,
+  type IssueListState,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -26,6 +27,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { useIssueFilterCandidates } from "~/state/issues";
+import { useDebouncedValue } from "~/state/queries";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
@@ -96,7 +98,7 @@ export function IssueFiltersMenu(props: {
           onChange={props.onInvolvement}
         />
         {props.projects.length > 0 || props.hiddenProjects.size > 0 ? (
-          <MenuSub>
+          <ProjectsSubmenu searchable={props.projects.length > PROJECT_SEARCH_THRESHOLD}>
             <MenuSubTrigger>
               <FolderGit2Icon aria-hidden className="size-3.5" />
               <span className="flex-1">{gt`Projects`}</span>
@@ -113,7 +115,7 @@ export function IssueFiltersMenu(props: {
                 onChange={props.onHiddenProjects}
               />
             </MenuSubPopup>
-          </MenuSub>
+          </ProjectsSubmenu>
         ) : null}
         <MenuSeparator />
         <MenuPrimitive.FilterProvider filter={null}>
@@ -163,6 +165,18 @@ export function IssueFiltersMenu(props: {
   );
 }
 
+const PROJECT_SEARCH_THRESHOLD = 8;
+
+/** A searchable submenu needs its own filter scope, as Labels and Assignee have. */
+function ProjectsSubmenu(props: { searchable: boolean; children: ReactNode }) {
+  const submenu = <MenuSub>{props.children}</MenuSub>;
+  return props.searchable ? (
+    <MenuPrimitive.FilterProvider filter={null}>{submenu}</MenuPrimitive.FilterProvider>
+  ) : (
+    submenu
+  );
+}
+
 function ProjectChoices(props: {
   projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   hidden: ReadonlySet<string>;
@@ -177,17 +191,8 @@ function ProjectChoices(props: {
   const pairsOf = (keys: Iterable<string>) =>
     [...keys].map((key) => JSON.parse(key) as readonly [EnvironmentId, ProjectId]);
   const allShown = props.hidden.size === 0;
-  return (
+  const choices = (
     <>
-      {props.projects.length > 8 ? (
-        <MenuSearchInput
-          autoFocus
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder={gt`Search projects`}
-          aria-label={gt`Search projects`}
-        />
-      ) : null}
       <MenuCheckboxItem
         checked={allShown}
         onCheckedChange={(shown) =>
@@ -223,6 +228,20 @@ function ProjectChoices(props: {
           </MenuCheckboxItem>
         );
       })}
+    </>
+  );
+  if (props.projects.length <= PROJECT_SEARCH_THRESHOLD) return choices;
+  return (
+    <>
+      <MenuSearchInput
+        autoFocus
+        render={<MenuPrimitive.Input />}
+        value={query}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+        placeholder={gt`Search projects`}
+        aria-label={gt`Search projects`}
+      />
+      <MenuPrimitive.List>{choices}</MenuPrimitive.List>
     </>
   );
 }
@@ -296,13 +315,33 @@ function AssigneeChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
-  const visible = issueFilterAssigneeChoices(known.assignees, props.value, query);
+  const trimmed = query.trim();
+  const searchQuery = trimmed.length <= ISSUE_CANDIDATES_QUERY_MAX_LENGTH ? trimmed : "";
+  const debouncedQuery = useDebouncedValue(searchQuery, 250);
+  const searched = useIssueFilterCandidates(
+    searchQuery.length > 0 && debouncedQuery.length > 0
+      ? known.assigneeSearch.map((target) => ({
+          ...target,
+          input: { ...target.input, query: debouncedQuery },
+        }))
+      : [],
+  );
+  const current = searchQuery.length > 0 && searchQuery === debouncedQuery;
+  const visible = issueFilterAssigneeChoices(
+    known.assignees,
+    props.value,
+    query,
+    current ? searched.assignees : [],
+  );
+  const searching =
+    searchQuery.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
+  const error = known.error ?? (current ? searched.error : null);
   return (
     <>
       <MenuSearchInput
         autoFocus
         render={<MenuPrimitive.Input />}
-        busy={known.isPending}
+        busy={known.isPending || searching}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder={gt`Search people`}
@@ -328,7 +367,7 @@ function AssigneeChoices(props: {
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
-        {visible.length === 0 && !known.isPending && known.error !== null ? (
+        {visible.length === 0 && !known.isPending && !searching && error !== null ? (
           <MenuItem disabled>
             <T>The people could not be read</T>
           </MenuItem>

@@ -7,6 +7,7 @@ import {
   pullRequestReactionName,
   pullRequestReactionTooltip,
   pullRequestReactionsSignature,
+  retainPendingPullRequestReactions,
 } from "@t3tools/client-runtime/pull-request-reactions";
 import type {
   PullRequestComment,
@@ -45,18 +46,24 @@ export function ReactionPills(props: {
   const locale = useLocale();
   const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
   const signature = pullRequestReactionsSignature(props.reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
+  let values = pending.values;
+  if (pending.signature !== signature && values.size > 0) {
+    values = retainPendingPullRequestReactions(props.reactions, values);
+    setPending({ signature, values });
+  }
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
     const entry: PendingPullRequestReaction = { reacted };
     setPending({ signature, values: new Map([...values, [content, entry]]) });
-    if (!(await props.onReact(content, reacted))) {
-      setPending((current) => {
-        if (current.values.get(content) !== entry) return current;
-        const next = new Map(current.values);
-        next.delete(content);
-        return { signature: current.signature, values: next };
-      });
+    const saved = await props.onReact(content, reacted);
+    setPending((current) => {
+      if (current.values.get(content) !== entry) return current;
+      const next = new Map(current.values);
+      if (saved) next.set(content, { ...entry, saved });
+      else next.delete(content);
+      return { signature: current.signature, values: next };
+    });
+    if (!saved) {
       Dialog.alert(gt`Couldn't save the reaction`, gt`Try again in a moment.`);
       return;
     }

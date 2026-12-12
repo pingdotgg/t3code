@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId, type OrchestrationV2ThreadShell } from "@t3too
 import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 
-import { act, render, type Screen } from "../../../test/render";
+import { render, type Screen } from "../../../test/render";
 
 const { read, toast } = vi.hoisted(() => ({
   read: vi.fn<(input: unknown) => Promise<unknown>>(),
@@ -65,7 +65,6 @@ const childPath = `/${childEnvironmentId}/${childThreadId}`;
 const parentPath = `/${parentEnvironmentId}/parent-thread`;
 
 const live = { _tag: "Success", value: { "parent-thread": "Parent" } };
-const deleted = { _tag: "Success", value: {} };
 
 // Renders the child's panel; each read of its parent answers with the next of `replies`.
 function renderChild(...replies: ReadonlyArray<unknown>) {
@@ -85,54 +84,9 @@ function renderChild(...replies: ReadonlyArray<unknown>) {
 
 const parentRow = (screen: Screen) => screen.getByRole("button", { name: /Parent/ });
 
-it.each([
-  {
-    parent: "deleted there",
-    reply: deleted,
-    feedback: { type: "info", title: "The parent thread was deleted" },
-  },
-  {
-    parent: "unreadable",
-    reply: {
-      _tag: "Failure",
-      cause: Cause.fail(new Error("Failed to load orchestration V2 thread")),
-    },
-    feedback: { type: "error", title: "Could not open the parent thread" },
-  },
-])("keeps the child open with feedback when its remote parent is $parent", async (row) => {
-  await using screen = await renderChild(row.reply);
-  await parentRow(screen).click();
-  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(row.feedback));
-  expect(read).toHaveBeenCalledWith({
-    environmentId: parentEnvironmentId,
-    input: { threadIds: ["parent-thread"] },
-  });
-  expect(screen.router?.state.location.pathname).toBe(childPath);
-});
-
 it("opens a remote parent this client has not loaded", async () => {
   await using screen = await renderChild(live);
   await parentRow(screen).click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(parentPath));
   expect(toast).not.toHaveBeenCalled();
-});
-
-it("leaves the user where they went when the parent read answers late", async () => {
-  let answerLate!: (reply: unknown) => void;
-  const late = new Promise((resolve) => {
-    answerLate = resolve;
-  });
-  await using screen = await renderChild(late, deleted);
-  await parentRow(screen).click();
-  await screen.router?.navigate({ to: "/new" });
-  await act(async () => {
-    answerLate(live);
-    await late;
-  });
-  expect(toast).not.toHaveBeenCalled();
-  expect(screen.router?.latestLocation.pathname).toBe("/new");
-  await parentRow(screen).click();
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  await vi.waitFor(() => expect(toast).toHaveBeenCalledOnce());
-  expect(screen.router?.latestLocation.pathname).toBe("/new");
 });

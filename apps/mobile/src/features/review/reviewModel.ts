@@ -59,6 +59,9 @@ export interface ReviewRenderableLineRow {
   readonly change: "context" | "add" | "delete";
   readonly oldLineNumber: number | null;
   readonly newLineNumber: number | null;
+  /** Where the row sits on each side, including the side it does not consume. */
+  readonly oldPosition: number;
+  readonly newPosition: number;
   readonly content: string;
   readonly additionTokenIndex: number | null;
   readonly deletionTokenIndex: number | null;
@@ -369,8 +372,9 @@ function buildRenderableRows(
       context: hunk.hunkContext ? stripTrailingNewline(hunk.hunkContext) : null,
     });
 
-    let deletionLineNumber = hunk.deletionStart;
-    let additionLineNumber = hunk.additionStart;
+    // A side with no lines names the line before the hunk.
+    let deletionLineNumber = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
+    let additionLineNumber = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
     let deletionTokenIndex = hunk.deletionLineIndex;
     let additionTokenIndex = hunk.additionLineIndex;
 
@@ -383,6 +387,8 @@ function buildRenderableRows(
             change: "context",
             oldLineNumber: deletionLineNumber,
             newLineNumber: additionLineNumber,
+            oldPosition: deletionLineNumber,
+            newPosition: additionLineNumber,
             content: stripTrailingNewline(
               file.additionLines[additionTokenIndex] ??
                 file.deletionLines[deletionTokenIndex] ??
@@ -411,6 +417,8 @@ function buildRenderableRows(
           change: "delete",
           oldLineNumber: deletionLineNumber,
           newLineNumber: null,
+          oldPosition: deletionLineNumber,
+          newPosition: additionLineNumber,
           content: stripTrailingNewline(file.deletionLines[deletionTokenIndex] ?? ""),
           additionTokenIndex: null,
           deletionTokenIndex,
@@ -433,6 +441,8 @@ function buildRenderableRows(
           change: "add",
           oldLineNumber: null,
           newLineNumber: additionLineNumber,
+          oldPosition: deletionLineNumber,
+          newPosition: additionLineNumber,
           content: stripTrailingNewline(file.additionLines[additionTokenIndex] ?? ""),
           additionTokenIndex,
           deletionTokenIndex: null,
@@ -641,10 +651,33 @@ export function buildReviewSectionItems(input: {
   return [...turnItems, ...gitItems];
 }
 
+/** The section kind picked last; a thread without its own pick opens on it. */
+export type ReviewDefaultSection = "branch-range" | "working-tree" | "latest-turn";
+
 export function getDefaultReviewSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
+  preferred: ReviewDefaultSection = "branch-range",
 ): string | null {
-  return (sections.find((section) => section.id === CHANGES_SECTION_ID) ?? sections[0])?.id ?? null;
+  const kind = preferred === "latest-turn" ? "turn" : preferred;
+  return (
+    (
+      sections.find((section) => section.kind === kind) ??
+      sections.find((section) => section.id === CHANGES_SECTION_ID) ??
+      sections[0]
+    )?.id ?? null
+  );
+}
+
+/** Sections are newest turn first, so the first turn is the latest one. */
+export function reviewDefaultSectionFor(
+  sections: ReadonlyArray<ReviewSectionItem>,
+  sectionId: string,
+): ReviewDefaultSection | null {
+  const section = sections.find((item) => item.id === sectionId);
+  if (section?.kind === "branch-range" || section?.kind === "working-tree") return section.kind;
+  return section !== undefined && section === sections.find((item) => item.kind === "turn")
+    ? "latest-turn"
+    : null;
 }
 
 /**
@@ -655,10 +688,11 @@ export function getDefaultReviewSectionId(
 export function resolveReviewSelectedSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
   storedSectionId: string | null,
+  preferred?: ReviewDefaultSection,
 ): string | null {
   return storedSectionId !== null && sections.some((section) => section.id === storedSectionId)
     ? storedSectionId
-    : getDefaultReviewSectionId(sections);
+    : getDefaultReviewSectionId(sections, preferred);
 }
 
 export function buildReviewParsedDiff(
@@ -769,6 +803,11 @@ export function applyReviewDiffMetadata(
     { additions: 0, deletions: 0 },
   );
   const stats = new Map(selectedSection.files.map((file) => [file.path, file]));
+  const seenPaths = new Set<string>();
+  for (const file of previewDiff.files) {
+    if (seenPaths.has(file.path)) stats.delete(file.path);
+    seenPaths.add(file.path);
+  }
   const files = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);
     return stat ? { ...file, additions: stat.additions, deletions: stat.deletions } : file;

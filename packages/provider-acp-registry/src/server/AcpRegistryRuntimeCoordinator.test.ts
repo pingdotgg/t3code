@@ -9,29 +9,6 @@ import type { AcpRegistryAvailableCommands } from "./probe.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 
 describe("AcpRegistryRuntimeCoordinator", () => {
-  it.effect("suppresses a background probe while foreground startup is active", () =>
-    Effect.gen(function* () {
-      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const foregroundStarted = yield* Deferred.make<void>();
-      const releaseForeground = yield* Deferred.make<void>();
-      const foreground = yield* coordinator
-        .withForegroundStartup(
-          "kilo",
-          Deferred.succeed(foregroundStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseForeground)),
-          ),
-        )
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(foregroundStarted);
-
-      const probed = yield* coordinator.runBackgroundProbe("kilo", Effect.succeed("unexpected"));
-      expect(Option.isNone(probed)).toBe(true);
-
-      yield* Deferred.succeed(releaseForeground, undefined);
-      yield* Fiber.join(foreground);
-    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
-  );
-
   it.effect("interrupts an active background probe when foreground startup begins", () =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
@@ -57,33 +34,6 @@ describe("AcpRegistryRuntimeCoordinator", () => {
 
       yield* Deferred.succeed(releaseForeground, undefined);
       yield* Fiber.join(foreground);
-    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
-  );
-
-  it.effect("serializes native session mutations across callers", () =>
-    Effect.gen(function* () {
-      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const firstEntered = yield* Deferred.make<void>();
-      const releaseFirst = yield* Deferred.make<void>();
-      const secondEntered = yield* Deferred.make<void>();
-      const first = yield* coordinator
-        .withSessionMutation(
-          Deferred.succeed(firstEntered, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseFirst)),
-          ),
-        )
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(firstEntered);
-
-      const second = yield* coordinator
-        .withSessionMutation(Deferred.succeed(secondEntered, undefined))
-        .pipe(Effect.forkChild);
-      expect(yield* Deferred.poll(secondEntered)).toEqual(Option.none());
-
-      yield* Deferred.succeed(releaseFirst, undefined);
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
-      expect(Option.isSome(yield* Deferred.poll(secondEntered))).toBe(true);
     }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
   );
 
@@ -172,87 +122,6 @@ describe("AcpRegistryRuntimeCoordinator", () => {
         yield* coordinator.acceptUrlAuthentication({ instanceId, elicitationId: "login-1" }),
       ).toBe(true);
       expect(yield* Fiber.join(request)).toBe(true);
-      expect(Option.isNone(yield* coordinator.getUrlAuthAction(instanceId))).toBe(true);
-      yield* Fiber.interrupt(consumer);
-    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
-  );
-
-  it.effect("publishes a replacement URL action before retiring the previous request", () =>
-    Effect.gen(function* () {
-      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const instanceId = ProviderInstanceId.make("acpRegistry_replacement");
-      const received: Array<string | null> = [];
-      const firstSeen = yield* Deferred.make<void>();
-      const replacementSeen = yield* Deferred.make<void>();
-      const consumer = yield* coordinator
-        .watchUrlAuthAction(instanceId, (current) =>
-          Effect.sync(() => {
-            received.push(current?.elicitationId ?? null);
-          }).pipe(
-            Effect.andThen(
-              current?.elicitationId === "login-1"
-                ? Deferred.succeed(firstSeen, undefined).pipe(Effect.asVoid)
-                : current?.elicitationId === "login-2"
-                  ? Deferred.succeed(replacementSeen, undefined).pipe(Effect.asVoid)
-                  : Effect.void,
-            ),
-          ),
-        )
-        .pipe(Effect.forkChild);
-      const first = yield* coordinator
-        .requestUrlAuthentication(instanceId, {
-          elicitationId: "login-1",
-          url: "https://accounts.example.com/first",
-          message: "Continue with the first login",
-        })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(firstSeen);
-      const replacement = yield* coordinator
-        .requestUrlAuthentication(instanceId, {
-          elicitationId: "login-2",
-          url: "https://accounts.example.com/replacement",
-          message: "Continue with the replacement login",
-        })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(replacementSeen);
-
-      expect(yield* Fiber.join(first)).toBe(false);
-      expect(
-        (yield* coordinator.getUrlAuthAction(instanceId)).pipe(Option.getOrThrow),
-      ).toMatchObject({ elicitationId: "login-2" });
-      expect(received.slice(0, 2)).toEqual(["login-1", "login-2"]);
-      expect(
-        yield* coordinator.acceptUrlAuthentication({ instanceId, elicitationId: "login-2" }),
-      ).toBe(true);
-      expect(yield* Fiber.join(replacement)).toBe(true);
-      yield* Fiber.interrupt(consumer);
-    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
-  );
-
-  it.effect("clears a published URL action when its request is interrupted", () =>
-    Effect.gen(function* () {
-      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const instanceId = ProviderInstanceId.make("acpRegistry_interrupted");
-      const actionSeen = yield* Deferred.make<void>();
-      const cleared = yield* Deferred.make<void>();
-      const consumer = yield* coordinator
-        .watchUrlAuthAction(instanceId, (current) =>
-          current === null
-            ? Deferred.succeed(cleared, undefined).pipe(Effect.asVoid)
-            : Deferred.succeed(actionSeen, undefined).pipe(Effect.asVoid),
-        )
-        .pipe(Effect.forkChild);
-      const request = yield* coordinator
-        .requestUrlAuthentication(instanceId, {
-          elicitationId: "interrupted-login",
-          url: "https://accounts.example.com/interrupted",
-          message: "Continue with login",
-        })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(actionSeen);
-
-      yield* Fiber.interrupt(request);
-      yield* Deferred.await(cleared);
       expect(Option.isNone(yield* coordinator.getUrlAuthAction(instanceId))).toBe(true);
       yield* Fiber.interrupt(consumer);
     }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),

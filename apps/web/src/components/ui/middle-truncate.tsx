@@ -2,6 +2,7 @@ import { type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 export function MiddleTruncate({
   value,
@@ -16,7 +17,9 @@ export function MiddleTruncate({
   showTitle?: boolean;
   variant?: "default" | "cap-aligned";
 }) {
-  const raw = splitForMiddleTruncate(value, tail);
+  const direction = textDirection(value);
+  // A head/tail split lays out left to right, so right-to-left text keeps one end-cut span.
+  const raw = direction === "rtl" ? null : splitForMiddleTruncate(value, tail);
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
@@ -52,7 +55,7 @@ export function MiddleTruncate({
         </>
       ) : (
         // Keyed so React does not reuse the head node and its imperative clip.
-        <span key="whole" className="min-w-0 truncate">
+        <span key="whole" className="min-w-0 truncate" dir={direction}>
           {value}
         </span>
       )}
@@ -76,6 +79,8 @@ function scheduleFit(head: HTMLElement) {
 function fitPendingHeads() {
   const heads = [...pendingFits].filter((head) => head.isConnected);
   pendingFits.clear();
+  // Measure without the tail's ellipsis, which would keep a head that now fits overflowing.
+  heads.forEach((head) => head.removeAttribute("data-overflow"));
   const overflowing = heads.map(
     (head) => head.scrollWidth > head.clientWidth && head.firstChild instanceof Text,
   );
@@ -92,8 +97,11 @@ function fitPendingHeads() {
 function measureSlack(head: HTMLElement) {
   const text = head.firstChild as Text;
   const range = document.createRange();
-  const left = head.getBoundingClientRect().left;
-  const width = head.clientWidth;
+  // Range rects are visual, so an opening popup's scale shrinks them; measure in that
+  // space and convert the slack back to layout pixels, since the scale ends without a resize.
+  const { left, width } = head.getBoundingClientRect();
+  const scale = width / head.clientWidth;
+  if (!(scale > 0)) return 0;
   const widthTo = (end: number) => {
     range.setStart(text, 0);
     range.setEnd(text, end);
@@ -106,8 +114,8 @@ function measureSlack(head: HTMLElement) {
     if (widthTo(mid) <= width) fits = mid;
     else over = mid;
   }
-  if (/[\uD800-\uDBFF]/.test(text.data[fits - 1] ?? "")) fits -= 1;
-  return Math.max(0, width - widthTo(fits));
+  fits = snapToGraphemeStart(text.data, fits);
+  return Math.max(0, width - widthTo(fits)) / scale;
 }
 
 // The segments render pre so the space at the cut survives, so collapse here what CSS
@@ -124,6 +132,7 @@ const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
+let graphemes: Intl.Segmenter | undefined;
 
 export function splitForMiddleTruncate(
   value: string,
@@ -161,16 +170,20 @@ export function splitForMiddleTruncate(
     }
     if (snapped > 0) cut = snapped;
   }
-  // Never start the tail on a combining mark cut off its base letter.
-  while (cut > 0 && /\p{M}/u.test(chars[cut]!)) cut -= 1;
-  // Regional indicators pair up from the start of their run, so an odd count
-  // before the cut means it would split a flag.
-  if (/\p{RI}/u.test(chars[cut] ?? "")) {
-    let pairedIndicators = 0;
-    while (/\p{RI}/u.test(chars[cut - 1 - pairedIndicators] ?? "")) {
-      pairedIndicators += 1;
-    }
-    cut -= pairedIndicators % 2;
+  const boundary = snapToGraphemeStart(value, chars.slice(0, cut).join("").length);
+  if (boundary === 0) return null;
+  return { head: value.slice(0, boundary), tail: value.slice(boundary) };
+}
+
+function snapToGraphemeStart(text: string, index: number) {
+  // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
+  if (!/[^\x20-\x7E]/.test(text)) return index;
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const segments = graphemes.segment(text);
+  let boundary = segments.containing(index)!.index;
+  // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
+  while (boundary > 0 && /^\p{M}/u.test(text.slice(boundary, boundary + 2))) {
+    boundary = segments.containing(boundary - 1)!.index;
   }
-  return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
+  return boundary;
 }

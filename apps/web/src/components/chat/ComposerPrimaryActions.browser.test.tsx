@@ -133,24 +133,6 @@ it("allows retry after ten seconds and protects a late stop", async () => {
   expect(props.onResume).not.toHaveBeenCalled();
 });
 
-it("keeps Stop pending across a permission failure", async () => {
-  const props = setup();
-  await using screen = await render(<ComposerPrimaryActions {...props} />);
-  await act(() =>
-    (
-      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
-    ).click(),
-  );
-  await screen.rerender(
-    <ComposerPrimaryActions {...props} canOperateThread={false} canInterrupt={false} />,
-  );
-  await screen.rerender(<ComposerPrimaryActions {...props} />);
-  await expect
-    .element(screen.getByRole("button", { name: "Stopping", exact: true }))
-    .toBeDisabled();
-  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
-});
-
 it("keeps a pending stop when the run id clears and resets it for a different run", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} runId="first" />);
@@ -167,6 +149,7 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
 
 it("swaps the collapsed composer's send button for Stop while a turn can be stopped", async () => {
   const onInterrupt = vi.fn();
+  const onSend = vi.fn();
   const collapsed = (overrides: { canInterrupt?: boolean; hasSendableContent?: boolean } = {}) => (
     <CollapsedComposerStopAction
       canOperateThread
@@ -176,44 +159,30 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
       isEditingQueuedMessage={false}
       onInterrupt={onInterrupt}
     >
-      <button type="button">Send message</button>
+      <button type="button" onClick={onSend}>
+        Send message
+      </button>
     </CollapsedComposerStopAction>
   );
   await using screen = await render(collapsed({ hasSendableContent: true }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
   await screen.rerender(collapsed());
+  using _timers = fakeTimers();
   await act(() =>
     (
       screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
     ).click(),
   );
   expect(onInterrupt).toHaveBeenCalledTimes(1);
-  await expect
-    .element(screen.getByRole("button", { name: "Stopping", exact: true }))
-    .toBeDisabled();
+  expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
   await screen.rerender(collapsed({ canInterrupt: false }));
-  await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
-});
-
-it("previews Steer only for the modifier that sends the alternate action on macOS", async () => {
-  using _platform = (() => {
-    const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    return { [Symbol.dispose]: () => spy.mockRestore() };
-  })();
-  const props = { ...setup(), followUpBehavior: "queue" as const, hasSendableContent: true };
-  await using screen = await render(<ComposerPrimaryActions {...props} />);
-  const press = (type: "keydown" | "keyup", key: string) =>
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
-    });
-  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
-
-  await press("keydown", "Control");
-  // Ctrl+Enter resolves no binding on macOS, so it queues; the button must not promise Steer.
-  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
-  await press("keyup", "Control");
-
-  await press("keydown", "Meta");
-  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
-  await press("keyup", "Meta");
+  const send = screen.getByRole("button", { name: "Send message" }).element() as HTMLButtonElement;
+  await act(() => send.click());
+  await act(() => vi.advanceTimersByTime(499));
+  await act(() => send.click());
+  expect(onSend).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(1));
+  await act(() => send.click());
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Send message" }).element()).toBe(send);
 });

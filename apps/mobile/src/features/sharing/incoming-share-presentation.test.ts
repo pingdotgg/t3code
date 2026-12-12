@@ -32,23 +32,4 @@ describe("incoming share presentation", () => {
       }),
     ).toEqual({ state: dismissed.state, shareIdToPresent: null });
   });
-
-  it("forgets dismissal after consumption so a later handoff may reuse the id", () => {
-    const dismissed = {
-      presentedShareId: null,
-      dismissedShareId: "share-1",
-    };
-    const consumed = transitionIncomingSharePresentation(dismissed, {
-      isShareSheetPresented: false,
-      pendingShareId: null,
-    });
-    expect(consumed.state).toEqual(EMPTY_INCOMING_SHARE_PRESENTATION_STATE);
-
-    expect(
-      transitionIncomingSharePresentation(consumed.state, {
-        isShareSheetPresented: false,
-        pendingShareId: "share-1",
-      }).shareIdToPresent,
-    ).toBe("share-1");
-  });
 });

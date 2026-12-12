@@ -8,9 +8,13 @@ const PanelAnimationSuppressionContext = createContext(false);
 
 export const PanelAnimationSuppressionProvider = PanelAnimationSuppressionContext.Provider;
 
-export function usePanelNavigationSuppression(navigationKey: string): boolean {
+/**
+ * Whether panel animations are held off while `navigationKey`'s route paints. Never while they
+ * are off anyway: the flag is a context value, so each flip renders every reader again.
+ */
+export function usePanelNavigationSuppression(navigationKey: string, animated: boolean): boolean {
   const [paintedNavigationKey, setPaintedNavigationKey] = useState<string | null>(null);
-  const suppressed = paintedNavigationKey !== navigationKey;
+  const suppressed = animated && paintedNavigationKey !== navigationKey;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wait two browser frames so the new route paints before panel animations are re-enabled; cancel the frames on change or unmount.
   useEffect(() => {

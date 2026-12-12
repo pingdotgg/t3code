@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "../../../device/DeviceService.ts";
@@ -27,19 +28,29 @@ function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
     : ["--platform", "android", "--serial", device.id];
 }
 
+const plainWord = /^[a-zA-Z0-9_./:-]+$/;
+
 const shellWord = (value: string) =>
-  /^[a-zA-Z0-9_./:-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  plainWord.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'";
+
+// PowerShell reads a quoted first word as a string, not a command, unless it follows `&`.
+const commandWord = (value: string, platform: NodeJS.Platform) =>
+  platform === "win32" && !plainWord.test(value)
+    ? "& '" + value.replaceAll("'", "''") + "'"
+    : shellWord(value);
 
 /** `targetArgs` are the flags the command still needs; a bound launcher needs none. */
-export function agentDeviceQuickStart(
+function agentDeviceQuickStart(
   device: DeviceSummary,
   targetArgs = agentDeviceTargetArgs(device),
   command = "agent-device",
-  host?:
+  host:
     | { readonly kind: "eas" }
-    | { readonly kind: "simlock"; readonly installDirectory?: string },
+    | { readonly kind: "simlock"; readonly installDirectory?: string }
+    | undefined,
+  platform: NodeJS.Platform,
 ): string {
-  const executable = shellWord(command);
+  const executable = commandWord(command, platform);
   const target = targetArgs.map(shellWord).join(" ");
   const run = (args: string) => [executable, args, target].filter(Boolean).join(" ");
   const platformNotes =
@@ -71,8 +82,9 @@ export function agentDeviceQuickStart(
     `  ${run("open <bundle-or-package-id> --relaunch")}  # restarts the app; Expo dev clients connect to their Metro, --metro-port <port> picks it`,
     `  ${run("open <bundle-or-package-id> <deep-link-url>")}`,
     `  ${run("snapshot -i")}  # accessibility tree with @eN refs`,
-    `  ${run("press @e3 --settle")}`,
-    `  ${run('fill @e5 "text" --settle')}`,
+    // Refs are quoted because PowerShell reads a bare @e3 as a splat and passes no argument.
+    `  ${run('press "@e3" --settle')}`,
+    `  ${run('fill "@e5" "text" --settle')}`,
     `  ${run("alert accept")}`,
     `  ${run("settings appearance dark")}  # also text-size, permission grant <name>`,
     `  ${run("screenshot /tmp/shot.png")}  # ${device.platform === "ios" ? "iOS saves 1x points; add --pixel-density <n> (3 on most iPhones) for device resolution, " : ""}or call device_screenshot to look`,
@@ -93,6 +105,7 @@ export function agentDeviceQuickStart(
 const requireDeviceAccess = McpInvocationContext.requireThreadMcpCapability("device").pipe(
   Effect.mapError(
     () =>
+      // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; this instruction replaces the capability denial
       new DeviceToolUnavailableError({
         reason:
           "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices; it applies when the agent session next starts, such as in a new thread.",
@@ -132,7 +145,9 @@ const hostName = (host: { readonly id: DeviceHostId; readonly label?: string | u
 const mapLocateErrors = <A, R>(
   effect: Effect.Effect<
     A,
-    DeviceService.DeviceHostAmbiguousError | DeviceService.DeviceOnOtherHostError,
+    | DeviceService.DeviceHostAmbiguousError
+    | DeviceService.DeviceOnOtherHostError
+    | DeviceService.DeviceListFailedError,
     R
   >,
 ) =>
@@ -142,6 +157,12 @@ const mapLocateErrors = <A, R>(
         Effect.fail(
           new DeviceToolUnavailableError({
             reason: `Device ${error.deviceId} is on more than one host: ${error.hosts.map(hostName).join(", ")}. Pass hostId.`,
+          }),
+        ),
+      DeviceListFailedError: (error) =>
+        Effect.fail(
+          new DeviceToolUnavailableError({
+            reason: `${error.message} Call device_list to retry.`,
           }),
         ),
       DeviceOnOtherHostError: (error) =>
@@ -320,15 +341,25 @@ const handlers = {
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
         });
       }
-      const session = yield* devices.open(
-        {
-          threadId: scope.thread.threadId,
-          hostId: target.hostId,
-          deviceId: target.id,
-          platform: target.platform,
-        },
-        { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
-      );
+      const session = yield* devices
+        .open(
+          {
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.id,
+            platform: target.platform,
+          },
+          { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "DeviceOperationError" && error.operation === "list"
+              ? new DeviceToolUnavailableError({
+                  reason: `${DeviceService.isDeviceListFailedError(error.cause) ? error.cause.message : error.message} Call device_list to retry.`,
+                })
+              : error,
+          ),
+        );
       const after = yield* devices.state;
       const device =
         after.devices.find(
@@ -381,6 +412,7 @@ const handlers = {
               : hostKind === "eas"
                 ? { kind: "eas" }
                 : undefined,
+            yield* HostProcess.Platform,
           ),
         ].join("\n"),
       };
@@ -451,7 +483,7 @@ const handlers = {
   ),
 } satisfies McpToolAccess.Handlers<typeof DeviceToolkit.tools>;
 
-export function pngDimensions(png: Uint8Array): { width: number; height: number } {
+function pngDimensions(png: Uint8Array): { width: number; height: number } {
   if (png.length < 24) return { width: 0, height: 0 };
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
   const isPng =

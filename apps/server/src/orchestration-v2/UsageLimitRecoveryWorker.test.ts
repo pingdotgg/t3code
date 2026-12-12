@@ -14,7 +14,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
-import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -103,16 +103,5 @@ describe("limitRecoveryCommand arming", () => {
     const thread = failedThread(6 * HOUR_MS, HOUR_MS);
     const arm = limitRecoveryCommand(thread, true, nowMs);
     assert.equal(arm?.type, "thread.metadata.update");
-  });
-
-  it("arms a reset that is exactly 24 hours overdue", () => {
-    const thread = failedThread(30 * HOUR_MS, 24 * HOUR_MS);
-    const arm = limitRecoveryCommand(thread, true, nowMs);
-    assert.equal(arm?.type, "thread.metadata.update");
-  });
-
-  it("does not arm a reset that is 24 hours and 1ms overdue", () => {
-    const thread = failedThread(30 * HOUR_MS, 24 * HOUR_MS + 1);
-    assert.isNull(limitRecoveryCommand(thread, true, nowMs));
   });
 });

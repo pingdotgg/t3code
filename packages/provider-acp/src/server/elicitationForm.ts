@@ -51,7 +51,28 @@ function choiceOptions(
 ): Option[] | undefined {
   if (!Array.isArray(entries) || entries.length === 0) return undefined;
   const options = entries.map(toOption);
-  return options.every((option) => option !== undefined) ? options : undefined;
+  return options.every((option) => option !== undefined) ? distinctLabels(options) : undefined;
+}
+
+function hasDistinctLabels(options: ReadonlyArray<Option>): boolean {
+  return new Set(options.map((option) => option.label)).size === options.length;
+}
+
+function quotedLabel(option: Option): Option {
+  const label = JSON.stringify(option.value);
+  const description = option.description === option.label ? label : option.description;
+  return { ...option, label, description };
+}
+
+/** Colliding labels show their quoted values; quote every value if those still collide. */
+function distinctLabels(options: Option[]): Option[] {
+  if (hasDistinctLabels(options)) return options;
+  const counts = new Map<string, number>();
+  for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const relabeled = options.map((option) =>
+    counts.get(option.label) === 1 ? option : quotedLabel(option),
+  );
+  return hasDistinctLabels(relabeled) ? relabeled : options.map(quotedLabel);
 }
 
 function enumOptions(entries: unknown): Option[] | undefined {
@@ -226,7 +247,7 @@ export function withOptionalChoices(
 }
 
 // Decline unaskable forms; validate types and selection counts, leaving other constraints to the agent.
-// `allowOther` lets single choices take typed text, sent as the field's value.
+// `allowOther` lets single choices take typed text, sent as the field's value unless a companion field takes it.
 export function parseElicitationForm(
   requestedSchema: unknown,
   message: string,
@@ -279,6 +300,9 @@ export function parseElicitationForm(
         ? {}
         : { allowCustomAnswer: false }),
       ...(kind === "multiChoice" ? { multiSelect: true } : {}),
+      ...(field?.kind === "multiChoice" && field.minItems > 1
+        ? { minSelections: field.minItems }
+        : {}),
       // An empty selection answers "none" unless the schema demands a choice.
       ...(field?.kind === "multiChoice" && field.minItems > 0 && required.has(id)
         ? { required: true }
@@ -297,16 +321,16 @@ export function parseElicitationForm(
         const companionId = companions.get(id);
         const companion = companionId === undefined ? undefined : fields.get(companionId);
         if (typed !== undefined) entries.push([id, typed]);
-        else if (
+        else if (companionId !== undefined && companion !== undefined) {
+          const companionAnswer = typedAnswer(companion, answer);
+          if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
+        } else if (
           allowOther &&
           field.kind === "choice" &&
           typeof answer === "string" &&
           answer.trim() !== ""
         ) {
           entries.push([id, answer]);
-        } else if (companionId !== undefined && companion !== undefined) {
-          const companionAnswer = typedAnswer(companion, answer);
-          if (companionAnswer !== undefined) entries.push([companionId, companionAnswer]);
         } else if (required.has(id)) return undefined;
       }
       // Own properties for every field, `__proto__` included; assigning to

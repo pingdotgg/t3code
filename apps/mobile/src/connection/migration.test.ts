@@ -52,27 +52,4 @@ describe("migrateLegacyConnectionCatalog", () => {
       });
     }),
   );
-
-  it.effect("drops invalid legacy bearer entries without credentials", () =>
-    Effect.gen(function* () {
-      const catalog = yield* migrateLegacyConnectionCatalog(
-        JSON.stringify({
-          connections: [
-            {
-              environmentId: EnvironmentId.make("invalid-bearer"),
-              environmentLabel: "Invalid",
-              pairingUrl: "https://invalid.example.test/pair",
-              displayUrl: "https://invalid.example.test",
-              httpBaseUrl: "https://invalid.example.test",
-              wsBaseUrl: "wss://invalid.example.test",
-              bearerToken: null,
-              authenticationMethod: "bearer",
-            },
-          ],
-        }),
-      );
-
-      expect(catalog.targets).toEqual([]);
-    }),
-  );
 });

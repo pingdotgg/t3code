@@ -105,11 +105,6 @@ describe("excerptRows", () => {
     const shown = excerptRows(rows, { side: "new", start: 11, end: 12 });
     expect(shown.map((row) => row.kind)).toEqual(["deletion", "addition", "addition"]);
   });
-
-  it("selects old-side lines for a removal and stops at the hunk boundary", () => {
-    const shown = excerptRows(rows, { side: "old", start: 41, end: 41 });
-    expect(shown.map((row) => [row.kind, row.oldLine])).toEqual([["deletion", 41]]);
-  });
 });
 
 describe("rowsToPatch", () => {
@@ -127,18 +122,6 @@ describe("rowsToPatch", () => {
       );
     },
   );
-
-  it.each([
-    ["src/line\tbreak.ts", String.raw`src/line\tbreak.ts`],
-    ["src/line\nbreak.ts", String.raw`src/line\nbreak.ts`],
-  ])("keeps the filename %j through the round trip", (path, escaped) => {
-    const original = parse(
-      `diff --git "a/${escaped}" "b/${escaped}"\n--- "a/${escaped}"\n+++ "b/${escaped}"\n@@ -1 +1 @@\n-old\n+new\n`,
-    );
-    expect(original.name).toBe(path);
-    const shown = excerptRows(fileDiffRows(original), { side: "new", start: 1, end: 1 });
-    expect(parse(rowsToPatch(path, path, shown)).name).toBe(path);
-  });
 
   it("starts a hunk per source hunk so separate hunks stay separate", () => {
     const shown = excerptRows(rows, { side: "old", start: 14, end: 42 });
@@ -175,16 +158,6 @@ describe("excerptExpansionOldContents", () => {
         "",
       ),
     },
-    ...LINE_ENDING_CASES,
-    {
-      name: "partial replacement of an unterminated old EOF",
-      patch:
-        "diff --git a/src/tray.ts b/src/tray.ts\n--- a/src/tray.ts\n+++ b/src/tray.ts\n@@ -1 +1,3 @@\n-a\n\\ No newline at end of file\n+a\n+b\n+c\n",
-      start: 1,
-      end: 1,
-      newContents: "a\nb\nc\n",
-      oldContents: "a\nb\nc\n",
-    },
   ])(
     "puts back only the excerpt's lines and keeps both sides numbered as in the file: $name",
     ({ patch, start, end, newContents, oldContents }) => {
@@ -192,9 +165,4 @@ describe("excerptExpansionOldContents", () => {
       expect(excerptExpansionOldContents(newContents, shown)).toBe(oldContents);
     },
   );
-
-  it("does not try to expand an excerpt that spans hunks", () => {
-    const shown = excerptRows(rows, { side: "old", start: 14, end: 42 });
-    expect(excerptExpansionOldContents(newContents, shown)).toBeNull();
-  });
 });

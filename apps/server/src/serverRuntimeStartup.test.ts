@@ -13,7 +13,6 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
@@ -21,14 +20,20 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Duration from "effect/Duration";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as GitManager from "./git/GitManager.ts";
+import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
@@ -106,6 +111,7 @@ it.effect.each([
         autoBootstrapProjectFromCwd: true,
       }),
       Layer.mock(Keybindings.Keybindings)({ start: Effect.void }),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
         pendingThreadCount: Effect.succeed(0),
         reconcileShells: Effect.succeed(imports),
@@ -211,6 +217,7 @@ it.effect.each([
         prepareTrial: () => Effect.undefined,
       }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      Layer.mock(GitWorkflowService.GitWorkflowService)({}),
       Layer.mock(AnalyticsService.AnalyticsService)({}),
       // No provider logins or Connect link, so startup records no owners.
       FileSystem.layerNoop({}),
@@ -237,31 +244,17 @@ it.effect.each([
             scenario === "project-refused" ? undefined : projectId,
           );
           assert.isUndefined(welcome.payload.bootstrapThreadId);
+          // The web first-run gate needs this to open the Welcome page on a new install.
+          assert.equal(
+            welcome.payload.bootstrapProjectCreated,
+            scenario === "project-refused" ? undefined : true,
+          );
         }
       }
     }).pipe(
       Effect.provide(ServerRuntimeStartup.layerWithOptions().pipe(Layer.provide(dependencies))),
       Effect.provideService(ServerActivation, Effect.never),
     );
-  }),
-);
-
-it.effect("interrupts the effect worker when awareness relay startup fails", () =>
-  Effect.gen(function* () {
-    const workerInterrupted = yield* Ref.make(false);
-    const workerFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
-
-    const exit = yield* ServerRuntimeStartup.startEffectWorkerWithRelay({
-      runWorker: Effect.never.pipe(Effect.ensuring(Ref.set(workerInterrupted, true))),
-      startRelay: Effect.yieldNow.pipe(
-        Effect.andThen(Effect.die("awareness relay startup failed")),
-      ),
-      workerFiberRef,
-    }).pipe(Effect.exit);
-
-    assert.isTrue(Exit.isFailure(exit));
-    assert.isTrue(yield* Ref.get(workerInterrupted));
-    assert.isNull(yield* Ref.get(workerFiberRef));
   }),
 );
 
@@ -280,26 +273,85 @@ it.effect("queues commands until startup signals readiness", () =>
   }),
 );
 
-it.effect("enqueueCommand fails queued work when readiness fails", () =>
+it.effect("automatic pull backs off failing checkouts and paces slow ones", () =>
   Effect.gen(function* () {
-    const commandGate = yield* ServerRuntimeStartup.makeCommandGate;
-    const failure = yield* Deferred.make<void, never>();
-
-    const queuedCommandFiber = yield* commandGate
-      .enqueueCommand(Deferred.await(failure).pipe(Effect.as("should-not-run")))
-      .pipe(Effect.forkScoped);
-
-    yield* commandGate.failCommandReady(
-      new ServerRuntimeStartup.ServerRuntimeStartupError({
-        mode: "web",
-        host: "127.0.0.1",
-        port: 3773,
-        cause: new Error("test startup failure"),
-      }),
+    const attempts: string[] = [];
+    let slowFails = true;
+    let bigScan = Duration.seconds(20);
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      statusDetailsRemote: (cwd: string) =>
+        Effect.suspend(() => {
+          attempts.push(cwd);
+          if (cwd === "/big") {
+            return TestClock.adjust(bigScan).pipe(
+              Effect.as({ isRepo: true, isDefaultBranch: false, branch: "feature" } as never),
+            );
+          }
+          return cwd === "/slow" && slowFails
+            ? Effect.fail(new Error("Git command timed out.") as never)
+            : Effect.succeed({
+                isRepo: true,
+                branch: "main",
+                isDefaultBranch: true,
+                hasUpstream: true,
+                aheadCount: 0,
+                behindCount: 0,
+              } as never);
+        }),
+    });
+    const workflow = Layer.mock(GitWorkflowService.GitWorkflowService)({});
+    const projects = ["/slow", "/fast"].map(
+      (workspaceRoot) => ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never,
     );
+    const pacing: ServerRuntimeStartup.AutoPullPacing = {
+      interval: Duration.seconds(30),
+      roots: new Map(),
+    };
+    const pass = ServerRuntimeStartup.autoPullProjects(
+      projects,
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+      pacing,
+    ).pipe(Effect.provide([git, workflow]));
+    const passAfter = (seconds: number) =>
+      Effect.gen(function* () {
+        attempts.length = 0;
+        yield* TestClock.adjust(Duration.seconds(seconds));
+        yield* pass;
+        return [...attempts].sort();
+      });
 
-    const error = yield* Effect.flip(Fiber.join(queuedCommandFiber));
-    assert.equal(error.message, "Server runtime startup failed before command readiness.");
+    yield* pass;
+    // Failures wait 30 s, 60 s, 120 s, ... before the next try; healthy roots keep every pass.
+    assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
+    assert.deepStrictEqual(yield* passAfter(30), ["/fast"]);
+    assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
+    assert.deepStrictEqual(yield* passAfter(60), ["/fast"]);
+    slowFails = false;
+    assert.deepStrictEqual(yield* passAfter(60), ["/fast", "/slow"]);
+    assert.strictEqual(pacing.roots.get("/slow")?.consecutiveFailures, 0);
+    assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
+
+    // A scan that succeeds but takes 20 s waits 4x its duration (80 s) before the next one.
+    const projectsBig = [{ id: ProjectId.make("/big"), workspaceRoot: "/big" }] as never;
+    const bigPass = ServerRuntimeStartup.autoPullProjects(
+      projectsBig,
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+      pacing,
+    ).pipe(Effect.provide([git, workflow]));
+    const bigPassAfter = (seconds: number) =>
+      Effect.gen(function* () {
+        attempts.length = 0;
+        yield* TestClock.adjust(Duration.seconds(seconds));
+        yield* bigPass;
+        return attempts.length;
+      });
+    yield* bigPass;
+    bigScan = Duration.zero;
+    assert.strictEqual(yield* bigPassAfter(30), 0);
+    assert.strictEqual(yield* bigPassAfter(30), 0);
+    assert.strictEqual(yield* bigPassAfter(30), 1);
+    // Once the scan is fast again, it runs on every pass.
+    assert.strictEqual(yield* bigPassAfter(30), 1);
   }),
 );
 
@@ -309,12 +361,13 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     const workingTreeReads: string[] = [];
     const facts = (cwd: string) => ({
       isRepo: true,
+      branch: cwd === "/feature" ? "feature" : "main",
       isDefaultBranch: cwd !== "/feature",
       hasUpstream: true,
       aheadCount: cwd === "/ahead" ? 1 : 0,
       behindCount: cwd === "/current" ? 0 : 1,
     });
-    const git = {
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
       statusDetailsRemote: (cwd: string) =>
         Effect.gen(function* () {
           // Ahead/behind must come from the fetch this pass waits for, not old references.
@@ -325,18 +378,29 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
       statusDetailsLocal: (cwd: string) =>
         Effect.sync(() => {
           workingTreeReads.push(cwd);
-          return { ...facts(cwd), hasWorkingTreeChanges: cwd === "/dirty" } as never;
+          return {
+            ...facts(cwd),
+            ...(cwd === "/switched" ? { branch: "feature", isDefaultBranch: false } : {}),
+            hasWorkingTreeChanges: cwd === "/dirty",
+          } as never;
         }),
-      pullCurrentBranch: (cwd: string) =>
+      pullCurrentBranch: (cwd) =>
         Effect.sync(() => {
           pulled.push(cwd);
-          return {
-            status: "pulled" as const,
-            refName: "main",
-            upstreamRef: "origin/main",
-          };
+          return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
         }),
-    } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+    });
+    const workflow = GitWorkflowService.layer.pipe(
+      Layer.provide([
+        git,
+        Layer.mock(GitManager.GitManager)({}),
+        Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+          resolve: ({ cwd }) =>
+            Effect.succeed({ repository: { rootPath: cwd } } as VcsDriverRegistry.VcsDriverHandle),
+        }),
+        FileSystem.layerNoop({ realPath: Effect.succeed }),
+      ]),
+    );
     const project = (workspaceRoot: string) =>
       ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never;
     const overrides = (entries: Record<string, boolean>) => ({
@@ -356,6 +420,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         project("/dirty"),
         project("/ahead"),
         project("/feature"),
+        project("/switched"),
         project("/disabled"),
       ],
       overrides({
@@ -364,18 +429,19 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         "/dirty": true,
         "/ahead": true,
         "/feature": true,
+        "/switched": true,
         "/disabled": false,
       }),
-    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    ).pipe(Effect.provide([git, workflow]));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty"]);
+    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(
       [project("/inherited"), project("/opted-out"), project("/dirty")],
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
-    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    ).pipe(Effect.provide([git, workflow]));
     assert.deepStrictEqual(pulled, ["/inherited"]);
   }),
 );

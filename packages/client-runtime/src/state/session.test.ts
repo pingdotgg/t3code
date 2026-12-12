@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
@@ -52,6 +53,7 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
   reply: (requestNumber: number) => Promise<Response>,
 ) {
   let requestCount = 0;
+  const originChecks = yield* Ref.make(0);
   const transport = yield* SubscriptionRef.make(Option.some(rpcSession()));
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
@@ -61,17 +63,21 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
+    checkHttpOrigin: Ref.update(originChecks, (count) => count + 1),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
     _environmentId,
     stream,
   ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+  const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_environmentId, effect) =>
+    Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(
         EnvironmentRegistry.EnvironmentRegistry,
         EnvironmentRegistry.EnvironmentRegistry.of({
           followStream,
+          run,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
       ),
       RpcHttp.layerRemoteHttpClient(async () => reply(++requestCount)),
@@ -94,7 +100,7 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
       if (!result.waiting && result._tag !== "Initial") return result;
     }
   });
-  return { transport, nextSettled };
+  return { transport, originChecks, nextSettled };
 });
 
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
@@ -144,14 +150,17 @@ describe("environment session state", () => {
       const answered = yield* harness.nextSettled();
       expect(sessionDeniesScope(answered, "orchestration:read")).toBe(false);
       expect(sessionDeniesScope(answered, "orchestration:operate")).toBe(true);
+      expect(yield* Ref.get(harness.originChecks)).toBe(0);
 
       yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
       const networkFailure = yield* harness.nextSettled();
       expect(networkFailure._tag).toBe("Failure");
       expect(sessionDeniesScope(networkFailure, "orchestration:operate")).toBe(false);
+      expect(yield* Ref.get(harness.originChecks)).toBe(1);
 
       yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
       expect(sessionDeniesScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+      expect(yield* Ref.get(harness.originChecks)).toBe(1);
     }),
   );
 });

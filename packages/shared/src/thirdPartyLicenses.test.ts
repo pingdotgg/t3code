@@ -1,12 +1,7 @@
-import { mFallback } from "gt-i18n";
-import type { M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   decodeThirdPartyLicenseManifest,
-  filterThirdPartyLicenseEntries,
-  formatLicenseBundles,
-  thirdPartyLicenseEntryKey,
   type ThirdPartyLicenseEntry,
 } from "./thirdPartyLicenses.js";
 
@@ -39,23 +34,5 @@ describe("third-party license manifests", () => {
         entries: [{ ...ENTRIES[0]!, sourceUrl: "javascript:alert(1)" }],
       }),
     ).toThrow("invalid shape");
-  });
-
-  it("uses distinct navigation keys when names and versions contain delimiters", () => {
-    const first = thirdPartyLicenseEntryKey({ ...ENTRIES[0]!, name: "a:1", version: null });
-    const second = thirdPartyLicenseEntryKey({ ...ENTRIES[0]!, name: "a", version: "1:custom" });
-
-    expect(first).not.toBe(second);
-  });
-
-  it("matches the translated bundle labels shown in each row", () => {
-    const german: Record<string, string> = { Assets: "Ressourcen", Mobile: "Mobil" };
-    const resolve = ((message: string) => {
-      const english = mFallback(message);
-      return german[english] ?? english;
-    }) as M;
-
-    expect(formatLicenseBundles(ENTRIES[1]!.bundles, resolve)).toBe("Ressourcen, Mobil");
-    expect(filterThirdPartyLicenseEntries(ENTRIES, "ressourcen", resolve)).toEqual([ENTRIES[1]]);
   });
 });

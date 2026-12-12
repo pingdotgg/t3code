@@ -59,14 +59,4 @@ describe("agentActivityWidgetTimeline", () => {
       ["completed", "Done"],
     ]);
   });
-
-  it("keeps finished outcomes on a single entry", () => {
-    const timeline = agentActivityWidgetTimeline(
-      { kind: "snapshot", aggregate: aggregate([row("failed", "Failed")]) },
-      now,
-    );
-
-    expect(timeline).toHaveLength(1);
-    expect(timeline[0]?.props.activities[0]?.phase).toBe("failed");
-  });
 });

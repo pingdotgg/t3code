@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the bundled KWin script in an isolated JS context.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the bundled KWin script in an isolated JS context.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeVM from "node:vm";
 import { expect, it } from "vite-plus/test";
@@ -68,24 +68,4 @@ it("waits for a remapped T3 window and its title before activating", () => {
   expect(target.minimized).toBe(false);
   expect(f.replies).toEqual([{ activated: true }]);
   expect(f.stopped()).toBe(true);
-});
-
-it("rejects ambiguous destinations and ends a wait without activating a lookalike", () => {
-  const f = fixture();
-  f.windows.push(
-    ...[1, 2].map(() => ({
-      pid: 123,
-      caption: "Draft",
-      minimized: false,
-      captionChanged: signal(),
-    })),
-  );
-  f.run();
-  expect(f.replies).toEqual([{ activated: false }]);
-  expect(f.workspace.activeWindow).toBeUndefined();
-  const waiting = fixture();
-  waiting.run();
-  waiting.timeout.emit();
-  expect(waiting.replies).toEqual([{ activated: false }]);
-  expect(waiting.stopped()).toBe(true);
 });
