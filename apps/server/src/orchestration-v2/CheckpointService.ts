@@ -35,6 +35,7 @@ import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 const ROOT_CHECKPOINT_SCOPE_NAME = "root";
@@ -959,6 +960,8 @@ export const layer: Layer.Layer<
           if (!exists) return yield* Effect.flip(failed(target, "Checkpoint ref is unavailable."));
         }
         const nested = yield* resolveNestedScopePaths(input.scopes);
+        const realPath = (cwd: string) =>
+          fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
         const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
         const unrecovered = new Set<string>();
@@ -968,8 +971,16 @@ export const layer: Layer.Layer<
             withWorkspaceLock(
               target.scope.cwd,
               Effect.gen(function* () {
-                // Close the background reader's file handles before rewind replaces files.
-                yield* FiberMap.remove(preparations, target.scope.cwd);
+                // Git restores populated submodules recursively, even without a separate target.
+                const readers = Array.from(preparations, ([cwd]) => cwd);
+                for (const cwd of readers) {
+                  if (
+                    cwd === target.scope.cwd ||
+                    isWithinRoot(path, yield* realPath(cwd), yield* realPath(target.scope.cwd))
+                  ) {
+                    yield* FiberMap.remove(preparations, cwd);
+                  }
+                }
                 const excludePaths = nested.get(target.scope.id);
                 const folder = {
                   cwd: target.scope.cwd,
