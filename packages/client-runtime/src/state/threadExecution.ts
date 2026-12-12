@@ -4,6 +4,7 @@ import {
   latestRootProviderFailureItem,
   latestUnheldRun,
   threadErrorSummary,
+  usageLimitBlockedRun,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -266,6 +267,7 @@ function presentedUsageLimitRun(
     projection.runs,
     projection.turnItems,
     providerSession?.lastError ?? null,
+    projection.messages,
   );
 }
 
@@ -453,16 +455,22 @@ export function deriveResumableRunId(
   projection: Pick<
     ThreadStructure,
     "runs" | "turnItems" | "attempts" | "providerTurns" | "providerThreads" | "providerSessions"
-  >,
+  > & { readonly messages?: ThreadStructure["messages"] },
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
-  const run = latestExecutedRun(projection.runs);
-  const resumable =
-    run?.status === "interrupted" ||
-    (run?.status === "failed" &&
-      runtime?.lastErrorClass === "usage_limit" &&
-      latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit");
-  if (!resumable) return null;
+  const latest = latestExecutedRun(projection.runs);
+  const run =
+    latest?.status === "interrupted"
+      ? latest
+      : runtime?.lastErrorClass === "usage_limit"
+        ? usageLimitBlockedRun(
+            projection.runs,
+            projection.turnItems,
+            null,
+            projection.messages ?? [],
+          )
+        : null;
+  if (run === null) return null;
   // Without native resume the server can only resend a message the provider never received.
   if (
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&

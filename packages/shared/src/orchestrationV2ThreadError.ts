@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
@@ -61,14 +62,30 @@ export function threadErrorSummary(
 
 export function latestExecutedRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
+  include?: (run: OrchestrationV2Run) => boolean,
 ): OrchestrationV2Run | null {
   let latest: OrchestrationV2Run | null = null;
   for (const run of runs) {
     if (run.status === "queued") continue;
     if (run.status === "cancelled" && run.startedAt === null) continue;
+    if (include !== undefined && !include(run)) continue;
     if (latest === null || runRanAfter(run, latest)) latest = run;
   }
   return latest;
+}
+
+export function isBufferedProviderNotification(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "creationSource" | "notification" | "delegatedCompletion"
+  >,
+): boolean {
+  return (
+    message.createdBy === "agent" &&
+    message.creationSource === "provider" &&
+    message.notification !== undefined &&
+    message.delegatedCompletion === undefined
+  );
 }
 
 /**
@@ -107,20 +124,39 @@ export function usageLimitBlockedRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<FailureScanTurnItem>,
   sessionError: string | null,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage> = [],
 ): OrchestrationV2Run | null {
-  const executed = latestExecutedRun(runs);
+  let executed = latestExecutedRun(runs);
+  if (executed?.status === "completed" && messages.length > 0) {
+    const buffered = new Set(messages.filter(isBufferedProviderNotification).map(({ id }) => id));
+    const userSteeredRuns = new Set(
+      messages
+        .filter((message) => message.createdBy === "user" && message.runId !== null)
+        .map((message) => message.runId!),
+    );
+    if (buffered.has(executed.userMessageId) && !userSteeredRuns.has(executed.id)) {
+      executed = latestExecutedRun(
+        runs,
+        (run) =>
+          run.status !== "completed" ||
+          !buffered.has(run.userMessageId) ||
+          userSteeredRuns.has(run.id),
+      );
+    }
+  }
   if (executed?.status !== "failed") return null;
   const summary = threadErrorSummary(latestRootProviderFailure(executed, turnItems), sessionError);
   return summary.lastErrorClass === "usage_limit" ? executed : null;
 }
 
-/** Retains a limited run's outcome when higher-ordinal runs never started. */
+/** Retains a limited run's outcome across queued runs and successful buffered wakes. */
 export function usageLimitRunPresentedAsLatest(
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<FailureScanTurnItem>,
   sessionError: string | null,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage> = [],
 ): OrchestrationV2Run | null {
-  const blocked = usageLimitBlockedRun(runs, turnItems, sessionError);
+  const blocked = usageLimitBlockedRun(runs, turnItems, sessionError, messages);
   return blocked !== null && runs.some((run) => run.ordinal > blocked.ordinal) ? blocked : null;
 }
 

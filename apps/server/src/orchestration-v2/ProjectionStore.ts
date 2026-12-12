@@ -849,6 +849,10 @@ export interface ProjectionStoreV2Shape {
     readonly autoResume: boolean;
     readonly snooze: boolean;
   }) => Effect.Effect<ReadonlyArray<ProjectionLimitRecoveryCandidate>, ProjectionStoreV2Error>;
+  readonly getLatestQuotaRelevantRun: (
+    threadId: ThreadId,
+    providerInstanceId?: ProviderInstanceId,
+  ) => Effect.Effect<OrchestrationV2Run | null, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
@@ -2118,6 +2122,7 @@ export function threadShellFromProjection(
       runs,
       projection.turnItems,
       providerSession?.lastError ?? null,
+      projection.messages,
     ) ?? latestUnheldRun(runs);
   const activeRun =
     runs
@@ -6108,6 +6113,49 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    // Mirrors usageLimitBlockedRun. Only successful drains leave the prior outcome in force.
+    const latestQuotaRelevantRunId = (
+      threadId: Statement.Fragment,
+      providerInstanceId?: ProviderInstanceId,
+    ) => sql`
+      SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+      WHERE latest.thread_id = ${threadId}
+        ${providerInstanceId === undefined ? sql`` : sql`AND latest.provider_instance_id = ${providerInstanceId}`}
+        AND latest.status <> 'queued'
+        AND NOT (
+          latest.status = 'cancelled'
+          AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+        )
+        AND NOT (latest.status = 'completed' AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages wake
+          WHERE wake.message_id = json_extract(latest.payload_json, '$.userMessageId')
+            AND json_extract(wake.payload_json, '$.createdBy') = 'agent'
+            AND json_extract(wake.payload_json, '$.creationSource') = 'provider'
+            AND json_type(wake.payload_json, '$.notification') IS NOT NULL
+            AND json_type(wake.payload_json, '$.delegatedCompletion') IS NULL
+        ) AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages steer
+          WHERE steer.thread_id = latest.thread_id
+            AND steer.run_id = latest.run_id
+            AND json_extract(steer.payload_json, '$.createdBy') = 'user'
+        ))
+      ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+        latest.ordinal DESC, latest.run_id DESC
+      LIMIT 1
+    `;
+
+    const getLatestQuotaRelevantRun = Effect.fn("ProjectionStore.getLatestQuotaRelevantRun")(
+      function* (threadId: ThreadId, providerInstanceId?: ProviderInstanceId) {
+        const [row] = yield* sql<PayloadRow>`
+          SELECT payload_json FROM orchestration_v2_projection_runs
+          WHERE run_id = (${latestQuotaRelevantRunId(sql`${threadId}`, providerInstanceId)})
+        `;
+        return row === undefined ? null : yield* decodeRunPayload(row.payload_json);
+      },
+      (effect, threadId) =>
+        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+    );
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -6132,17 +6180,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ) AS last_error
           FROM orchestration_v2_projection_threads t
           INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
-            SELECT latest.run_id FROM orchestration_v2_projection_runs latest
-            WHERE latest.thread_id = t.thread_id
-              AND latest.status <> 'queued'
-              AND NOT (
-                latest.status = 'cancelled'
-                AND json_extract(latest.payload_json, '$.startedAt') IS NULL
-              )
-            -- latestExecutedRun: the run that ended last (runRanAfter).
-            ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
-              latest.ordinal DESC, latest.run_id DESC
-            LIMIT 1
+            ${latestQuotaRelevantRunId(sql.literal("t.thread_id"))}
           ) AND r.status = 'failed'
           INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
             SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
@@ -10774,18 +10812,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LEFT JOIN orchestration_v2_projection_runs presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
             LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = (
-              SELECT candidate.run_id
-              FROM orchestration_v2_projection_runs candidate
-              WHERE candidate.thread_id = t.thread_id
-                AND candidate.status <> 'queued'
-                AND NOT (
-                  candidate.status = 'cancelled'
-                  AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
-                )
-              -- latestExecutedRun: the run that ended last (runRanAfter).
-              ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
-                candidate.ordinal DESC, candidate.run_id DESC
-              LIMIT 1
+              ${latestQuotaRelevantRunId(sql.literal("t.thread_id"))}
             ) AND blocked.status = 'failed'
             WHERE ${includeDeleted ? sql`1 = 1` : sql`t.deleted_at IS NULL`}${
               listedOnly
@@ -12420,6 +12447,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      getLatestQuotaRelevantRun: readOnReader(getLatestQuotaRelevantRun),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),

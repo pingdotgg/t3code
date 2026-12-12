@@ -1736,8 +1736,12 @@ export function deriveThreadPendingBackgroundTasks(
     if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
   }
   const latestRun =
-    usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
-    latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
+    usageLimitRunPresentedAsLatest(
+      projection.runs,
+      projection.turnItems,
+      sessionError,
+      projection.messages,
+    ) ?? latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
   return derivePendingBackgroundWork({
     latestRun,
     providerThreads: projection.providerThreads.map((thread) => ({
