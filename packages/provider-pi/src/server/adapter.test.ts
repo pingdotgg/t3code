@@ -3120,6 +3120,107 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("fails a subagent whose launch the provider refuses", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      // Frames as pi 1.8.0 with pi-subagents 0.90.0 sent them when OpenRouter refused the
+      // subagent's key for being over its spend limit. Recorded from pi's stdout, cut to the
+      // fields that carry state, with the key id, request id and local paths masked.
+      const providerError =
+        '403 {"type":"error","error":{"type":"permission_error","message":"Key limit exceeded (total limit). Manage it using https://openrouter.ai/workspaces/default/keys/<key-id> $5000.00 of $5000.00 used; does not reset. Limit: Per-API key limit.","error_type":"permission_denied"},"request_id":"gen-<id>","metadata":{"limit_source":"openrouter_key_limit","remedy_hint":"Raise or remove this API key\'s usage limit at https://openrouter.ai/workspaces/default/keys/<key-id>, or use a key without a limit.","scope":"key_limit","limit_usd":5000,"spend_usd":5000.00386955,"resets_at":null,"manage_url":"https://openrouter.ai/workspaces/default/keys/<key-id>"}}';
+      const call = {
+        toolCallId: "tool_73WOMnYfvQFoHA6UXxtO4mzU",
+        toolName: "subagent",
+        args: { agent: "main-reviewer", async: false, task: "Reply with the word ready." },
+      };
+      const member = {
+        index: 0,
+        agent: "main-reviewer",
+        task: "[prompt redacted]",
+        sessionName: "main-reviewer: Reply with the word ready.",
+        outputState: "absent",
+        model: "openrouter/anthropic/claude-opus-5.5:high",
+        thinking: "high",
+        context: "fresh",
+      };
+      yield* fake.emit({
+        type: "tool_execution_update",
+        ...call,
+        partialResult: {
+          content: [{ type: "text", text: "(running...)" }],
+          details: { mode: "single", context: "fresh", results: [{ ...member, exitCode: 0 }] },
+        },
+      });
+      const running = yield* takeEvent(
+        (event) => event.type === "subagent.updated" && event.subagent.status === "running",
+      );
+      // The member's last update carries the error without `finished`, so it still reads running.
+      yield* fake.emit({
+        type: "tool_execution_update",
+        ...call,
+        partialResult: {
+          content: [{ type: "text", text: providerError }],
+          details: {
+            mode: "single",
+            context: "fresh",
+            results: [
+              {
+                ...member,
+                exitCode: 1,
+                error: providerError,
+                outputMode: "inline",
+                finalOutput: "",
+              },
+            ],
+          },
+        },
+      });
+      // Pi answers a tool that throws with the message alone: `details` is empty.
+      const toolError = `Run fan-out: 1/64 used, 63 remaining\n${providerError}\n\nOutput artifact: <path>\nMission: 93eeae8e-c5f2-47b5-b74b-454a9bd0dc0e (failed)`;
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        isError: true,
+        durationMs: 871,
+        result: { content: [{ type: "text", text: toolError }], details: {} },
+      });
+      const failed = yield* takeEvent(
+        (event) => event.type === "subagent.updated" && event.subagent.status !== "running",
+      );
+      assert.isTrue(
+        running.type === "subagent.updated" &&
+          failed.type === "subagent.updated" &&
+          failed.subagent.id === running.subagent.id &&
+          failed.subagent.title === "main-reviewer" &&
+          failed.subagent.status === "failed" &&
+          failed.subagent.result === toolError &&
+          failed.subagent.completedAt !== null,
+      );
+      const failedItem = yield* takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "subagent" &&
+          event.turnItem.status !== "running",
+      );
+      assert.isTrue(
+        failedItem.type === "turn_item.updated" &&
+          failedItem.turnItem.type === "subagent" &&
+          failedItem.turnItem.status === "failed" &&
+          failedItem.turnItem.result === toolError,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("shows the members of an async pi-subagents workflow as running subagents", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
