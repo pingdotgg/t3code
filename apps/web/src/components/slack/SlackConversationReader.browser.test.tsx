@@ -1510,6 +1510,27 @@ it("sends once on Enter, shows Sending with a still clock, then Sent, and once t
   expect(state.send).toHaveBeenCalledTimes(1);
 });
 
+it("shows no New divider above a message the viewer just sent in a fully read conversation", async () => {
+  const { registry, setConversation } = setup(
+    AsyncResult.success(conversation({ slackLastReadTs: ts(4) })),
+  );
+  state.send = vi.fn(async () => AsyncResult.success({ message: posted(10, "On it") }));
+  await using screen = await render(reader(registry, { placement: "page" }));
+  await typeAndSend(screen, "Message #deploys", "On it");
+  await expect.element(screen.getByText("Sent", { exact: true })).toBeVisible();
+
+  await setConversation(
+    AsyncResult.success(
+      conversation({
+        slackLastReadTs: ts(4),
+        messages: [message(1), message(2), message(3), message(4), posted(10, "On it")],
+      }),
+    ),
+  );
+  expect(articleWith(screen.container, "On it")).toHaveLength(1);
+  expect(newDivider(screen)).toBeNull();
+});
+
 it("sends with the button, and adds a line on Shift+Enter without sending", async () => {
   const { registry } = setup();
   await using screen = await render(reader(registry));

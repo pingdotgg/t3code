@@ -17,8 +17,6 @@ import {
   newestSlackTs,
   shouldMarkSlackSeen,
   slackConversationRefreshes,
-  slackNewMessagesDivider,
-  slackPersonInitials,
   slackReadMarker,
   slackRowFaces,
   slackRowPreviewSender,
@@ -99,37 +97,6 @@ describe("slackReadMarker", () => {
     expect(slackReadMarker({ seenTs: ts("5.000000") })).toBe("5.000000");
     expect(slackReadMarker({ slackLastReadTs: ts("5.000000") })).toBe("5.000000");
     expect(slackReadMarker({})).toBeUndefined();
-  });
-});
-
-describe("slackNewMessagesDivider", () => {
-  const messages = [message("8.000000"), message("9.000001"), message("10.000000")];
-
-  it("compares numerically: 9.000001 is older than 10.000000", () => {
-    expect(slackNewMessagesDivider(messages, ts("9.000001"))).toEqual({ index: 2, count: 1 });
-  });
-
-  it("places the divider before the first newer message and counts to the end", () => {
-    expect(slackNewMessagesDivider(messages, ts("8.000000"))).toEqual({ index: 1, count: 2 });
-  });
-
-  it("orders the microseconds within the same second", () => {
-    const close = [message("5.000001"), message("5.000002"), message("5.000010")];
-    expect(slackNewMessagesDivider(close, ts("5.000002"))).toEqual({ index: 2, count: 1 });
-  });
-
-  it("returns null when no message is newer than the marker", () => {
-    expect(slackNewMessagesDivider(messages, ts("10.000000"))).toBeNull();
-    expect(slackNewMessagesDivider(messages, ts("11.000000"))).toBeNull();
-  });
-
-  it("returns null when everything is new, since a divider above the first message says nothing", () => {
-    expect(slackNewMessagesDivider(messages, ts("7.999999"))).toBeNull();
-  });
-
-  it("returns null without a marker or without messages", () => {
-    expect(slackNewMessagesDivider(messages, undefined)).toBeNull();
-    expect(slackNewMessagesDivider([], ts("1.000000"))).toBeNull();
   });
 });
 
@@ -243,24 +210,6 @@ describe("slackTsToIso", () => {
 
   it("keeps the fraction to the millisecond", () => {
     expect(slackTsToIso(ts("1700000000.250000"))).toBe("2023-11-14T22:13:20.250Z");
-  });
-});
-
-describe("slackPersonInitials", () => {
-  it("takes the first letters of the first two words, uppercased", () => {
-    expect(slackPersonInitials("Ada Lovelace")).toBe("AL");
-    expect(slackPersonInitials("grace brewster hopper")).toBe("GB");
-  });
-
-  it("takes up to two letters from a single word", () => {
-    expect(slackPersonInitials("Madonna")).toBe("MA");
-    expect(slackPersonInitials("x")).toBe("X");
-  });
-
-  it("returns ? for null, empty and blank names", () => {
-    expect(slackPersonInitials(null)).toBe("?");
-    expect(slackPersonInitials("")).toBe("?");
-    expect(slackPersonInitials("   ")).toBe("?");
   });
 });
 

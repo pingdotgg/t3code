@@ -35,16 +35,6 @@ export function slackReadMarker(
   return maxSlackTs(conversation.slackLastReadTs, conversation.seenTs);
 }
 
-export function slackNewMessagesDivider(
-  messages: ReadonlyArray<SlackMessage>,
-  marker: SlackTs | undefined,
-): { readonly index: number; readonly count: number } | null {
-  if (marker === undefined) return null;
-  const index = messages.findIndex((message) => compareSlackTs(message.ts, marker) > 0);
-  if (index <= 0) return null;
-  return { index, count: messages.length - index };
-}
-
 export function mergeSlackMessages(
   ...pages: ReadonlyArray<ReadonlyArray<SlackMessage>>
 ): ReadonlyArray<SlackMessage> {
@@ -88,16 +78,6 @@ export function slackConversationRefreshes(
 
 export function slackTsToIso(ts: SlackTs): string {
   return new Date(Number(ts) * 1000).toISOString();
-}
-
-export function slackPersonInitials(name: string | null): string {
-  const words = name?.trim().split(/\s+/).filter(Boolean) ?? [];
-  if (words.length === 0) return "?";
-  const letters =
-    words.length === 1
-      ? [...words[0]!].slice(0, 2)
-      : words.slice(0, 2).map((word) => [...word][0]!);
-  return letters.join("").toUpperCase();
 }
 
 const firstWord = (name: string) => name.trim().split(/\s+/)[0] ?? "";

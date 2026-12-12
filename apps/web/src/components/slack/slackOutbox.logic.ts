@@ -1,4 +1,5 @@
 import {
+  compareSlackTs,
   slackConversationKey,
   SlackTs,
   type EnvironmentId,
@@ -10,9 +11,11 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { mergeSlackMessages } from "./slackPresentation.logic";
+
 export const SLACK_SENT_VISIBLE_MS = 3_000;
-// Covers clock skew between this machine and Slack, as the server's read-back does.
-const MATCH_WINDOW_MS = 60_000;
+// How far Slack's clock may run behind this machine's when matching a message to a send.
+const CLOCK_SKEW_MS = 5_000;
 
 export interface SlackSendFailure {
   /** `forbidden`: this connection's grant may not send. */
@@ -26,6 +29,8 @@ export interface SlackOutboxItem {
   readonly id: string;
   readonly text: string;
   readonly sentAt: number;
+  /** The newest message the conversation had when this was sent; none at or before it is this send. */
+  readonly afterTs?: SlackTs;
   readonly state: SlackOutboxState;
   readonly reason: SlackSendFailure | null;
   /** The server's copy, once it answered that the message was posted. */
@@ -46,13 +51,28 @@ export function slackOutbox(environmentId: EnvironmentId, conversation: SlackCon
 
 export function slackOutboxSend(
   items: Items,
-  input: { readonly id: string; readonly text: string; readonly now: number },
+  input: {
+    readonly id: string;
+    readonly text: string;
+    readonly now: number;
+    readonly newestTs?: SlackTs | undefined;
+  },
 ): Items {
   const text = input.text.trim();
   if (text.length === 0) return items;
   const last = items.at(-1);
   const sentAt = last === undefined ? input.now : Math.max(input.now, last.sentAt + 1);
-  return [...items, { id: input.id, text, sentAt, state: "sending", reason: null }];
+  return [
+    ...items,
+    {
+      id: input.id,
+      text,
+      sentAt,
+      ...(input.newestTs === undefined ? {} : { afterTs: input.newestTs }),
+      state: "sending",
+      reason: null,
+    },
+  ];
 }
 
 function replace(
@@ -93,7 +113,7 @@ export function slackOutboxUnconfirmed(items: Items, id: string): Items {
   }));
 }
 
-/** Keeps the original send time, so the item stays in its place in the conversation. */
+/** Keeps the original send time, so the item stays in its place in the conversation by time. */
 export function slackOutboxRetry(items: Items, id: string): Items {
   return replace(items, id, ["failed", "unconfirmed"], (item) => ({
     ...item,
@@ -147,9 +167,15 @@ function slackTsAt(ms: number): SlackTs {
 
 const slackEntities: Record<string, string> = { amp: "&", lt: "<", gt: ">" };
 
-function plainText(mrkdwn: string): string {
+const escapeSlack = (text: string) =>
+  text.replace(/[&<>]/g, (char) => (char === "&" ? "&amp;" : char === "<" ? "&lt;" : "&gt;"));
+
+// Slack stores a bare URL as `<url>` and may add a label; mentions, channels and `<!…>` stay.
+function comparable(mrkdwn: string): string {
   return mrkdwn
+    .replace(/<(?![@#!])([^>|]+)(?:\|[^>]*)?>/g, "$1")
     .replace(/&(amp|lt|gt);/g, (_match, entity: string) => slackEntities[entity]!)
+    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -179,12 +205,14 @@ export function reconcileSlackOutbox(
       );
     }
     if (item.state !== "unconfirmed" || viewerId === undefined) return true;
+    const wanted = comparable(escapeSlack(item.text));
     const match = messages.find(
       (message) =>
         !claimed.has(message.ts) &&
         message.author?.id === viewerId &&
-        slackTsMs(message.ts) > item.sentAt - MATCH_WINDOW_MS &&
-        plainText(message.text) === item.text,
+        slackTsMs(message.ts) >= item.sentAt - CLOCK_SKEW_MS &&
+        (item.afterTs === undefined || compareSlackTs(message.ts, item.afterTs) > 0) &&
+        comparable(message.text) === wanted,
     );
     if (match === undefined) return true;
     claimed.add(match.ts);
@@ -204,7 +232,7 @@ export function slackOutboxNextExpiry(items: Items): number | undefined {
 }
 
 /**
- * The conversation with the outbox after it, and each outbox message's delivery by `ts`. A sent
+ * The conversation with the outbox placed in it by time, and each outbox message's delivery by `ts`. A sent
  * message the conversation already has is shown once, where the conversation has it.
  */
 export function slackOutboxView(
@@ -229,5 +257,8 @@ export function slackOutboxView(
     delivery.set(local.ts, item.state);
     if (!present.has(local.ts)) pending.push(local);
   }
-  return { messages: pending.length === 0 ? messages : [...messages, ...pending], delivery };
+  return {
+    messages: pending.length === 0 ? messages : mergeSlackMessages(messages, pending),
+    delivery,
+  };
 }

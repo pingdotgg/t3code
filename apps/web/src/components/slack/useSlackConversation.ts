@@ -102,11 +102,16 @@ export function useSlackConversation(
   const newestTs = newestSlackTs(messages);
   const nextCursor = loaded.cursor === null ? conversation?.nextCursor : loaded.cursor;
   const openingTs = openingMarker?.ts;
+  const status = activity.state?.status;
+  const viewerId =
+    status !== undefined && status._tag !== "not-connected" ? status.userId : undefined;
   const firstUnreadTs =
     openingMarker === null
       ? undefined
       : messages.find(
-          (message) => openingTs === undefined || compareSlackTs(message.ts, openingTs) > 0,
+          (message) =>
+            (viewerId === undefined || message.author?.id !== viewerId) &&
+            (openingTs === undefined || compareSlackTs(message.ts, openingTs) > 0),
         )?.ts;
   const refreshes =
     conversation !== null && slackConversationRefreshes(conversation.conversation, conversationRef);

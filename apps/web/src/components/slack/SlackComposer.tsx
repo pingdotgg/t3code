@@ -31,6 +31,7 @@ import {
   type SlackOutboxItem,
   type SlackSendFailure,
 } from "./slackOutbox.logic";
+import { newestSlackTs } from "./slackPresentation.logic";
 import { sendSlackMessage } from "./slackSend";
 
 let outboxIds = 0;
@@ -103,7 +104,12 @@ export function useSlackOutbox({
     send: (text: string) => {
       const id = nextOutboxId();
       const before = registry.get(atom);
-      const after = slackOutboxSend(before, { id, text, now: Date.now() });
+      const after = slackOutboxSend(before, {
+        id,
+        text,
+        now: Date.now(),
+        newestTs: newestSlackTs(messages),
+      });
       if (after === before) return;
       registry.set(atom, after);
       void deliver(id, after.at(-1)!.text);

@@ -202,15 +202,66 @@ describe("reconcileSlackOutbox", () => {
     ).toEqual([]);
   });
 
-  it("clears an item whose match is just after a minute before it was sent", () => {
+  it("matches a URL that Slack stored wrapped in angle brackets", () => {
+    const link = item({ state: "unconfirmed", text: "see https://example.com/pr/12?a=1&b=2" });
     expect(
-      reconcileSlackOutbox([unconfirmed], [message("1699999940.001000", "Ship it")], viewerId, T0),
+      reconcileSlackOutbox(
+        [link],
+        [message("1700000002.000000", "see <https://example.com/pr/12?a=1&amp;b=2>")],
+        viewerId,
+        T0,
+      ),
+    ).toEqual([]);
+  });
+
+  it("matches a URL that Slack stored with a label, and text with other whitespace", () => {
+    const link = item({ state: "unconfirmed", text: "see https://example.com\nplease" });
+    expect(
+      reconcileSlackOutbox(
+        [link],
+        [message("1700000002.000000", "see <https://example.com|https://example.com> please")],
+        viewerId,
+        T0,
+      ),
+    ).toEqual([]);
+  });
+
+  it("does not unwrap a mention", () => {
+    const mention = item({ state: "unconfirmed", text: "hi <@U0000000001>" });
+    const items = [mention];
+    expect(
+      reconcileSlackOutbox(items, [message("1700000002.000000", "hi U0000000001")], viewerId, T0),
+    ).toBe(items);
+    expect(
+      reconcileSlackOutbox(
+        items,
+        [message("1700000002.000000", "hi <@U0000000001>")],
+        viewerId,
+        T0,
+      ),
+    ).toEqual([]);
+  });
+
+  it("clears an item whose match is exactly the clock skew before it was sent", () => {
+    expect(
+      reconcileSlackOutbox([unconfirmed], [message("1699999995.000000", "Ship it")], viewerId, T0),
+    ).toEqual([]);
+  });
+
+  it("keeps an item when the viewer's identical message was already in the conversation", () => {
+    const earlier = { ...unconfirmed, afterTs: SlackTs.make("1700000001.000000") };
+    const items = [earlier];
+    expect(
+      reconcileSlackOutbox(items, [message("1700000001.000000", "Ship it")], viewerId, T0),
+    ).toBe(items);
+    expect(
+      reconcileSlackOutbox(items, [message("1700000001.000001", "Ship it")], viewerId, T0),
     ).toEqual([]);
   });
 
   it.each([
-    ["exactly a minute before it was sent", message("1699999940.000000", "Ship it")],
-    ["more than a minute before it was sent", message("1699999939.000000", "Ship it")],
+    ["just before the clock skew allows", message("1699999994.999000", "Ship it")],
+    ["20 seconds before it was sent", message("1699999980.000000", "Ship it")],
     ["from someone else", message("1700000002.000000", "Ship it", other)],
     ["from an unknown author", message("1700000002.000000", "Ship it", null)],
     ["with other text", message("1700000002.000000", "Ship it now")],
@@ -301,9 +352,9 @@ describe("slackOutboxNextExpiry", () => {
 });
 
 describe("slackOutboxView", () => {
-  const first = message("1700000100.000100", "Hello", other);
+  const first = message("1699999900.000100", "Hello", other);
 
-  it("puts pending messages after the real ones, as the viewer, in the order they were sent", () => {
+  it("places pending messages by time, as the viewer, in the order they were sent", () => {
     const view = slackOutboxView(
       [
         item({ id: "a", text: "One", sentAt: T0 + 123 }),
@@ -342,6 +393,18 @@ describe("slackOutboxView", () => {
     const after = slackOutboxView([sent], [first, delivered], viewer);
     expect(after.messages).toEqual([first, delivered]);
     expect([...after.delivery]).toEqual([["1700000200.000100", "sent"]]);
+  });
+
+  it("keeps a failed message before the newer messages that arrived after it", () => {
+    const older = message("1700000000.000100", "Earlier", other);
+    const newer = message("1700000100.000100", "Later", other);
+    const failed = item({
+      sentAt: T0 + 50_000,
+      state: "failed",
+      reason: { reason: "failed", retryAfterSeconds: undefined },
+    });
+    const view = slackOutboxView([failed], [older, newer], viewer);
+    expect(view.messages.map((entry) => entry.text)).toEqual(["Earlier", "Ship it", "Later"]);
   });
 
   it("is the conversation alone with an empty outbox", () => {
