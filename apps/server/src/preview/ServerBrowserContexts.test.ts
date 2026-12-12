@@ -5,7 +5,7 @@ import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
 const launches = vi.hoisted(() => ({
   launch: vi.fn<BrowserType["launch"]>(),
@@ -263,5 +263,41 @@ describe("ServerBrowserContexts", () => {
       expect.objectContaining({ chromiumSandbox: true }),
     );
     await pool.close();
+  });
+
+  it("matches Chromium's GREASE brand and leaves Linux platformVersion empty", async () => {
+    const send = vi.fn(async (method: string) =>
+      method === "Browser.getVersion"
+        ? {
+            product: "HeadlessChrome/158.0.8127.88",
+            userAgent:
+              "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.88 Safari/537.36",
+          }
+        : {},
+    );
+    await presentAsChrome({ send } as never, { platform: "linux", arch: "arm64" });
+    expect(send).toHaveBeenCalledWith(
+      "Emulation.setUserAgentOverride",
+      expect.objectContaining({
+        userAgent:
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+        userAgentMetadata: expect.objectContaining({
+          platform: "Linux",
+          platformVersion: "",
+          architecture: "arm",
+          bitness: "64",
+          brands: [
+            { brand: "Chromium", version: "158" },
+            { brand: "Google Chrome", version: "158" },
+            { brand: "Not.A/Brand", version: "24" },
+          ],
+          fullVersionList: [
+            { brand: "Chromium", version: "158.0.8127.88" },
+            { brand: "Google Chrome", version: "158.0.8127.88" },
+            { brand: "Not.A/Brand", version: "24.0.0.0" },
+          ],
+        }),
+      }),
+    );
   });
 });
