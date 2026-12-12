@@ -2,14 +2,14 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 
 export function useSubmitAfterNativeImages(props: {
-  readonly draftKey: string;
+  readonly draftKey: string | null;
   readonly readResetGeneration: () => number;
   readonly blocked: boolean;
   readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onSubmit: (followUp?: ActiveTurnComposerAction) => void;
 }) {
   type HeldSend = {
-    readonly draftKey: string;
+    readonly draftKey: string | null;
     readonly generation: number;
     readonly followUp?: ActiveTurnComposerAction;
   };

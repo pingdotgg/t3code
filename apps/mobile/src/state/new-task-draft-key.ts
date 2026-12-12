@@ -25,3 +25,11 @@ export function parseLegacyNewTaskDraftKey(
   }
   return { environmentId: scope.slice(0, separator), projectId: scope.slice(separator + 1) };
 }
+
+export function threadComposerDraftKey(input: {
+  readonly isDraft: boolean;
+  readonly draftKey: string | undefined;
+  readonly threadKey: string;
+}): string | null {
+  return input.draftKey ?? (input.isDraft ? null : input.threadKey);
+}
