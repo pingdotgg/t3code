@@ -93,6 +93,10 @@ it.effect(
 );
 
 describe("KeepAwake permanent inhibitor denial", () => {
+  it("never lets systemd-inhibit prompt for a password", () => {
+    expect(KeepAwake.inhibitorCommand("linux", 1, false, {})?.args).toContain("--no-ask-password");
+  });
+
   it("classifies pre-grant logind/polkit denials as permanent only when not held", () => {
     expect(KeepAwake.isPermanentInhibitorDenial(1, "Failed to inhibit: Access denied", false)).toBe(
       true,
@@ -115,14 +119,7 @@ describe("KeepAwake permanent inhibitor denial", () => {
       const attempts = yield* Ref.make(0);
       const denied = yield* Ref.make(false);
       const holdOnce = Ref.update(attempts, (n) => n + 1).pipe(
-        Effect.andThen(
-          Effect.fail(
-            new KeepAwake.KeepAwakeInhibitorDenied({
-              exitCode: 1,
-              stderr: "Failed to inhibit: Access denied",
-            }),
-          ),
-        ),
+        Effect.andThen(Effect.fail(new KeepAwake.KeepAwakeInhibitorDenied({ exitCode: 1 }))),
       );
 
       yield* KeepAwake.holdInhibitor(holdOnce, denied);

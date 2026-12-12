@@ -41,11 +41,15 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
 
+// Without it, systemd 257+ asks polkit interactively, which can open a password dialog per attempt.
+// Older systemd rejects the option but never prompts, so it is dropped after that rejection.
+const NO_ASK_PASSWORD = "--no-ask-password";
+
 /**
  * Each command writes a line to stdout once it holds its inhibitor, holds it until it exits, and
  * exits on its own if the server dies.
  */
-function inhibitorCommand(
+export function inhibitorCommand(
   platform: NodeJS.Platform,
   serverPid: number,
   isWsl: boolean,
@@ -86,6 +90,7 @@ function inhibitorCommand(
           "--who=T3 Code",
           "--why=Agents are working",
           "--mode=block",
+          NO_ASK_PASSWORD,
           // systemd-inhibit starts this only after logind grants the lock.
           // Not `tail --pid -f /dev/null`: uutils tail (Ubuntu 25.10+) inotify-watches /dev/null
           // and wakes on every write to it by any process.
@@ -169,10 +174,10 @@ export class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibi
 
 export class KeepAwakeInhibitorDenied extends Schema.TaggedError<KeepAwakeInhibitorDenied>()(
   "KeepAwakeInhibitorDenied",
-  { exitCode: Schema.Number, stderr: Schema.String },
+  { exitCode: Schema.Number },
 ) {
   override get message(): string {
-    return `sleep inhibitor denied by host (code ${this.exitCode})${this.stderr ? `: ${this.stderr}` : ""}`;
+    return `sleep inhibitor denied by host (code ${this.exitCode})`;
   }
 }
 
@@ -287,9 +292,14 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
+    const askPasswordUnsupported = yield* Ref.make(false);
     const holdOnce = Effect.gen(function* () {
+      const dropAskPassword = yield* Ref.get(askPasswordUnsupported);
+      const args = dropAskPassword
+        ? command.args.filter((arg) => arg !== NO_ASK_PASSWORD)
+        : command.args;
       const child = yield* spawner.spawn(
-        ChildProcess.make(command.command, command.args, {
+        ChildProcess.make(command.command, args, {
           detached: false,
           shell: false,
           stdin: command.stdin,
@@ -320,11 +330,10 @@ export const layer = Layer.effectDiscard(
       const exitCode = Number(yield* child.exitCode);
       const stderrText = (yield* Fiber.join(stderr)).trim();
       const wasHeld = yield* Ref.get(held);
-      if (isPermanentInhibitorDenial(exitCode, stderrText, wasHeld)) {
-        return yield* new KeepAwakeInhibitorDenied({
-          exitCode,
-          stderr: stderrText,
-        });
+      if (!wasHeld && !dropAskPassword && stderrText.includes(NO_ASK_PASSWORD)) {
+        yield* Ref.set(askPasswordUnsupported, true);
+      } else if (isPermanentInhibitorDenial(exitCode, stderrText, wasHeld)) {
+        return yield* new KeepAwakeInhibitorDenied({ exitCode });
       }
       return yield* new KeepAwakeInhibitorExited({
         exitCode,
