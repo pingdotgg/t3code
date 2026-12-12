@@ -22,7 +22,7 @@ import type {
   TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
-import { adfToMarkdown, hasUnwritableContent } from "./adf.ts";
+import { adfToMarkdown } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
@@ -301,20 +301,25 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       return key;
     });
 
-    const assignableBeyondPages = Effect.fn("JiraIssueTracker.assignableBeyondPages")(function* (
+    const findAssignee = Effect.fn("JiraIssueTracker.findAssignee")(function* (
       target: JiraApi.AssignableTarget,
       named: string,
       site: JiraApi.JiraSite,
     ) {
       if (site.mode === JiraApi.DATA_CENTER) {
-        const { users } = yield* jira.assignable(target, { query: named }, site);
-        return findUser(users, named);
+        // The Data Center picker can return a login outside the first 100 users.
+        const filtered = yield* jira.assignable(target, site, { query: named });
+        const match = findUser(filtered.users, named);
+        if (match?.accountId === named) return match;
+        const listed = yield* jira.assignable(target, site);
+        return findUser(listed.users, named) ?? match;
       }
-      const byName = findUser(yield* jira.findUsers(named, site), named);
-      // A picker search past the pages read sends an account id, which user search does not match.
-      if (byName !== undefined || /[\s@]/u.test(named)) return byName;
-      const { users } = yield* jira.assignable(target, { accountId: named }, site);
-      return users.find((user) => user.accountId === named);
+      const listed = yield* jira.assignable(target, site);
+      const user =
+        findUser(listed.users, named) ?? findUser(yield* jira.findUsers(named, site), named);
+      if (user !== undefined || /[\s@]/u.test(named)) return user;
+      const { users } = yield* jira.assignable(target, site, { accountId: named });
+      return users.find((candidate) => candidate.accountId === named);
     });
 
     /** The account a client named by display name, email or id, among those the project assigns. */
@@ -329,15 +334,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       if (rest.length > 0) {
         return yield* JiraApi.fail(operation, "failed", "A Jira issue has one assignee at most.");
       }
-      const { users } = yield* jira.assignable(target, undefined, site);
-      const listed = findUser(users, first);
-      if (listed?.accountId === first) return first;
-      // The default Data Center list can omit a username selected through search.
-      const searched =
-        site.mode === JiraApi.DATA_CENTER || listed === undefined
-          ? yield* assignableBeyondPages(target, first, site)
-          : undefined;
-      const found = searched?.accountId === first ? searched : (listed ?? searched);
+      const found = yield* findAssignee(target, first, site);
       if (found === undefined) {
         return yield* JiraApi.fail(
           operation,
@@ -363,31 +360,22 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       standalone: DESCRIPTOR,
       parseIssueUrl: parseJiraIssueUrl,
 
-      probeCredential: (credential) =>
-        Effect.all([jira.myself(credential), jira.projects(credential)], {
-          concurrency: 2,
-        }).pipe(
-          Effect.map(([me, projects]) => ({
-            account: me.displayName?.trim() || me.emailAddress?.trim() || me.accountId,
-            workspace: JiraApi.credentialWorkspace(credential),
-            scopes: projects.flatMap((project) =>
-              project.key.trim() && project.name.trim()
-                ? [{ key: project.key, name: project.name }]
-                : [],
-            ),
-          })),
-        ),
+      probeCredential: jira.probeCredential,
 
-      getViewer: () => jira.myself().pipe(Effect.map((me) => toActor(me).login)),
+      getViewer: () =>
+        jira.site("getViewer").pipe(
+          Effect.flatMap(jira.myself),
+          Effect.map((me) => toActor(me).login),
+        ),
 
       listIssues: Effect.fn("JiraIssueTracker.listIssues")(function* (input) {
         const project = projectKey(input.scope);
-        const origin = yield* jira.origin;
+        const site = yield* jira.site("listIssues");
         // The filter names a person as issues do; JQL is only exact about an account id.
         const assignee =
           input.assignee === undefined
             ? null
-            : ((yield* jira.findUsers(input.assignee)).find((user) =>
+            : ((yield* jira.findUsers(input.assignee, site)).find((user) =>
                 sameText(user.displayName, input.assignee!),
               )?.accountId ?? input.assignee);
         // `ENG-12`, `#12` or `12` also asks for that one issue of this project.
@@ -413,16 +401,20 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                 ]),
           ].join(" AND ") + ` ORDER BY ${input.sort === "created" ? "created" : "updated"} DESC`;
         const run = (withReference: boolean) =>
-          jira.search({ jql: jql(withReference), limit: input.limit, pageToken: input.cursor });
+          jira.search(site, {
+            jql: jql(withReference),
+            limit: input.limit,
+            pageToken: input.cursor,
+          });
         const page = yield* run(true).pipe(
-          // Jira refuses the whole query over a key that names no issue.
+          // Cloud can reject the entire query when the issue key does not exist.
           Effect.catchIf(
-            (error) => reference !== null && error.reason === "failed",
+            (error) => site.mode === "cloud" && reference !== null && error.reason === "failed",
             () => run(false),
           ),
         );
         return {
-          items: page.issues.map((issue) => toSummary(issue, origin)),
+          items: page.issues.map((issue) => toSummary(issue, site.origin)),
           nextCursor: page.nextPageToken,
         };
       }),
@@ -448,7 +440,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                 site,
               )
               .pipe(Effect.orElseSucceed(() => null)),
-            jira.myself(undefined, site).pipe(Effect.orElseSucceed(() => null)),
+            jira.myself(site).pipe(Effect.orElseSucceed(() => null)),
           ],
           { concurrency: 4 },
         );
@@ -482,13 +474,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       getComments: Effect.fn("JiraIssueTracker.getComments")(function* (input) {
         const key = yield* requireKey("getComments", input.key);
         const startAt = /^\d+$/u.test(input.cursor) ? Number(input.cursor) : 0;
-        const [origin, page] = yield* Effect.all([
-          jira.origin,
-          jira.getComments({ key, startAt, limit: COMMENTS_PAGE }),
-        ]);
+        const site = yield* jira.site("getComments");
+        const page = yield* jira.getComments({ key, startAt, limit: COMMENTS_PAGE }, site);
         const read = startAt + page.comments.length;
         return {
-          comments: page.comments.map((comment) => toComment(comment, `${origin}/browse/${key}`)),
+          comments: page.comments.map((comment) =>
+            toComment(comment, `${site.origin}/browse/${key}`),
+          ),
           nextCursor: page.comments.length > 0 && read < page.total ? String(read) : null,
         };
       }),
@@ -496,26 +488,15 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       create: Effect.fn("JiraIssueTracker.create")(function* (input) {
         const project = projectKey(input.scope);
         const site = yield* jira.site("create");
-        const [types, labels, assignee] = yield* Effect.all([
-          jira.issueTypes(project, site),
-          labelNames("create", input.labels),
-          accountId("create", { project }, input.assignees, site),
-        ]);
-        // Jira files nothing without a type; a Task is the one nearly every project has.
-        const type =
-          types.find((candidate) => candidate.name === "Task") ??
-          types.find((candidate) => !candidate.subtask);
-        if (type === undefined) {
-          return yield* JiraApi.fail(
-            "create",
-            "failed",
-            `Jira project ${project} has no issue type this account can create.`,
-          );
-        }
+        const labels = yield* labelNames("create", input.labels);
+        const [typeId, assignee] = yield* Effect.all(
+          [jira.issueType(project, site), accountId("create", { project }, input.assignees, site)],
+          { concurrency: 2 },
+        );
         const created = yield* jira.createIssue(
           {
             project: { key: project },
-            issuetype: { id: type.id },
+            issuetype: { id: typeId },
             summary: input.title,
             ...(input.body.trim().length === 0 ? {} : { description: input.body }),
             ...(labels.length === 0 ? {} : { labels }),
@@ -538,16 +519,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       update: Effect.fn("JiraIssueTracker.update")(function* (input) {
         const key = yield* requireProjectKey("update", input);
         const site = yield* jira.site("update");
-        if (input.body !== undefined) {
-          const current = yield* jira.getIssue(key, site);
-          if (hasUnwritableContent(current.fields.description)) {
-            return yield* JiraApi.fail(
-              "update",
-              "failed",
-              "This description holds formatting Markdown cannot keep, such as attachments, mentions, panels or colored text. Edit it in Jira.",
-            );
-          }
-        }
         yield* jira.updateIssue(
           key,
           {
@@ -573,28 +544,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       setState: Effect.fn("JiraIssueTracker.setState")(function* (input) {
         const key = yield* requireProjectKey("setState", input);
-        const issue = yield* jira.getIssue(key);
-        if (issue.fields.status.name === input.state) return;
-        const transitions = issue.transitions ?? [];
-        // A move's own name picks one of several that reach the same status (Resolve, Cancel).
-        const named = transitions.find((transition) => transition.name === input.state);
-        const reaching = transitions.filter((transition) => transition.to.name === input.state);
-        if (named === undefined && reaching.length > 1) {
-          return yield* JiraApi.fail(
-            "setState",
-            "failed",
-            `Several moves reach "${input.state}": ${reaching.map((transition) => `"${transition.name}"`).join(", ")}. Name the move to make.`,
-          );
-        }
-        const wanted = named ?? reaching[0];
-        if (wanted === undefined) {
-          return yield* JiraApi.fail(
-            "setState",
-            "failed",
-            `This issue's workflow has no move to "${input.state}" from "${issue.fields.status.name}".`,
-          );
-        }
-        yield* jira.transition(key, wanted.id);
+        yield* jira.transition(key, input.state);
       }),
 
       listCandidates: Effect.fn("JiraIssueTracker.listCandidates")(function* (input) {
@@ -607,12 +557,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           [
             // A person search does not need the label catalogue.
             input.query === undefined
-              ? jira.labels
+              ? jira.labels(site)
               : Effect.succeed({ names: [], truncated: false }),
             jira.assignable(
               { project: projectKey(input.scope), issueKey },
-              input.query === undefined ? undefined : { query: input.query },
               site,
+              input.query === undefined ? undefined : { query: input.query },
             ),
           ],
           { concurrency: 2 },

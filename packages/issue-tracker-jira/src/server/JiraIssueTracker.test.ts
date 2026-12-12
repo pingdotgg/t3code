@@ -498,10 +498,15 @@ describe("JiraIssueTracker", () => {
   it.effect("refuses to rewrite a description markdown would lose part of", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({
-        "GET /rest/api/3/issue/ENG-7": () =>
-          issue("ENG-7", {
-            description: { type: "doc", content: [{ type: "mediaSingle", content: [] }] },
-          }),
+        "GET /rest/api/3/issue/ENG-7": ({ query }) => {
+          expect(query.get("fields")).toBe("description");
+          expect(query.has("expand")).toBe(false);
+          return {
+            fields: {
+              description: { type: "doc", content: [{ type: "mediaSingle", content: [] }] },
+            },
+          };
+        },
         "PUT /rest/api/3/issue/ENG-7": () => undefined,
       });
       const api = yield* tracker;
@@ -577,6 +582,31 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("explains an unsupported server only when a failed probe can confirm its version", () =>
+    Effect.gen(function* () {
+      let legacy = true;
+      const { tracker, requests } = fakeJira({
+        "GET /jira/rest/api/2/myself": () => new Response(null, { status: 401 }),
+        "GET /jira/rest/api/2/project": () => [],
+        "GET /jira/rest/api/2/serverInfo": () =>
+          legacy ? { versionNumbers: [8, 13, 9] } : new Response(null, { status: 401 }),
+      });
+      const api = yield* tracker;
+      const rejected = api.probeCredential(DATA_CENTER).pipe(Effect.flip);
+      expect((yield* rejected).detail).toContain("8.14");
+      expect(requests.at(-1)).toMatchObject({
+        path: "/jira/rest/api/2/serverInfo",
+        authorization: undefined,
+        redirect: "manual",
+      });
+      legacy = false;
+      expect(yield* rejected).toMatchObject({
+        reason: "unauthenticated",
+        detail: "Jira rejected the personal access token.",
+      });
+    }),
+  );
+
   it.effect("reads Jira Data Center through its v2 project list and offset-based search", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira(
@@ -585,6 +615,9 @@ describe("JiraIssueTracker", () => {
           "GET /jira/rest/api/2/project": () => [{ key: "ENG", name: "Engineering" }],
           "GET /jira/rest/api/2/user/search": () => [DC_USER],
           "POST /jira/rest/api/2/search": ({ body }) => {
+            if ((body as { validateQuery?: boolean }).validateQuery !== false) {
+              return Response.json({ errorMessages: ["Issue does not exist"] }, { status: 400 });
+            }
             const startAt = (body as { startAt: number }).startAt;
             return {
               startAt,
@@ -610,6 +643,10 @@ describe("JiraIssueTracker", () => {
                 id: query.get("startAt") === "0" ? "10" : "9",
                 author: DC_USER,
                 body: "A note",
+                properties:
+                  query.get("expand") === "properties"
+                    ? [{ key: "sd.public.comment", value: { internal: "true" } }]
+                    : [],
                 created: "2026-07-01T10:00:00.000+0200",
               },
             ],
@@ -657,17 +694,91 @@ describe("JiraIssueTracker", () => {
         body: "h2. Details\nFirst line\nSecond line",
         states: [{ name: "In Progress" }, { name: "Done" }],
         viewerPermissions: { edit: true, assignees: false },
-        comments: [{ body: "A note", author: { name: "Theo" } }],
+        comments: [{ body: "A note", author: { name: "Theo" }, internal: true }],
         commentsCursor: "1",
       });
       expect(detail.commentAudiences).toBe(false);
       expect(yield* api.getComments({ ...target, key: "ENG-1", cursor: "1" })).toMatchObject({
-        comments: [{ id: "9" }],
+        comments: [{ id: "9", internal: true }],
         nextCursor: null,
       });
       for (const request of requests) {
         expect(request).toMatchObject({ authorization: "Bearer example-pat", redirect: "manual" });
       }
+    }),
+  );
+
+  it.effect("keeps a filtered search on one account and does not retry server failures", () =>
+    Effect.gen(function* () {
+      let stored = DATA_CENTER;
+      const { tracker, requests } = fakeJira(
+        {
+          "GET /jira/rest/api/2/user/search": () => {
+            stored = STORED;
+            return [DC_USER];
+          },
+          "POST /jira/rest/api/2/search": () => new Response(null, { status: 503 }),
+        },
+        () => stored,
+      );
+      const api = yield* tracker;
+      const error = yield* api
+        .listIssues({ ...listInput, query: "123", assignee: "Theo" })
+        .pipe(Effect.flip);
+      expect(error.detail).toContain("503");
+      expect(requests.map(({ path }) => path)).toEqual([
+        "/jira/rest/api/2/user/search",
+        "/jira/rest/api/2/search",
+      ]);
+    }),
+  );
+
+  it.effect("reads only workflow fields and never guesses a required screen value", () =>
+    Effect.gen(function* () {
+      const { tracker, requests } = fakeJira(
+        {
+          "GET /jira/rest/api/2/issue/ENG-9": ({ query }) => {
+            expect(query.get("fields")).toBe("status");
+            expect(query.get("expand")).toBe("transitions,transitions.fields");
+            return {
+              fields: { status: IN_PROGRESS },
+              transitions: [
+                {
+                  id: "31",
+                  name: "Finish",
+                  to: DONE,
+                  fields: {
+                    resolution: { required: true, allowedValues: [{ name: "Fixed" }] },
+                    priority: { required: true, hasDefaultValue: true },
+                  },
+                },
+                {
+                  id: "42",
+                  name: "Defer",
+                  to: TODO,
+                  fields: {
+                    customfield_42: { required: true, name: "Reason" },
+                  },
+                },
+              ],
+            };
+          },
+          "POST /jira/rest/api/2/issue/ENG-9/transitions": () => undefined,
+        },
+        DATA_CENTER,
+      );
+      const api = yield* tracker;
+      const eng = { ...target, key: "ENG-9" };
+      yield* api.setState({ ...eng, state: "Done" });
+      expect(requests.map(({ method }) => method)).toEqual(["GET", "POST"]);
+      expect(requests.at(-1)?.body).toEqual({
+        transition: { id: "31" },
+        fields: { resolution: { name: "Fixed" } },
+      });
+      const blocked = yield* api.setState({ ...eng, state: "Defer" }).pipe(Effect.flip);
+      expect(blocked.detail).toContain("Reason");
+      yield* api.setState({ ...eng, state: "In Progress" });
+      expect(requests.map(({ method }) => method)).toEqual(["GET", "POST", "GET", "GET"]);
     }),
   );
 
@@ -716,6 +827,26 @@ describe("JiraIssueTracker", () => {
               { transitions: [{ id: "31", name: "Finish", to: DONE }] },
             ),
           "PUT /jira/rest/api/2/issue/ENG-9": () => undefined,
+          "GET /jira/rest/api/2/issue/ENG-9/transitions": ({ query }) => {
+            expect(query.get("expand")).toBe("transitions.fields");
+            const resolution = { required: true, allowedValues: [{ id: "1", name: "Fixed" }] };
+            return {
+              transitions: [
+                { id: "31", name: "Finish", to: DONE, fields: { resolution } },
+                {
+                  id: "41",
+                  name: "Defer",
+                  to: TODO,
+                  fields: {
+                    resolution: {
+                      ...resolution,
+                      allowedValues: [...resolution.allowedValues, { id: "2", name: "Duplicate" }],
+                    },
+                  },
+                },
+              ],
+            };
+          },
           "POST /jira/rest/api/2/issue/ENG-9/transitions": () => undefined,
           "POST /jira/rest/api/2/issue/ENG-9/comment": () => ({}),
           "GET /jira/rest/api/2/project/ENG": () => ({ projectTypeKey: "software" }),
@@ -787,7 +918,16 @@ describe("JiraIssueTracker", () => {
         fields: { description: "Updated", labels: [], assignee: { name: null } },
       });
       yield* api.setState({ ...eng, state: "Done" });
-      expect(requests.at(-1)?.body).toEqual({ transition: { id: "31" } });
+      expect(requests.at(-1)?.body).toEqual({
+        transition: { id: "31" },
+        fields: { resolution: { id: "1" } },
+      });
+      expect((yield* api.setState({ ...eng, state: "Defer" }).pipe(Effect.flip)).detail).toContain(
+        "resolution",
+      );
+      expect(
+        requests.filter(({ method, path }) => method === "POST" && path.endsWith("/transitions")),
+      ).toHaveLength(1);
       yield* api.comment({ ...eng, body: "A comment" });
       expect(requests.at(-1)?.body).toEqual({ body: "A comment" });
       expect(
@@ -886,10 +1026,7 @@ describe("JiraIssueTracker", () => {
       });
       requests.length = 0;
       yield* api.update({ ...eng, assignees: ["editor"] });
-      expect(requests.slice(0, -1).map(({ query }) => query.get("username"))).toEqual([
-        "",
-        "editor",
-      ]);
+      expect(requests.slice(0, -1).map(({ query }) => query.get("username"))).toEqual(["editor"]);
       expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: "editor" } } });
     }),
   );
@@ -974,9 +1111,11 @@ describe("JiraIssueTracker", () => {
       };
       const { tracker, requests } = fakeJira(
         {
-          "GET /jira/rest/api/2/issue/ENG-1": () => {
+          "GET /jira/rest/api/2/issue/ENG-1": ({ query }) => {
+            expect(query.get("fields")).toBe("description");
+            expect(query.has("expand")).toBe(false);
             stored = next;
-            return issue("ENG-1", { description: "Original" });
+            return { fields: { description: "Original" } };
           },
           "PUT /jira/rest/api/2/issue/ENG-1": () => undefined,
         },
