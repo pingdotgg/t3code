@@ -2,7 +2,6 @@ import {
   Button,
   HStack,
   Image,
-  Label,
   Menu as SwiftUIMenu,
   Section,
   Text,
@@ -42,6 +41,7 @@ type SwiftUISystemImage = ComponentProps<typeof Button>["systemImage"];
 function renderActions(
   actions: ReadonlyArray<MenuAction>,
   onSelect: (id: string) => void,
+  defaultIconTint: string,
   prefix = "",
 ): ReactNode {
   return actions.map((action, index) => {
@@ -50,7 +50,7 @@ function renderActions(
     const symbol = action.image as SwiftUISystemImage;
 
     if (action.subactions?.length) {
-      const children = renderActions(action.subactions, onSelect, `${key}-`);
+      const children = renderActions(action.subactions, onSelect, defaultIconTint, `${key}-`);
       return action.displayInline ? (
         <Section key={key} title={action.title || undefined}>
           {children}
@@ -62,31 +62,20 @@ function renderActions(
       );
     }
 
-    const modifiers = action.attributes?.disabled ? [disabled(true)] : undefined;
+    const imageColor = typeof action.imageColor === "string" ? action.imageColor : undefined;
+    const itemModifiers = [
+      ...(action.attributes?.disabled ? [disabled(true)] : []),
+      ...(symbol && !action.attributes?.destructive ? [tint(imageColor ?? defaultIconTint)] : []),
+    ];
+    const modifiers = itemModifiers.length > 0 ? itemModifiers : undefined;
     const handleSelect = () => {
       if (action.id !== undefined) onSelect(action.id);
     };
-    const imageColor = typeof action.imageColor === "string" ? action.imageColor : undefined;
-    const hasCustomContent = Boolean(action.subtitle || (symbol && imageColor));
-    const customContent = hasCustomContent ? (
-      symbol && imageColor ? (
-        <Label
-          title={action.subtitle ? undefined : action.title}
-          icon={<Image systemName={symbol} color={imageColor} />}
-        >
-          {action.subtitle ? (
-            <>
-              <Text>{action.title}</Text>
-              <Text>{action.subtitle}</Text>
-            </>
-          ) : undefined}
-        </Label>
-      ) : (
-        <>
-          <Text>{action.title}</Text>
-          <Text>{action.subtitle}</Text>
-        </>
-      )
+    const subtitleNodes = action.subtitle ? (
+      <>
+        <Text>{action.title}</Text>
+        <Text>{action.subtitle}</Text>
+      </>
     ) : undefined;
 
     if (action.state === "on") {
@@ -94,12 +83,12 @@ function renderActions(
         <Toggle
           key={key}
           isOn
-          label={customContent ? undefined : action.title}
-          systemImage={customContent ? undefined : symbol}
+          label={subtitleNodes ? undefined : action.title}
+          systemImage={subtitleNodes ? undefined : symbol}
           onIsOnChange={handleSelect}
           modifiers={modifiers}
         >
-          {customContent}
+          {subtitleNodes}
         </Toggle>
       );
     }
@@ -108,12 +97,12 @@ function renderActions(
       <Button
         key={key}
         role={action.attributes?.destructive ? "destructive" : undefined}
-        label={customContent ? undefined : action.title}
-        systemImage={customContent ? undefined : symbol}
+        label={subtitleNodes ? undefined : action.title}
+        systemImage={subtitleNodes ? undefined : symbol}
         onPress={handleSelect}
         modifiers={modifiers}
       >
-        {customContent}
+        {subtitleNodes}
       </Button>
     );
   });
@@ -173,7 +162,9 @@ export function ListFilterMenu(props: {
             accessibilityLabelModifier(props.accessibilityLabel),
           ]}
         >
-          {renderActions(props.actions, props.onSelect)}
+          <Section title={props.accessibilityLabel}>
+            {renderActions(props.actions, props.onSelect, colors["--color-foreground"])}
+          </Section>
         </SwiftUIMenu>
       </NativeThemeHost>
     );
