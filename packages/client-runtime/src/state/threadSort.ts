@@ -387,21 +387,27 @@ function groupMemberKeys<T extends GroupedOrderRow>(
   return keys;
 }
 
+const ORDER_CLOCK_SKEW_MS = 60_000;
 const IMPLIED_KEY_WIDTH = 10;
 const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
 
 /**
- * Sort key for the Active section. A thread nobody arranged takes an implied key from its
- * anchor time, newest first, in a tier ahead of every arranged key. A move then only writes
- * the moved thread, even beside threads whose server is offline.
+ * An ungrouped Active thread starts at its creation or reopen time, newest first.
+ * A move only writes the moved thread, even beside threads whose server is offline.
  */
 export function activeThreadSortKey(thread: {
   readonly createdAt: string;
   readonly unsettledAt?: string | null | undefined;
   readonly activeOrderKey?: string | null | undefined;
+  readonly activeOrderAt?: string | null | undefined;
 }): string {
-  if (thread.activeOrderKey != null) return thread.activeOrderKey;
-  return activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
+  if (thread.activeOrderKey == null) return activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
+  const orderedAt = toSortableTimestamp(thread.activeOrderAt ?? undefined);
+  if (orderedAt === null) return thread.activeOrderKey;
+  // A midpoint above the first row can sort years into the future. A later thread must beat it.
+  // The margin keeps a drop above a fresh thread in place when the two servers' clocks differ.
+  const top = activeOrderKeyAt(orderedAt + ORDER_CLOCK_SKEW_MS);
+  return thread.activeOrderKey < top ? top : thread.activeOrderKey;
 }
 
 export function activeOrderKeyAt(timestamp: number): string {

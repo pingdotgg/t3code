@@ -2,6 +2,7 @@
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
   activeOrderKeyAt,
+  activeThreadSortKey,
   sortActiveThreadsByOrderKey,
   type ActiveOrder,
   toSortableTimestamp,
@@ -64,8 +65,6 @@ type InboxThreadInput = Pick<
     Pick<EnvironmentThreadShell, "activeOrderKey" | "activeOrderAt" | "archivedAt" | "group">
   >;
 
-const ORDER_CLOCK_SKEW_MS = 60_000;
-
 function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
   const returnedAt = Math.max(
     toSortableTimestamp(thread.createdAt) ?? 0,
@@ -85,10 +84,8 @@ function arrangedInboxKey(thread: InboxThreadInput, returnedAt: number): string 
   const orderedAt = toSortableTimestamp(thread.activeOrderAt ?? undefined);
   // No stamp: saved before Working allowed moves, or by a server too old to stamp. Sort by return.
   if (thread.activeOrderKey == null || orderedAt === null || returnedAt > orderedAt) return null;
-  // A midpoint above the first row can sort years into the future. A later return must beat it.
-  // The margin keeps a drop above a fresh return in place when the two servers' clocks differ.
-  const top = activeOrderKeyAt(orderedAt + ORDER_CLOCK_SKEW_MS);
-  return thread.activeOrderKey < top ? top : thread.activeOrderKey;
+  // Group members moved together get separate timestamps. Keep their saved order.
+  return thread.group ? thread.activeOrderKey : activeThreadSortKey(thread);
 }
 
 /** Active order with the Working section on: a thread goes to the top when it returns. */
