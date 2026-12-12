@@ -473,6 +473,21 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* speech.status).toMatchObject({ supportsStreamPcm16: true });
+    const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+      audioEncoding: "pcm16",
+      partialText: false,
+    });
+    const update = yield* stream.feed(new Uint8Array(new Int16Array([16384, -32768]).buffer));
+    expect(update).toEqual({ revision: 1, text: null });
+    expect([...native.feed.mock.lastCall![0]]).toEqual([0.5, -1]);
+    expect(yield* stream.finish).toBe("hello");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("matches straight and curly apostrophes in exact dictionary entries", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;

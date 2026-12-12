@@ -24419,5 +24419,11 @@
   "9bcd5d376f71671d": "Esta aba do navegador está na janela principal",
   "8d5cae422ef84b98": "Voltar para a janela principal para ver o navegador",
   "33f48a29f21532b7": "Thread: abrir em janela separada",
-  "4d8fc9313e363b2d": "Abra uma thread em sua própria janela pelo menu do título ou pelo menu do botão direito."
+  "4d8fc9313e363b2d": "Abra uma thread em sua própria janela pelo menu do título ou pelo menu do botão direito.",
+  "00965e5fc25107db": ["Interromper (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Mover para cima",
+  "020d18c320e5dd3f": "Mover para baixo",
+  "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
+  "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]]
 }

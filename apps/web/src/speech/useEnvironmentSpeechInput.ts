@@ -104,8 +104,10 @@ type HookInput = {
   readonly offerSetup?: boolean | undefined;
   /** The editor shows a first-use model download beside its mic, so setup skips the dialog. */
   readonly inlineSetup?: boolean | undefined;
-  /** False for editors that show neither the level nor live text, sparing them the many updates a second. */
+  /** False skips the editor's subscription to meter and transcript updates. */
   readonly readsActivity?: boolean | undefined;
+  /** A child like ComposerVoicePreview can read live text directly from the session. */
+  readonly partialText?: boolean | undefined;
   /** False keeps the transcript off the cleanup provider even when cleanup is on; the model test uses it. */
   readonly cleanup?: boolean | undefined;
   readonly readDraft: () => DraftInput;
@@ -393,6 +395,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         clientSettings: current.clientSettings,
         cleanup: current.input.cleanup !== false,
         cleanupPrepared: current.cleanupPrepared,
+        partialText: current.input.partialText ?? current.input.readsActivity !== false,
       };
     };
     // Once this editor shows another draft, its environment and cleanup must not see this one.
