@@ -36,6 +36,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** Takes Client ID Metadata Documents and offers no dynamic registration, like Clerk. */
+    readonly metadataDocumentClients?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -94,7 +96,9 @@ const oauthServer = (
                   issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
-                  registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  ...(options.metadataDocumentClients
+                    ? { client_id_metadata_document_supported: true }
+                    : { registration_endpoint: `${options.tokenEndpointBase ?? base}/register` }),
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -494,5 +498,20 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     assert.deepStrictEqual(mock.tokenRequests, [
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("signs in with a client metadata document where the issuer offers no registration", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ metadataDocumentClients: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "marked",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const { authorizationUrl } = yield* oauth.start(server);
+    const clientId = new URL(authorizationUrl).searchParams.get("client_id");
+    assert.isNotNull(clientId);
+    assert.strictEqual(new URL(clientId!).protocol, "https:");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
