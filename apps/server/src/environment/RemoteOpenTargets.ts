@@ -12,7 +12,7 @@ import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
 // Host addresses carry no zone, so dialing one leaves through an arbitrary interface.
-const IPV6_LINK_LOCAL = /^fe[89ab]/i;
+const IPV6_LINK_LOCAL = /^fe[89ab][0-9a-f]:/i;
 const TARGETS_CACHE_TTL = "60 seconds";
 
 export class RemoteOpenTargets extends Context.Service<
