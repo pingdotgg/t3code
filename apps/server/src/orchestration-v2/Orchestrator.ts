@@ -6654,14 +6654,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A turn keeps the modes it started with, so a thread lowered since can hold a broader one.
   // A turn that recorded none is taken as unrestricted.
+  const unrestrictedModes = {
+    runtimeMode: "full-access" as const,
+    interactionMode: "default" as const,
+  };
   const turnStartedModes = (
     attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
     run: OrchestrationV2Run | undefined,
   ) =>
-    attempts.find((attempt) => attempt.id === run?.activeAttemptId)?.startedModes ?? {
-      runtimeMode: "full-access" as const,
-      interactionMode: "default" as const,
-    };
+    attempts.find((attempt) => attempt.id === run?.activeAttemptId)?.startedModes ??
+    unrestrictedModes;
+
+  // An answer goes into the attempt that opened the request, not the run's current one. The node
+  // names it by root and provider thread, and by run while it has one. A subagent's request that
+  // outlived its turn has no run and keeps its launch's root, so it never sits right under a root.
+  // A request that does not lead to exactly one attempt is taken as unrestricted.
+  const requestStartedModes = (
+    attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
+    node: OrchestrationV2ExecutionNode | undefined,
+  ) => {
+    const opened =
+      node === undefined ||
+      (node.runId === null && (node.parentNodeId === null || node.parentNodeId === node.rootNodeId))
+        ? []
+        : attempts.filter(
+            (attempt) =>
+              attempt.rootNodeId === node.rootNodeId &&
+              attempt.providerThreadId === node.providerThreadId &&
+              (node.runId === null || attempt.runId === node.runId),
+          );
+    return (opened.length === 1 ? opened[0]?.startedModes : undefined) ?? unrestrictedModes;
+  };
 
   // A parked steer is delivered later by the server, without the caller's limit, into a turn
   // whose modes are not recorded yet. Only a caller allowed any turn may park or rewrite one.
@@ -12858,7 +12881,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (providerSessionId !== null && (yield* DispatchModeLimit) !== undefined) {
         // The answer goes into the turn that asked, which keeps the modes it started with.
         const live = yield* projectionStore
-          .getThreadRecords(command.threadId, ["runs", "attempts"])
+          .getThreadRecords(command.threadId, ["attempts"])
           .pipe(
             Effect.mapError(
               (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -12867,10 +12890,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* refuseAboveDispatchModeLimit(
           command,
           command.threadId,
-          turnStartedModes(
-            live.attempts,
-            live.runs.find((run) => run.id === context.node?.runId),
-          ),
+          requestStartedModes(live.attempts, context.node),
         );
       }
       const providerSession = context.session;

@@ -22,6 +22,8 @@ import {
 import {
   CLAUDE_WORKFLOW_TASK_TYPE,
   hasClaudeWorkflowSnapshot,
+  claudeWorkflowMemberRun,
+  startedClaudeWorkflowRuns,
   mergeClaudeWorkflowProgress,
   parseClaudeWorkflowRunHandles,
 } from "./claudeWorkflowProgress.ts";
@@ -844,7 +846,7 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsApplyPatchApproval: false,
     approvalsHaveNativeRequestIds: true,
     approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
+    approvalsCanOriginateFromSubagents: true,
   },
   planning: {
     emitsPlanUpdated: true,
@@ -4520,10 +4522,9 @@ export function claudeAutoModeUnavailableNotice(
   }
 }
 
-function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
+function requiresClaudeApproval(policy: ClaudeRuntimeQueryPolicy): boolean {
   // CLI-forwarded requests need a person's decision even under bypass (ask rules,
   // safety checks, or settings fallback). Do not wait for queued init/status updates.
-  const policy = context.queryPolicy;
   return policy.installPermissionCallback || policy.permissionMode === "bypassPermissions";
 }
 
@@ -5452,6 +5453,10 @@ function toSessionPermissionUpdates(
   ];
 }
 
+// Nobody answered: the agent ended, the SDK aborted, or the query closed. Not a user's Cancel,
+// so no interrupt: other agents and the root may still be at work.
+const CLAUDE_REQUEST_WITHDRAWN = "This tool request closed before anyone answered it.";
+
 const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecision")(function* (
   decision: Deferred.Deferred<ClaudeApprovalResponse>,
   signal: AbortSignal,
@@ -5531,18 +5536,13 @@ export function claudeMcpElicitationAcceptance(
   return { action: "accept", content };
 }
 
-const awaitClaudeUserInputAnswers = Effect.fn("awaitClaudeUserInputAnswers")(function* (
-  answers: Deferred.Deferred<ProviderUserInputAnswers>,
-  signal: AbortSignal,
-) {
-  const cancellation = Effect.callback<ProviderUserInputAnswers>((resume) => {
-    const abort = () => resume(Effect.succeed({}));
+const awaitClaudeAbort = (signal: AbortSignal) =>
+  Effect.callback<void>((resume) => {
+    const abort = () => resume(Effect.void);
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
     return Effect.sync(() => signal.removeEventListener("abort", abort));
   });
-  return yield* Effect.raceFirst(Deferred.await(answers), cancellation);
-});
 
 /** Exclude CLI-internal "[ede_diagnostic] ..." telemetry from error banners. */
 function resultUserFacingError(result: SDKResultMessage): string | undefined {
@@ -6196,7 +6196,25 @@ interface ActiveClaudeSubagent {
   // Clients group cards by launching turn; later updates can arrive during another turn.
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly runToolUseId: string | null;
+  // The turn that owns it. Its tool requests keep this policy and session after that turn settles.
+  readonly launch: {
+    // Stays when a later turn only shows the task, where `providerTurnId` above moves.
+    readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+    // That turn's own root, which a request shows to name its launch; `rootNodeId` stays the first.
+    readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2TurnInput["runtimePolicy"];
+    readonly queryPolicy: ClaudeRuntimeQueryPolicy;
+    readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+    readonly providerSessionId: OrchestrationV2ProviderThread["providerSessionId"];
+  };
   readonly effort: string | undefined;
+  // The attempt of each workflow member that progress reported as started.
+  readonly startedWorkflowRuns: ReadonlyMap<number, string>;
+  // Counts the times this task ended and started again. Workflow members of an earlier count
+  // belong to a run that ended.
+  readonly workflowGeneration: number;
+  // It started again with no turn running, so no run shows it until a turn sees that start.
+  readonly awaitsTurn?: true;
   nextChildItemOrdinal: number;
   // Keyed on Claude's per-run id so a resumed run's result never replaces an earlier one.
   resultNativeItemId: string;
@@ -6204,6 +6222,25 @@ interface ActiveClaudeSubagent {
   lastAssistantText: string | null;
   lastAssistantMessageId: string | null;
 }
+
+// A terminal task that starts again is a new run under the same identity. Its progress, result
+// and workflow members belong to the run that ended, so every member reports its start again.
+const withoutEndedClaudeRun = ({ progress: _staleProgress, ...task }: OrchestrationV2Subagent) => ({
+  ...task,
+  result: null,
+  ...(task.workflow === undefined ? {} : { workflow: { ...task.workflow, agents: [] } }),
+});
+
+const claudeSubagentLaunch = (
+  context: ActiveClaudeTurnContext,
+): ActiveClaudeSubagent["launch"] => ({
+  providerTurnId: context.providerTurnId,
+  rootNodeId: context.input.rootNodeId,
+  runtimePolicy: context.input.runtimePolicy,
+  queryPolicy: context.queryPolicy,
+  providerThreadId: context.input.providerThread.id,
+  providerSessionId: context.input.providerThread.providerSessionId,
+});
 
 // A fresh CLI writes its session only after init, so exiting before then leaves nothing to resume.
 const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
@@ -6378,7 +6415,15 @@ type ClaudeApprovalResponse = {
   readonly feedback?: string;
 };
 
-type PendingClaudeRuntimeRequest =
+// A subagent's open tool request. It closes when the agent run that sent it ends.
+interface ClaudeChildToolRequest {
+  readonly agentId: string;
+  readonly toolUseId: string;
+  readonly run: string;
+  readonly withdrawn: Deferred.Deferred<void>;
+}
+
+type PendingClaudeRuntimeRequest = (
   | {
       readonly type: "approval";
       readonly requestKind: ProviderRequestKind;
@@ -6387,7 +6432,12 @@ type PendingClaudeRuntimeRequest =
   | {
       readonly type: "user_input";
       readonly answers: Deferred.Deferred<ProviderUserInputAnswers, never>;
-    };
+    }
+) & {
+  // True once the request closed with no answer. It stays listed a moment longer, and an
+  // answer that comes then is declined.
+  readonly closed?: () => boolean;
+};
 
 function claudeUserInputQuestions(input: unknown): ReadonlyArray<OrchestrationV2UserInputQuestion> {
   const value =
@@ -7047,6 +7097,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               readonly createdAt: DateTime.Utc;
               readonly startedAt: DateTime.Utc | null;
               readonly completedAt: DateTime.Utc | null;
+              readonly workflowGeneration: number;
             }
           >(),
         );
@@ -7163,6 +7214,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingClaudeRuntimeRequest>(),
         );
+        // Keyed by agent and tool use: workflow members reuse tool use ids, and a repeated
+        // callback must not open a second card.
+        const childToolRequests = new Map<string, ClaudeChildToolRequest>();
+        // Stops sent and not rejected, counted for the process or the launch each was sent to. A
+        // process needs this because `stopping` waits for the CLI to confirm. A relaunch is a new
+        // launch, so it asks again.
+        const unrejectedStops = new WeakMap<
+          ClaudeLiveQueryContext | ActiveClaudeSubagent["launch"],
+          number
+        >();
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
@@ -7220,6 +7281,97 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Claude may never answer a background move; later steers must wait on the same request.
         const backgroundMovesByToolUseId = new Map<string, Fiber.Fiber<void>>();
         const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
+
+        // The one running agent of this query that a callback's agent id names: a child task, or
+        // a workflow member whose current attempt progress reported as started. Anything else has
+        // no owner; a member that progress has not named yet is never guessed from an open slot.
+        const resolveToolRequestChild = (live: ClaudeLiveQueryContext, agentId: string) => {
+          const owners = [...Ref.getUnsafe(sessionSubagentsByTaskId)].flatMap(
+            ([taskId, subagent]) => {
+              const { status, startedAt, workflow } = subagent.task;
+              if (status !== "running" || live.subagentsFromEarlierProcesses.has(subagent)) {
+                return [];
+              }
+              // A reopened task, one a later turn launched again, or a restarted member is a new
+              // run; requests of the old one close.
+              const run = `${subagent.launch.providerTurnId}:${startedAt === null ? null : DateTime.toEpochMillis(startedAt)}`;
+              const members =
+                workflow === undefined
+                  ? taskId === agentId && subagent.nativeTaskType !== CLAUDE_WORKFLOW_TASK_TYPE
+                    ? [undefined]
+                    : []
+                  : workflow.agents.filter(
+                      (member) =>
+                        member.agentId === agentId &&
+                        member.state === "running" &&
+                        subagent.startedWorkflowRuns.get(member.index) ===
+                          claudeWorkflowMemberRun(member),
+                    );
+              return members.map((member) => ({
+                subagent,
+                member,
+                run:
+                  member === undefined
+                    ? run
+                    : `${run}:${member.index}:${member.startedAt}:${member.attempt ?? 1}`,
+              }));
+            },
+          );
+          // A stopped agent still counts as an owner until Claude ends it, so a second agent
+          // under the same id never looks like the only one.
+          const owner = owners.length === 1 ? owners[0] : undefined;
+          return owner !== undefined && unrejectedStops.has(owner.subagent.launch)
+            ? undefined
+            : owner;
+        };
+
+        // Read from the registry in one step, so an answer checks the same state a withdrawal
+        // does: a change to an agent closes its requests before the withdrawal below gets to run.
+        const ownsToolRequest = (request: Pick<ClaudeChildToolRequest, "agentId" | "run">) => {
+          const live = Ref.getUnsafe(queryContext);
+          return (
+            live !== null &&
+            !live.stopping &&
+            !unrejectedStops.has(live) &&
+            resolveToolRequestChild(live, request.agentId)?.run === request.run
+          );
+        };
+
+        // Runs after every change to a subagent or its workflow members, with or without a turn.
+        const withdrawOrphanedChildRequests = Effect.sync(() => {
+          for (const request of childToolRequests.values()) {
+            if (!ownsToolRequest(request)) Deferred.doneUnsafe(request.withdrawn, Exit.void);
+          }
+        });
+        // Wraps each Stop sent to a process, a subagent or a workflow. Claude can take its time to
+        // confirm, or to take the call at all, so the target's requests close first and stay closed.
+        // A rejected Stop takes back only itself: the closed requests stay closed, and the agent may
+        // ask again once no other Stop for the target is pending or accepted.
+        const closingToolRequests =
+          (target: ClaudeLiveQueryContext | ActiveClaudeSubagent) =>
+          <A, E, R>(stop: Effect.Effect<A, E, R>) => {
+            const stopped = "launch" in target ? target.launch : target;
+            return Effect.suspend(() => {
+              unrejectedStops.set(stopped, (unrejectedStops.get(stopped) ?? 0) + 1);
+              return withdrawOrphanedChildRequests;
+            }).pipe(
+              Effect.andThen(stop),
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  const others = (unrejectedStops.get(stopped) ?? 1) - 1;
+                  if (others > 0) unrejectedStops.set(stopped, others);
+                  else unrejectedStops.delete(stopped);
+                }),
+              ),
+            );
+          };
+        // Claude can answer a task's Stop after the caller's deadline. The session keeps the call, so
+        // a late rejection still takes that Stop back. A closed query rejects its calls and ends it.
+        const outlivingItsCaller = <A, E>(stop: Effect.Effect<A, E>) =>
+          stop.pipe(
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+            Effect.flatMap(Fiber.join),
+          );
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
         const subagentStopOutcomes = new Map<
@@ -8953,7 +9105,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
             providerTurnId: resume.context.providerTurnId,
             runToolUseId: launchToolUseId,
+            launch: claudeSubagentLaunch(resume.context),
             effort: undefined,
+            startedWorkflowRuns: new Map(),
+            workflowGeneration: 0,
             nextChildItemOrdinal: 100,
             resultNativeItemId: `task:${resume.taskId}:result`,
             resultItemOrdinal: null,
@@ -9065,8 +9220,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (input.runningMembersOnly === true && status !== "running") continue;
             const prompt = member.prompt ?? member.label;
             const model = member.model ?? parentThread.modelSelection.model;
-            const attempt = member.attempt ?? previous?.attempt ?? 1;
-            const restarted = previous !== undefined && attempt > previous.attempt;
+            const { workflowGeneration } = input.coordinator;
+            // A coordinator that started again reuses its slots and attempts. Only the agent that
+            // settled there in the run that ended is the same member: an answer the new run reuses.
+            const rerun =
+              previous !== undefined &&
+              previous.workflowGeneration !== workflowGeneration &&
+              !(settled && previous.agentId === member.agentId);
+            const attempt = member.attempt ?? (rerun ? undefined : previous?.attempt) ?? 1;
+            const restarted = previous !== undefined && (rerun || attempt > previous.attempt);
             const createdAt = previous?.createdAt ?? now;
             const startedAt =
               status === "pending"
@@ -9332,7 +9494,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (!transcriptRead || flushWindowLeft(lastReadAt) <= 0)
               ) {
                 yield* emitSubagentConversationMessage({
-                  nativeItemId: `${memberKey}:result:${attempt}`,
+                  // A later run reuses the attempt, and its excerpt is another answer.
+                  nativeItemId: `${memberKey}:result:${attempt}${workflowGeneration === 0 ? "" : `:${workflowGeneration}`}`,
                   threadId: childThreadId,
                   rootNodeId: childRootNodeId,
                   role: "assistant",
@@ -9373,6 +9536,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 createdAt,
                 startedAt,
                 completedAt,
+                workflowGeneration,
               }),
             );
           }
@@ -9624,9 +9788,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existingSubagent === undefined
               ? undefined
               : isReopen
-                ? (({ progress: _staleProgress, ...rest }) => ({ ...rest, result: null }))(
-                    existingSubagent.task,
-                  )
+                ? withoutEndedClaudeRun(existingSubagent.task)
                 : existingSubagent.task;
           const workflow = mergeClaudeWorkflowProgress({
             previous: priorTask?.workflow,
@@ -9659,8 +9821,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     )
                   : undefined));
           const model = input.model ?? priorTask?.model ?? null;
+          // A start repeated for a task that still runs is the same launch in any turn, so the
+          // task keeps its run, turn and launch. One that ended, or that SendMessage launches
+          // again, moves to this turn. One that started again with no turn running moves too, so
+          // that a run shows it, and keeps its launch: this turn only replays that start.
+          const relaunches = isReopen || resumeToolUseId !== null;
           const movesToCurrentRun =
-            input.reopen === true && input.status === "running" && existingSubagent !== undefined;
+            relaunches || (input.reopen === true && existingSubagent?.awaitsTurn === true);
           const task = {
             ...(priorTask ?? {
               id: nodeId,
@@ -9728,8 +9895,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               existingSubagent === undefined
                 ? (input.toolUseId ?? null)
                 : (resumeToolUseId ?? existingSubagent.runToolUseId),
+            // A start repeated for a task this turn already runs is the same launch, so a Stop of
+            // it still holds.
+            launch:
+              existingSubagent === undefined ||
+              (relaunches &&
+                (isReopen ||
+                  existingSubagent.launch.providerTurnId !== input.context.providerTurnId))
+                ? claudeSubagentLaunch(input.context)
+                : existingSubagent.launch,
             childThread: existingSubagent?.childThread ?? null,
             effort,
+            startedWorkflowRuns: startedClaudeWorkflowRuns({
+              previous: isReopen ? undefined : existingSubagent?.startedWorkflowRuns,
+              workflow,
+              message: input.workflowFrame,
+            }),
+            workflowGeneration: (existingSubagent?.workflowGeneration ?? 0) + (isReopen ? 1 : 0),
+            ...(existingSubagent?.awaitsTurn === true && !movesToCurrentRun
+              ? { awaitsTurn: true as const }
+              : {}),
             nextChildItemOrdinal: existingSubagent?.nextChildItemOrdinal ?? 100,
             resultNativeItemId:
               existingSubagent === undefined
@@ -9761,6 +9946,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
           if (!accepted) return;
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
+          yield* withdrawOrphanedChildRequests;
           if (existingSubagent !== undefined && input.status !== "running") {
             const openCalls = [...subagentToolCalls.values()].filter(
               (toolCall) => toolCall.threadId === existingSubagent.childThreadId,
@@ -10722,14 +10908,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         });
 
+        // A subagent's request hangs off that subagent. Once its turn has settled the request
+        // belongs to the session: no run and no provider turn, so no later turn can adopt it.
         const buildApprovalRequestArtifacts = Effect.fnUntraced(function* (input: {
-          readonly context: ActiveClaudeTurnContext;
+          readonly scope:
+            | {
+                readonly context: ActiveClaudeTurnContext;
+                readonly child?: ActiveClaudeSubagent | undefined;
+              }
+            | { readonly context: null; readonly child: ActiveClaudeSubagent };
           readonly nativeItemId: string;
           readonly nativeRequestId: string;
           readonly parentNodeId?: OrchestrationV2ExecutionNode["id"];
           readonly requestKind: OrchestrationV2RuntimeRequest["kind"];
           readonly prompt?: string;
-          readonly appName?: string;
+          // Names the workflow member that asked; its coordinator's other members share the thread.
+          readonly title?: string | undefined;
+          readonly appName?: string | undefined;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
@@ -10737,23 +10932,46 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly questions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
         }) {
           const createdAt = yield* DateTime.now;
+          const { scope } = input;
+          const owner =
+            scope.context === null
+              ? {
+                  threadId: scope.child.task.threadId,
+                  runId: null,
+                  rootNodeId: scope.child.launch.rootNodeId,
+                  providerThreadId: scope.child.launch.providerThreadId,
+                  providerSessionId: scope.child.launch.providerSessionId,
+                  providerTurnId: null,
+                  ordinal: scope.child.turnItemOrdinal,
+                }
+              : {
+                  threadId: scope.context.input.threadId,
+                  runId: scope.context.input.runId,
+                  rootNodeId: scope.context.input.rootNodeId,
+                  providerThreadId: scope.context.input.providerThread.id,
+                  providerSessionId: scope.context.input.providerThread.providerSessionId,
+                  providerTurnId: scope.context.providerTurnId,
+                  ordinal: yield* resolveItemOrdinal(
+                    scope.context,
+                    `${input.nativeItemId}:approval:${input.nativeRequestId}`,
+                  ),
+                };
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver: CLAUDE_PROVIDER,
-            providerTurnId: input.context.providerTurnId,
+            providerTurnId:
+              scope.context === null
+                ? scope.child.launch.providerTurnId
+                : scope.context.providerTurnId,
             nativeRequestId: input.nativeRequestId,
           });
           const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const providerSessionId = input.context.input.providerThread.providerSessionId;
+          const { providerSessionId, ordinal } = owner;
           if (providerSessionId === null) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: CLAUDE_PROVIDER,
-              detail: `Provider thread ${input.context.input.providerThread.id} is missing a provider session id.`,
+              detail: `Provider thread ${owner.providerThreadId} is missing a provider session id.`,
             });
           }
-          const ordinal = yield* resolveItemOrdinal(
-            input.context,
-            `${input.nativeItemId}:approval:${input.nativeRequestId}`,
-          );
           const nativeItemRef = {
             driver: CLAUDE_PROVIDER,
             nativeId: input.nativeRequestId,
@@ -10761,20 +10979,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           };
           const node: OrchestrationV2ExecutionNode = {
             id: nodeId,
-            threadId: input.context.input.threadId,
-            runId: input.context.input.runId,
+            threadId: owner.threadId,
+            runId: owner.runId,
             parentNodeId:
               input.parentNodeId ??
+              scope.child?.task.id ??
               idAllocator.derive.nodeFromProviderItem({
                 driver: CLAUDE_PROVIDER,
                 nativeItemId: input.nativeItemId,
               }),
-            rootNodeId: input.context.input.rootNodeId,
+            rootNodeId: owner.rootNodeId,
             kind: input.questions === undefined ? "approval_request" : "user_input_request",
             status: "waiting",
             countsForRun: false,
-            providerThreadId: input.context.input.providerThread.id,
-            providerTurnId: input.context.providerTurnId,
+            providerThreadId: owner.providerThreadId,
+            providerTurnId: owner.providerTurnId,
             nativeItemRef,
             runtimeRequestId: requestId,
             checkpointScopeId: null,
@@ -10784,7 +11003,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const request: OrchestrationV2RuntimeRequest = {
             id: requestId,
             nodeId,
-            providerTurnId: input.context.providerTurnId,
+            providerTurnId: owner.providerTurnId,
             nativeRequestRef: {
               driver: CLAUDE_PROVIDER,
               nativeId: input.nativeRequestId,
@@ -10804,16 +11023,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           };
           const turnItem: OrchestrationV2TurnItem = {
             id: idAllocator.derive.approvalTurnItem({ requestId }),
-            threadId: input.context.input.threadId,
-            runId: input.context.input.runId,
+            threadId: owner.threadId,
+            runId: owner.runId,
             nodeId,
-            providerThreadId: input.context.input.providerThread.id,
-            providerTurnId: input.context.providerTurnId,
+            providerThreadId: owner.providerThreadId,
+            providerTurnId: owner.providerTurnId,
             nativeItemRef,
             parentItemId: null,
             ordinal,
             status: "waiting",
-            title: null,
+            title: input.title ?? null,
             startedAt: createdAt,
             completedAt: null,
             updatedAt: createdAt,
@@ -10837,18 +11056,61 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return { node, request, turnItem };
         });
 
+        // A request with no provider turn reaches its thread only when the event names it.
+        const sessionRequestThread = (
+          artifacts: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
+        ) =>
+          artifacts.request.providerTurnId === null ? { threadId: artifacts.node.threadId } : {};
+
+        const emitPendingRequest = (
+          artifacts: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
+        ) =>
+          Effect.all(
+            [
+              emitProviderEvent({
+                type: "node.updated",
+                driver: CLAUDE_PROVIDER,
+                node: artifacts.node,
+              }),
+              emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CLAUDE_PROVIDER,
+                ...sessionRequestThread(artifacts),
+                runtimeRequest: artifacts.request,
+              }),
+              emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CLAUDE_PROVIDER,
+                turnItem: artifacts.turnItem,
+              }),
+            ],
+            { concurrency: 1 },
+          );
+
         // Claude withdraws a permission request it no longer needs, for example
         // when a PermissionRequest hook answered it. Close the request and its
         // card, which would otherwise wait for an answer nothing reads.
         const cancelWithdrawnRequest = Effect.fnUntraced(function* (
-          artifacts: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
+          asked: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
         ) {
           const now = yield* DateTime.now;
+          const turnId = asked.request.providerTurnId;
+          // Nothing reads a settled turn's events, so its open request closes on the session.
+          const session = { runId: null, providerTurnId: null };
+          const artifacts =
+            turnId === null || (yield* Ref.get(activeTurn))?.providerTurnId === turnId
+              ? asked
+              : {
+                  request: { ...asked.request, providerTurnId: null },
+                  node: { ...asked.node, ...session },
+                  turnItem: { ...asked.turnItem, ...session },
+                };
           yield* Effect.all(
             [
               emitProviderEvent({
                 type: "runtime_request.updated",
                 driver: CLAUDE_PROVIDER,
+                ...sessionRequestThread(artifacts),
                 runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
               }),
               emitProviderEvent({
@@ -11757,7 +12019,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             workflow: workflowWithThreads,
             updatedAt: now,
           } satisfies OrchestrationV2Subagent;
-          const coordinator = { ...registered, task };
+          const coordinator = {
+            ...registered,
+            task,
+            startedWorkflowRuns: startedClaudeWorkflowRuns({
+              previous: registered.startedWorkflowRuns,
+              workflow,
+              message,
+            }),
+          };
           const accepted = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
             const latest = current.get(taskId);
             if (latest !== registered || latest.task.status !== "running") {
@@ -11766,6 +12036,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return [true, new Map(current).set(taskId, coordinator)] as const;
           });
           if (!accepted) return;
+          yield* withdrawOrphanedChildRequests;
           yield* emitProviderEvent({
             type: "subagent.updated",
             driver: CLAUDE_PROVIDER,
@@ -11837,7 +12108,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 if (registered === undefined || registered.task.status === "running") {
                   return [false, current] as const;
                 }
-                const { progress: _staleProgress, ...priorTask } = registered.task;
                 return [
                   registered.runToolUseId === message.tool_use_id,
                   new Map(current).set(message.task_id, {
@@ -11847,10 +12117,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       ? {}
                       : { resultNativeItemId: `task:${message.task_id}:result:${message.run_id}` }),
                     resultItemOrdinal: null,
+                    // A new run under the same policy: a Stop of the last run does not hold it, and
+                    // a workflow member has to report its start again.
+                    launch: { ...registered.launch },
+                    startedWorkflowRuns: new Map(),
+                    workflowGeneration: registered.workflowGeneration + 1,
+                    awaitsTurn: true,
                     task: {
-                      ...priorTask,
+                      ...withoutEndedClaudeRun(registered.task),
                       status: "running",
-                      result: null,
                       startedAt: now,
                       completedAt: null,
                       updatedAt: now,
@@ -14410,33 +14685,175 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           toolName: Parameters<CanUseTool>[0],
           toolInput: Parameters<CanUseTool>[1],
           callbackOptions: Parameters<CanUseTool>[2],
-          options?: { readonly startToolCall?: boolean },
+          options?: {
+            readonly startToolCall?: boolean;
+            // The query an SDK callback came from; a query that is no longer live gets no answer.
+            readonly callbackQuery?: { readonly current: ClaudeAgentSdkQuerySession | undefined };
+          },
         ) {
-          const context = yield* Ref.get(activeTurn);
-          if (context === null) {
-            return {
+          const deny = (message: string) =>
+            ({
               behavior: "deny",
-              message: "Claude V2 adapter has no active turn for this tool request.",
+              message,
               toolUseID: callbackOptions.toolUseID,
-            } satisfies PermissionResult;
+            }) satisfies PermissionResult;
+          const live = yield* Ref.get(queryContext);
+          if (
+            options?.callbackQuery !== undefined &&
+            (live === null || live.stopping || live.query !== options.callbackQuery.current)
+          ) {
+            return deny("This Claude session ended before the tool request was answered.");
           }
-
+          const activeContext = yield* Ref.get(activeTurn);
+          const agentId = callbackOptions.agentID;
           const nativeRequestId = callbackOptions.toolUseID;
-          const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
-          const heldForEcho = context.heldRootFrames.length > 0;
-          const startToolCall = toolName !== "Agent" && options?.startToolCall !== false;
-          if (toolName === "Agent") {
-            rememberClaudeSubagentLaunch(
-              modelCatalog,
-              context,
-              pendingSubagentLaunchesByToolUseId,
-              nativeRequestId,
-              nativeToolInput,
-              null,
+          if (
+            agentId !== undefined &&
+            activeContext?.heldRootFrames.some(
+              (frame) =>
+                frame.type === "system" &&
+                ((frame.subtype === "task_started" && frame.task_id === agentId) ||
+                  (frame.subtype === "task_progress" &&
+                    hasClaudeWorkflowSnapshot(frame) &&
+                    frame.workflow_progress.some((entry) => field(entry, "agentId") === agentId))),
+            ) === true
+          ) {
+            // The frame that starts this agent is among the frames held for the prompt echo.
+            yield* releaseHeldRootFrames(activeContext);
+          }
+          const child =
+            agentId === undefined || live === null
+              ? undefined
+              : resolveToolRequestChild(live, agentId);
+          // Members keep their tool calls apart and reuse ids, so only other callers are checked
+          // against the thread of a tool call already seen under this id.
+          const knownToolCall =
+            child?.member === undefined
+              ? (subagentToolCalls.get(nativeRequestId) ??
+                activeContext?.toolCalls.get(nativeRequestId))
+              : undefined;
+          if (
+            (agentId !== undefined && child === undefined) ||
+            // A subagent can ask before the frame that shows its tool call arrives.
+            (agentId === undefined &&
+              [...childToolRequests.values()].some(
+                (request) => request.toolUseId === nativeRequestId,
+              )) ||
+            (knownToolCall !== undefined &&
+              knownToolCall.threadId !==
+                (child?.subagent.childThreadId ?? activeContext?.input.threadId))
+          ) {
+            return deny("No running agent owns this tool request, so it was not approved.");
+          }
+          // A subagent's request joins a turn only while the turn that launched the subagent runs.
+          const context =
+            child === undefined ||
+            activeContext?.providerTurnId === child.subagent.launch.providerTurnId
+              ? activeContext
+              : null;
+          const owner =
+            context !== null
+              ? {
+                  scope: { context, child: child?.subagent },
+                  policy: child?.subagent.launch ?? {
+                    runtimePolicy: context.input.runtimePolicy,
+                    queryPolicy: context.queryPolicy,
+                  },
+                }
+              : child !== undefined
+                ? {
+                    scope: { context, child: child.subagent },
+                    policy: child.subagent.launch,
+                  }
+                : undefined;
+          if (owner === undefined) {
+            return deny("Claude V2 adapter has no active turn for this tool request.");
+          }
+          const { scope, policy } = owner;
+
+          const nativeItemId =
+            agentId === undefined ? nativeRequestId : `${agentId}:${nativeRequestId}`;
+          let childWithdrawn: Effect.Effect<void> = Effect.never;
+          let childClosed = () => false;
+          if (agentId !== undefined && child !== undefined && live !== null) {
+            const withdrawn = yield* Deferred.make<void>();
+            if (childToolRequests.has(nativeItemId)) {
+              return deny("This tool request is already waiting for an answer.");
+            }
+            const request = { agentId, toolUseId: nativeRequestId, run: child.run, withdrawn };
+            childToolRequests.set(nativeItemId, request);
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => childToolRequests.delete(nativeItemId)),
             );
-          } else if (startToolCall && !heldForEcho) {
+            // The agent can end between the lookup above and this registration.
+            yield* withdrawOrphanedChildRequests;
+            if (yield* Deferred.isDone(withdrawn)) {
+              return deny("No running agent owns this tool request, so it was not approved.");
+            }
+            childWithdrawn = Effect.raceFirst(
+              Deferred.await(withdrawn),
+              Deferred.await(live.closed),
+            );
+            childClosed = () =>
+              Deferred.isDoneUnsafe(withdrawn) ||
+              Deferred.isDoneUnsafe(live.closed) ||
+              !ownsToolRequest(request);
+          }
+          // Opens the request and waits for its answer, or for the SDK, the agent's end, or the
+          // query's close to withdraw it. An answer counts only when it came while the request
+          // was open: respondToRuntimeRequest declines a later one, so `answer` names the winner.
+          // Untraced: one of this call's two request paths runs it, under the canUseTool span.
+          const awaitAnswer = Effect.fnUntraced(function* <A>(
+            artifacts: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>,
+            answer: Deferred.Deferred<A>,
+            pending: PendingClaudeRuntimeRequest,
+          ) {
+            const requestId = String(artifacts.request.id);
+            yield* Ref.update(pendingRuntimeRequests, (current) =>
+              new Map(current).set(requestId, {
+                ...pending,
+                closed: () => callbackOptions.signal.aborted || childClosed(),
+              }),
+            );
+            yield* emitPendingRequest(artifacts);
+            yield* Effect.raceFirst(
+              Deferred.await(answer),
+              Effect.raceFirst(awaitClaudeAbort(callbackOptions.signal), childWithdrawn),
+            ).pipe(
+              Effect.ensuring(
+                Ref.update(pendingRuntimeRequests, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(requestId);
+                  return updated;
+                }),
+              ),
+            );
+            if (Deferred.isDoneUnsafe(answer)) return yield* Deferred.await(answer);
+            yield* cancelWithdrawnRequest(artifacts);
+            return undefined;
+          });
+
+          const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
+          const heldForEcho = context !== null && context.heldRootFrames.length > 0;
+          // The subagent's own frames project its tool calls; a root call here would be a second one.
+          const rootTurn =
+            child === undefined && toolName !== "Agent" && options?.startToolCall !== false
+              ? context
+              : null;
+          if (toolName === "Agent") {
+            if (context !== null) {
+              rememberClaudeSubagentLaunch(
+                modelCatalog,
+                context,
+                pendingSubagentLaunchesByToolUseId,
+                nativeRequestId,
+                nativeToolInput,
+                null,
+              );
+            }
+          } else if (rootTurn !== null && !heldForEcho) {
             yield* ensureToolCallStarted({
-              context,
+              context: rootTurn,
               nativeItemId: nativeRequestId,
               toolName,
               toolInput: nativeToolInput,
@@ -14445,15 +14862,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (
+            context !== null &&
             heldForEcho &&
             toolName !== "ExitPlanMode" &&
-            (toolName === "AskUserQuestion" || requiresClaudeApproval(context))
+            (toolName === "AskUserQuestion" || requiresClaudeApproval(policy.queryPolicy))
           ) {
             // The SDK blocks prompt echoes on permission answers; release held output except for ExitPlanMode.
             yield* releaseHeldRootFrames(context);
-            if (startToolCall) {
+            if (rootTurn !== null) {
               yield* ensureToolCallStarted({
-                context,
+                context: rootTurn,
                 nativeItemId: nativeRequestId,
                 toolName,
                 toolInput: nativeToolInput,
@@ -14465,63 +14883,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (toolName === "AskUserQuestion") {
             const questions = claudeUserInputQuestions(nativeToolInput);
             const artifacts = yield* buildApprovalRequestArtifacts({
-              context,
-              nativeItemId: nativeRequestId,
+              // A turn dismisses its questions when it ends, and a question closes only under
+              // the turn that opened it. A subagent's can outlive both, so it is the session's.
+              scope: child === undefined ? scope : { context: null, child: child.subagent },
+              nativeItemId,
               nativeRequestId,
               // No tool node exists for a control request to hang under.
-              ...(options?.startToolCall === false
+              ...(options?.startToolCall === false && context !== null
                 ? { parentNodeId: context.input.rootNodeId }
                 : {}),
               requestKind: "user_input",
+              title: child?.member?.label,
               questions,
             });
             const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "user_input",
-                answers,
-              });
-              return updated;
-            });
-            yield* Effect.all(
-              [
-                emitProviderEvent({
-                  type: "node.updated",
-                  driver: CLAUDE_PROVIDER,
-                  node: artifacts.node,
-                }),
-                emitProviderEvent({
-                  type: "runtime_request.updated",
-                  driver: CLAUDE_PROVIDER,
-                  runtimeRequest: artifacts.request,
-                }),
-                emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver: CLAUDE_PROVIDER,
-                  turnItem: artifacts.turnItem,
-                }),
-              ],
-              { concurrency: 1 },
-            );
-            const resolvedAnswers = yield* awaitClaudeUserInputAnswers(
+            const resolvedAnswers = yield* awaitAnswer(artifacts, answers, {
+              type: "user_input",
               answers,
-              callbackOptions.signal,
-            ).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
-            if (!(yield* Deferred.isDone(answers))) yield* cancelWithdrawnRequest(artifacts);
-            return callbackOptions.signal.aborted
-              ? ({
-                  behavior: "deny",
-                  message: "User cancelled tool execution.",
-                } satisfies PermissionResult)
+            });
+            return resolvedAnswers === undefined
+              ? deny(CLAUDE_REQUEST_WITHDRAWN)
               : ({
                   behavior: "allow",
                   updatedInput: {
@@ -14533,6 +14914,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (toolName === "ExitPlanMode") {
+            // A plan is captured into a turn, and this subagent's turn has ended.
+            if (context === null) {
+              return deny(
+                "No turn is open to take this plan. Put the plan in your final reply instead.",
+              );
+            }
             const markdown = claudeProposedPlan(nativeToolInput);
             if (markdown !== null && heldToolUseIds(context).has(nativeRequestId)) {
               heldProposedPlansByToolUseId.set(nativeRequestId, markdown);
@@ -14553,8 +14940,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (
-            context.input.runtimePolicy.interactionMode === "plan" &&
-            context.input.runtimePolicy.approvalPolicy === "never"
+            policy.runtimePolicy.interactionMode === "plan" &&
+            policy.runtimePolicy.approvalPolicy === "never"
           ) {
             return {
               behavior: "deny",
@@ -14564,7 +14951,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          if (!requiresClaudeApproval(context)) {
+          if (!requiresClaudeApproval(policy.queryPolicy)) {
             return {
               behavior: "allow",
               updatedInput: toolInput,
@@ -14573,7 +14960,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const activePermissionMode =
-            (yield* Ref.get(queryContext))?.permissionMode ?? context.queryPolicy.permissionMode;
+            (yield* Ref.get(queryContext))?.permissionMode ?? policy.queryPolicy.permissionMode;
           const safetyReason = NodeUtil.stripVTControlCharacters(
             callbackOptions.decisionReason ?? "",
           ).trim();
@@ -14604,76 +14991,47 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
           const artifacts = yield* buildApprovalRequestArtifacts({
-            context,
-            nativeItemId: nativeRequestId,
+            scope,
+            nativeItemId,
             nativeRequestId,
             requestKind,
             prompt,
+            title: child?.member?.label,
+            // Who asks: the workflow member, or the subagent.
+            appName: child?.member?.label ?? child?.subagent.task.title ?? undefined,
             presentation: claudeApprovalPresentation({
-              permissionMode: context.queryPolicy.permissionMode,
+              permissionMode: policy.queryPolicy.permissionMode,
               prompt,
               callbackOptions,
             }),
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
-          yield* Ref.update(pendingRuntimeRequests, (current) => {
-            const updated = new Map(current);
-            updated.set(String(artifacts.request.id), {
-              type: "approval",
-              requestKind,
-              decision,
-            });
-            return updated;
-          });
-          yield* Effect.all(
-            [
-              emitProviderEvent({
-                type: "node.updated",
-                driver: CLAUDE_PROVIDER,
-                node: artifacts.node,
-              }),
-              emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
-              emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: artifacts.turnItem,
-              }),
-            ],
-            { concurrency: 1 },
-          );
-
-          const resolvedDecision = yield* awaitClaudeApprovalDecision(
+          const resolved = yield* awaitAnswer(artifacts, decision, {
+            type: "approval",
+            requestKind,
             decision,
-            callbackOptions.signal,
-          ).pipe(
-            Effect.ensuring(
-              Ref.update(pendingRuntimeRequests, (current) => {
-                const updated = new Map(current);
-                updated.delete(String(artifacts.request.id));
-                return updated;
-              }),
-            ),
-          );
-          if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+          });
+          if (resolved === undefined) return deny(CLAUDE_REQUEST_WITHDRAWN);
 
           return permissionResultFromDecision({
             toolName,
-            ...resolvedDecision,
+            ...resolved,
             toolInput,
             toolUseID: callbackOptions.toolUseID,
-            managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
+            managedCeiling: policy.runtimePolicy.maxRuntimeMode !== undefined,
             ...(callbackOptions.suggestions === undefined
               ? {}
               : { suggestions: callbackOptions.suggestions }),
           });
-        });
+        }, Effect.scoped);
 
-        const canUseTool: CanUseTool = (toolName, toolInput, callbackOptions) =>
-          runPromise(canUseToolEffect(toolName, toolInput, callbackOptions));
+        // Each query gets its own callback, so one from a replaced query cannot reach the next.
+        const canUseToolFor =
+          (callbackQuery: {
+            readonly current: ClaudeAgentSdkQuerySession | undefined;
+          }): CanUseTool =>
+          (toolName, toolInput, callbackOptions) =>
+            runPromise(canUseToolEffect(toolName, toolInput, callbackOptions, { callbackQuery }));
 
         const onElicitationEffect = Effect.fn("ClaudeAdapterV2.onElicitation")(function* (
           request: ElicitationRequest,
@@ -14722,7 +15080,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // runtime request id from it.
           const nativeRequestId = `mcp-elicitation:${callbackOptions.requestId}`;
           const artifacts = yield* buildApprovalRequestArtifacts({
-            context,
+            scope: { context },
             nativeItemId: nativeRequestId,
             nativeRequestId,
             requestKind: "mcp-elicitation",
@@ -15405,6 +15763,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          const callbackQuery: { current: ClaudeAgentSdkQuerySession | undefined } = {
+            current: undefined,
+          };
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -15446,7 +15807,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : {
                   allowDangerouslySkipPermissions: queryPolicy.allowDangerouslySkipPermissions,
                 }),
-            canUseTool,
+            canUseTool: canUseToolFor(callbackQuery),
             onUserDialog,
             onElicitation,
             onStop,
@@ -15505,6 +15866,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : Effect.void,
             ),
           );
+          callbackQuery.current = querySession;
           // A new session's spawn applied this turn's title. A resume keeps the session's stored
           // title, so the last applied one stays authoritative until a turn compares again.
           if (!shouldResume) {
@@ -16316,7 +16678,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               next.add(turnInput.providerTurnId);
               return next;
             });
-            if (!(yield* Deferred.isDone(existing.closed))) {
+            // Stop ends this process and its subagents with it. An answer must not reach one
+            // while the CLI takes its time to confirm, so their requests close before the write.
+            // Only a failed write is a rejection; a write that timed out may have arrived.
+            yield* Effect.gen(function* () {
+              if (yield* Deferred.isDone(existing.closed)) return;
               yield* existing.query.interrupt.pipe(
                 Effect.timeoutOption("10 seconds"),
                 // Teardown can close the CLI between the check and the write.
@@ -16327,7 +16693,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ),
               );
               yield* existing.query.close.pipe(Effect.ignore);
-            }
+            }).pipe(closingToolRequests(existing));
             const closed = yield* Deferred.await(existing.closed).pipe(
               Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
             );
@@ -16630,6 +16996,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           existing.stopping = true;
+          // The close below can take its full timeout; the subagents' requests close now.
+          yield* withdrawOrphanedChildRequests;
           yield* existing.query.close.pipe(Effect.ignore);
           const closed = yield* Deferred.await(existing.closed).pipe(
             Effect.timeoutOption("10 seconds"),
@@ -17468,6 +17836,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             workflowStopRequestedAt.set(taskId, DateTime.toEpochMillis(yield* DateTime.now));
             yield* liveQuery.query.stopTask(taskId).pipe(
+              closingToolRequests(task),
+              outlivingItsCaller,
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterProtocolError({
@@ -17583,6 +17953,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return recorded.confirmedOutcome;
             }
             const confirmedOutcome = yield* existing.query.stopTask(input.nativeTaskId).pipe(
+              closingToolRequests(subagent),
+              outlivingItsCaller,
               Effect.andThen(Deferred.await(outcome)),
               Effect.timeout("2 seconds"),
               Effect.mapError(
@@ -17610,7 +17982,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const pending = (yield* Ref.get(pendingRuntimeRequests)).get(
                 String(requestInput.requestId),
               );
-              if (pending === undefined) {
+              // The fiber can be descheduled at any yield, and the request can be withdrawn there.
+              // So nothing yields between the `closed` check and the completion below.
+              const { answers, decision, feedback } = requestInput;
+              if (pending === undefined || pending.closed?.() === true) {
                 return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                   driver: CLAUDE_PROVIDER,
                   requestId: requestInput.requestId,
@@ -17621,10 +17996,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 });
               }
               if (pending.type === "user_input") {
-                yield* Deferred.succeed(pending.answers, requestInput.answers ?? {});
+                Deferred.doneUnsafe(pending.answers, Exit.succeed(answers ?? {}));
                 return;
               }
-              if (requestInput.decision === undefined) {
+              if (decision === undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                   driver: CLAUDE_PROVIDER,
                   requestId: requestInput.requestId,
@@ -17634,10 +18009,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }),
                 });
               }
-              yield* Deferred.succeed(pending.decision, {
-                decision: requestInput.decision,
-                ...(requestInput.feedback === undefined ? {} : { feedback: requestInput.feedback }),
-              });
+              Deferred.doneUnsafe(
+                pending.decision,
+                Exit.succeed({ decision, ...(feedback === undefined ? {} : { feedback }) }),
+              );
             },
             (effect, requestInput) =>
               effect.pipe(
