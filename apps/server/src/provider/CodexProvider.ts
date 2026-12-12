@@ -137,7 +137,7 @@ export const codexRoutesSpendNativeQuota = (
   account.requiresOpenaiAuth && account.account?.type !== "apiKey" && routesToNativeOpenai(config);
 
 const CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER = "2 seconds" as const;
-const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;
+export const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;
 const CODEX_CONFIG_PROBE_TIMEOUT_MS = 3_000;
 const CODEX_CATALOG_REFRESH_POLL = "100 millis" as const;
 const CODEX_CLIENT_NAME = "T3 Code";
@@ -474,7 +474,7 @@ function applyConfiguredCodexCyberAccess(
  * the first built-in's descriptors; an entry with its own capabilities keeps
  * them.
  */
-function appendCustomCodexModels(
+export function appendCustomCodexModels(
   models: ReadonlyArray<ServerProviderModel>,
   customModels: ReadonlyArray<CustomModelSetting>,
 ): ReadonlyArray<ServerProviderModel> {
@@ -518,7 +518,7 @@ function parseCodexSkillsListResponse(
   });
 }
 
-const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
+export const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
   client: CodexClient.CodexAppServerClient["Service"],
 ) {
   const models: ServerProviderModel[] = [];
@@ -1177,6 +1177,34 @@ function accountProbeStatus(
   }
 
   return { status: "ready", auth };
+}
+
+export const codexModelsIncomplete = (
+  provider: Pick<ServerProvider, "status" | "modelsIncomplete">,
+) => provider.status !== "ready" && provider.modelsIncomplete !== false;
+
+// A session can miss a successful refresh between turns. Preserve the last confirmed list
+// on transient failures here, where every probe runs, so a removed model stays removed.
+export function withLastCodexCatalog(check: Effect.Effect<ServerProvider, ServerSettingsError>) {
+  let previous: Pick<ServerProvider, "auth" | "models"> | undefined;
+  return Effect.map(check, (provider) => {
+    const { auth, models } = provider;
+    if (!provider.enabled || !provider.installed || auth.status !== "authenticated") {
+      previous = undefined;
+    } else if (!codexModelsIncomplete(provider)) {
+      previous = { auth, models };
+    } else if (
+      previous &&
+      auth.profileId === previous.auth.profileId &&
+      auth.email === previous.auth.email &&
+      auth.workspaceId === previous.auth.workspaceId
+    ) {
+      return { ...provider, models: previous.models };
+    } else {
+      previous = undefined;
+    }
+    return provider;
+  });
 }
 
 export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(function* (

@@ -637,13 +637,21 @@ const deriveCodexTurnId = (nativeTurnId: string) =>
     }),
   );
 
+const apiKeySnapshot = (models: ReadonlyArray<ServerProviderModel> = []) =>
+  Effect.succeed({
+    auth: { status: "authenticated", type: "apiKey" },
+    status: "ready",
+    version: "0.200.0",
+    models,
+  } as const);
+
 const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(function* (
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
     readonly compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"];
     readonly onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"];
-    readonly models?: CodexAdapterV2.CodexAdapterV2Options["models"];
+    readonly snapshot?: CodexAdapterV2.CodexAdapterV2Options["snapshot"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
     readonly attachmentsDir?: string;
@@ -670,7 +678,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     clientFactory: { open: () => Effect.succeed(fake.client) },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
-    ...(options.models === undefined ? {} : { models: options.models }),
+    snapshot: options.snapshot ?? apiKeySnapshot(),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -2055,7 +2063,7 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
         };
         const { thread, controller } = yield* openCodexHarness({
           scenario: `context-compaction-${restores}`,
-          models: Effect.succeed<ReadonlyArray<ServerProviderModel>>([
+          snapshot: apiKeySnapshot([
             {
               slug: modelSelection.model,
               name: modelSelection.model,
@@ -2471,7 +2479,7 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
         const { thread, controller } = yield* openCodexHarness({
           scenario: `codex-wav-${name}`,
           attachmentsDir,
-          models: Effect.succeed([
+          snapshot: apiKeySnapshot([
             {
               slug: CODEX_TEST_MODEL_SELECTION.model,
               name: "Test model",
@@ -2501,7 +2509,7 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
       Effect.gen(function* () {
         const { thread, controller } = yield* openCodexHarness({
           scenario: "codex-catalog-default-effort",
-          models: Effect.succeed<ReadonlyArray<ServerProviderModel>>([
+          snapshot: apiKeySnapshot([
             {
               slug: CODEX_TEST_MODEL_SELECTION.model,
               name: CODEX_TEST_MODEL_SELECTION.model,

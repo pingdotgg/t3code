@@ -29,9 +29,13 @@ import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapsh
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
 import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts";
 import {
+  CODEX_CATALOG_REFRESH_TIMEOUT_MS,
   buildCodexInitializeParams,
   codexAppServerEnvironment,
+  codexCustomEndpoint,
   codexDefaultReasoningEffortOverride,
+  codexModelsIncomplete,
+  requestAllCodexModels,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
 import {
@@ -56,6 +60,7 @@ import {
   ProviderMcpSignInError,
   ProviderSetupError,
   type ServerProviderCompatibilityAdvisory,
+  type ServerProvider,
   type ServerProviderModel,
   isDelegatedAppThread,
   ThreadId,
@@ -70,9 +75,13 @@ import {
   dynamicToolSurface,
   dynamicToolTitle,
 } from "@t3tools/shared/toolActivity";
-import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  getModelSelectionStringOptionValue,
+  modelSelectionsEqual,
+  readCustomModelEntries,
+} from "@t3tools/shared/model";
 import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
-import { parseSemver } from "@t3tools/shared/semver";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
@@ -2318,7 +2327,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     Pick<CodexAdapterV2Options, "viewedIdlePolicy">,
   hooks: Pick<
     CodexAdapterV2Options,
-    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models"
+    "onUsageLimits" | "resolveRuntime" | "compatibility" | "snapshot" | "refreshSnapshot"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2372,6 +2381,11 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   });
 });
 
+type CodexProviderSnapshot = Pick<
+  ServerProvider,
+  "version" | "models" | "auth" | "status" | "modelsIncomplete"
+>;
+
 export interface CodexAdapterV2Options {
   readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
   readonly instanceId: ProviderInstanceId;
@@ -2379,8 +2393,8 @@ export interface CodexAdapterV2Options {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
-  /** The provider's published models, read per turn for catalog defaults. */
-  readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
+  readonly snapshot?: Effect.Effect<CodexProviderSnapshot>;
+  readonly refreshSnapshot?: Effect.Effect<CodexProviderSnapshot>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
   readonly compatibility?: (
     version: string,
@@ -2419,6 +2433,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  const snapshot: Effect.Effect<CodexProviderSnapshot | undefined> =
+    adapterOptions.snapshot ?? Effect.undefined;
+  const catalogModels = snapshot.pipe(Effect.map((value) => value?.models ?? []));
+  const customModels = readCustomModelEntries(adapterOptions.settings.customModels);
+
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2463,6 +2482,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
+        let runtimeVersion: string | undefined;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
@@ -2550,9 +2570,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   },
                 }),
               );
-            const version = userAgent && /\/(\S+)/u.exec(userAgent)?.[1];
+            const version = userAgent ? /\/(\S+)/u.exec(userAgent)?.[1] : undefined;
             const parsedVersion = version ? parseSemver(version) : null;
             if (parsedVersion) {
+              runtimeVersion = version;
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
               supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
@@ -4569,11 +4590,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (attachment.type !== "file") continue;
             const extension = attachmentFileExtension(attachment.name);
             if (!codexAudioExtensions.has(extension)) continue;
-            sendAudio ??=
-              adapterOptions.models !== undefined &&
-              (yield* adapterOptions.models).some(
-                (candidate) => candidate.slug === model && candidate.supportsAudioInput,
-              );
+            sendAudio ??= (yield* catalogModels).some(
+              (candidate) => candidate.slug === model && candidate.supportsAudioInput,
+            );
             if (!sendAudio) continue;
             const path = resolveAttachmentPath({
               attachmentsDir: serverConfig.attachmentsDir,
@@ -8809,6 +8828,75 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
         };
 
+        const hasUpdate = (provider: CodexProviderSnapshot | undefined) =>
+          runtimeVersion !== undefined &&
+          !!provider?.version &&
+          parseSemver(provider.version) !== null &&
+          compareSemverVersions(provider.version, runtimeVersion) > 0;
+
+        // A successful listing is valid for this process and this provider catalog only.
+        let verified: { models: ServerProvider["models"]; slugs: ReadonlySet<string> } | undefined;
+        const turnModels = Effect.fn("CodexAdapterV2.turnModels")(function* (
+          requested: string,
+          config: unknown,
+        ) {
+          let provider = yield* snapshot;
+          if (!provider) return [];
+          if (verified?.models === provider.models && verified.slugs.has(requested)) {
+            return provider.models;
+          }
+          // The registry may still show a cached catalog during startup or after a failed probe.
+          if (codexModelsIncomplete(provider) && adapterOptions.refreshSnapshot) {
+            provider = yield* adapterOptions.refreshSnapshot;
+          }
+          const { models, auth } = provider;
+          const offered = models.find((model) => model.slug === requested);
+          // A configured name can also rename a built-in model.
+          if (
+            offered?.isCustom ||
+            (!offered && customModels.some((entry) => entry.slug === requested))
+          ) {
+            return models;
+          }
+          const managed = resolvedRuntime !== undefined;
+          const customEndpoint = !managed && (auth.endpoint || codexCustomEndpoint(config));
+          const chatGpt = managed || (auth.type === "chatgpt" && !customEndpoint);
+          const updating = hasUpdate(provider);
+          const checkFailed = (cause?: unknown) =>
+            new ProviderSetupError({
+              instanceId: adapterOptions.instanceId,
+              operation: "models",
+              detail:
+                "Could not check the Codex model list. Refresh Codex in provider settings and retry.",
+              cause,
+            });
+          if (codexModelsIncomplete(provider) && !customEndpoint) {
+            return yield* checkFailed();
+          }
+          if (!chatGpt && !(updating && offered)) return models;
+          // A busy session can still run the previous CLI. Unknown models get generic tool and context limits.
+          if (offered) {
+            const live = yield* requestAllCodexModels(client).pipe(
+              Effect.timeout(CODEX_CATALOG_REFRESH_TIMEOUT_MS),
+              Effect.mapError(checkFailed),
+            );
+            const slugs = new Set(live.map((model) => model.slug));
+            verified = {
+              models,
+              slugs: new Set(models.map((model) => model.slug).filter((slug) => slugs.has(slug))),
+            };
+            if (slugs.has(requested)) return models;
+          }
+          return yield* new ProviderSetupError({
+            instanceId: adapterOptions.instanceId,
+            operation: "models",
+            detail:
+              updating && offered
+                ? "The running Codex CLI does not list this model. Retry after active work finishes to use the update."
+                : "The selected model is unavailable for this Codex CLI and ChatGPT account. Update Codex or choose a listed model.",
+          });
+        });
+
         const prepareNativeTurn = Effect.fn("CodexAdapterV2.prepareNativeTurn")(
           function* (
             threadId: string,
@@ -8821,7 +8909,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* reportStartupPhase();
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
               .pipe(
@@ -8831,6 +8918,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 withAppServerDeadline("config/read"),
               );
+            const models = yield* turnModels(turnInput.modelSelection.model, config);
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames =
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
@@ -9420,6 +9508,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             return withStartupPhase(session);
           },
           events: Stream.fromEffectRepeat(Queue.take(events)),
+          needsRestart: snapshot.pipe(Effect.map(hasUpdate)),
           canReuseContextUsage: canReuseCodexContextUsage,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
@@ -9477,7 +9566,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
                   readMcpServerNames(threadInput.runtimePolicy.cwd),
-                  adapterOptions.models ?? Effect.succeed([]),
+                  catalogModels,
                   backgroundCompactionEnabled,
                 ]),
               ),
@@ -9552,7 +9641,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         modelSelection: threadInput.modelSelection,
                         // A loaded thread runs at its load effort; a higher turn/start effort is ignored.
                         reasoningEffort: codexReasoningEffort(
-                          adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
+                          yield* catalogModels,
                           threadInput.modelSelection,
                         ),
                       }),
@@ -10847,7 +10936,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     : {
                         modelSelection: threadInput.modelSelection,
                         reasoningEffort: codexReasoningEffort(
-                          adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
+                          yield* catalogModels,
                           threadInput.modelSelection,
                         ),
                       }),
