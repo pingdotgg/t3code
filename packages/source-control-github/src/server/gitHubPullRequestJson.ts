@@ -155,6 +155,7 @@ interface CheckFields {
   readonly workflowName?: string | null | undefined;
   /** Absent for commit statuses and app-owned runs. */
   readonly workflowRun?: WorkflowRunFields | null | undefined;
+  readonly checkSuite?: { readonly id: string } | undefined;
   readonly startedAt?: string | null | undefined;
   readonly completedAt?: string | null | undefined;
   /** Branch protection requires this check; asked for on github.com only. */
@@ -677,6 +678,7 @@ const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
 function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
   readonly check: PullRequestCheck;
   readonly workflowName: string | null;
+  readonly group: string;
   readonly at: string | null;
 }> {
   const lineageOf = (run: WorkflowRunFields) => `${run.workflow.id} ${run.event}`;
@@ -712,6 +714,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
         },
         workflowName: trimmed(check.workflowName),
+        group: run?.workflow.id ?? check.checkSuite?.id ?? "status",
         at:
           status === "pending"
             ? STILL_RUNNING

@@ -323,7 +323,7 @@ describe("pull request detail decoding", () => {
           startedAt: null,
           completedAt: null,
           detailsUrl: null,
-          checkSuite: { workflowRun: null },
+          checkSuite: { id: "CS_app", workflowRun: null },
           ...fields,
         };
   const inWorkflow = ({
@@ -336,6 +336,7 @@ describe("pull request detail decoding", () => {
     check({
       ...fields,
       checkSuite: {
+        id: `CS_${String(workflowId)}`,
         workflowRun: { event, runNumber, workflow: { id: workflowId, name: workflowName } },
       },
     });
@@ -597,6 +598,88 @@ describe("pull request detail decoding", () => {
       ],
       "passing",
     ]);
+  });
+
+  it.each([
+    [
+      "a commit status and an app's check run",
+      check({
+        __typename: "StatusContext",
+        context: "ci",
+        state: "FAILURE",
+        createdAt: "2026-11-01T00:00:00Z",
+        isRequired: true,
+      }),
+      check({
+        name: "ci",
+        conclusion: "SUCCESS",
+        completedAt: "2026-11-01T00:00:02Z",
+        isRequired: true,
+      }),
+    ],
+    [
+      "two workflows that share a name",
+      inWorkflow({
+        name: "ci",
+        workflowName: "CI",
+        workflowId: "W_kwDORLtfbc4N00ni",
+        conclusion: "FAILURE",
+        completedAt: "2026-11-01T00:00:00Z",
+        isRequired: true,
+      }),
+      inWorkflow({
+        name: "ci",
+        workflowName: "CI",
+        workflowId: "W_kwDORLtfbc4ToKTh",
+        conclusion: "SUCCESS",
+        completedAt: "2026-11-01T00:00:02Z",
+        isRequired: true,
+      }),
+    ],
+    [
+      "two apps' check suites",
+      check({
+        name: "ci",
+        conclusion: "FAILURE",
+        completedAt: "2026-11-01T00:00:00Z",
+        isRequired: true,
+        checkSuite: { id: "CS_one", workflowRun: null },
+      }),
+      check({
+        name: "ci",
+        conclusion: "SUCCESS",
+        completedAt: "2026-11-01T00:00:02Z",
+        isRequired: false,
+        checkSuite: { id: "CS_two", workflowRun: null },
+      }),
+    ],
+  ])("keeps a same-named failure from %s", (_label, failed, passed) => {
+    const detail = detailOf([failed, passed]);
+
+    expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
+      ["ci", "failure"],
+      ["ci", "success"],
+    ]);
+    expect(detail.checksState).toBe("failing");
+    // PR watches key failures by name, so a newcomer must not rename an existing failure.
+    expect(detailOf([failed]).checks.map((check) => check.name)).toEqual(["ci"]);
+  });
+
+  it("shows an app's rerun of a check once, as its newest result", () => {
+    const fromApp = (conclusion: string, completedAt: string) =>
+      check({
+        name: "ci",
+        conclusion,
+        completedAt,
+        checkSuite: { id: "CS_one", workflowRun: null },
+      });
+    const detail = detailOf([
+      fromApp("FAILURE", "2026-11-01T00:00:00Z"),
+      fromApp("SUCCESS", "2026-11-01T00:00:02Z"),
+    ]);
+
+    expect(detail.checks.map((check) => [check.name, check.status])).toEqual([["ci", "success"]]);
+    expect(detail.checksState).toBe("passing");
   });
 
   it.each([["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"]])(
