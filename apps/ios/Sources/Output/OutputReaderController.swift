@@ -34,7 +34,8 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
 
     // Follow a result through keyboard changes, or keep a returning part's first line at the top.
     typealias Place = (range: NSRange, distance: CGFloat?)
-    private var target: (range: UITextRange, distance: CGFloat?)?
+    private typealias Target = (range: UITextRange, distance: CGFloat?)
+    private var target: Target?
     private var scheduled = false
     private var repairedViewport = false
     private var highlightRange: NSRange?
@@ -43,16 +44,19 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
     var searchSource: String { parts?.source.string ?? textStorage.string }
     var searchOffset: Int { (parts?.offset ?? 0) + (highlightRange?.location ?? selectedRange.location) }
 
-    var readingPlace: Place? {
-        if let target {
-            let range = target.range
-            return (NSRange(location: offset(from: beginningOfDocument, to: range.start),
-                            length: offset(from: range.start, to: range.end)), target.distance)
-        }
+    private var readingTarget: Target? {
+        if let target { return target }
         let top = bounds.minY + adjustedContentInset.top
-        guard top > 0, let start = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
-        return (NSRange(location: offset(from: beginningOfDocument, to: start), length: 0),
-                caretRect(for: start).minY - top)
+        guard top > 0, let start = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)),
+              let range = textRange(from: start, to: start) else { return nil }
+        return (range, caretRect(for: start).minY - top)
+    }
+
+    var readingPlace: Place? {
+        guard let target = readingTarget else { return nil }
+        let range = target.range
+        return (NSRange(location: offset(from: beginningOfDocument, to: range.start),
+                        length: offset(from: range.start, to: range.end)), target.distance)
     }
 
     func showMatch(_ result: NSRange, follow: Bool) {
@@ -254,6 +258,9 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
             }
             // An animated text container can apply stale geometry when the fold ends.
             UIView.performWithoutAnimation {
+                // Rewrapping changes the first word of a line. Reuse the same character
+                // on the way back until the reader chooses another position.
+                if !isTracking, !isDecelerating, !followsOutputEnd { target = readingTarget }
                 if let target {
                     super.bounds = newValue
                     layoutIfNeeded()
