@@ -1659,7 +1659,10 @@ describe("buildThreadFeed", () => {
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
     const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
-    const present = (tail: ReadonlyArray<OrchestrationV2TurnItem>) =>
+    const present = (
+      tail: ReadonlyArray<OrchestrationV2TurnItem>,
+      toolCallVisibility: "showAll" | "zen" = "showAll",
+    ) =>
       deriveThreadFeedPresentation(
         buildThreadFeed([
           projected(userMessage(), 0),
@@ -1672,11 +1675,16 @@ describe("buildThreadFeed", () => {
         new Set(),
         new Set(),
         startedAt,
+        false,
+        undefined,
+        { toolCallVisibility, revealedMessageId: null },
       );
     const thinkingLabel = (rows: ReadonlyArray<ThreadFeedEntry>) => {
       const row = rows.find((entry) => entry.type === "thinking");
       return row?.type === "thinking" ? row.label : undefined;
     };
+    expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
+    expect(thinkingLabel(present([], "zen"))).toBe("Waiting on 2 subagents");
     expect(
       thinkingLabel(
         present([
