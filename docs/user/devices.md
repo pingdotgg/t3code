@@ -35,7 +35,7 @@ Device video streams through the environment server (works over LAN, Tailscale, 
 
 Use devices on another macOS or Linux machine. The host needs a POSIX-compatible `sh`, Node.js 22.12 or newer, and a compatible version of npm on the `PATH` used by non-interactive SSH sessions.
 
-**Windows hosts have limited support.** Only SSH command transport and the read-only **Test connection** check have been verified. A passing check does not confirm that you can run devices. When you turn off **Use devices**, T3 Code can remove the hub's record while the hub is still running.
+**Windows hosts have limited support.** Only SSH command transport and the read-only **Test connection** check have been verified. A passing check does not confirm that you can run devices. After you turn off **Use devices**, the device hub can keep running on the Windows host even if T3 Code has stopped tracking it.
 
 - Install Node.js 22.12 or newer. For a POSIX-compatible `sh`, add Git for Windows' `bin` directory (for example `C:\Program Files\Git\bin`) to the non-interactive SSH `PATH`.
 - Install a compatible npm package so that `node_modules/npm/bin/npm-cli.js` exists under the directory containing `node.exe` or a directory on that `PATH`. An npm launcher alone is insufficient.
