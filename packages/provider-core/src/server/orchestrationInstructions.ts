@@ -84,12 +84,18 @@ const T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## T3 Code interaction mode: Plan
 
 Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until T3 Code supplies a different interaction-mode instruction.`;
 
+/** For agents that declare T3's MCP tools under a prefix, while T3's notes name them bare. */
+export const t3McpToolPrefixInstructions = (prefix: string) =>
+  `T3 tool names: T3 tools are declared to you as \`${prefix}<name>\`, so call the T3 tools these notes name bare with that prefix, as \`${prefix}delegate_task\` and \`${prefix}orchestrator_capabilities\`, never as \`delegate_task\`. Your own tools take no prefix. A \`name\` passed to \`${prefix}tool_call\` stays bare.`;
+
 export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** Prefix the agent declares T3's MCP tools under, such as Antigravity's `mcp_t3-code_`. */
+  readonly mcpToolPrefix?: string | undefined;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -115,6 +121,9 @@ export function t3AcpPromptWithInstructions(input: {
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [
+          ...(input.state.mcpToolPrefix === undefined
+            ? []
+            : [t3McpToolPrefixInstructions(input.state.mcpToolPrefix)]),
           ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
