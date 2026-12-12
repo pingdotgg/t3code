@@ -1,6 +1,7 @@
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
+  TextGenerationError,
   ProviderDriverKind,
   type ModelSelection,
   type ServerProvider,
@@ -22,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
@@ -49,6 +51,8 @@ interface FakeCodexInput {
   lifecycle?: { port: number; command: "exec" | "mcp list" };
   exitCode?: number;
   stderr?: string;
+  /** JSON event lines `codex exec --json` prints before anything else. */
+  events?: ReadonlyArray<unknown>;
   requireImage?: boolean;
   requireServiceTier?: string;
   requireReasoningEffort?: string;
@@ -103,6 +107,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "  process.exit(0);",
         "}",
         'const isMcpList = args.includes("mcp") && args.includes("list");',
+        ...(input.events ?? []).map(
+          (event) => `if (!isMcpList) console.log(${JSON.stringify(JSON.stringify(event))});`,
+        ),
         ...(input.lifecycle === undefined
           ? []
           : [
@@ -276,6 +283,62 @@ function withFakeCodexEnv<A, E, R>(
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+  it.effect("stops a CLI that waits out a rate limit and reports the limit", () =>
+    Effect.gen(function* () {
+      const probe = yield* makeProcessProbe;
+      yield* withFakeCodexEnv(
+        {
+          output: "",
+          requireArg: "--json",
+          events: [
+            {
+              type: "error",
+              message:
+                "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)",
+            },
+          ],
+          lifecycle: { port: probe.port, command: "exec" },
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const error = yield* (
+              textGeneration
+                .generateBranchName({
+                  cwd: process.cwd(),
+                  message: "Fix the parser",
+                  modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+                })
+                // The CLI is a real process, so the wait for its next line is wall-clock.
+                .pipe(Effect.flip, TestClock.withLive)
+            );
+            expect(error.reason).toBe("usage_limit");
+            yield* probe.exited;
+          }),
+      );
+    }),
+  );
+
+  it.effect.each([
+    { message: "Quota exceeded for this account.", reason: "usage_limit" },
+    { message: '{"error":{"type":"invalid_request_error"}}', reason: undefined },
+  ])("classifies the Codex failure $message as $reason", ({ message, reason }) =>
+    withFakeCodexEnv(
+      { output: "", exitCode: 1, events: [{ type: "turn.failed", error: { message } }] },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Fix the parser",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+          expect(error.reason).toBe(reason);
+          expect(error.detail).toContain(message);
+        }),
+    ),
+  );
+
   it.effect.each(["exec"] as const)(
     "kills a stalled %s CLI when its request is interrupted",
     (command) =>
@@ -537,10 +600,12 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   );
 });
 
-const PREFLIGHT_PRIMARY_STATES = [
+const PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "rate limited while generating",
+  "rate limited while generating, fallback disabled for project",
   "not installed",
   "not installed, fallback disabled for project",
   "not installed, fallback model cannot generate text",
@@ -553,7 +618,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "disabled, fallback disabled for project",
 ] as const;
 
-it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
+it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primaryState) =>
   Effect.gen(function* () {
     const primary = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claude_work");
@@ -653,9 +718,17 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generateReviewGuide: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
               calls.push(input.modelSelection);
-              return { title: "Generated title" };
+              return primaryState.startsWith("rate limited") && instanceId === primary
+                ? Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateThreadTitle",
+                      reason: "usage_limit",
+                      detail: "Rate limited.",
+                    }),
+                  )
+                : Effect.succeed({ title: "Generated title" });
             }),
         }),
       };
@@ -709,8 +782,16 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       expect(calls).toEqual([]);
       return;
     }
+    if (primaryState === "rate limited while generating, fallback disabled for project") {
+      expect(Exit.isFailure(generated) && Cause.squash(generated.cause)).toMatchObject({
+        reason: "usage_limit",
+      });
+      expect(calls).toEqual([selection]);
+      return;
+    }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
+      ...(primaryState === "rate limited while generating" ? [selection] : []),
       primaryState === "ready" ||
       primaryState === "pending" ||
       primaryState === "not installed, fallback disabled for project" ||

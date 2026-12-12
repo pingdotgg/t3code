@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -38,6 +39,20 @@ import {
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+const decodeCodexExecError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
+      Schema.Struct({
+        type: Schema.Literal("turn.failed"),
+        error: Schema.Struct({ message: Schema.String }),
+      }),
+    ]),
+  ),
+);
+const CODEX_USAGE_LIMIT = /too many requests|usage[ _]limit|rate[ _]limit|quota/i;
+// Codex's own backoff between retries stays under this; a longer silence is a Retry-After wait.
+const CODEX_RATE_LIMIT_RETRY_GRACE = "4 seconds";
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
@@ -119,6 +134,48 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       Stream.runFold(
         () => "",
         (acc, chunk) => acc + chunk,
+      ),
+      Effect.mapError((cause) =>
+        normalizeCliError("codex", operation, cause, "Failed to collect process output"),
+      ),
+    );
+
+  // Codex sleeps for an endpoint's Retry-After, which can be hours, and names the 429 only in its
+  // JSON events. Returns the last error Codex reported; a retry that stays silent fails retryWait.
+  const readExecErrors = <E>(
+    operation: string,
+    stdout: Stream.Stream<Uint8Array, E>,
+    retryWait: FiberHandle.FiberHandle<void, TextGenerationError>,
+  ): Effect.Effect<string, TextGenerationError> =>
+    stdout.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.runFoldEffect(
+        () => "",
+        (lastError, line) =>
+          Effect.gen(function* () {
+            yield* FiberHandle.clear(retryWait);
+            const event = decodeCodexExecError(line);
+            if (Option.isNone(event)) return lastError;
+            if (event.value.type === "turn.failed") return event.value.error.message;
+            if (CODEX_USAGE_LIMIT.test(event.value.message)) {
+              yield* FiberHandle.run(
+                retryWait,
+                Effect.sleep(CODEX_RATE_LIMIT_RETRY_GRACE).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new TextGenerationError({
+                        operation,
+                        reason: "usage_limit",
+                        detail: "Codex is waiting on a rate limit.",
+                      }),
+                    ),
+                  ),
+                ),
+              );
+            }
+            return event.value.message;
+          }),
       ),
       Effect.mapError((cause) =>
         normalizeCliError("codex", operation, cause, "Failed to collect process output"),
@@ -273,6 +330,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     TextGenerationError,
     S["DecodingServices"]
   > {
+    // The two requests a new thread waits on; the others keep Codex's plain output.
+    const naming = operation === "generateBranchName" || operation === "generateThreadTitle";
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -370,6 +429,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           // After launch args, so a launch arg's enabled=true cannot turn a server back on.
           ...codexMcpServerOffFlags(enabledMcpServers),
           "--ephemeral",
+          ...(naming ? ["--json"] : []),
           ...codexThreadSourceArgs(snapshot, operation),
           "--skip-git-repo-check",
           "-s",
@@ -412,9 +472,12 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ),
         );
 
+      const retryWait = yield* FiberHandle.make<void, TextGenerationError>();
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          readStreamAsString(operation, child.stdout),
+          naming
+            ? readExecErrors(operation, child.stdout, retryWait)
+            : readStreamAsString(operation, child.stdout),
           readStreamAsString(operation, child.stderr),
           child.exitCode.pipe(
             Effect.mapError((cause) =>
@@ -423,14 +486,24 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ),
         ],
         { concurrency: "unbounded" },
-      );
+      ).pipe(Effect.raceFirst(FiberHandle.join(retryWait).pipe(Effect.andThen(Effect.never))));
 
       if (exitCode !== 0) {
         const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
-        const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
+        // With JSON events stderr holds only startup notes; the error goes last, where plain
+        // output prints it.
+        const detail =
+          naming && stdoutDetail.length > 0
+            ? `${stderrDetail}\nERROR: ${stdoutDetail}`.trim()
+            : stderrDetail.length > 0
+              ? stderrDetail
+              : stdoutDetail;
         return yield* new TextGenerationError({
           operation,
+          ...(naming && CODEX_USAGE_LIMIT.test(stdoutDetail)
+            ? { reason: "usage_limit" as const }
+            : {}),
           detail:
             detail.length > 0
               ? `Codex CLI command failed: ${detail}`

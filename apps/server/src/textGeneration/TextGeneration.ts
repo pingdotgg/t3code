@@ -1,5 +1,7 @@
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import {
@@ -82,6 +84,7 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
+    responseTimeout?: Duration.Input,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -115,7 +118,10 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    const fallbackFor = Effect.fn("TextGeneration.fallbackFor")(function* (
+      rejected: ModelSelection,
+      sameInstance: boolean,
+    ) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -126,31 +132,41 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      const rejected = selection;
-      const fallbackWhere = (sameInstance: boolean) =>
-        fallbackTextGenerationModelSelection(
-          settings.providerInstances,
-          (instanceId, _driver, model) => {
-            const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
-            return (
-              (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-              provider?.enabled === true &&
-              resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || investigates(instanceId)) &&
-              !exhaustedUsageWindow(provider, now, model)
-            );
-          },
-          { defaultModelSelection: settings.defaultModelSelection },
-        );
+      return fallbackTextGenerationModelSelection(
+        settings.providerInstances,
+        (instanceId, _driver, model) => {
+          const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
+          return (
+            (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
+            provider?.enabled === true &&
+            resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
+            provider.installed &&
+            provider.auth.status !== "unauthenticated" &&
+            provider.status !== "error" &&
+            isProviderAvailable(provider) &&
+            isProviderTextGenerationCapable(provider) &&
+            provider.models.find((candidate) => candidate.slug === model)
+              ?.supportsTextGeneration !== false &&
+            (operation !== "generateReviewGuide" || investigates(instanceId)) &&
+            !exhaustedUsageWindow(provider, now, model)
+          );
+        },
+        { defaultModelSelection: settings.defaultModelSelection },
+      );
+    });
+    const run = (modelSelection: ModelSelection) =>
+      installationGate.execute(
+        modelSelection.instanceId,
+        resolveInstance(registry, operation, modelSelection.instanceId).pipe(
+          Effect.flatMap((service) => invoke(service, modelSelection)),
+        ),
+      );
+    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
       // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      selection =
+        (yield* fallbackFor(selection, false)) ??
+        (yield* fallbackFor(selection, true)) ??
+        selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
@@ -166,10 +182,23 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    return yield* installationGate.execute(
-      selection.instanceId,
-      resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
+    const attempted = selection;
+    return yield* run(attempted).pipe(
+      Effect.catchIf(
+        (error) => error.reason === "usage_limit",
+        // A limit the provider reports mid-request gets one other instance, inside the time the
+        // caller allowed. The limit stays the failure: retrying the same request cannot help.
+        (limited) =>
+          Effect.gen(function* () {
+            const fallback = yield* fallbackFor(attempted, false);
+            if (fallback === null) return yield* limited;
+            const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - now;
+            return yield* run(fallback).pipe(
+              responseTimeout === undefined
+                ? identity
+                : Effect.timeout(Duration.toMillis(responseTimeout) - elapsed),
+            );
+          }).pipe(Effect.mapError(() => limited)),
       ),
     );
   });
@@ -196,6 +225,7 @@ export const make = Effect.gen(function* () {
         input.modelSelection,
         input.projectId,
         (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
+        input.responseTimeout,
       );
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
