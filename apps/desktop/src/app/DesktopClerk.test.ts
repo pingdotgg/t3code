@@ -336,14 +336,13 @@ describe("DesktopClerk", () => {
     } as unknown as ElectronWindow.ElectronWindow["Service"];
     const nightly = {
       stageLabel: "Nightly",
-      displayName: "T3 Code (Nightly)",
       execPath: NodePath.join(clerkStateDir, "T3 Code (Nightly)"),
     };
 
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       assert.deepEqual(requestSingleInstanceLockMock.mock.calls, [
-        [{ stageLabel: "Beta", displayName: "T3 Code (Beta)", execPath: "/opt/T3-Beta.AppImage" }],
+        [{ stageLabel: "Beta", execPath: "/opt/T3-Beta.AppImage" }],
       ]);
       yield* clerk.configure({ relaunch });
 

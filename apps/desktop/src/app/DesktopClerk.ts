@@ -97,12 +97,12 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
     : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
 
-const LaunchInstanceMetadata = Schema.Struct({
-  stageLabel: Schema.Literals(["Dev", "Beta", "Nightly"]),
-  displayName: Schema.String,
-  execPath: Schema.String,
-});
-const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(LaunchInstanceMetadata);
+const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
+  Schema.Struct({
+    stageLabel: Schema.Literals(["Dev", "Beta", "Nightly"]),
+    execPath: Schema.String,
+  }),
+);
 
 function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
   return createClerkBridge({
@@ -134,14 +134,9 @@ export const make = Effect.gen(function* () {
   const execPath =
     (environment.platform === "linux" ? env.APPIMAGE?.trim() : undefined) ||
     (yield* HostProcess.ExecutablePath);
+  const { baseName, stageLabel } = environment.branding;
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
-  if (
-    !(yield* electronApp.requestSingleInstanceLock({
-      stageLabel: environment.branding.stageLabel,
-      displayName: environment.displayName,
-      execPath,
-    }))
-  ) {
+  if (!(yield* electronApp.requestSingleInstanceLock({ stageLabel, execPath }))) {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
@@ -211,14 +206,13 @@ export const make = Effect.gen(function* () {
         const incoming = decodeLaunchInstanceMetadata(additionalData);
         if (
           Option.isNone(incoming) ||
-          incoming.value.stageLabel === environment.branding.stageLabel ||
-          !incoming.value.displayName.trim() ||
+          incoming.value.stageLabel === stageLabel ||
           !path.isAbsolute(incoming.value.execPath)
         )
           return false;
         if (channelSwitchPromptOpen) return true;
         channelSwitchPromptOpen = true;
-        const requestedApp = incoming.value.displayName.trim();
+        const requestedApp = `${baseName} (${incoming.value.stageLabel})`;
         const runningApp = environment.displayName;
         const targetExecPath = incoming.value.execPath;
         let switching = false;
@@ -241,34 +235,25 @@ export const make = Effect.gen(function* () {
               },
               Option.getOrUndefined(mainWindow),
             );
-            if (response === 0 && options?.relaunch) {
-              const launcherReady = yield* Effect.promise(() =>
-                isExecutableFileWithNode(targetExecPath),
-              );
-              const cannotSwitch = m(msg`Can't switch to ${{ requestedApp }}`);
-              if (!launcherReady) {
-                yield* electronDialog.showErrorBox(
-                  cannotSwitch,
-                  m(
-                    msg(
-                      "Check that the app is still installed and you have permission to open it.",
-                    ),
-                  ),
-                );
-                return;
-              }
-              switching = true;
-              yield* options.relaunch(
-                `switch channel to ${requestedApp}`,
-                targetExecPath,
-                electronDialog.showErrorBox(
-                  cannotSwitch,
-                  m(
-                    msg`${{ runningApp }} will close after this message. Open ${{ requestedApp }} yourself to continue.`,
-                  ),
-                ),
+            if (response !== 0 || !options?.relaunch) return;
+            const cannotSwitch = m(msg`Can't switch to ${{ requestedApp }}`);
+            if (!(yield* Effect.promise(() => isExecutableFileWithNode(targetExecPath)))) {
+              return yield* electronDialog.showErrorBox(
+                cannotSwitch,
+                m(msg("Check that the app is still installed and you have permission to open it.")),
               );
             }
+            switching = true;
+            yield* options.relaunch(
+              `switch channel to ${requestedApp}`,
+              targetExecPath,
+              electronDialog.showErrorBox(
+                cannotSwitch,
+                m(
+                  msg`${{ runningApp }} will close after this message. Open ${{ requestedApp }} yourself to continue.`,
+                ),
+              ),
+            );
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not prompt to switch desktop channel", cause),
