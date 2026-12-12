@@ -262,14 +262,20 @@ export function moveStroke(active: ActiveStroke, to: PreviewAnnotationPoint, siz
 export function endStroke(active: ActiveStroke, to: PreviewAnnotationPoint, size: Extent) {
   active.group.remove();
   const { geometry, width, color, kind } = active;
-  if (kind === "draw" && geometry.points.length < 2) return null;
+  if (kind === "draw") {
+    const last = geometry.points.at(-1)!;
+    if (last.x !== to.x || last.y !== to.y) {
+      const closedPath = addStrokePoint(geometry, to);
+      if (closedPath) active.closedPaths.push(closedPath);
+    }
+    if (geometry.points.length < 2) return null;
+  }
   const outline = kind === "draw" ? null : shape(active, to, size);
   if (kind !== "draw" && !outline) return null;
   if (outline) {
     for (const point of outline.points.slice(1)) addStrokePoint(geometry, point);
   }
   return {
-    kind,
     color,
     width,
     path: outline?.path ?? [...active.closedPaths, openStrokePath(geometry)].join(" "),

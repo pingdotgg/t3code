@@ -27,7 +27,6 @@ export type AnnotationTool = DrawingTool | "select" | "marquee";
 interface DrawingMark {
   readonly target: PreviewAnnotationStrokeTarget;
   readonly node: SVGElement;
-  readonly outline: boolean;
 }
 
 const tools = {
@@ -161,10 +160,7 @@ export function createAnnotationDrawing(options: {
         points: [anchor],
         bounds: mark.bounds,
       };
-      commit([
-        ...history.present,
-        { target, node: labelPreview.cloneNode(true) as SVGElement, outline: false },
-      ]);
+      commit([...history.present, { target, node: labelPreview.cloneNode(true) as SVGElement }]);
     } else refresh();
   };
   const choose = (next: AnnotationTool) => {
@@ -263,8 +259,8 @@ export function createAnnotationDrawing(options: {
       return true;
     },
     erase(point: PreviewAnnotationPoint) {
-      const index = history.present.findLastIndex(({ target, node, outline }) => {
-        if (outline && node instanceof SVGPathElement) return node.isPointInStroke(point);
+      const index = history.present.findLastIndex(({ target, node }) => {
+        if (node instanceof SVGPathElement) return node.isPointInStroke(point);
         const { x, y, width, height } = target.bounds;
         return point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
       });
@@ -307,13 +303,13 @@ export function createAnnotationDrawing(options: {
       const stroke = endStroke(active, { x: event.clientX, y: event.clientY }, viewport());
       active = null;
       if (!stroke || event.type !== "pointerup") return;
-      const { kind, path, ...data } = stroke;
+      const { path, ...data } = stroke;
       const target = { ...data, id: options.nextId() };
       const node = createSvg(document, [
         "path",
         { d: path, stroke: stroke.color, "stroke-width": String(stroke.width) },
       ]);
-      commit([...history.present, { target, node, outline: kind !== "draw" }]);
+      commit([...history.present, { target, node }]);
     },
   };
 }

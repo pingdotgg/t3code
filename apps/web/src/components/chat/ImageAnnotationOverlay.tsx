@@ -21,7 +21,6 @@ import {
   type LabelDraft,
   type TextLabel,
 } from "@t3tools/shared/annotationDrawing";
-import type { PreviewAnnotationRect } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
@@ -71,13 +70,11 @@ export interface ImageAnnotationStatus {
 
 type DrawnStroke = {
   readonly id: number;
+  readonly kind: ActiveStroke["kind"];
   readonly color: string;
   readonly width: number;
   readonly path: string;
-} & (
-  | { readonly kind: "draw"; readonly bounds: PreviewAnnotationRect }
-  | { readonly kind: "arrow" | "rectangle" }
-);
+};
 
 type Mark = DrawnStroke | TextLabel;
 
@@ -97,6 +94,7 @@ function annotatedFileName(name: string, mimeType: string): string {
 function ImageTextLabel({ label }: { readonly label: TextLabel }) {
   return (
     <text
+      data-mark-id={label.id}
       x={label.x}
       y={label.y}
       fill={label.color}
@@ -309,25 +307,12 @@ export function ImageAnnotationOverlay({
     if (event.button !== 0 || saving || activeStrokeRef.current) return;
     doneButtonRef.current?.focus({ preventScroll: true });
     event.preventDefault();
-    const { x, y, scale } = toViewPoint(event);
     if (tool === "erase") {
-      // Arrows and rectangles erase only when their outline is hit, not anywhere in their box.
-      const outlineId =
-        event.target instanceof SVGPathElement ? event.target.dataset.outline : undefined;
-      const index = marks.findLastIndex((mark) => {
-        if (mark.kind !== "draw" && mark.kind !== "text") return outlineId === String(mark.id);
-        if (outlineId !== undefined) return false;
-        const { bounds } = mark;
-        return (
-          x >= bounds.x &&
-          x <= bounds.x + bounds.width &&
-          y >= bounds.y &&
-          y <= bounds.y + bounds.height
-        );
-      });
-      if (index >= 0) commit(marks.filter((_, candidate) => candidate !== index));
+      const id = event.target instanceof SVGElement ? event.target.dataset.markId : undefined;
+      if (id !== undefined) commit(marks.filter((mark) => mark.id !== Number(id)));
       return;
     }
+    const { x, y, scale } = toViewPoint(event);
     if (tool === "text") {
       finishLabel();
       setLabelDraft({
@@ -369,17 +354,8 @@ export function ImageAnnotationOverlay({
       return;
     }
     nextMarkIdRef.current += 1;
-    const { kind, bounds, color, width, path } = stroke;
-    commit([
-      ...marks,
-      {
-        ...(kind === "draw" ? { kind, bounds } : { kind }),
-        id: nextMarkIdRef.current,
-        color,
-        width,
-        path,
-      },
-    ]);
+    const { color, width, path } = stroke;
+    commit([...marks, { kind: active.kind, id: nextMarkIdRef.current, color, width, path }]);
   };
 
   const tools = {
@@ -430,7 +406,7 @@ export function ImageAnnotationOverlay({
           ) : (
             <path
               key={mark.id}
-              data-outline={mark.kind === "draw" ? undefined : mark.id}
+              data-mark-id={mark.id}
               d={mark.path}
               stroke={mark.color}
               strokeWidth={mark.width}

@@ -232,7 +232,7 @@ describe("ExpandedImageDialog", () => {
       await mouse("mousePressed", x, y);
       await mouse("mouseReleased", x, y);
     };
-    const rectangles = () => overlay.element().querySelectorAll(":scope > path[data-outline]");
+    const rectangles = () => overlay.element().querySelectorAll(":scope > path");
 
     await mouse("mousePressed", 100, 60);
     await mouse("mouseMoved", 200, 120);
