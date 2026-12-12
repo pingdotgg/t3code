@@ -25,6 +25,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  latestRestartCandidate,
   restartContinuationBlocked,
   restartContinuationRun,
   restartStopRequested,
@@ -580,6 +581,38 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const continuationRun =
+        continueAfterRestart && trigger === "startup"
+          ? restartContinuationRun(
+              { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
+              now,
+            )
+          : undefined;
+      // On an orderly shutdown the session is already closed. Its continuation was
+      // committed before teardown, when we could still check provider liveness.
+      let restartHoldOfRunId = continuationRun?.id;
+      if (trigger === "shutdown" && queuedRuns.some((run) => !run.queueHeld)) {
+        const candidate = latestRestartCandidate(projection.runs);
+        if (candidate !== undefined) {
+          const prepared = yield* outbox.get(`effect:restart-continuation:${candidate.id}`).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+          if (
+            Option.exists(
+              prepared,
+              (effect) => effect.status === "pending" || effect.status === "running",
+            )
+          )
+            restartHoldOfRunId = candidate.id;
+        }
+      }
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -601,6 +634,12 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            ...(restartHoldOfRunId !== undefined &&
+            run.status === "queued" &&
+            !run.queueHeld &&
+            retryableMessageIds.has(run.userMessageId)
+              ? { queueHoldOwner: { reason: "restart", runId: restartHoldOfRunId } }
+              : {}),
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
@@ -1007,13 +1046,6 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
-        continueAfterRestart && trigger === "startup"
-          ? restartContinuationRun(
-              { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
-              now,
-            )
-          : undefined;
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
