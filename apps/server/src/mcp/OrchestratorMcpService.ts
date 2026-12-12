@@ -3738,15 +3738,15 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
-              // A receipt can appear after target resolution; use the committed thread's selection.
-              const resolvedModelSelection = (yield* threadManagement
-                .getThreadRecords(threadId, [])
-                .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
-              // A replayed creation that carried no prompt has no run yet.
-              if (
-                initialMessage !== undefined &&
-                !created.storedEvents.some(({ event }) => event.type === "run.created")
-              ) {
+              if (initialMessage !== undefined && created.launchRunId === undefined) {
+                return yield* failure(
+                  "orchestration_error",
+                  "The original launch result is unavailable. Check the thread before sending again.",
+                );
+              }
+              if (initialMessage !== undefined && created.launchRunId === null) {
+                // A receipt can appear after target resolution. Use the committed thread's selection.
+                const { thread } = yield* loadThreadRecords(threadId, []);
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
                 yield* threadManagement
@@ -3762,7 +3762,7 @@ const make = Effect.gen(function* () {
                       index,
                     }),
                     threadId,
-                    modelSelection: resolvedModelSelection,
+                    modelSelection: thread.modelSelection,
                     dispatchMode: { type: "start_immediately" },
                   })
                   .pipe(
@@ -3795,8 +3795,14 @@ const make = Effect.gen(function* () {
                     ),
                   );
               }
-              const projection = yield* loadThreadRecords(threadId, ["runs"]);
-              const run = projection.runs.at(-1);
+              const projection = yield* loadThreadRecords(
+                threadId,
+                ["runs"],
+                created.launchRunId === null && initialMessage !== undefined
+                  ? { runForMessageId: initialMessage.messageId }
+                  : { runIds: created.launchRunId ? [created.launchRunId] : [] },
+              );
+              const run = projection.runs[0];
               yield* threadManagement
                 .dispatch({
                   type: "thread.created.record",
@@ -3840,8 +3846,8 @@ const make = Effect.gen(function* () {
                 title: projection.thread.title,
                 createdBy: projection.thread.createdBy,
                 creationSource: projection.thread.creationSource,
-                providerInstanceId: resolvedModelSelection.instanceId,
-                model: resolvedModelSelection.model,
+                providerInstanceId: projection.thread.modelSelection.instanceId,
+                model: projection.thread.modelSelection.model,
               } satisfies OrchestratorMcpCreatedThread;
             }),
           { concurrency: 1 },
