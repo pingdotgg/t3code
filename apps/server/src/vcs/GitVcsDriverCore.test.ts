@@ -11,6 +11,7 @@ import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -6326,9 +6327,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
         );
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const repackStarted = yield* Deferred.make<void>();
         const releaseRepack = yield* Deferred.make<void>();
-        const repackExits = yield* Queue.unbounded<number>();
+        type Refresh = "initial" | "one-minute" | "hourly";
+        const StatusRefresh = Context.Reference<Refresh>("GitVcsDriverCore.test/StatusRefresh", {
+          defaultValue: () => "initial",
+        });
+        const repacks = yield* Queue.unbounded<{
+          refresh: Refresh;
+          exited: Deferred.Deferred<number>;
+        }>();
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             if (
@@ -6337,12 +6344,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             ) {
               return yield* delegate.spawn(command);
             }
-            yield* Deferred.succeed(repackStarted, undefined);
+            const refresh = yield* StatusRefresh;
+            const exited = yield* Deferred.make<number>();
+            yield* Queue.offer(repacks, { refresh, exited });
             yield* Deferred.await(releaseRepack);
             const handle = yield* delegate.spawn(command);
             return ChildProcessSpawner.makeHandle({
               ...handle,
-              exitCode: handle.exitCode.pipe(Effect.tap((code) => Queue.offer(repackExits, code))),
+              exitCode: handle.exitCode.pipe(Effect.tap((code) => Deferred.succeed(exited, code))),
             });
           }),
         );
@@ -6356,20 +6365,24 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
 
         const status = yield* driver.statusDetailsRemote(cwd).pipe(Effect.forkChild);
-        yield* Deferred.await(repackStarted);
+        const firstRepack = yield* Queue.take(repacks);
+        assert.equal(firstRepack.refresh, "initial");
         assert.equal((yield* Fiber.join(status)).behindCount, 1);
         yield* Deferred.succeed(releaseRepack, undefined);
-        assert.equal(yield* Queue.take(repackExits), 0);
+        assert.equal(yield* Deferred.await(firstRepack.exited), 0);
         assert.isAtMost(yield* packCount, 2);
 
-        // A repack that cannot get under the limit must not run again on every poll.
         yield* pileUpPacks;
-        yield* TestClock.adjust("1 minute");
-        yield* driver.statusDetailsRemote(cwd);
         assert.isAtLeast(yield* packCount, 51);
+        yield* TestClock.adjust("1 minute");
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(StatusRefresh, "one-minute"));
         yield* TestClock.adjust("1 hour");
-        yield* driver.statusDetailsRemote(cwd);
-        assert.equal(yield* Queue.take(repackExits), 0);
+        yield* driver.statusDetailsRemote(cwd).pipe(Effect.provideService(StatusRefresh, "hourly"));
+        const secondRepack = yield* Queue.take(repacks);
+        assert.equal(secondRepack.refresh, "hourly");
+        assert.equal(yield* Deferred.await(secondRepack.exited), 0);
         assert.isAtMost(yield* packCount, 2);
         yield* git(cwd, ["fsck", "--strict"]);
       }),
