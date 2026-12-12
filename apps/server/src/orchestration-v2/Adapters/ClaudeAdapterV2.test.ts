@@ -3861,7 +3861,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly uuid: string;
     readonly result: string;
     readonly numTurns?: number;
-    readonly origin?: { readonly kind: "task-notification" };
+    readonly origin?: { readonly kind: "task-notification"; readonly runId?: string };
     readonly subtype?: string;
     readonly isError?: boolean;
     readonly errors?: ReadonlyArray<string>;
@@ -16075,17 +16075,30 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }),
         roster([]),
         roster([agentEntry("run-2")]),
+        // Not in the capture: a frame of the run that ended arrives late. Only the roster has
+        // named the new run so far.
         {
+          ...makeSubagentTaskStartedFrame({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            uuid: "00000000-0000-4000-8000-000000016112",
+          }),
+          run_id: "run-1",
+        },
+      ]) {
+        yield* harness.offerAndWait(frame);
+      }
+      assert.equal(harness.continuationRequests.length, 1);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
           ...makeSubagentTaskStartedFrame({
             taskId: TASK_ID,
             toolUseId: LAUNCH,
             uuid: "00000000-0000-4000-8000-000000016107",
           }),
           run_id: "run-2",
-        },
-      ]) {
-        yield* harness.offerAndWait(frame);
-      }
+        }),
+      );
       // Events reach the app only through a run, and the launching run ended
       // with the interim completion.
       assert.equal(harness.continuationRequests.length, 2);
@@ -16130,6 +16143,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         [routing.childThreadId],
       );
 
+      // Not in the capture: an outcome of the run that ended arrives after the new run opened.
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          ...makeSubagentNotificationFrame({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "LATE",
+            uuid: "00000000-0000-4000-8000-000000016111",
+          }),
+          run_id: "run-1",
+        }),
+      );
+      assert.lengthOf(harness.continuationRequests, 2);
+
       yield* harness.offerAndWait(
         makeSubagentNotificationFrame({
           taskId: TASK_ID,
@@ -16140,6 +16167,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       yield* harness.until(() => subagentUpdates().at(-1)?.result === "DONE");
       assert.equal(subagentUpdates().at(-1)?.status, "completed");
+      assert.isFalse(subagentUpdates().some((subagent) => subagent.result === "LATE"));
       yield* harness.until(() =>
         harness.events.some(
           (event) => event.type === "message.updated" && event.message.text === "DONE",
@@ -16334,6 +16362,158 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ["OUTER_WORKING", "OUTER_DONE"],
       );
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // Claude tells the root about a nested subagent that outlives its owner, in a wake of its own
+  // unless the owner's wake already answered it. Frame order mirrors live captures.
+  it.effect.each([
+    { told: "told after its owner's wake", queued: [], woken: ["outerAnswer"] },
+    { told: "told during its owner's wake", queued: [], woken: ["nestedDone", "outerOnly"] },
+    { told: "told before its owner's wake", queued: ["nestedDone", "outerOnly"], woken: [] },
+    {
+      told: "answered in its owner's wake",
+      queued: ["nestedDone", "outerOnly", "wakeStart", "nestedAnswer"],
+      woken: [],
+    },
+    // Not in a capture: both finish before the turn ends, and the owner's wake opens before
+    // its result names a run.
+    {
+      told: "told with its owner before the turn ends",
+      inTurn: true,
+      queued: ["wakeStart"],
+      woken: ["outerAnswer"],
+    },
+    // Not in a capture: the owner's wake is cancelled after its result, which names no run.
+    {
+      told: "told during its owner's wake, which is cancelled after its result",
+      inTurn: true,
+      cancelled: true,
+      queued: ["wakeStart", "nestedDone", "unnamedAnswer"],
+      woken: [],
+    },
+  ] as const)(
+    "names a nested subagent that outlives its owner as the source of only its own root wake, $told",
+    (row) =>
+      Effect.gen(function* () {
+        const { queued, woken } = row;
+        const sent: ReadonlyArray<string> = [...queued, ...woken];
+        const inTurn = "inTurn" in row;
+        const cancelled = "cancelled" in row;
+        const OUTER = { taskId: "task-late-outer", toolUseId: "toolu-late-outer" };
+        const NESTED = { taskId: "task-late-nested", toolUseId: "toolu-late-nested" };
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        let sequence = 0;
+        const uuid = () =>
+          `00000000-0000-4000-8000-0000000163${String(++sequence).padStart(2, "0")}`;
+        const wakeResult = (runId: string | undefined, result: string) =>
+          makeResultFrame({
+            uuid: uuid(),
+            result,
+            numTurns: result === "" ? 0 : 1,
+            origin: { kind: "task-notification", ...(runId === undefined ? {} : { runId }) },
+          });
+        const frames = {
+          nestedDone: () =>
+            claudeSdkFrame({
+              ...makeSubagentNotificationFrame({ ...NESTED, summary: "NESTED_DONE", uuid: uuid() }),
+              run_id: "run-nested",
+            }),
+          wakeStart: () => claudeSdkFrame({ ...wakeTurnInit, uuid: uuid() }),
+          // A lifecycle result: it closes the owner's notice and answers nothing.
+          outerOnly: () => wakeResult("run-outer", ""),
+          outerAnswer: () => wakeResult("run-outer", "The outer audit finished."),
+          unnamedAnswer: () => wakeResult(undefined, "The outer audit finished."),
+          nestedAnswer: () => wakeResult("run-nested", "The nested check finished."),
+        };
+        const offer = Effect.fnUntraced(function* (steps: ReadonlyArray<keyof typeof frames>) {
+          for (const step of steps) yield* harness.offerAndWait(frames[step]());
+        });
+        const startTurn = (ordinal: number) =>
+          harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now,
+              attemptId: RunAttemptId.make(`attempt-claude-late-nested-${ordinal}`),
+              text: ordinal === 1 ? "Audit in the background." : "Background task completed.",
+              attachments: [],
+              providerTurnOrdinal: ordinal,
+              ...(ordinal === 1
+                ? {}
+                : {
+                    messageCreatedBy: "agent" as const,
+                    messageCreationSource: "provider" as const,
+                  }),
+            }),
+          );
+
+        // The owner launches the nested subagent in the background, then finishes first.
+        const launched = () => [
+          claudeSdkFrame({
+            ...makeSubagentTaskStartedFrame({ ...NESTED, uuid: uuid() }),
+            run_id: "run-nested",
+            spawn_depth: 2,
+            parent_task_id: OUTER.taskId,
+          }),
+          makeSubagentNotificationFrame({ ...OUTER, summary: "OUTER_DONE", uuid: uuid() }),
+        ];
+        yield* startTurn(1);
+        for (const frame of [
+          makeSubagentTaskStartedFrame({ ...OUTER, uuid: uuid() }),
+          ...(inTurn ? launched() : []),
+          ...(inTurn && !sent.includes("nestedDone") ? [frames.nestedDone()] : []),
+          makeResultFrame({ uuid: uuid(), result: "Auditing in the background." }),
+        ]) {
+          yield* harness.offerAndWait(frame);
+        }
+        yield* harness.awaitTerminal(1);
+        for (const frame of inTurn ? [] : launched()) {
+          yield* harness.offerAndWait(frame);
+        }
+        yield* offer(queued);
+        yield* harness.awaitContinuation(1);
+
+        if (cancelled) {
+          yield* harness.continuationRequests[0]!.onRunEndedWithoutStarting!();
+        } else {
+          yield* startTurn(2);
+          yield* offer(woken);
+          yield* harness.awaitTerminal(2);
+        }
+        // The nested notice alone opens no wake. The next wake opens when Claude starts a root turn.
+        if (!inTurn && !sent.includes("nestedDone")) yield* offer(["nestedDone"]);
+        assert.lengthOf(harness.continuationRequests, 1);
+        yield* offer(["wakeStart"]);
+        yield* harness.awaitContinuation(2);
+
+        const nestedThreadId = harness.events
+          .flatMap((event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === NESTED.taskId &&
+            event.subagent.childThreadId !== null
+              ? [event.subagent.childThreadId]
+              : [],
+          )
+          .at(-1);
+        assert.isString(nestedThreadId);
+        assert.lengthOf(harness.continuationRequests, 2);
+        assert.deepEqual(
+          harness.continuationRequests[1]?.notification?.source,
+          sent.includes("nestedAnswer")
+            ? undefined
+            : { kind: "subagent", childThreadId: nestedThreadId },
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect.each(["exit", "Stop"] as const)(
