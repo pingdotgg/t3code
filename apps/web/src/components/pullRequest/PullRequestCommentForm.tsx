@@ -3,7 +3,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts";
 import { SendIcon } from "lucide-react";
 import { msg, T, useGT, select } from "gt-react";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
 
@@ -27,6 +27,9 @@ import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 
+/** A fresh object each time, so quoting the same comment twice still lands. */
+export type PullRequestQuoteRequest = { readonly text: string };
+
 export function PullRequestCommentForm({
   environmentId,
   active,
@@ -34,9 +37,11 @@ export function PullRequestCommentForm({
   detail,
   actionPending,
   textareaRef,
+  quoteRequest,
   onCommentAction,
   onCommented,
   onClose,
+  onQuoted,
 }: {
   environmentId: EnvironmentId;
   /** False while the form stays mounted but hidden; dictation is cancelled then. */
@@ -45,12 +50,15 @@ export function PullRequestCommentForm({
   detail: PullRequestDetailView;
   actionPending: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
+  quoteRequest?: PullRequestQuoteRequest | undefined;
   onCommentAction: (
     body: string,
     action: "close" | "reopen",
   ) => Promise<{ readonly commentPosted: boolean }>;
   onCommented: () => void;
   onClose: () => void;
+  /** A quote deferred past a successful post lands after `onClose`, so the form asks to be shown again. */
+  onQuoted: () => void;
 }) {
   const gt = useGT();
   const reviewKey = pullRequestReviewKey(reference);
@@ -61,6 +69,32 @@ export function PullRequestCommentForm({
   const setBody = (next: string) => setCommentBody(reviewKey, next);
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const locked = submitting !== null || actionPending;
+  const answeredQuoteRequest = useRef(quoteRequest);
+  // A successful post clears the draft, so quotes wait here until posting settles.
+  const queuedQuotes = useRef<Array<string>>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- appends quotes to the persisted draft, then moves the DOM caret
+  useEffect(() => {
+    if (quoteRequest !== answeredQuoteRequest.current) {
+      answeredQuoteRequest.current = quoteRequest;
+      if (quoteRequest) queuedQuotes.current.push(quoteRequest.text);
+    }
+    if (locked || queuedQuotes.current.length === 0) return;
+    const draft = usePullRequestReviewStore.getState().commentBodies[reviewKey] ?? "";
+    setCommentBody(
+      reviewKey,
+      [draft.trimEnd(), ...queuedQuotes.current].filter((part) => part.length > 0).join("\n\n"),
+    );
+    queuedQuotes.current = [];
+    // The textarea shows the quote only after the store update renders.
+    window.requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      onQuoted();
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      textarea.scrollTop = textarea.scrollHeight;
+    });
+  }, [quoteRequest, locked, reviewKey, setCommentBody, textareaRef, onQuoted]);
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
