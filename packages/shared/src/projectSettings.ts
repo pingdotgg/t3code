@@ -214,7 +214,26 @@ function mergeProjectMcpServers(
   const merged: Record<string, McpServerConfig> = { ...environment };
   for (const [name, entry] of Object.entries(project)) {
     if (entry.transport !== undefined) {
-      merged[name] = { enabled: entry.enabled, transport: entry.transport };
+      const base = environment[name]?.transport;
+      if (base?.type === "http" && base.allowedTools !== undefined) {
+        if (entry.transport.type !== "http") {
+          delete merged[name];
+          continue;
+        }
+        const selected = entry.transport.allowedTools;
+        merged[name] = {
+          enabled: entry.enabled,
+          transport: {
+            ...entry.transport,
+            allowedTools:
+              selected === undefined
+                ? base.allowedTools
+                : selected.filter((tool) => base.allowedTools!.includes(tool)),
+          },
+        };
+      } else {
+        merged[name] = { enabled: entry.enabled, transport: entry.transport };
+      }
       continue;
     }
     const inherited = Object.hasOwn(environment, name) ? environment[name] : undefined;

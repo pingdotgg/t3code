@@ -1,4 +1,10 @@
 {
+  "551ab057879cb102": "Tillåtna verktyg",
+  "5f1db3e8630da7a9": "Tillåtna verktyg",
+  "f2a98e3f21905754": "Alla verktyg",
+  "61e53ea6ef00cec3": "Endast valda verktyg",
+  "7cda5136d4ccc024": "Verktygsnamn, ett per rad",
+  "bfc91bbb2625b038": "Endast exakta namn tillåts. Nya verktyg blockeras. Kräver MCP-gatewayen och inloggning via T3 Code.",
   "58340a699c9ec941": "Sidochatt",
   "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
   "ee478f4526b4ca8f": "Tråd",

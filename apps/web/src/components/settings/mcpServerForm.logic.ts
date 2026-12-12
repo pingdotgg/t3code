@@ -25,6 +25,8 @@ export interface McpServerDraft {
   /** The saved arguments, kept exactly while the text above is unchanged. */
   readonly savedArgs?: ReadonlyArray<string>;
   readonly url: string;
+  readonly selectedTools: boolean;
+  readonly toolNames: string;
   readonly variables: ReadonlyArray<McpVariableDraft>;
   /** A client registered with the server's sign-in, for servers that don't register one. */
   readonly oauth: McpOAuthDraft;
@@ -68,6 +70,8 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
     url: transport?.type === "http" ? transport.url : "",
     variables,
+    selectedTools: transport?.type === "http" && transport.allowedTools !== undefined,
+    toolNames: transport?.type === "http" ? (transport.allowedTools?.join("\n") ?? "") : "",
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
   };
 }
@@ -217,6 +221,18 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
           type: "http",
           url: draft.url.trim(),
           headers: variables,
+          ...(draft.selectedTools
+            ? {
+                allowedTools: [
+                  ...new Set(
+                    draft.toolNames
+                      .split("\n")
+                      .map((name) => name.trim())
+                      .filter(Boolean),
+                  ),
+                ],
+              }
+            : {}),
           ...(() => {
             const oauth = oauthOf(draft.oauth);
             return oauth === undefined ? {} : { oauth };

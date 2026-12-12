@@ -810,9 +810,12 @@ const make = Effect.gen(function* () {
     // Once the save commits, its cleanup must run: cancelled in between, an old address's grant
     // would outlive the server it belonged to.
     return yield* Effect.gen(function* () {
-      const saved = yield* settings.value.updateSettings({
-        mcpServers: { [input.name]: input.config },
-      });
+      const saved = yield* settings.value.updateSettings(
+        {
+          mcpServers: { [input.name]: input.config },
+        },
+        input.name,
+      );
       yield* serverSaved({
         current,
         threadId: input.threadId,

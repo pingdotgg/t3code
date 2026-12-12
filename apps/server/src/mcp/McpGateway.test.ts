@@ -155,11 +155,13 @@ const mockUpstream = Effect.acquireRelease(
               return;
             }
             if (message.method === "tools/list") {
-              return json(200, {
+              const list = {
                 jsonrpc: "2.0",
                 id: message.id,
                 result: {
+                  nextCursor: "next",
                   tools: [
+                    { name: "new-tool", inputSchema: { type: "object" } },
                     {
                       name: "echo",
                       description: "Echo the given text back.",
@@ -167,7 +169,12 @@ const mockUpstream = Effect.acquireRelease(
                     },
                   ],
                 },
-              });
+              };
+              if (request.headers.accept === "text/event-stream") {
+                response.writeHead(200, { "content-type": "text/event-stream" });
+                return response.end(event(list));
+              }
+              return json(200, list);
             }
             return json(
               200,
@@ -529,6 +536,48 @@ it.live("relays a routed session to its upstream with T3's token added only ther
       upstream.hits.slice(-2).map((entry) => entry.headers.authorization),
       ["Bearer first", "Bearer second"],
     );
+  }).pipe(Effect.scoped),
+);
+
+it.live("filters JSON and SSE lists and never dispatches an unselected tool", () =>
+  Effect.gen(function* () {
+    const { gateway, logs, services, upstream } = yield* setup;
+    assert(logs.transport.type === "http");
+    const servers = [{ ...logs, transport: { ...logs.transport, allowedTools: ["echo"] } }];
+    const input = {
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://t3.local/mcp",
+      authorizationHeader: "Bearer session-a",
+      tools: agentTools(servers, []),
+    };
+    assert.isEmpty((yield* gateway.route({ ...input, enabled: false })).servers);
+    yield* gateway.route({ ...input, enabled: true });
+    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const send = (body: string, headers = {}) =>
+      call(handler, "/mcp/up/logs", { bearer: "session-a", body, headers });
+    const before = upstream.hits.length;
+    assert.strictEqual((yield* send(rpc("tools/call", 1, { name: "new-tool" }))).status, 403);
+    assert.strictEqual(
+      (yield* send(`[${rpc("tools/call", 1, { name: "new-tool" })}]`)).status,
+      403,
+    );
+    assert.strictEqual(
+      (yield* send(rpc("tools/call", 1, { name: "echo" }), { "mcp-name": "new-tool" })).status,
+      403,
+    );
+    assert.strictEqual(upstream.hits.length, before);
+    for (const accept of ["application/json", "text/event-stream"]) {
+      const list = yield* send(rpc("tools/list"), { accept });
+      const text = yield* Effect.promise(() => list.text());
+      assert.include(text, '"name":"echo"');
+      assert.include(text, '"nextCursor":"next"');
+      assert.notInclude(text, "new-tool");
+    }
+    const allowed = yield* send(rpc("tools/call", 2, { name: "echo" }));
+    assert.include(yield* Effect.promise(() => allowed.text()), '"text":"done"');
+    assert.strictEqual(upstream.hits.at(-1)?.body, rpc("tools/call", 2, { name: "echo" }));
   }).pipe(Effect.scoped),
 );
 

@@ -33,6 +33,19 @@ describe("MCP server form", () => {
     });
   });
 
+  it("distinguishes selected with no names from all tools", () => {
+    const draft = draftOf("tracker", saved.transport);
+    expect(configOf({ ...draft, selectedTools: true }).transport).toMatchObject({
+      allowedTools: [],
+    });
+    const selected = configOf({ ...draft, selectedTools: true, toolNames: "read\nread\nsearch" });
+    expect(selected.transport).toMatchObject({ allowedTools: ["read", "search"] });
+    expect(configOf(draftOf("tracker", selected.transport))).toEqual(selected);
+    expect(
+      configOf({ ...draftOf("tracker", selected.transport), selectedTools: false }).transport,
+    ).not.toHaveProperty("allowedTools");
+  });
+
   it("keeps arguments exactly unless they're edited", () => {
     const args = ["--label", "", "two\nlines"];
     const draft = draftOf("notes", { type: "stdio", command: "notes-mcp", args, env: [] });

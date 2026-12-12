@@ -1,4 +1,10 @@
 {
+  "551ab057879cb102": "Dozwolone narzędzia",
+  "5f1db3e8630da7a9": "Dozwolone narzędzia",
+  "f2a98e3f21905754": "Wszystkie narzędzia",
+  "61e53ea6ef00cec3": "Tylko wybrane narzędzia",
+  "7cda5136d4ccc024": "Nazwy narzędzi, po jednej w wierszu",
+  "bfc91bbb2625b038": "Dozwolone są tylko dokładne nazwy. Nowe narzędzia są blokowane. Wymagana jest brama MCP i logowanie przez T3 Code.",
   "58340a699c9ec941": "Czat boczny",
   "80b5e637e4e2b99b": "Komentarze muszą być przypisane do wiersza w diffie.",
   "ee478f4526b4ca8f": "Wątek",

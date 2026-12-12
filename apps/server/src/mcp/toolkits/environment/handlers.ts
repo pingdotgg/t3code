@@ -89,6 +89,9 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
             : {
                 enabled,
                 url: transport.url,
+                ...(transport.allowedTools === undefined
+                  ? {}
+                  : { allowedTools: transport.allowedTools }),
                 headers: values(transport.headers),
                 ...(transport.oauth === undefined
                   ? {}
@@ -350,6 +353,15 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const { caller } = yield* check;
         const { settings } = yield* access;
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        const restricted = (entry: McpServerEntry | undefined) =>
+          entry?.transport?.type === "http" && entry.transport.allowedTools !== undefined;
+        if (
+          restricted(current.mcpServers[name]) ||
+          (projectId !== undefined &&
+            restricted(current.projectSettingsOverrides[projectId]?.mcpServers?.[name]))
+        ) {
+          return yield* invalid("Only the user can change a connector with selected tools.");
+        }
         if (projectId !== undefined) {
           yield* requireProject(projectId);
           const entry =

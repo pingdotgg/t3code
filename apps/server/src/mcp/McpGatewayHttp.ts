@@ -1,12 +1,11 @@
-// /mcp/up/<name>: a verbatim relay to the upstream a session was routed to (McpGateway).
-// Only the bytes pass through, never T3's schemas, so foreign payloads and SSE reach the agent
-// as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
-// added here and goes nowhere else.
+// /mcp/up/<name> relays unrestricted connectors verbatim. Restricted ones validate tool calls
+// and filter discovery. The session's T3 bearer stops here.
 import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Sse from "effect/encoding/Sse";
 import * as Stream from "effect/Stream";
 import {
   FetchHttpClient,
@@ -24,6 +23,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import { restrictedRequest, filteredList } from "./mcpToolAllowlist.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 
@@ -53,7 +53,7 @@ class RequestTooLarge {
 }
 
 /** Reads at most `MAX_REQUEST_BYTES`, whatever Content-Length claims. */
-const readBounded = (request: HttpServerRequest.HttpServerRequest) =>
+const readBounded = <E, R>(request: { readonly stream: Stream.Stream<Uint8Array, E, R> }) =>
   Effect.suspend(() => {
     const chunks: Array<Uint8Array> = [];
     let size = 0;
@@ -177,6 +177,25 @@ const makeHandler = Effect.gen(function* () {
       body = read.value;
     }
 
+    const names = upstream.transport.allowedTools;
+    const checked =
+      names !== undefined && body !== undefined
+        ? restrictedRequest(body, names, request.headers)
+        : undefined;
+    if (names !== undefined) {
+      // A reconnecting GET could replay a list outside the POST that filtered it.
+      if (method === "GET") return HttpServerResponse.empty({ status: 405 });
+      if (
+        method === "POST" &&
+        (!checked ||
+          request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !==
+            "application/json")
+      ) {
+        return refuse(403, "mcp_tool_not_allowed", "This connector only permits selected tools.");
+      }
+      if (checked) body = checked.body;
+    }
+
     const forwarded: Record<string, string> = {};
     for (const [header, value] of Object.entries(request.headers)) {
       if (value !== undefined && isForwardedRequestHeader(header)) forwarded[header] = value;
@@ -280,6 +299,35 @@ const makeHandler = Effect.gen(function* () {
     };
     for (const [header, value] of Object.entries(response.headers)) {
       if (value !== undefined && isForwardedResponseHeader(header)) headers[header] = value;
+    }
+    if (names !== undefined && checked?.list && response.status >= 200 && response.status < 300) {
+      const mime = headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+      if (mime === "application/json") {
+        const text = yield* whileRouted(readBounded(response));
+        if (text === undefined) return revokedResponse;
+        const filtered = yield* Effect.try(() =>
+          filteredList(new TextDecoder().decode(text.value), names, checked.id),
+        );
+        return HttpServerResponse.text(filtered, { headers, contentType: "application/json" });
+      }
+      if (mime !== "text/event-stream")
+        return refuse(502, "invalid_mcp_response", "Expected an MCP tool list.");
+      return HttpServerResponse.stream(
+        response.stream.pipe(
+          Stream.decodeText(),
+          Stream.pipeThroughChannel(Sse.decode()),
+          Stream.mapEffect((event) =>
+            Effect.try(() => ({
+              ...event,
+              data: event.data === "" ? "" : filteredList(event.data, names, checked.id),
+            })),
+          ),
+          Stream.pipeThroughChannel(Sse.encode()),
+          Stream.encodeText,
+          Stream.interruptWhen(route.ended),
+        ),
+        { headers, contentType: "text/event-stream" },
+      );
     }
     return HttpServerResponse.stream(
       // Revoking the credential or changing settings ends a stream already open.

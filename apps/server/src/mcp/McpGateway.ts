@@ -117,6 +117,14 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
   return { name: server.name, transport: { ...server.transport, oauth: publicClient } };
 };
 
+export const directTools = (tools: McpProviderSessionTools) =>
+  agentTools(
+    tools.servers.filter(
+      (server) => server.transport.type !== "http" || server.transport.allowedTools === undefined,
+    ),
+    tools.disabledSkills,
+  );
+
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
@@ -154,7 +162,7 @@ const make = Effect.gen(function* () {
   const route = Effect.fn("McpGateway.route")(function* (input: McpGatewayRouteInput) {
     if (!input.enabled) {
       yield* removeWhere((threadId) => threadId === input.threadId);
-      return input.tools;
+      return directTools(input.tools);
     }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
@@ -162,11 +170,13 @@ const make = Effect.gen(function* () {
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
       if (upstream === undefined) {
+        if (server.transport.type === "http" && server.transport.allowedTools !== undefined)
+          continue;
         servers.push(withoutConfiguredSecret(server));
         continue;
       }
       candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
+      if (upstream.transport.allowedTools === undefined && !(yield* oauth.holdsToken(server))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }
