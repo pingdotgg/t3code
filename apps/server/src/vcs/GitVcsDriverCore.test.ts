@@ -2106,6 +2106,40 @@ it.effect("does not fetch for status when the automatic fetch interval is zero",
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["--git-common-dir", "--show-prefix", "HEAD:./"])(
+  "creates a worktree on Windows when Git takes eight seconds for %s",
+  (probe) =>
+    Effect.gen(function* () {
+      const root = yield* makeTmpDir();
+      yield* writeTextFile(root, "pkg/readme", "tracked");
+      const { initialBranch } = yield* initRepoWithCommit(root);
+      const cwd = (yield* Path.Path).join(root, "pkg");
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const started = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make((command) =>
+        ChildProcess.isStandardCommand(command) && command.args.includes(probe)
+          ? Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+              Effect.andThen(delegate.spawn(command)),
+            )
+          : delegate.spawn(command),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const creation = yield* driver
+        .createWorktree({ cwd, refName: initialBranch, newRefName: "slow-start", path: null })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("8 seconds");
+      yield* Deferred.succeed(resume, undefined);
+      const { worktree } = yield* Fiber.join(creation);
+      assert.equal(yield* git(worktree.path, ["branch", "--show-current"]), "slow-start");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect("lets a worktree checkout that is still working run past five minutes", () =>
   Effect.gen(function* () {
     const checkoutStarted = yield* Deferred.make<void>();

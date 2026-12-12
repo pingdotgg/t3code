@@ -1284,6 +1284,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
+  const worktreeProbeTimeoutMs = hostPlatform === "win32" ? DEFAULT_TIMEOUT_MS : 5_000;
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
@@ -2532,7 +2533,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd,
       ["rev-parse", "--git-common-dir"],
       {
-        timeoutMs: 5_000,
+        timeoutMs: worktreeProbeTimeoutMs,
         allowNonZeroExit: true,
       },
     );
@@ -8898,7 +8899,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "GitVcsDriver.createWorktree.checkRoot",
       input.cwd,
       ["rev-parse", "--show-prefix"],
-      { timeoutMs: 5_000 },
+      { timeoutMs: worktreeProbeTimeoutMs },
     );
     // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
     if (
@@ -8907,7 +8908,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.createWorktree.checkTracked",
         input.cwd,
         ["rev-parse", "--verify", "--quiet", "HEAD:./"],
-        { timeoutMs: 5_000, allowNonZeroExit: true },
+        { timeoutMs: worktreeProbeTimeoutMs, allowNonZeroExit: true },
       )).exitCode !== 0
     ) {
       const repositoryRoot = yield* readWorktreeRoot(input.cwd);
