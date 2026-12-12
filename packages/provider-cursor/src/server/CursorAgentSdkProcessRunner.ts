@@ -826,6 +826,9 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
               ...(input.storeCwd === undefined ? {} : { storeCwd: input.storeCwd }),
               options: input.options,
+              ...(input.localModelCatalog === undefined
+                ? {}
+                : { localModelCatalog: input.localModelCatalog }),
               threadId: input.threadId,
               providerSessionId: input.providerSessionId,
             },
@@ -1172,6 +1175,45 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             Effect.ensuring(releaseWorker(lease)),
           );
       }),
+      prewarmWorkspace: Effect.fn("CursorAgentSdkProcessRunner.prewarmWorkspace")(
+        function* (input) {
+          let prewarmId: number | undefined;
+          const leaseOpt = yield* Effect.acquireRelease(
+            acquireWorker.pipe(Effect.option),
+            (heldOpt) =>
+              Option.isSome(heldOpt)
+                ? (prewarmId === undefined
+                    ? Effect.void
+                    : heldOpt.value.worker
+                        .request(
+                          (id) => ({
+                            id,
+                            type: "releasePrewarmWorkspace",
+                            prewarmId: prewarmId!,
+                          }),
+                          "releasePrewarmWorkspace",
+                        )
+                        .pipe(Effect.timeoutOption(WORKER_CLOSE_TIMEOUT), Effect.ignore)
+                  ).pipe(Effect.ensuring(releaseWorker(heldOpt.value)))
+                : Effect.void,
+          );
+          if (Option.isNone(leaseOpt)) return;
+          const { worker } = leaseOpt.value;
+          const id = worker.nextId();
+          prewarmId = id;
+          yield* worker
+            .requestWithId(
+              id,
+              {
+                id,
+                type: "prewarmWorkspace",
+                options: input.options,
+              },
+              "prewarmLocalWorkspace",
+            )
+            .pipe(Effect.ignore);
+        },
+      ),
       assertComplete: Effect.void,
     });
   },

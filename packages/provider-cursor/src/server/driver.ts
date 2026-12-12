@@ -170,6 +170,7 @@ export const CursorDriver: ProviderDriver<
     // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
     // (a network outage, timeout or 5xx) is retried soon, not after a full interval.
     let catalogRejected = false;
+    const prewarmWorkspace = sdkRunner.prewarmWorkspace;
     const orchestrationAdapter = yield* makeCursorAdapterV2({
       instanceId,
       environment: processEnv,
@@ -201,6 +202,19 @@ export const CursorDriver: ProviderDriver<
                 : new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "open", cause }),
             ),
           ),
+        ...(prewarmWorkspace === undefined
+          ? {}
+          : {
+              prewarmWorkspace: (input: CursorAgentSdk.CursorAgentSdkPrewarmInput) =>
+                auth.readApiKey.pipe(
+                  Effect.orElseSucceed(() => undefined),
+                  Effect.flatMap((apiKey) =>
+                    apiKey === undefined
+                      ? Effect.void
+                      : prewarmWorkspace({ options: { ...input.options, apiKey } }),
+                  ),
+                ),
+            }),
       }),
       Effect.mapError(
         (cause) =>

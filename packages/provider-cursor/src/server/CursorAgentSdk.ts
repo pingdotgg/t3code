@@ -5,6 +5,7 @@ import type {
   Run,
   RunRecord,
   RunResult,
+  SDKModel,
   SDKUserMessage,
   SendOptions,
   SteerAckOutcome,
@@ -23,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
@@ -111,8 +113,13 @@ export interface CursorAgentSdkOpenInput {
   readonly agentId?: string;
   readonly storeCwd?: string;
   readonly options: AgentOptions;
+  readonly localModelCatalog?: ReadonlyArray<SDKModel>;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
+}
+
+export interface CursorAgentSdkPrewarmInput {
+  readonly options: AgentOptions;
 }
 
 export interface CursorAgentSdkSendInput<Error> {
@@ -217,6 +224,10 @@ export class CursorAgentSdkRunner extends Context.Service<
     readonly textGenerate?: (
       input: CursorAgentSdkTextGenerateInput,
     ) => Effect.Effect<RunResult, CursorAgentSdkRunnerError>;
+    /** Best-effort workspace prewarm held for the caller's Scope so the first send hits L4 cache. */
+    readonly prewarmWorkspace?: (
+      input: CursorAgentSdkPrewarmInput,
+    ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("@t3tools/provider-cursor/server/CursorAgentSdk/CursorAgentSdkRunner") {}
 
@@ -563,8 +574,48 @@ function listenForBackgroundShells(
   backgroundShellListeners.set(agentId, listener);
 }
 
+const LOCAL_MODEL_CATALOG_ENV = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
+
+/**
+ * Feeds T3's model catalog to `@cursor/sdk` through its process-wide catalog env so
+ * `Agent.create()` skips the blocking `GET /v1/models` check. One worker serves every Cursor
+ * instance, so every request that creates an agent here reports its API key: the shortcut turns
+ * off for good once a second key shows up, and a catalog the user set themselves is never touched.
+ */
+export function makeLocalModelCatalogEnvSync() {
+  let managed = false;
+  let catalogApiKey: string | undefined;
+  let sharedByAccounts = false;
+  return (
+    catalog: ReadonlyArray<SDKModel> | undefined,
+    options: Pick<AgentOptions, "apiKey" | "model">,
+  ): void => {
+    if (!managed && (process.env[LOCAL_MODEL_CATALOG_ENV]?.trim() ?? "") !== "") return;
+    if (catalogApiKey === undefined) catalogApiKey = options.apiKey;
+    else if (options.apiKey !== catalogApiKey) sharedByAccounts = true;
+
+    const modelId = options.model?.id;
+    if (
+      !sharedByAccounts &&
+      catalog !== undefined &&
+      catalog.length > 0 &&
+      (modelId === undefined ||
+        catalog.some((entry) => entry.id === modelId || entry.aliases?.includes(modelId)))
+    ) {
+      process.env[LOCAL_MODEL_CATALOG_ENV] = JSON.stringify(catalog);
+      managed = true;
+      return;
+    }
+    if (managed) {
+      delete process.env[LOCAL_MODEL_CATALOG_ENV];
+      managed = false;
+    }
+  };
+}
+
 export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(function* (
   protocolLoggerFor: (input: CursorAgentSdkOpenInput) => CursorAgentSdkProtocolLogger | undefined,
+  syncLocalModelCatalogEnv = makeLocalModelCatalogEnvSync(),
 ) {
   const sdk = yield* CursorSdk.CursorSdk;
 
@@ -654,6 +705,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         try: sdk.load,
         catch: (cause) => runnerError(cause, `agent.${input.operation}`),
       });
+      syncLocalModelCatalogEnv(input.localModelCatalog, input.options);
       if (input.options.local?.sandboxOptions?.enabled === false) {
         yield* primeCursorSandboxSupport(input.options);
       }
@@ -1137,6 +1189,41 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           Effect.ensuring(disposeOwnedStore),
         ),
       } satisfies CursorAgentSdkSession;
+    }),
+    prewarmWorkspace: Effect.fn("CursorAgentSdkRunner.prewarmWorkspace")(function* (input) {
+      if (input.options.local?.sandboxOptions?.enabled === false) {
+        yield* primeCursorSandboxSupport(input.options);
+      }
+      let release: (() => Promise<void>) | undefined;
+      let closed = false;
+      yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => {
+          closed = true;
+          const fn = release;
+          release = undefined;
+          return fn === undefined
+            ? Effect.void
+            : Effect.tryPromise({ try: () => fn(), catch: () => undefined }).pipe(Effect.ignore);
+        }),
+      );
+      yield* Effect.tryPromise({
+        try: async () => {
+          const cwd =
+            typeof input.options.local?.cwd === "string"
+              ? input.options.local.cwd
+              : input.options.local?.cwd?.[0];
+          const platform = await sdk
+            .load()
+            .createAgentPlatform(cwd === undefined ? {} : { workspaceRef: cwd });
+          const handle = await platform.prewarmLocalWorkspace(input.options);
+          if (closed) {
+            await handle();
+            return;
+          }
+          release = handle;
+        },
+        catch: (cause) => runnerError(cause, "prewarmLocalWorkspace"),
+      }).pipe(Effect.ignore);
     }),
     assertComplete: Effect.void,
   });
