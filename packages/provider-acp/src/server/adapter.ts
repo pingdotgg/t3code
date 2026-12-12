@@ -1796,28 +1796,47 @@ function pathFromToolCall(toolCall: AcpToolCallState): string | undefined {
   return resolvedPathInfo(toolCall)?.path.trim();
 }
 
+const ACP_WEB_SEARCH_TOOL_NAMES = new Set([
+  "xsearch",
+  "websearch",
+  "web_search",
+  "search_web",
+  "web-search",
+]);
+
+const ACP_GENERIC_WEB_SEARCH_LABEL = /^\s*(?:web search|search the web|x search)\s*$/iu;
+
+function normalizeAcpWebSearchLabel(label: string): string {
+  return label
+    .replace(/:\s*$/u, "")
+    .replace(/^\s*(?:run(?:ning)?\s+)?(?:web[_-]?search|search_web)\s*$/iu, "Web search")
+    .replace(/^\s*(?:run(?:ning)?\s+)?x[_-]?search\s*$/iu, "X search");
+}
+
 function acpBackendWebSearch(
   rawInput: Record<string, unknown> | undefined,
   rawOutput: unknown,
   title?: string | null,
+  toolName?: string | null,
 ):
   | { readonly query: string | undefined; readonly results: OrchestrationV2WebSearchResult[] }
   | undefined {
   const variant = typeof rawInput?.variant === "string" ? rawInput.variant.toLowerCase() : "";
+  const normalizedToolName = typeof toolName === "string" ? toolName.trim().toLowerCase() : "";
   const rawOutputRecord = unknownRecord(rawOutput);
   const action = unknownRecord(rawOutputRecord?.action);
   const isWebSearchTitle =
-    /^\s*(?:web search|search the web|(?:run(?:ning)?\s+)?(?:web_search|search_web)\s*$)/iu.test(
+    /^\s*(?:web search|search the web|x search|(?:run(?:ning)?\s+)?(?:web[_-]?search|search_web|x[_-]?search)\s*:?\s*$)/iu.test(
       title ?? "",
     );
-  const isWebSearchVariant = [
-    "xsearch",
-    "websearch",
-    "web_search",
-    "search_web",
-    "web-search",
-  ].includes(variant);
-  if (!isWebSearchVariant && action?.type !== "search" && !isWebSearchTitle) {
+  const isWebSearchVariant = ACP_WEB_SEARCH_TOOL_NAMES.has(variant);
+  const isWebSearchToolName = ACP_WEB_SEARCH_TOOL_NAMES.has(normalizedToolName);
+  if (
+    !isWebSearchVariant &&
+    !isWebSearchToolName &&
+    action?.type !== "search" &&
+    !isWebSearchTitle
+  ) {
     return undefined;
   }
   let args: Record<string, unknown> | undefined;
@@ -2522,15 +2541,32 @@ function buildAcpStandardToolTurnItem(input: {
         rawInputRecord,
         rawOutput,
         typeof toolCall.data.title === "string" ? toolCall.data.title : title,
+        typeof toolCall.data.name === "string" ? toolCall.data.name : undefined,
       );
       if (backendSearch !== undefined) {
-        const label = nonEmptyText(toolCall.data.title, title ?? "Web search")
-          .replace(/:\s*$/u, "")
-          // Antigravity titles the call "Running search_web".
-          .replace(/^\s*(?:run(?:ning)?\s+)?(?:web_search|search_web)\s*$/iu, "Web search");
+        const normalizedToolName =
+          typeof toolCall.data.name === "string" ? toolCall.data.name.trim().toLowerCase() : "";
+        const fallbackLabel =
+          normalizedToolName === "xsearch" || inputVariant === "xsearch"
+            ? "X search"
+            : "Web search";
+        const normalizedPresentationTitle =
+          title === null ? undefined : normalizeAcpWebSearchLabel(title);
+        const label = normalizeAcpWebSearchLabel(
+          nonEmptyText(
+            toolCall.data.title,
+            normalizedPresentationTitle !== undefined &&
+              ACP_GENERIC_WEB_SEARCH_LABEL.test(normalizedPresentationTitle)
+              ? normalizedPresentationTitle
+              : fallbackLabel,
+          ),
+        );
         return {
           ...base,
-          title: backendSearch.query === undefined ? label : `${label}: ${backendSearch.query}`,
+          title:
+            backendSearch.query === undefined || !ACP_GENERIC_WEB_SEARCH_LABEL.test(label)
+              ? label
+              : `${label}: ${backendSearch.query}`,
           type: "web_search",
           ...(backendSearch.query === undefined ? {} : { patterns: [backendSearch.query] }),
           ...(backendSearch.results.length === 0 ? {} : { results: backendSearch.results }),
