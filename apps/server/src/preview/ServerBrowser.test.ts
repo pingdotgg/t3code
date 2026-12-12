@@ -3154,7 +3154,7 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
 const realSelectPage = (html: string) =>
   Effect.gen(function* () {
     const chromiumBrowser = yield* Effect.acquireRelease(
-      Effect.promise(() => chromium.launch({ headless: true })),
+      Effect.promise(() => chromium.launch({ headless: true, args: ["--site-per-process"] })),
       (launched) => Effect.promise(() => launched.close()),
     );
     const context = yield* Effect.promise(() => chromiumBrowser.newContext());
@@ -3178,6 +3178,46 @@ const realSelectPage = (html: string) =>
     const evaluate = (expression: string) => Effect.promise(() => page.evaluate(expression));
     return { page, viewer, click, output, evaluate };
   });
+
+it.live("the viewer opens the keyboard only for a text field inside a cross-origin frame", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { page, viewer } = yield* realSelectPage(`
+        <iframe sandbox style="position:absolute; left:320px; top:150px; border:6px solid; padding:4px;
+                               transform:rotate(90deg); transform-origin:top left"
+          srcdoc="<style>body { margin:0 } button,input { display:block; box-sizing:border-box; width:100px; height:28px }</style>
+                  <button>Play</button><input aria-label='Card number'>"></iframe>
+      `);
+      yield* Effect.promise(() => page.frameLocator("iframe").getByRole("textbox").waitFor());
+      for (const x of [296, 268, 318]) {
+        yield* viewer.input({ type: "probe", x, y: 190 });
+      }
+      const replies = (yield* Queue.clear(viewer.output)).filter((item) => item._tag === "probe");
+      expect(replies.map((reply) => reply.editable)).toEqual([false, true, false]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a frame probe uses the input's position inside a sandboxed declarative shadow root", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const inner = `<div><template shadowrootmode="open">
+        <iframe style="position:absolute; left:100px; top:0; width:300px; border:0"
+          srcdoc="<input style='position:absolute; left:120px; top:0; width:90px; height:40px'>"></iframe>
+      </template></div>`;
+      const { page, viewer } = yield* realSelectPage(
+        `<iframe sandbox style="position:absolute; inset:0; width:450px; height:150px; border:0"
+          src="data:text/html,${encodeURIComponent(inner)}"></iframe>`,
+      );
+      yield* Effect.promise(() =>
+        page.frameLocator("iframe").frameLocator("iframe").getByRole("textbox").waitFor(),
+      );
+      for (const x of [150, 250]) yield* viewer.input({ type: "probe", x, y: 20 });
+      const replies = (yield* Queue.clear(viewer.output)).filter((item) => item._tag === "probe");
+      expect(replies.map((reply) => reply.editable)).toEqual([false, true]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 
 it.live("a click on a native select offers its options to the viewer and takes its choice", () =>
   Effect.scoped(

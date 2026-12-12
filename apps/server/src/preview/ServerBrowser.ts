@@ -166,7 +166,7 @@ const awaitViewer = async (tab: ServerTab, timeoutMs: number) => {
   clearTimeout(timer);
 };
 
-const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
+const EDITABLE_AT_POINT_SCRIPT = `({ x, y }) => {
   let element = document.elementFromPoint(x, y);
   while (element && element.shadowRoot) {
     const inner = element.shadowRoot.elementFromPoint(x, y);
@@ -175,13 +175,58 @@ const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
   }
   if (element && element.tagName === "LABEL" && element.control) element = element.control;
   if (!element) return false;
-  if (element.tagName === "IFRAME" || element.tagName === "FRAME") return true;
+  if (element.tagName === "IFRAME" || element.tagName === "FRAME") {
+    // Chromium maps offsets through CSS transforms. Read them during dispatch inside a shadow
+    // root, where the target is cleared afterward, or afterward if the frame blocks scripts.
+    const event = new MouseEvent("", { clientX: x, clientY: y });
+    const style = getComputedStyle(element);
+    const localPoint = () => ({
+      x: event.offsetX - parseFloat(style.paddingLeft),
+      y: event.offsetY - parseFloat(style.paddingTop),
+    });
+    let point;
+    const measure = () => { point = localPoint(); };
+    element.addEventListener("", measure);
+    element.dispatchEvent(event);
+    element.removeEventListener("", measure);
+    if (point || event.target === element) return { frame: element, point: point ?? localPoint() };
+    // A script-disabled shadow root has neither a listener reply nor a retained event target.
+    // A bounding rectangle can map the point only while the frame's axes follow the viewport.
+    for (let node = element; node; node = node.parentElement ?? node.getRootNode().host) {
+      const css = getComputedStyle(node);
+      if ([css.transform, css.rotate, css.scale, css.perspective, css.offsetPath].some(value => value !== "none")) {
+        return false;
+      }
+    }
+    const rect = element.getBoundingClientRect();
+    return {
+      frame: element,
+      point: {
+        x: (x - rect.left) * element.offsetWidth / rect.width - element.clientLeft - parseFloat(style.paddingLeft),
+        y: (y - rect.top) * element.offsetHeight / rect.height - element.clientTop - parseFloat(style.paddingTop),
+      },
+    };
+  }
   if (element.isContentEditable) return true;
   if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;
   if (element.tagName !== "INPUT") return false;
   const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
   return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
 }`;
+type ViewportPoint = { x: number; y: number };
+const PROBE_TIMEOUT_MS = 500;
+
+const editableAtPoint = async (frame: Frame, point: ViewportPoint): Promise<boolean> => {
+  await using hit = await frame.evaluateHandle<boolean | { frame: unknown; point: ViewportPoint }>(
+    `(${EDITABLE_AT_POINT_SCRIPT})(${JSON.stringify(point)})`,
+  );
+  const result = await hit.jsonValue();
+  if (typeof result === "boolean") return result;
+  await using owner = await hit.getProperty("frame");
+  const child = await owner.asElement()?.contentFrame();
+  return child ? editableAtPoint(child, result.point) : false;
+};
+
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
 const SELECT_MENU_LABEL_LIMIT = 150;
@@ -3734,11 +3779,15 @@ const make = Effect.gen(function* () {
       case "probe": {
         const x = num(message.x);
         const y = num(message.y);
-        const result = await session.send("Runtime.evaluate", {
-          expression: `(${EDITABLE_AT_POINT_SCRIPT})(${x}, ${y})`,
-          returnByValue: true,
-        });
-        viewer.push({ _tag: "probe", x, y, editable: result.result.value === true });
+        // A busy out-of-process frame never answers, and viewer input queues behind the probe.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const editable = await Promise.race([
+          editableAtPoint(tab.page.mainFrame(), { x, y }).catch(() => false),
+          new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), PROBE_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        viewer.push({ _tag: "probe", x, y, editable });
         return;
       }
     }
