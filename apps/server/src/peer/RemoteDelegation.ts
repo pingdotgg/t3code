@@ -731,6 +731,12 @@ const make = Effect.gen(function* () {
       // A first send still out from here answers for this request too. Nothing is asked or
       // recorded beside it: what it leaves is read once it is over.
       yield* Deferred.await(first);
+      // A successful first send releases the key. A caller already waiting on that send
+      // still owns its answer, even if the two callers have different session namespaces.
+      if (launch !== undefined && launch.taskId !== own) {
+        const { task } = yield* readTask(parentThreadId, launch.taskId);
+        if (task !== undefined) return Result.succeed(task.id);
+      }
     }
   });
 
@@ -1106,7 +1112,7 @@ const make = Effect.gen(function* () {
       // Refused, which a restart must not forget: an earlier send may still arrive and start
       // its thread. A link gone or replaced, modes lowered here since, or a bare error from the
       // tool there says nothing about that send. Any other refusal is the other side's answer
-      // to this launch.
+      // to this launch. Retry the write itself so a failed write cannot resend the launch.
       launch = yield* keepLookOnly(
         launch,
         unspecific
@@ -1114,7 +1120,7 @@ const make = Effect.gen(function* () {
           : refusal.code === "capability_denied" || isModeRefusal(refusal)
             ? unconfirmed(launch.label, refusal.message)
             : refusal.message,
-      );
+      ).pipe(Effect.retry(followRetry));
     }
     const there = followScope(parent, launch);
     // A miss answers for when it was asked: a send can arrive while its reply is on the way back.
@@ -1354,17 +1360,19 @@ const make = Effect.gen(function* () {
     key: string,
     reason: string | undefined,
     runOnly: ReturnType<typeof runOnlyStop>,
+    request?: ReturnType<typeof runOnlyStop>,
   ) => {
     const runId = remote.runId;
     if (runId === undefined) return stopThere(scope, remote, key, reason);
-    const stopRun = forwarding
-      .interruptThread(scope, remote.environmentId, {
+    const stopRun = Effect.andThen(
+      request?.keep ?? Effect.void,
+      forwarding.interruptThread(scope, remote.environmentId, {
         threadId: remote.threadId,
         runId,
         ...(reason === undefined ? {} : { reason }),
         clientRequestId: `${key}:${remote.threadId}`,
-      })
-      .pipe(Effect.asVoid);
+      }),
+    ).pipe(Effect.asVoid);
     const look = forwarding
       .readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
@@ -1870,9 +1878,19 @@ const make = Effect.gen(function* () {
       const key = `cancel:${encodeURIComponent(scope.requestNamespace)}:${
         input.clientRequestId ?? (yield* random.uuidV4())
       }`;
+      const request =
+        input.clientRequestId === undefined || remote.runId === undefined
+          ? undefined
+          : runOnlyStop(task.threadId, task.id, key);
       if (task.result !== null) {
+        // A repeat of a run-only cancel must not stop the whole thread after the run ends.
+        // Any unconfirmed stop is still the follower's.
+        if (request !== undefined && (yield* request.chosen.pipe(recordFailed))) {
+          return { taskId: task.id, status: terminalStatus(task.status) };
+        }
         // Best effort: the result stands whether or not the stop gets there.
         yield* stopThere(there, remote, key, reason).pipe(
+          answeredInTime,
           Effect.andThen(
             complete(
               task.threadId,
@@ -1900,7 +1918,8 @@ const make = Effect.gen(function* () {
       const handoff = runOnlyStop(task.threadId, task.id, "stop");
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
-      const unstopped = yield* stopTaskThere(there, remote, key, reason, handoff).pipe(
+      const unstopped = yield* stopTaskThere(there, remote, key, reason, handoff, request).pipe(
+        answeredInTime,
         Effect.as(undefined),
         Effect.catch((error) =>
           error === notRecorded ? recordFailed(Effect.fail(error)) : Effect.succeed(error.message),
