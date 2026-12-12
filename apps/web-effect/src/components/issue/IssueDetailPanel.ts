@@ -1413,6 +1413,7 @@ export const IssueDetailPanel = Html.component({
                     .class("group mt-1 flex min-w-0 items-start gap-1")
                     .children(
                       h.h2
+                        .attr("dir", textDirection(detail.title))
                         .class("min-w-0 flex-1 text-base font-semibold leading-snug")
                         .children(detail.title),
                       access.edit
