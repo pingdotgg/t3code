@@ -2193,7 +2193,12 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ...baseFlavor,
             ...(options?.hasPendingReply === undefined
               ? {}
-              : { hasPendingReply: () => options.hasPendingReply!() }),
+              : {
+                  watchPendingReply: () => ({
+                    captureBaseline: () => Effect.succeed(() => {}),
+                    hasPendingReply: () => options.hasPendingReply!(),
+                  }),
+                }),
             ...(finalizeGate === undefined
               ? {}
               : {
@@ -2735,6 +2740,123 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           "reply 2 must stay in the same run",
         );
         assert.lengthOf(offers, 0, "the open run needs no continuation");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "ignores a pre-existing orphaned unread high-priority inbox message so turns finalize immediately",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-orphan-inbox-" });
+        const messagesDir = path.join(
+          profile,
+          "antigravity-acp",
+          "brain",
+          "mock-session-1",
+          ".system_generated",
+          "messages",
+        );
+        yield* fs.makeDirectory(messagesDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(messagesDir, "orphan-2297.json"),
+          JSON.stringify({
+            id: "orphan-2297",
+            priority: "MESSAGE_PRIORITY_HIGH",
+            sender: "mock-session-1/task-2297",
+            timestamp: "2026-12-04T12:23:29.839402Z",
+          }),
+        );
+
+        const { scheduledFinalizes, startTurn, until } = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          undefined,
+          {
+            profileDirectory: profile,
+            initialToolCalls: [],
+          },
+        );
+        yield* startTurn(1, false);
+        const run = yield* until((event) => event.type === "turn.terminal");
+        const terminal = run.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        assert.lengthOf(
+          yield* Queue.clear(scheduledFinalizes),
+          0,
+          "orphaned pre-existing inbox message must not schedule the 2-minute quiet window",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "dismisses an unanswered mid-turn unread message on quiet-limit expiry so a continuation turn does not stall",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-quiet-dismiss-" });
+        const generated = (...segments: ReadonlyArray<string>) =>
+          path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            ...segments,
+          );
+        const writeFile = (dir: string, name: string, body: string) =>
+          fs
+            .makeDirectory(dir, { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(path.join(dir, name), body)));
+
+        const { usage, scheduledFinalizes, command, send, startTurn, until, throughPromptSettled } =
+          yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            profileDirectory: profile,
+          });
+        yield* startTurn(1, false);
+        yield* throughPromptSettled;
+
+        // A mid-turn high-priority message is never read by agy; Turn 1 hits the 2-minute quiet limit.
+        yield* writeFile(
+          generated("messages"),
+          "abandoned-1.json",
+          JSON.stringify({
+            id: "abandoned-1",
+            priority: "MESSAGE_PRIORITY_HIGH",
+            sender: "mock-session-1/task-2",
+          }),
+        );
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "ok", exit_code: 0 },
+        });
+        assert.equal((yield* Queue.takeAll(scheduledFinalizes)).at(-1), "2 minutes");
+        yield* TestClock.adjust("2 minutes");
+        const firstRun = yield* until((event) => event.type === "turn.terminal");
+        const firstTerminal = firstRun.at(-1);
+        assert.equal(firstTerminal?.type === "turn.terminal" && firstTerminal.status, "completed");
+
+        // A later continuation turn (no user prompt) must finalize on the short debounce instead of
+        // stalling for another 2 minutes on abandoned-1.json.
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Later background follow-up." },
+        });
+        yield* send(usage);
+        yield* startTurn(2, true);
+        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        const secondRun = yield* until((event) => event.type === "turn.terminal");
+        const secondTerminal = secondRun.at(-1);
+        assert.equal(
+          secondTerminal?.type === "turn.terminal" && secondTerminal.status,
+          "completed",
+        );
+        assert.include(JSON.stringify(secondRun), "Later background follow-up.");
       }).pipe(Effect.provide(layerSession)),
   );
 
@@ -5344,12 +5466,15 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           instanceId,
           flavor: {
             ...baseFlavor,
-            hasPendingReply: () =>
-              Effect.sync(() => pendingReply).pipe(
-                Effect.tap((pending) =>
-                  Deferred.succeed(pending ? pendingReplyHeld : replyVerified, undefined),
+            watchPendingReply: () => ({
+              captureBaseline: () => Effect.succeed(() => {}),
+              hasPendingReply: () =>
+                Effect.sync(() => pendingReply).pipe(
+                  Effect.tap((pending) =>
+                    Deferred.succeed(pending ? pendingReplyHeld : replyVerified, undefined),
+                  ),
                 ),
-              ),
+            }),
           },
           selfInvocation,
         });

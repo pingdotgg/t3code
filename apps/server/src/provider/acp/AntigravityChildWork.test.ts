@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 
 import {
   antigravitySubagentLaunches,
+  createAntigravityPendingReplyWatch,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
@@ -888,6 +889,94 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* fs.remove(transcriptPath);
         yield* fs.symlink(external, transcriptPath);
         expect(yield* pending()).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "ignores orphaned pre-existing inbox messages and trailing wakes captured in the pending-reply watch baseline",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-pending-watch-" });
+        const write = (sessionId: string, segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            sessionId,
+            ".system_generated",
+            ...segments,
+          );
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+
+        // Pre-existing orphaned high-priority message and trailing waking SYSTEM_MESSAGE.
+        yield* write(
+          ROOT,
+          ["messages", "orphan-1.json"],
+          JSON.stringify({
+            id: "orphan-1",
+            priority: "MESSAGE_PRIORITY_HIGH",
+            sender: `${ROOT}/task-2297`,
+          }),
+        );
+        yield* write(
+          ROOT,
+          ["logs", "transcript.jsonl"],
+          `${JSON.stringify({
+            step_index: 10,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: "priority=MESSAGE_PRIORITY_HIGH stale wake",
+          })}\n`,
+        );
+
+        const watch = createAntigravityPendingReplyWatch(profile);
+
+        // Uncommitted capture does not hide the pending records.
+        const commitFirst = yield* watch.captureBaseline(ROOT);
+        expect(yield* watch.hasPendingReply(ROOT)).toBe(true);
+
+        // Committing the baseline ignores both the orphaned message and the stale step.
+        commitFirst();
+        expect(yield* watch.hasPendingReply(ROOT)).toBe(false);
+
+        // A new unread high-priority message is still detected despite the orphaned baseline.
+        yield* write(
+          ROOT,
+          ["messages", "fresh-2.json"],
+          JSON.stringify({
+            id: "fresh-2",
+            priority: "MESSAGE_PRIORITY_HIGH",
+            sender: `${ROOT}/task-2`,
+          }),
+        );
+        expect(yield* watch.hasPendingReply(ROOT)).toBe(true);
+
+        // Once the new message is marked read, the orphaned file alone does not re-trigger.
+        yield* write(ROOT, ["messages", "read.json"], JSON.stringify({ "fresh-2": true }));
+        expect(yield* watch.hasPendingReply(ROOT)).toBe(false);
+
+        // A newer trailing waking SYSTEM_MESSAGE (step_index > 10) is still detected.
+        yield* write(
+          ROOT,
+          ["logs", "transcript.jsonl"],
+          `${JSON.stringify({
+            step_index: 11,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: "priority=MESSAGE_PRIORITY_HIGH fresh wake",
+          })}\n`,
+        );
+        expect(yield* watch.hasPendingReply(ROOT)).toBe(true);
+
+        // Capturing and committing again merges the new step index while keeping earlier ignored IDs.
+        const commitSecond = yield* watch.captureBaseline(ROOT);
+        commitSecond();
+        expect(yield* watch.hasPendingReply(ROOT)).toBe(false);
       }),
   );
 
