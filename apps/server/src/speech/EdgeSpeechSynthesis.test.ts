@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { describe, expect, vi } from "vite-plus/test";
 import {
   EdgeSpeechSynthesis,
@@ -111,6 +112,78 @@ describe("EdgeSpeechSynthesis helpers", () => {
 });
 
 describe("Edge speech stream", () => {
+  it.effect("validates selected voices using catalog availability", () =>
+    Effect.gen(function* () {
+      let sentSsml = "";
+      class FakeSocket extends EventTarget {
+        static OPEN = 1;
+        static CONNECTING = 0;
+        readyState = 1;
+        constructor() {
+          super();
+          queueMicrotask(() => this.dispatchEvent(new Event("open")));
+        }
+        send(message: string) {
+          if (!message.includes("Path:ssml")) return;
+          sentSsml = message;
+          const header = new TextEncoder().encode("Path:audio");
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: new Uint8Array([0, header.length, ...header, 42]),
+            }),
+          );
+          this.dispatchEvent(new MessageEvent("message", { data: "Path:turn.end" }));
+        }
+        close() {
+          this.readyState = 3;
+        }
+      }
+      vi.stubGlobal("WebSocket", FakeSocket);
+      try {
+        const makeService = (response: () => Response) =>
+          EdgeSpeechSynthesis.pipe(
+            Effect.provide(
+              layer.pipe(
+                Layer.provide(NodeServices.layer),
+                Layer.provide(NodeCrypto.layerSecureRandom),
+                Layer.provide(
+                  Layer.succeed(
+                    HttpClient.HttpClient,
+                    HttpClient.make((request) =>
+                      Effect.sync(() => HttpClientResponse.fromWeb(request, response())),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        const fallback = yield* makeService(() => new Response("unavailable", { status: 503 }));
+        const request = {
+          text: "Hello",
+          model: "",
+          voice: "en-US-JennyNeural",
+          speed: 1,
+          language: "en",
+        };
+        yield* fallback.stream(request).pipe(Stream.runCollect);
+        expect(sentSsml).toContain("en-US-JennyNeural");
+        sentSsml = "";
+        yield* fallback
+          .stream({ ...request, voice: "x' onload='attack" })
+          .pipe(Stream.runCollect, Effect.flip);
+        expect(sentSsml).toBe("");
+
+        const authoritative = yield* makeService(() =>
+          Response.json([{ ShortName: "en-US-AriaNeural", Locale: "en-US" }]),
+        );
+        yield* authoritative.stream(request).pipe(Stream.runCollect, Effect.flip);
+        expect(sentSsml).toBe("");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }),
+  );
+
   it.effect("keeps the last audio frame before turn.end and fails an early close", () =>
     Effect.gen(function* () {
       let endNormally = true;

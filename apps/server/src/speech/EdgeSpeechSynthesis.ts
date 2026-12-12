@@ -557,18 +557,23 @@ const make = Effect.gen(function* () {
       ),
     );
     updateClockSkew(response.headers["date"]);
-    if (response.status < 200 || response.status >= 300) return buildEdgeCatalog(FALLBACK_VOICES);
+    if (response.status < 200 || response.status >= 300)
+      return { catalog: buildEdgeCatalog(FALLBACK_VOICES), authoritative: false };
     const voices = yield* response.text.pipe(Effect.flatMap(decodeEdgeVoices));
-    return buildEdgeCatalog(voices.length ? voices : FALLBACK_VOICES);
+    return {
+      catalog: buildEdgeCatalog(voices.length ? voices : FALLBACK_VOICES),
+      authoritative: voices.length > 0,
+    };
   });
 
   const cachedCatalog = yield* loadCatalog().pipe(
     Effect.timeout("15 seconds"),
-    Effect.orElseSucceed(() => buildEdgeCatalog(FALLBACK_VOICES)),
+    Effect.orElseSucceed(() => ({
+      catalog: buildEdgeCatalog(FALLBACK_VOICES),
+      authoritative: false,
+    })),
     Effect.cachedWithTTL((exit) =>
-      Exit.isSuccess(exit) && exit.value.models[0]!.voices.length > FALLBACK_VOICES.length
-        ? Duration.hours(1)
-        : Duration.minutes(5),
+      Exit.isSuccess(exit) && exit.value.authoritative ? Duration.hours(1) : Duration.minutes(5),
     ),
   );
 
@@ -767,8 +772,14 @@ const make = Effect.gen(function* () {
       const voice = selectEdgeVoice(request.text, request.voice, request.language);
       const validateVoice = request.voice.trim()
         ? cachedCatalog.pipe(
-            Effect.flatMap((catalog) =>
-              catalog.models.some((model) => model.voices.includes(voice))
+            Effect.flatMap(({ catalog, authoritative }) =>
+              (
+                authoritative
+                  ? catalog.models.some((model) => model.voices.includes(voice))
+                  : /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,16}){1,3}-[A-Za-z0-9]{1,64}Neural$/u.test(
+                      voice,
+                    )
+              )
                 ? Effect.void
                 : Effect.fail(unavailable("Unknown Edge TTS voice.")),
             ),
@@ -828,7 +839,7 @@ const make = Effect.gen(function* () {
     });
 
   return EdgeSpeechSynthesis.of({
-    catalog: cachedCatalog,
+    catalog: Effect.map(cachedCatalog, ({ catalog }) => catalog),
     stream,
   });
 });
