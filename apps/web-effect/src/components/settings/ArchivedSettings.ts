@@ -1,4 +1,4 @@
-import { ScopedThreadRef } from "@t3tools/contracts";
+import { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -43,6 +43,7 @@ import {
   cachedArchiveSnapshot,
 } from "./dataServerSettings.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { makeWorktreeCleanup, worktreeQuestion } from "../app/appCommands.ts";
 
 const ThreadAction = Schema.Literals(["unarchive", "delete"]);
 type ThreadAction = typeof ThreadAction.Type;
@@ -65,6 +66,17 @@ const ARCHIVE_ACTIONS = [
 const isThreadAction = (value: string): value is ThreadAction =>
   value === "unarchive" || value === "delete";
 
+/** apps/web's archived delete: the worktree only the thread used, which the user may delete too. */
+const ArchivedWorktree = Schema.Struct({
+  path: Schema.String,
+  projectCwd: Schema.String,
+  removedByServer: Schema.Boolean,
+  removedThreadIds: Schema.Array(ThreadId),
+  archived: Schema.optional(Schema.Boolean),
+});
+
+const CleanupFailure = Schema.Struct({ title: Schema.String, description: Schema.String });
+
 export const ArchivedSettingsModel = Schema.Struct({
   archive: Schema.NullOr(SettingsDataApi.DataArchiveSnapshot),
   error: Schema.NullOr(Schema.String),
@@ -75,8 +87,13 @@ export const ArchivedSettingsModel = Schema.Struct({
   rowMenu: Schema.NullOr(
     Schema.Struct({ thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number }),
   ),
-  /** The thread whose delete is waiting on the confirm dialog. */
-  confirming: ConfirmDialog.State(ScopedThreadRef),
+  /**
+   * The thread whose delete is waiting on the confirm dialog: first the delete itself, then, with
+   * `worktree`, whether its worktree goes too.
+   */
+  confirming: ConfirmDialog.State(
+    Schema.Struct({ thread: ScopedThreadRef, worktree: Schema.NullOr(ArchivedWorktree) }),
+  ),
 });
 export type ArchivedSettingsModel = typeof ArchivedSettingsModel.Type;
 
@@ -89,7 +106,11 @@ export const ArchivedSettingsMessage = UiSchema.TaggedEnum({
   OpenedRowMenu: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
   DismissedRowMenu: {},
   PickedRowMenuItem: { value: Schema.String },
-  SucceededRunArchivedThreadAction: { thread: ScopedThreadRef },
+  SucceededRunArchivedThreadAction: {
+    thread: ScopedThreadRef,
+    cleanupFailure: Schema.optional(CleanupFailure),
+  },
+  CheckedArchivedWorktree: { thread: ScopedThreadRef, worktree: Schema.NullOr(ArchivedWorktree) },
   FailedRunArchivedThreadAction: {
     thread: ScopedThreadRef,
     action: ThreadAction,
@@ -145,12 +166,15 @@ class FetchFavicons extends Command.Service<FetchFavicons>()("settingsData/Fetch
   );
 }
 
-class RunArchivedThreadAction extends Command.Service<RunArchivedThreadAction>()(
+export class RunArchivedThreadAction extends Command.Service<RunArchivedThreadAction>()(
   "settingsData/RunArchivedThreadAction",
   {
     args: {
       thread: ScopedThreadRef,
       action: ThreadAction,
+      /** The worktree the user chose to delete with the thread. */
+      worktree: Schema.optional(ArchivedWorktree),
+      locale: Schema.optional(Schema.String),
     },
     success: ArchivedSettingsMessage,
   },
@@ -158,19 +182,53 @@ class RunArchivedThreadAction extends Command.Service<RunArchivedThreadAction>()
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return ({ thread, action }) =>
+      const cleanup = yield* makeWorktreeCleanup;
+      return ({ thread, action, worktree, locale }) =>
         (action === "unarchive" ? api.unarchiveThread(thread) : api.deleteThread(thread)).pipe(
-          Effect.match({
-            onSuccess: () => ArchivedSettingsMessage.SucceededRunArchivedThreadAction({ thread }),
+          Effect.matchEffect({
+            onSuccess: () =>
+              (worktree === undefined
+                ? Effect.succeed(null)
+                : cleanup.remove(thread, worktree, messagesFor(locale))
+              ).pipe(
+                Effect.map((cleanupFailure) =>
+                  ArchivedSettingsMessage.SucceededRunArchivedThreadAction({
+                    thread,
+                    ...(cleanupFailure === null ? {} : { cleanupFailure }),
+                  }),
+                ),
+              ),
             onFailure: (error) =>
-              ArchivedSettingsMessage.FailedRunArchivedThreadAction({
-                thread,
-                action,
-                message: SettingsDataApi.dataErrorText(error),
-              }),
+              Effect.succeed(
+                ArchivedSettingsMessage.FailedRunArchivedThreadAction({
+                  thread,
+                  action,
+                  message: SettingsDataApi.dataErrorText(error),
+                }),
+              ),
           }),
         );
     }),
+  );
+}
+
+/** Finds the worktree only the archived thread uses, which the user may delete with it. */
+export class CheckArchivedWorktree extends Command.Service<CheckArchivedWorktree>()(
+  "settingsData/CheckArchivedWorktree",
+  { args: { thread: ScopedThreadRef }, success: ArchivedSettingsMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      makeWorktreeCleanup,
+      (cleanup) =>
+        ({ thread }) =>
+          cleanup.find(thread, []).pipe(
+            Effect.flatMap((worktree) => cleanup.offered(thread.environmentId, worktree)),
+            Effect.map((worktree) =>
+              ArchivedSettingsMessage.CheckedArchivedWorktree({ thread, worktree }),
+            ),
+          ),
+    ),
   );
 }
 
@@ -237,11 +295,17 @@ const startAction = (
       destructive: true,
     };
     return {
-      model: { ...pending, confirming: ConfirmDialog.opened(question, thread) },
+      model: { ...pending, confirming: ConfirmDialog.opened(question, { thread, worktree: null }) },
       command: null,
     };
   }
-  return { model: pending, command: RunArchivedThreadAction.make({ thread, action }) };
+  return {
+    model: pending,
+    command:
+      action === "delete"
+        ? CheckArchivedWorktree.make({ thread })
+        : RunArchivedThreadAction.make({ thread, action }),
+  };
 };
 
 export const ArchivedSettings = Html.component({
@@ -252,7 +316,8 @@ export const ArchivedSettings = Html.component({
   reads: { i18n: I18n },
   // A confirm that was open when the page left history doesn't come back with it.
   restore: (model) => {
-    const asked = model.confirming?.open === true ? threadKey(model.confirming.subject) : null;
+    const asked =
+      model.confirming?.open === true ? threadKey(model.confirming.subject.thread) : null;
     return {
       ...model,
       confirming: null,
@@ -334,8 +399,17 @@ export const ArchivedSettings = Html.component({
         const step = $.set(started.model);
         return started.command === null ? step : step.run(started.command);
       },
-      SucceededRunArchivedThreadAction: ($, { thread }) =>
-        $.evolve({
+      CheckedArchivedWorktree: ($, { thread, worktree }) =>
+        worktree === null
+          ? $.run(RunArchivedThreadAction.make({ thread, action: "delete" }))
+          : $.evolve({
+              confirming: ConfirmDialog.opened(
+                worktreeQuestion(worktree, messagesFor($.reads.i18n.locale)),
+                { thread, worktree },
+              ),
+            }),
+      SucceededRunArchivedThreadAction: ($, { thread, cleanupFailure }) => {
+        const step = $.evolve({
           pending: (pending) => pending.filter((key) => key !== threadKey(thread)),
           archive: (archive) =>
             archive === null
@@ -346,7 +420,18 @@ export const ArchivedSettings = Html.component({
                     (row) => !sameThreadRef(threadRefOf(row), thread),
                   ),
                 },
-        }).run(FetchArchive.make(archiveSnapshotArgs($.props, true))),
+        }).run(FetchArchive.make(archiveSnapshotArgs($.props, true)));
+        return cleanupFailure === undefined
+          ? step
+          : step.send(
+              Toast.Owner,
+              Toast.add({
+                id: `worktree-cleanup:${thread.environmentId}:${thread.threadId}`,
+                variant: "error",
+                ...cleanupFailure,
+              }),
+            );
+      },
       // apps/web reports a failed unarchive or delete as an error toast, not on the page.
       FailedRunArchivedThreadAction: ($, { thread, action, message }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -368,17 +453,31 @@ export const ArchivedSettings = Html.component({
       PressedConfirmDelete: ($) => {
         const confirming = $.model.confirming;
         if (confirming === null || !confirming.open) return $.model;
+        const { thread, worktree } = confirming.subject;
         return $.evolve({ confirming: ConfirmDialog.closed }).run(
-          RunArchivedThreadAction.make({ thread: confirming.subject, action: "delete" }),
+          worktree === null
+            ? CheckArchivedWorktree.make({ thread })
+            : RunArchivedThreadAction.make({
+                thread,
+                action: "delete",
+                worktree,
+                locale: $.reads.i18n.locale,
+              }),
         );
       },
+      // Keeping the worktree still deletes the thread, as apps/web's second question.
       CancelledDelete: ($) => {
         const confirming = $.model.confirming;
         if (confirming === null || !confirming.open) return $.model;
-        return $.evolve({
-          confirming: ConfirmDialog.closed,
-          pending: (pending) => pending.filter((key) => key !== threadKey(confirming.subject)),
-        });
+        const { thread, worktree } = confirming.subject;
+        return worktree === null
+          ? $.evolve({
+              confirming: ConfirmDialog.closed,
+              pending: (pending) => pending.filter((key) => key !== threadKey(thread)),
+            })
+          : $.evolve({ confirming: ConfirmDialog.closed }).run(
+              RunArchivedThreadAction.make({ thread, action: "delete" }),
+            );
       },
     },
     subscriptions: () => [
@@ -581,6 +680,6 @@ export const ArchivedSettings = Html.component({
     Component.provide(FetchArchive.layer),
     Component.provide(GetArchiveSnapshot.layer),
     Component.provide(FetchFavicons.layer),
-    Component.provide(RunArchivedThreadAction.layer),
+    Component.provide([RunArchivedThreadAction.layer, CheckArchivedWorktree.layer]),
     Component.provide(ShowNativeMenu.layer),
   );

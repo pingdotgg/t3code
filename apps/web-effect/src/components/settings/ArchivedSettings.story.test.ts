@@ -9,8 +9,10 @@ import { Toast } from "../../ui/index.ts";
 import {
   ArchivedSettings,
   ArchivedSettingsMessage,
+  CheckArchivedWorktree,
   FetchArchive,
   groupArchive,
+  RunArchivedThreadAction,
 } from "./ArchivedSettings.ts";
 
 const props = { serverSummary: null, projects: [], environmentId: null };
@@ -84,4 +86,59 @@ describe("ArchivedSettings", () => {
     assert.deepStrictEqual(titles(new Set()), ["Refactor auth", "Old spike"]);
     assert.deepStrictEqual(titles(new Set([threadKey(thread)])), ["Refactor auth"]);
   });
+
+  it.effect(
+    "deleting an archived thread offers the worktree only it used, as apps/web (#52078)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(ArchivedSettings, props);
+        const worktree = {
+          path: "/repo/.t3/worktrees/wt-1",
+          projectCwd: "/repo",
+          removedByServer: false,
+          removedThreadIds: [],
+          archived: true,
+        };
+        s.resolve(
+          FetchArchive,
+          ArchivedSettingsMessage.SucceededFetchArchive({ archive: { projects: [], threads: [] } }),
+        )
+          .shared(I18n, { locale: "en" })
+          .given((model) => ({
+            ...model,
+            confirming: {
+              open: true,
+              question: { title: "Delete?" },
+              subject: { thread, worktree: null },
+            },
+          }))
+          .send(ArchivedSettingsMessage.PressedConfirmDelete())
+          .expectExact(CheckArchivedWorktree.make({ thread }))
+          .resolve(
+            CheckArchivedWorktree,
+            ArchivedSettingsMessage.CheckedArchivedWorktree({ thread, worktree }),
+          );
+        assert.strictEqual(s.model.confirming?.question.title, "Delete the worktree too?");
+        // Keeping the worktree still deletes the thread.
+        s.send(ArchivedSettingsMessage.CancelledDelete())
+          .expectExact(RunArchivedThreadAction.make({ thread, action: "delete" }))
+          .resolve(
+            RunArchivedThreadAction,
+            ArchivedSettingsMessage.FailedRunArchivedThreadAction({
+              thread,
+              action: "delete",
+              message: "Thread not found",
+            }),
+          )
+          .sent(
+            Toast.Owner,
+            Toast.add({
+              id: "archived-thread-action-env-1:thread-1",
+              variant: "error",
+              title: "Failed to delete thread",
+              description: "Thread not found",
+            }),
+          );
+      }),
+  );
 });

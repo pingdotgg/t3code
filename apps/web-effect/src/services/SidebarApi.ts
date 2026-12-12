@@ -119,6 +119,8 @@ export interface OrphanedWorktree {
   readonly removedByServer: boolean;
   /** The threads deleting this one deletes with it: its side chats and subagents. */
   readonly removedThreadIds: ReadonlyArray<ThreadId>;
+  /** The thread is archived, so archived threads and projects can keep the worktree too. */
+  readonly archived?: boolean | undefined;
 }
 
 export const ThreadMessageMatch = Schema.Struct({
@@ -391,6 +393,7 @@ export class SidebarApi extends Context.Service<
       readonly threadId: ThreadId;
       readonly path: string;
       readonly removedThreadIds: ReadonlyArray<ThreadId>;
+      readonly archived?: boolean | undefined;
     }) => Effect.Effect<boolean>;
     /** Stops the thread's agent session when it has one; a failed stop does not block a delete. */
     readonly stopSessionBeforeDelete: (threadId: ThreadId) => Effect.Effect<void>;
@@ -459,6 +462,12 @@ const make = Effect.gen(function* () {
   const currentConfig = Stream.runHead(serverConfig.config).pipe(
     Effect.timeoutOption("2 seconds"),
     Effect.map((config) => Option.getOrNull(Option.flatten(config))),
+  );
+  // apps/web's archived delete: a fresh read, so a thread archived on another client keeps its
+  // checkout. None when it fails, which keeps the worktree.
+  const archivedSnapshot = rpc.client.pipe(
+    Effect.flatMap((client) => client[ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]({})),
+    Effect.option,
   );
   /** The thread's worktree when no thread outside `removed` uses it, by the shell and the server. */
   const unoccupiedWorktree = Effect.fn("SidebarApi.unoccupiedWorktree")(function* (
@@ -849,7 +858,22 @@ const make = Effect.gen(function* () {
       const environmentId = yield* rpc.environmentId;
       const snapshot = Option.flatten(yield* Stream.runHead(queue.snapshots(environmentId)));
       if (Option.isNone(snapshot)) return null;
-      const { threads, projects } = snapshot.value;
+      const live = snapshot.value;
+      const liveThread = live.threads.find((entry) => entry.id === threadId);
+      const archived = liveThread === undefined ? yield* archivedSnapshot : Option.none();
+      if (liveThread === undefined && Option.isNone(archived)) return null;
+      const liveIds = new Set(live.threads.map((entry) => entry.id));
+      const threads = Option.match(archived, {
+        onNone: () => live.threads,
+        onSome: (value) => [
+          ...live.threads,
+          ...value.threads.filter((entry) => !liveIds.has(entry.id)),
+        ],
+      });
+      const projects = Option.match(archived, {
+        onNone: () => live.projects,
+        onSome: (value) => [...live.projects, ...value.projects],
+      });
       const thread = threads.find((entry) => entry.id === threadId);
       if (thread === undefined) return null;
       const config = yield* currentConfig;
@@ -887,27 +911,38 @@ const make = Effect.gen(function* () {
           config !== null &&
           resolveWorktreeCleanup(config.settings, thread.projectId).worktreeOnDelete,
         removedThreadIds: [...removed],
+        ...(liveThread === undefined ? { archived: true } : {}),
       };
     }),
     worktreeStillOrphaned: Effect.fn("SidebarApi.worktreeStillOrphaned")(function* ({
       threadId,
       path,
       removedThreadIds,
+      archived,
     }) {
       const environmentId = yield* rpc.environmentId;
       const snapshot = Option.flatten(yield* Stream.runHead(queue.snapshots(environmentId)));
+      const archive = archived === true ? yield* archivedSnapshot : Option.none();
+      if (archived === true && Option.isNone(archive)) return false;
       const removed = new Set(removedThreadIds);
-      const others = Option.match(snapshot, {
-        onNone: () => [],
-        onSome: ({ threads }) =>
-          threads.filter((entry) => entry.id !== threadId && !removed.has(entry.id)),
-      });
+      const survivors = (threads: ReadonlyArray<{ readonly id: ThreadId }>) =>
+        threads.filter((entry) => entry.id !== threadId && !removed.has(entry.id));
+      const others = [
+        ...Option.match(snapshot, {
+          onNone: () => [],
+          onSome: ({ threads }) => survivors(threads),
+        }),
+        ...Option.match(archive, { onNone: () => [], onSome: ({ threads }) => survivors(threads) }),
+      ];
       const still = yield* unoccupiedWorktree(
         [{ id: threadId, worktreePath: path }, ...others],
         threadId,
         removed,
         yield* currentConfig,
-        Option.match(snapshot, { onNone: () => [], onSome: ({ projects }) => projects }),
+        [
+          ...Option.match(snapshot, { onNone: () => [], onSome: ({ projects }) => projects }),
+          ...Option.match(archive, { onNone: () => [], onSome: ({ projects }) => projects }),
+        ],
       );
       return still !== null;
     }),
