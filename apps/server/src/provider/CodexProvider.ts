@@ -136,9 +136,14 @@ export const codexRoutesSpendNativeQuota = (
 ): boolean =>
   account.requiresOpenaiAuth && account.account?.type !== "apiKey" && routesToNativeOpenai(config);
 
+// Without config, a ChatGPT login may still spend native quota, so its limits check failed rather than not applying.
+const codexConfigFailureHidesQuota = (account: CodexSchema.V2GetAccountResponse): boolean =>
+  account.requiresOpenaiAuth && account.account?.type === "chatgpt";
+
 const CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER = "2 seconds" as const;
 const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;
 const CODEX_CONFIG_PROBE_TIMEOUT_MS = 3_000;
+const CODEX_CONFIG_PROBE_FAILURE_MESSAGE = "Codex did not answer the config request.";
 const CODEX_CATALOG_REFRESH_POLL = "100 millis" as const;
 const CODEX_CLIENT_NAME = "T3 Code";
 // Handshake plus account/models/skills requests can exceed the shared 10s probe budget.
@@ -157,7 +162,6 @@ const CODEX_PRESENTATION = {
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
-  readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
   readonly models: ReadonlyArray<ServerProviderModel> | undefined;
@@ -775,7 +779,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
+  const [skillsResponse, models, { config, rateLimits }] = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
       accountResponse.account?.type === "chatgpt"
@@ -793,22 +797,26 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
         CODEX_CONFIG_PROBE_TIMEOUT_MS,
       ).pipe(
         Effect.catch(() => Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined))),
-        Effect.flatMap((config) => {
-          // Only a confirmed native route may probe or publish the login's quota.
-          const nativeUsage =
+        Effect.flatMap((response) => {
+          const config = response?.config;
+          if (
             !input.skipNativeUsage &&
-            config !== undefined &&
-            codexRoutesSpendNativeQuota(accountResponse, config.config);
-          const readUsage: Effect.Effect<CodexRateLimitsProbe | undefined> = nativeUsage
-            ? readCodexRateLimits(client, deadlineMs)
-            : Effect.undefined;
-          return readUsage.pipe(
-            Effect.map((rateLimits) => ({
-              config: config?.config,
-              nativeUsage,
-              rateLimits,
-            })),
-          );
+            response === undefined &&
+            codexConfigFailureHidesQuota(accountResponse)
+          ) {
+            return Effect.succeed({
+              config,
+              rateLimits: { failure: CODEX_CONFIG_PROBE_FAILURE_MESSAGE },
+            });
+          }
+          // Only a confirmed native route may probe or publish the login's quota.
+          const readUsage: Effect.Effect<CodexRateLimitsProbe | undefined> =
+            !input.skipNativeUsage &&
+            response !== undefined &&
+            codexRoutesSpendNativeQuota(accountResponse, config)
+              ? readCodexRateLimits(client, deadlineMs)
+              : Effect.undefined;
+          return readUsage.pipe(Effect.map((rateLimits) => ({ config, rateLimits })));
         }),
       ),
     ],
@@ -819,7 +827,6 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   return {
     account: accountResponse,
     endpoint: config ? codexCustomEndpoint(config) : undefined,
-    nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
     models,
@@ -1012,17 +1019,20 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
         }
         const email = codexAccountEmail(accountResponse.account);
         const baseAuth = email ? { email } : undefined;
-        if (configResponse === undefined) {
+        if (configResponse === undefined && codexConfigFailureHidesQuota(accountResponse)) {
           return {
             usageLimits: makeUnavailableUsageLimits({
               checkedAt,
               reason: "probeFailed",
-              message: "Codex did not answer the config request.",
+              message: CODEX_CONFIG_PROBE_FAILURE_MESSAGE,
             }),
             ...(baseAuth ? { auth: baseAuth } : {}),
           };
         }
-        if (!codexRoutesSpendNativeQuota(accountResponse, configResponse.config)) {
+        if (
+          configResponse === undefined ||
+          !codexRoutesSpendNativeQuota(accountResponse, configResponse.config)
+        ) {
           return {
             usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
             ...(baseAuth ? { auth: baseAuth } : {}),
@@ -1306,7 +1316,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       );
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
-    !snapshot.nativeUsage && !accountStatus.message
+    snapshot.rateLimits === undefined && !accountStatus.message
       ? makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })
       : snapshot.rateLimits === undefined || "failure" in snapshot.rateLimits
         ? makeUnavailableUsageLimits({
