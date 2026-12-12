@@ -321,7 +321,12 @@ function SidebarThreadTooltip({
               kind={environmentMachine}
               className="size-3 shrink-0 stroke-muted-foreground"
             />
-            <div className="min-w-0 truncate text-foreground/75">{environmentLabel}</div>
+            <div
+              className="min-w-0 truncate text-foreground/75"
+              dir={textDirection(environmentLabel)}
+            >
+              {environmentLabel}
+            </div>
           </div>
         ) : null}
         {thread.branch ? (
@@ -1313,7 +1318,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             kind={props.environmentMachine}
             className="size-3.5 shrink-0 text-icon-muted"
           />
-          <span className="me-auto min-w-0 max-w-max basis-0 grow-[100] truncate">
+          <span
+            className="me-auto min-w-0 max-w-max basis-0 grow-[100] truncate"
+            dir={textDirection(props.environmentLabel)}
+          >
             {props.environmentLabel}
           </span>
         </>
