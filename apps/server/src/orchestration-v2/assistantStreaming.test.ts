@@ -184,9 +184,38 @@ const paragraphCases: ReadonlyArray<{
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
+  {
+    name: "continuous single-paragraph stream flushes at maxHoldMs instead of starving",
+    steps: [
+      { at: 0, text: "Working", shows: null },
+      { at: 200, text: "Working on", shows: null },
+      { at: 400, text: "Working on your", shows: null },
+      { at: 600, text: "Working on your fix", shows: null },
+      { at: 800, text: "Working on your fix right", shows: null },
+      { at: 1_000, text: "Working on your fix right now", shows: null },
+      {
+        at: 1_200,
+        text: "Working on your fix right now...",
+        shows: "Working on your fix right now...",
+      },
+      { dueAt: null },
+    ],
+  },
+  {
+    name: "held text at maxHoldMs after the provider pauses",
+    steps: [
+      { at: 0, text: "Working", shows: null },
+      { at: 600, text: "Working on", shows: null },
+      { at: 1_000, text: "Working on your fix", shows: null },
+      { idle: 1_199, shows: [] },
+      { dueAt: 1_200 },
+      { idle: 1_200, shows: ["Working on your fix"] },
+      { dueAt: null },
+    ],
+  },
 ];
 it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
-  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
+  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800, 1_200);
   for (const step of steps) {
     if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
     else if ("idle" in step)
@@ -199,4 +228,11 @@ it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ 
         step.shows,
       );
   }
+});
+
+it("live streaming (maxHoldMs = 0) delivers chunks immediately", () => {
+  const filter = makeAssistantStreamingFilter("paragraph", 800, 0);
+  assert.equal(shown(filter.filter(snapshot("m", "Hi", true), 0)), "Hi");
+  assert.equal(shown(filter.filter(snapshot("m", "Hi there", true), 50)), "Hi there");
+  assert.equal(shown(filter.filter(snapshot("m", "Hi there!", false), 100)), "Hi there!");
 });
