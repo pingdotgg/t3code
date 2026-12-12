@@ -136,10 +136,22 @@ export function scheduledSessionRunPredicate(
       .filter((run) => isScheduledFreshRun(run, projection.turnItems))
       .map((run) => run.providerThreadId),
   );
-  // An unread message counts as the user's, so older threads keep their turns in the handoff.
+  // Older threads may hold user turns on it; from the first one on, the session is the conversation.
+  const firstUserRunOrdinal = new Map<OrchestrationV2Run["providerThreadId"], number>();
+  for (const run of projection.runs) {
+    const first = firstUserRunOrdinal.get(run.providerThreadId);
+    if (
+      scheduledProviderThreadIds.has(run.providerThreadId) &&
+      (first === undefined || run.ordinal < first) &&
+      !isScheduledFreshRun(run, projection.turnItems) &&
+      isUserRun(run, projection) !== false
+    ) {
+      firstUserRunOrdinal.set(run.providerThreadId, run.ordinal);
+    }
+  }
   return (run) =>
     isScheduledFreshRun(run, projection.turnItems) ||
     (run.providerThreadId !== null &&
       scheduledProviderThreadIds.has(run.providerThreadId) &&
-      isUserRun(run, projection) === false);
+      run.ordinal < (firstUserRunOrdinal.get(run.providerThreadId) ?? Number.POSITIVE_INFINITY));
 }

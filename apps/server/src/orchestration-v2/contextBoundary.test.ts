@@ -62,13 +62,13 @@ describe("scheduled sessions", () => {
     expect(scheduledSideSessionPredicate(mixed)(providerThread(2, 3))).toBe(false);
     const inScheduledSession = scheduledSessionRunPredicate(mixed);
     expect(mixed.runs.map(inScheduledSession)).toEqual([false, true, false]);
-    // A completion of the user's own delegated tasks is part of the conversation too.
-    const withCompletion: Projection = {
+    // From the user's turn on, the session's wakes and completions are the conversation's.
+    const withWake: Projection = {
       ...mixed,
       runs: [...mixed.runs, run(4, scheduledThread)],
-      messages: [...mixed.messages, message(4, "system", { completionOf: 3 })],
+      messages: [...mixed.messages, message(4, "agent")],
     };
-    expect(withCompletion.runs.map(scheduledSessionRunPredicate(withCompletion))).toEqual([
+    expect(withWake.runs.map(scheduledSessionRunPredicate(withWake))).toEqual([
       false,
       true,
       false,
