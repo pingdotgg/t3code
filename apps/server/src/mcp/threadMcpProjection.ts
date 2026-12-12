@@ -29,7 +29,7 @@ import { type McpInvocationScope, threadLinkFor } from "./McpInvocationContext.t
 
 export const DEFAULT_THREAD_LIST_LIMIT = 10;
 export const DEFAULT_THREAD_READ_LIMIT = 10;
-export const DEFAULT_THREAD_RUN_LIMIT = 10;
+export const DEFAULT_THREAD_RUN_LIMIT = 1;
 export const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
 export const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
@@ -175,6 +175,18 @@ function detailActiveRunId(
   );
 }
 
+function threadDetailPullRequests(
+  links: OrchestrationV2ThreadShell["pullRequests"],
+  firstPage: boolean,
+): Pick<OrchestratorMcpThreadDetail, "pullRequests" | "pullRequestCount" | "openPullRequestCount"> {
+  const summary = threadPullRequests(links, firstPage);
+  if ((summary.pullRequestCount ?? 0) === 0) return {};
+  if (!firstPage || (summary.openPullRequestCount ?? 0) === 0) {
+    return { pullRequestCount: summary.pullRequestCount };
+  }
+  return summary;
+}
+
 export function threadDetail(
   scope: Pick<McpInvocationScope, "environmentId" | "client" | "threadGroups">,
   projection: Pick<
@@ -188,6 +200,8 @@ export function threadDetail(
   firstPage: boolean,
 ): OrchestratorMcpThreadDetail {
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
+  const backgroundWork = threadBackgroundWork(shell);
+  const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
@@ -203,7 +217,7 @@ export function threadDetail(
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
-    ...threadPullRequests(projection.thread.pullRequests, firstPage),
+    ...threadDetailPullRequests(projection.thread.pullRequests, firstPage),
     titleRegeneration:
       projection.thread.titleRegeneration === undefined ||
       projection.thread.titleRegeneration === null
@@ -212,13 +226,14 @@ export function threadDetail(
             requestId: projection.thread.titleRegeneration.requestId,
             startedAt: DateTime.formatIso(projection.thread.titleRegeneration.startedAt),
           },
-    lastTitleRegeneration:
-      projection.thread.lastTitleRegeneration == null
-        ? null
-        : {
+    ...(projection.thread.lastTitleRegeneration == null
+      ? {}
+      : {
+          lastTitleRegeneration: {
             ...projection.thread.lastTitleRegeneration,
             completedAt: DateTime.formatIso(projection.thread.lastTitleRegeneration.completedAt),
           },
+        }),
     branch: projection.thread.branch,
     worktreePath: projection.thread.worktreePath,
     parentThreadId: projection.thread.lineage.parentThreadId,
@@ -236,9 +251,10 @@ export function threadDetail(
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
-    pinned: shell.pinnedAt != null,
+    ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
-    ...threadBackgroundWork(shell),
+    ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
+    ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -257,13 +273,14 @@ export function threadRun(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
   run: OrchestrationV2Run,
 ): OrchestratorMcpThreadRun {
+  const executedModel = runExecutedModel(projection, run);
   return {
     runId: run.id,
     ordinal: run.ordinal,
     status: run.status,
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
-    executedModel: runExecutedModel(projection, run),
+    ...(executedModel === null ? {} : { executedModel }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
@@ -272,7 +289,7 @@ export function threadRun(
 
 function jsonText(value: unknown): string {
   try {
-    return JSON.stringify(value, null, 2);
+    return JSON.stringify(value);
   } catch {
     return String(value);
   }
@@ -446,7 +463,7 @@ export function timelineItem(input: {
     title: input.row.item.title,
     text: text === null ? null : text.slice(offset, end),
     textTruncated,
-    nextTextOffset: textTruncated ? end : null,
+    ...(textTruncated ? { nextTextOffset: end } : {}),
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };
 }

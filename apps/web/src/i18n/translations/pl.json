@@ -54,6 +54,11 @@
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
   ],
+  "7f077a6f7a5a8548": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
+  ],
   "5d32a2f2dc3fa825": "Użyj domyślnej",
   "9166fb07e13f1ba7": "Gdy wrócisz",
   "6df173423afc9e8e": "Zanim wygaśnie pamięć podręczna (beta)",
@@ -4677,6 +4682,7 @@
   "66b784f787acf8c1": "Inne nagranie głosowe jest już aktywne.",
   "8863b8ff85b21afd": "Transkrypcja głosowa jest niedostępna.",
   "2f7255bb3a8f19cc": "Dostęp do mikrofonu jest wymagany do wprowadzania głosowego.",
+  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "9f7fb2408b2b8d4c": "Nie udało się rozpocząć nagrywania głosowego.",
   "1772cf06f647b1bf": "Nagrywanie głosowe zostało przerwane.",
   "5b8c82da953a2290": "Wprowadzanie głosowe zatrzymało się, gdy aplikacja przeszła w tło.",
@@ -7016,6 +7022,7 @@
   "6218c3fb8624cbcd": "Tylko powiadomienia",
   "763ad513af5fa9d2": "Tylko dźwięk",
   "9dd3469b2a5a9163": "Powiadomienia z dźwiękiem",
+  "1fc9a5b50f2757e7": "Nie udało się otworzyć okna wątku",
   "19b2e495ea84d16a": "Wczytywanie wiadomości...",
   "4998b32b94fbd13b": "Synchronizowanie wiadomości...",
   "b93a0fc300745519": "Nie udało się zsynchronizować wiadomości",
@@ -7056,6 +7063,8 @@
   "39616a09efe97827": "Standardowe",
   "46869d51bf04342d": "Zablokuj proporcje",
   "7dbe0ec516217751": "Odblokuj proporcje",
+  "9bcd5d376f71671d": "Ta karta przeglądarki jest w głównym oknie",
+  "8d5cae422ef84b98": "Wróć do głównego okna, aby zobaczyć przeglądarkę",
   "ccb938b1de43bad1": [["label"], ". Użyj klawiszy strzałek, aby zmienić rozmiar."],
   "8fef72f17b8b2003": "Zmiana rozmiaru viewportu przeglądarki z lewej krawędzi",
   "4273d02029fb65eb": "Zmiana rozmiaru viewportu przeglądarki z prawej krawędzi",
@@ -7533,6 +7542,7 @@
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
   "babebe3c45bf72d0": "Zaktualizuj serwer S3 Code tego środowiska, aby korzystać z czatów bocznych.",
+  "7ce4baaec52762dd": "Wróć do głównego okna, aby uruchomić czat boczny.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "f8abce94738017ae": "Nie udało się skompaktować kontekstu.",
@@ -7972,6 +7982,9 @@
   "b787aa9ced655c64": "Laptop",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Stacja robocza",
+  "de15a761c845d969": "Poprzednie dopasowanie",
+  "0a64b8e3c2f85eed": "Następne dopasowanie",
+  "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "02f954df6654aca8": "Pobieranie najnowszych zmian...",
   "d200c02e56cb9211": "Rozpoczynanie działania kontroli wersji...",
   "ee305820609daa52": [
@@ -9541,6 +9554,7 @@
   "0f1b6a056664b5d9": "Nie można otworzyć ścieżki",
   "6a3e1703658aff72": "Nie można zainicjalizować libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Zamknij i otwórz ponownie terminal, aby ponowić."],
+  "75564189a4660dd1": "Znajdź w terminalu",
   "7ddf4a6c388df5f9": "Pojedynczy",
   "8439849a7c713585": "Skumulowany",
   "bceed73aed25e9b6": "Obok siebie",
@@ -11432,6 +11446,7 @@
   "e302f2ff8b95e12b": "Nie udało się skopiować ścieżki względnej",
   "62464c2e857ca14f": "Nie udało się skopiować pełnej ścieżki",
   "c0da2587fc795ced": "Podejrzyj multimedia",
+  "0a669d9783403000": "Otwórz diff",
   "ca22903258f8a238": "Otwórz w zintegrowanej przeglądarce",
   "46377bad527326ed": "Pobierz",
   "ca2745d6d9c14356": ["Opcje pliku ", ["label"]],
@@ -12254,9 +12269,6 @@
   "eb14f029220a1981": "Zamknij błąd",
   "e2dd1df33d37f171": "Osiągnięto limit użycia ChatGPT",
   "847d9f569fae7112": "Skopiuj żądanie dla administratora",
-  "de15a761c845d969": "Poprzednie dopasowanie",
-  "0a64b8e3c2f85eed": "Następne dopasowanie",
-  "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
   "735861fe5a3126ac": ["Ciąg dalszy na ", ["machine"]],
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
@@ -12703,6 +12715,7 @@
   ],
   "0832a03c4dc5eac4": "Utworzono wątek",
   "34a2e814d1437969": "Mikrofon zablokowany",
+  "e7f7a1847aaf1a15": "Nie znaleziono mikrofonu",
   "fd863349018b1913": "Wersja robocza niedostępna",
   "d5bb0dc2473a1317": "Już trwa nagrywanie",
   "ed7434ecdbb51112": "Wprowadzanie głosowe niedostępne",
@@ -16108,6 +16121,23 @@
   ],
   "becf3e34a74397c7": "Nie udało się sprawdzić przynależności do stacka",
   "6b9d2b7e175ebfa0": "Sprawdzanie przynależności do stacka…",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Automatyczne scalanie",
   "d37a348d26551bcc": [
     "Zwiń panel ",
@@ -19657,6 +19687,7 @@
   "1c49865d3474a6fc": "Wątek: Następny",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
+  "33f48a29f21532b7": "Wątek: Otwórz w osobnym oknie",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
   "e1fd2948276c18e3": "Wątek: Cofnij",
   "a3bcedcc70a86ee9": "Użycie: Koszt",
@@ -19732,7 +19763,7 @@
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "d15c3375b72fa1de": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",
   "6601877529f4e924": "Wiersze folderów w dwóch liniach",
-  "3c308ae0ad70a2b1": "Kliknij wątek prawym przyciskiem myszy, aby otworzyć go w osobnym oknie.",
+  "4d8fc9313e363b2d": "Otwórz wątek w osobnym oknie z menu jego tytułu lub menu pod prawym przyciskiem myszy.",
   "d5955ff43dc976f4": "Osobne okna wątków",
   "cb33526fa6383acb": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do S3 Connect, aby korzystać z linków gości.",
   "8d64869059ad6f90": "Linki dla gości",
@@ -19742,6 +19773,7 @@
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
   "bb45f1f3e73b1a88": "Mieszane",
+  "bfe8496c33b2169d": "Kompaktowanie w tle",
   "b7d535b49dc06f47": "Agenci łączą się z serwerami HTTP MCP przez S3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
   "889c35cc22f62748": "Brama MCP",
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
@@ -19997,7 +20029,6 @@
   "6cb2ba29a0e46a59": "Test mikrofonu nie jest dostępny w tej przeglądarce. Użyj HTTPS lub aplikacji pulpitowej.",
   "e1acd960a4559a88": "Nie nagrano żadnego dźwięku. Spróbuj ponownie.",
   "d951f80d14c53fe4": "Nie udało się nagrać dźwięku z mikrofonu. Spróbuj ponownie.",
-  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "44e71e90eca5da2f": "Nie udało się uzyskać dostępu do mikrofonu.",
   "81884cf4474c0fab": "Nagrywaj",
   "dd2d9da97c1faf1f": "Czas nagrania",
@@ -23746,6 +23777,7 @@
   "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj t3 connect tunel",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
+  "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
   "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack symulator emulator ios android pula dzierżawa brama",
@@ -24000,6 +24032,8 @@
       }
     ]
   ],
+  "6811326418bac110": ["Oczekiwanie na logowanie do ", ["provider"], " w ", ["sandbox"]],
+  "5759f168a260f355": ["Oczekiwanie na logowanie w ", ["sandbox"]],
   "90a349d827d1dcf5": "Odrzuć szkic",
   "849be05c37ee95a4": "Przeciąganie folderów wymaga aplikacji desktopowej",
   "02851d34961b46f1": "Przeglądarki nie współdzielą ścieżek folderów. Użyj Dodaj projekt, aby wybrać folder.",
@@ -24659,6 +24693,30 @@
         "many": [["servers"], " serwerów"],
         "one": [["servers"], " serwer"],
         "other": [["servers"], " serwerów"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Zaktualizuj ",
+    [
+      "providers",
+      "plural",
+      {
+        "few": [["providers"], " dostawców"],
+        "many": [["providers"], " dostawców"],
+        "one": [["providers"], " dostawcę"],
+        "other": [["providers"], " dostawców"]
+      }
+    ],
+    " na ",
+    [
+      "machines",
+      "plural",
+      {
+        "few": [["machines"], " komputerach"],
+        "many": [["machines"], " komputerach"],
+        "one": [["machines"], " komputerze"],
+        "other": [["machines"], " komputerach"]
       }
     ]
   ],
@@ -25668,7 +25726,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "6811326418bac110": ["Oczekiwanie na logowanie do ", ["provider"], " w ", ["sandbox"]],
-  "5759f168a260f355": ["Oczekiwanie na logowanie w ", ["sandbox"]]
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

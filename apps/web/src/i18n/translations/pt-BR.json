@@ -51,6 +51,11 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
+  "7f077a6f7a5a8548": [
+    "Prepara o contexto enquanto o agente trabalha com ",
+    ["providers"],
+    ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+  ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
   "6df173423afc9e8e": "Antes de o cache expirar (beta)",
@@ -3995,6 +4000,7 @@
   "66b784f787acf8c1": "Outra gravação de voz já está ativa.",
   "8863b8ff85b21afd": "A transcrição de voz não está disponível.",
   "2f7255bb3a8f19cc": "É necessário acesso ao microfone para a entrada de voz.",
+  "a5f87c8cf33a6fcb": "Nenhum microfone encontrado.",
   "9f7fb2408b2b8d4c": "Não foi possível iniciar a gravação de voz.",
   "1772cf06f647b1bf": "A gravação de voz foi interrompida.",
   "5b8c82da953a2290": "A entrada de voz parou quando o app foi para segundo plano.",
@@ -6296,6 +6302,7 @@
   "6218c3fb8624cbcd": "Só notificações",
   "763ad513af5fa9d2": "Só som",
   "9dd3469b2a5a9163": "Notificações com som",
+  "1fc9a5b50f2757e7": "Não foi possível abrir a janela da thread",
   "19b2e495ea84d16a": "Carregando mensagens...",
   "4998b32b94fbd13b": "Sincronizando mensagens...",
   "b93a0fc300745519": "Não foi possível sincronizar as mensagens",
@@ -6336,6 +6343,8 @@
   "39616a09efe97827": "Padrão",
   "46869d51bf04342d": "Travar proporção",
   "7dbe0ec516217751": "Destravar proporção",
+  "9bcd5d376f71671d": "Esta aba do navegador está na janela principal",
+  "8d5cae422ef84b98": "Voltar para a janela principal para ver o navegador",
   "ccb938b1de43bad1": [["label"], ". Use as setas para redimensionar."],
   "8fef72f17b8b2003": "Redimensionar a viewport do navegador pela borda esquerda",
   "4273d02029fb65eb": "Redimensionar a viewport do navegador pela borda direita",
@@ -6807,6 +6816,7 @@
   "809d0e3585ae77f9": "Threads de subagentes não podem iniciar chats paralelos.",
   "2bf8fbd744403f7e": "Os chats paralelos ainda não estão prontos. Tente novamente em instantes.",
   "babebe3c45bf72d0": "Atualize o servidor do S3 Code deste ambiente para usar chats paralelos.",
+  "7ce4baaec52762dd": "Volte para a janela principal para iniciar um chat paralelo.",
   "04c97ae61f290b83": "Os chats paralelos começam após a primeira mensagem.",
   "48b6684ebd5e0190": "Disponível quando o worktree da thread estiver configurado.",
   "f8abce94738017ae": "Falha ao compactar o contexto.",
@@ -7225,6 +7235,9 @@
   "b787aa9ced655c64": "Notebook",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Estação de trabalho",
+  "de15a761c845d969": "Resultado anterior",
+  "0a64b8e3c2f85eed": "Próximo resultado",
+  "a5c773ea160bd33a": "Fechar a localização",
   "02f954df6654aca8": "Fazendo pull das alterações mais recentes...",
   "d200c02e56cb9211": "Iniciando ação de controle de versão...",
   "ee305820609daa52": [
@@ -8676,6 +8689,7 @@
   "0f1b6a056664b5d9": "Não foi possível abrir o caminho",
   "6a3e1703658aff72": "Não foi possível inicializar o libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Feche e reabra o terminal para tentar novamente."],
+  "75564189a4660dd1": "Localizar no terminal",
   "7ddf4a6c388df5f9": "Único",
   "8439849a7c713585": "Empilhados",
   "bceed73aed25e9b6": "Lado a lado",
@@ -10485,6 +10499,7 @@
   "e302f2ff8b95e12b": "Falha ao copiar o caminho relativo",
   "62464c2e857ca14f": "Falha ao copiar o caminho completo",
   "c0da2587fc795ced": "Pré-visualizar mídia",
+  "0a669d9783403000": "Abrir diff",
   "ca22903258f8a238": "Abrir no navegador integrado",
   "46377bad527326ed": "Baixar",
   "ca2745d6d9c14356": ["Opções do arquivo ", ["label"]],
@@ -11287,9 +11302,6 @@
   "eb14f029220a1981": "Dispensar erro",
   "e2dd1df33d37f171": "Limite de uso do ChatGPT atingido",
   "847d9f569fae7112": "Copiar pedido para o administrador",
-  "de15a761c845d969": "Resultado anterior",
-  "0a64b8e3c2f85eed": "Próximo resultado",
-  "a5c773ea160bd33a": "Fechar a localização",
   "4a4f474fd09e90fd": ["Movendo para ", ["machine"]],
   "735861fe5a3126ac": ["Continua em ", ["machine"]],
   "54636ba8f7b5d514": "Esta conversa foi movida para cá por um vínculo limitado",
@@ -11734,6 +11746,7 @@
   ],
   "0832a03c4dc5eac4": "Thread criada",
   "34a2e814d1437969": "Microfone bloqueado",
+  "e7f7a1847aaf1a15": "Nenhum microfone encontrado",
   "fd863349018b1913": "Rascunho indisponível",
   "d5bb0dc2473a1317": "Já está gravando",
   "ed7434ecdbb51112": "Entrada de voz indisponível",
@@ -14952,6 +14965,23 @@
   ],
   "becf3e34a74397c7": "Não foi possível verificar a participação na pilha",
   "6b9d2b7e175ebfa0": "Verificando a participação na pilha…",
+  "1957ad8996a70911": [
+    "Na fila (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "pronta para mesclar",
+        "other": "aguardando verificações",
+        "queued": "aguardando",
+        "unmergeable": "não é possível mesclar"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Merge automático",
   "d37a348d26551bcc": [
     "Recolher o painel ",
@@ -18262,6 +18292,7 @@
   "1c49865d3474a6fc": "Thread: próxima",
   "f3d8f81de0f3f663": "Thread: concluir",
   "81af34b9e2bb4ed7": "Thread: fixar",
+  "33f48a29f21532b7": "Thread: abrir em janela separada",
   "8298dd9ebe225f36": "Thread: gerar título novamente",
   "e1fd2948276c18e3": "Thread: desfazer",
   "a3bcedcc70a86ee9": "Uso: custo",
@@ -18337,7 +18368,7 @@
   "2f50aa20dc2b1bf0": "Grupos de threads",
   "d15c3375b72fa1de": "Mostra as threads das pastas em duas linhas: o título e, abaixo, os itens que você coloca no cartão de thread da barra lateral em Aparência.",
   "6601877529f4e924": "Linhas de pasta em duas linhas",
-  "3c308ae0ad70a2b1": "Clique com o botão direito em uma thread para abri-la em sua própria janela.",
+  "4d8fc9313e363b2d": "Abra uma thread em sua própria janela pelo menu do título ou pelo menu do botão direito.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
   "cb33526fa6383acb": "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Entre no S3 Connect para usar links de convidado.",
   "8d64869059ad6f90": "Links de convidado",
@@ -18347,6 +18378,7 @@
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
   "b02798098387a77e": "Execuções ignoradas mantidas",
   "bb45f1f3e73b1a88": "Misto",
+  "bfe8496c33b2169d": "Compactação em segundo plano",
   "b7d535b49dc06f47": "Os agentes acessam servidores MCP HTTP pelo S3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
   "889c35cc22f62748": "Gateway MCP",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
@@ -18592,7 +18624,6 @@
   "6cb2ba29a0e46a59": "O teste de microfone não está disponível neste navegador. Use HTTPS ou o app desktop.",
   "e1acd960a4559a88": "Nenhum áudio foi gravado. Tente novamente.",
   "d951f80d14c53fe4": "Não foi possível gravar o áudio do microfone. Tente novamente.",
-  "a5f87c8cf33a6fcb": "Nenhum microfone encontrado.",
   "44e71e90eca5da2f": "Não foi possível acessar o microfone.",
   "81884cf4474c0fab": "Gravar",
   "dd2d9da97c1faf1f": "Tempo de gravação",
@@ -22255,6 +22286,7 @@
   "88a0f175a2ee5030": "beta compartilhar convidado convite link colega acompanhar t3 connect túnel",
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
+  "ab8f35e31aabf233": "beta compactar compactação contexto janela de contexto resumir pausa codex claude pi opencode",
   "68cb5aca87d53d1d": "beta mcp servidor gateway login entrar oauth token claude codex conector proxy",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulador emulador ios android pool lease gateway",
@@ -22487,6 +22519,8 @@
       }
     ]
   ],
+  "6811326418bac110": ["Aguardando login do ", ["provider"], " em ", ["sandbox"]],
+  "5759f168a260f355": ["Aguardando login em ", ["sandbox"]],
   "90a349d827d1dcf5": "Descartar rascunho",
   "849be05c37ee95a4": "Soltar pastas exige o app desktop",
   "02851d34961b46f1": "Os navegadores não compartilham caminhos de pastas. Use Adicionar projeto para escolher uma pasta.",
@@ -23038,6 +23072,26 @@
       {
         "one": [["servers"], " servidor atualizado"],
         "other": [["servers"], " servidores atualizados"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Atualizar ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor"],
+        "other": [["providers"], " provedores"]
+      }
+    ],
+    " em ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " máquina"],
+        "other": [["machines"], " máquinas"]
       }
     ]
   ],
@@ -24032,7 +24086,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "6811326418bac110": ["Aguardando login do ", ["provider"], " em ", ["sandbox"]],
-  "5759f168a260f355": ["Aguardando login em ", ["sandbox"]]
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

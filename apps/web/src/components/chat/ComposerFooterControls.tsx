@@ -193,8 +193,6 @@ export function ComposerPermissionsSection(props: {
 
 export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(props: {
   children?: React.ReactNode;
-  speechAction?: React.ReactNode;
-  speechNotice?: React.ReactNode;
   compact: boolean;
   canOperateThread: boolean;
   allowSendWhileSleeping?: boolean | undefined;
@@ -234,8 +232,6 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   return (
     <>
       <ComposerPrimaryActions
-        speechAction={props.speechAction}
-        speechNotice={props.speechNotice}
         compact={props.compact}
         canOperateThread={props.canOperateThread}
         allowSendWhileSleeping={props.allowSendWhileSleeping ?? false}

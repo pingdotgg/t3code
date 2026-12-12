@@ -54,6 +54,11 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
+  "7f077a6f7a5a8548": [
+    "Kontext vorbereiten, während der Agent mit ",
+    ["providers"],
+    " arbeitet. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
+  ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
   "6df173423afc9e8e": "Bevor der Cache abläuft (Beta)",
@@ -4030,6 +4035,7 @@
   "66b784f787acf8c1": "Es läuft bereits eine andere Sprachaufnahme.",
   "8863b8ff85b21afd": "Die Sprachtranskription ist nicht verfügbar.",
   "2f7255bb3a8f19cc": "Für die Spracheingabe ist Mikrofonzugriff erforderlich.",
+  "a5f87c8cf33a6fcb": "Kein Mikrofon gefunden.",
   "9f7fb2408b2b8d4c": "Die Sprachaufnahme konnte nicht gestartet werden.",
   "1772cf06f647b1bf": "Die Sprachaufnahme wurde unterbrochen.",
   "5b8c82da953a2290": "Die Spracheingabe wurde beendet, als die App in den Hintergrund wechselte.",
@@ -6363,6 +6369,7 @@
   "6218c3fb8624cbcd": "Nur Benachrichtigungen",
   "763ad513af5fa9d2": "Nur Ton",
   "9dd3469b2a5a9163": "Benachrichtigungen mit Ton",
+  "1fc9a5b50f2757e7": "Das Thread-Fenster konnte nicht geöffnet werden",
   "19b2e495ea84d16a": "Nachrichten werden geladen...",
   "4998b32b94fbd13b": "Nachrichten werden synchronisiert...",
   "b93a0fc300745519": "Nachrichten konnten nicht synchronisiert werden",
@@ -6403,6 +6410,8 @@
   "39616a09efe97827": "Standard",
   "46869d51bf04342d": "Seitenverhältnis sperren",
   "7dbe0ec516217751": "Seitenverhältnis entsperren",
+  "9bcd5d376f71671d": "Dieser Browser-Tab befindet sich im Hauptfenster",
+  "8d5cae422ef84b98": "Zurück zum Hauptfenster, um den Browser anzuzeigen",
   "ccb938b1de43bad1": [["label"], ". Größe mit den Pfeiltasten ändern."],
   "8fef72f17b8b2003": "Browser-Viewport am linken Rand skalieren",
   "4273d02029fb65eb": "Browser-Viewport am rechten Rand skalieren",
@@ -6884,6 +6893,7 @@
   "809d0e3585ae77f9": "Subagenten-Threads können keine Nebenchats starten.",
   "2bf8fbd744403f7e": "Nebenchats sind noch nicht bereit. Versuche es gleich noch einmal.",
   "babebe3c45bf72d0": "Aktualisiere den T3-Code-Server dieser Umgebung, um Nebenchats zu nutzen.",
+  "7ce4baaec52762dd": "Kehre zum Hauptfenster zurück, um einen Nebenchat zu starten.",
   "04c97ae61f290b83": "Nebenchats sind nach der ersten Nachricht verfügbar.",
   "48b6684ebd5e0190": "Verfügbar, sobald der Worktree des Threads eingerichtet ist.",
   "f8abce94738017ae": "Kontext konnte nicht komprimiert werden.",
@@ -7308,6 +7318,9 @@
   "b787aa9ced655c64": "Laptop",
   "1dee05196915a0c0": "Mini-PC",
   "e72aa4c8d6e56a06": "Workstation",
+  "de15a761c845d969": "Vorheriger Treffer",
+  "0a64b8e3c2f85eed": "Nächster Treffer",
+  "a5c773ea160bd33a": "Suche schließen",
   "02f954df6654aca8": "Neueste Änderungen werden gepullt...",
   "d200c02e56cb9211": "Versionskontrollaktion wird gestartet...",
   "ee305820609daa52": [
@@ -8701,6 +8714,7 @@
     ["message"],
     ". Schließe das Terminal und öffne es erneut, um es noch einmal zu versuchen."
   ],
+  "75564189a4660dd1": "Im Terminal suchen",
   "7ddf4a6c388df5f9": "Einzeln",
   "8439849a7c713585": "Gestapelt",
   "bceed73aed25e9b6": "Nebeneinander",
@@ -10554,6 +10568,7 @@
   "e302f2ff8b95e12b": "Relativer Pfad konnte nicht kopiert werden",
   "62464c2e857ca14f": "Vollständiger Pfad konnte nicht kopiert werden",
   "c0da2587fc795ced": "Medienvorschau",
+  "0a669d9783403000": "Diff öffnen",
   "ca22903258f8a238": "Im integrierten Browser öffnen",
   "46377bad527326ed": "Herunterladen",
   "ca2745d6d9c14356": ["Dateioptionen für ", ["label"]],
@@ -11396,9 +11411,6 @@
   "eb14f029220a1981": "Fehler schließen",
   "e2dd1df33d37f171": "ChatGPT-Nutzungslimit erreicht",
   "847d9f569fae7112": "Anfrage für Admin kopieren",
-  "de15a761c845d969": "Vorheriger Treffer",
-  "0a64b8e3c2f85eed": "Nächster Treffer",
-  "a5c773ea160bd33a": "Suche schließen",
   "4a4f474fd09e90fd": ["Wird nach ", ["machine"], " verschoben"],
   "735861fe5a3126ac": ["Wird auf ", ["machine"], " fortgesetzt"],
   "54636ba8f7b5d514": "Dieser Thread wurde über eine eingeschränkte Verknüpfung hierher verschoben",
@@ -11843,6 +11855,7 @@
   ],
   "0832a03c4dc5eac4": "Thread erstellt",
   "34a2e814d1437969": "Mikrofon blockiert",
+  "e7f7a1847aaf1a15": "Kein Mikrofon gefunden",
   "fd863349018b1913": "Entwurf nicht verfügbar",
   "d5bb0dc2473a1317": "Nimmt bereits auf",
   "ed7434ecdbb51112": "Spracheingabe nicht verfügbar",
@@ -15030,6 +15043,23 @@
   ],
   "becf3e34a74397c7": "Zugehörigkeit zum Stack konnte nicht geprüft werden",
   "6b9d2b7e175ebfa0": "Zugehörigkeit zum Stack wird geprüft…",
+  "1957ad8996a70911": [
+    "In Warteschlange (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "gesperrt",
+        "mergeable": "bereit zum Mergen",
+        "other": "wartet auf Prüfungen",
+        "queued": "wartet",
+        "unmergeable": "Merge nicht möglich"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Auto-Merge",
   "d37a348d26551bcc": [
     [
@@ -18336,6 +18366,7 @@
   "1c49865d3474a6fc": "Thread: Nächster",
   "f3d8f81de0f3f663": "Thread: Erledigen",
   "81af34b9e2bb4ed7": "Thread: Anheften",
+  "33f48a29f21532b7": "Thread: In eigenem Fenster öffnen",
   "8298dd9ebe225f36": "Thread: Titel neu erzeugen",
   "e1fd2948276c18e3": "Thread: Rückgängig",
   "a3bcedcc70a86ee9": "Nutzung: Kosten",
@@ -18411,7 +18442,7 @@
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "d15c3375b72fa1de": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
   "6601877529f4e924": "Zweizeilige Ordnerzeilen",
-  "3c308ae0ad70a2b1": "Klicke mit der rechten Maustaste auf einen Thread, um ihn in einem eigenen Fenster zu öffnen.",
+  "4d8fc9313e363b2d": "Öffne einen Thread in einem eigenen Fenster, über sein Titel- oder Rechtsklickmenü.",
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
   "cb33526fa6383acb": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei S3 Connect an, um Gastlinks zu nutzen.",
   "8d64869059ad6f90": "Gastlinks",
@@ -18421,6 +18452,7 @@
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "bb45f1f3e73b1a88": "Gemischt",
+  "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "b7d535b49dc06f47": "Agenten erreichen HTTP-MCP-Server über S3 Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
   "889c35cc22f62748": "MCP-Gateway",
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
@@ -18664,7 +18696,6 @@
   "6cb2ba29a0e46a59": "Mikrofontest ist in diesem Browser nicht verfügbar. Verwende HTTPS oder die Desktop-App.",
   "e1acd960a4559a88": "Es wurde kein Ton aufgenommen. Versuch es erneut.",
   "d951f80d14c53fe4": "Mikrofonton konnte nicht aufgenommen werden. Versuch es erneut.",
-  "a5f87c8cf33a6fcb": "Kein Mikrofon gefunden.",
   "44e71e90eca5da2f": "Auf das Mikrofon konnte nicht zugegriffen werden.",
   "81884cf4474c0fab": "Aufnehmen",
   "dd2d9da97c1faf1f": "Aufnahmezeit",
@@ -22331,6 +22362,7 @@
   "88a0f175a2ee5030": "beta teilen gast einladen link teammitglied zuschauen t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
+  "ab8f35e31aabf233": "beta komprimieren komprimierung kontext kontextfenster zusammenfassen pause compact codex claude pi opencode",
   "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
@@ -22573,6 +22605,8 @@
       }
     ]
   ],
+  "6811326418bac110": ["Warte auf ", ["provider"], "-Anmeldung in ", ["sandbox"]],
+  "5759f168a260f355": ["Warte auf Anmeldung in ", ["sandbox"]],
   "90a349d827d1dcf5": "Entwurf verwerfen",
   "849be05c37ee95a4": "Ordner ablegen erfordert die Desktop-App",
   "02851d34961b46f1": "Browser geben keine Ordnerpfade weiter. Verwende „Projekt hinzufügen“, um einen Ordner zu wählen.",
@@ -23129,6 +23163,26 @@
       }
     ],
     " aktualisiert"
+  ],
+  "44f4b38d4af447bd": [
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " Anbieter"],
+        "other": [["providers"], " Anbieter"]
+      }
+    ],
+    " auf ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " Rechner"],
+        "other": [["machines"], " Rechnern"]
+      }
+    ],
+    " aktualisieren"
   ],
   "e1d8d85e5aa14824": [
     [
@@ -24116,7 +24170,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "6811326418bac110": ["Warte auf ", ["provider"], "-Anmeldung in ", ["sandbox"]],
-  "5759f168a260f355": ["Warte auf Anmeldung in ", ["sandbox"]]
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

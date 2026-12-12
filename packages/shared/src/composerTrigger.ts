@@ -180,9 +180,10 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
   };
 }
 
-// File chips also start right after full-width punctuation, as in `请看，@src`.
+// File chips also start right after full-width punctuation, as in `请看，@src`, so a later
+// `，@` begins the next mention while full-width marks inside a file name stay in the query.
 const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@(\S*)$`,
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
   "u",
 );
 

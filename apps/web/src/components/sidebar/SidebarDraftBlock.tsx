@@ -281,8 +281,8 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           props.isActive
             ? props.awaitingSignIn
-              ? "bg-sidebar-row-active ring-1 ring-inset ring-info/30"
-              : "bg-sidebar-row-active"
+              ? "bg-sidebar-row-active ring-1 ring-inset ring-info/30 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+              : "bg-sidebar-row-active forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
             : props.awaitingSignIn
               ? draftAwaitingSignInSurfaceClassName
               : draftSurfaceClassName,

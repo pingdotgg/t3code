@@ -67,6 +67,7 @@ import {
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -134,10 +135,13 @@ import {
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
+  DEFAULT_WAIT_TIMEOUT_MS,
+  MAX_WAIT_TIMEOUT_MS,
   assertTargetWithinLimits,
   isLiveCallerShell,
   readableDelegatedTaskId,
   threadNotFound,
+  validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -159,9 +163,6 @@ import {
   timelineItemsWithinBudget,
 } from "./threadMcpProjection.ts";
 
-// Return recoverable handles before common MCP client timeouts expire.
-const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
-const MAX_WAIT_TIMEOUT_MS = 45_000;
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
 const TASK_WAKE_EVENTS = [
@@ -345,22 +346,31 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
 const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
 const LISTED_MODEL_LIMIT = 8;
 
+type ModelPreferences =
+  | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+  | undefined;
+
+/** The models the user has not hidden, in their chosen order. */
+function visibleModels(provider: ServerProvider, preferences: ModelPreferences) {
+  const order = preferences?.modelOrder ?? [];
+  const rank = new Map(order.map((slug, index) => [slug, index]));
+  const rankOf = (model: ServerProviderModel) => rank.get(model.slug) ?? order.length;
+  return provider.models
+    .filter((model) => model.isCustom || !preferences?.hiddenModels?.includes(model.slug))
+    .toSorted((a, b) => rankOf(a) - rankOf(b));
+}
+
 /**
  * Lists visible models, keeping pinned models and limiting large catalogs by default.
  * Whole provider words select the provider; partial words filter models when any match.
  */
 function listCapabilityModels(input: {
   readonly provider: ServerProvider;
-  readonly preferences:
-    | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
-    | undefined;
+  readonly preferences: ModelPreferences;
   readonly isPinned: (model: ServerProviderModel) => boolean;
   readonly searchTerms: ReadonlyArray<string>;
 }) {
-  const rank = new Map(input.preferences?.modelOrder?.map((slug, index) => [slug, index]));
-  const visible = input.provider.models
-    .filter((model) => model.isCustom || !input.preferences?.hiddenModels?.includes(model.slug))
-    .toSorted((a, b) => (rank.get(a.slug) ?? rank.size) - (rank.get(b.slug) ?? rank.size));
+  const visible = visibleModels(input.provider, input.preferences);
   const { instanceId, driver, displayName } = input.provider;
   const providerText = `${instanceId} ${driver} ${displayName ?? ""}`
     .normalize("NFD")
@@ -1267,11 +1277,14 @@ const make = Effect.gen(function* () {
       }),
       threadManagement.getRunCount(shell.id),
     ]).pipe(Effect.mapError(threadManagementFailure));
-    const { providerTurns } = yield* threadManagement
-      .getProjectThreadRecords(input, ["providerTurns"], {
-        providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
-      })
-      .pipe(Effect.mapError(threadManagementFailure));
+    const { providerTurns } =
+      records.runs.length === 0
+        ? { providerTurns: [] }
+        : yield* threadManagement
+            .getProjectThreadRecords(input, ["providerTurns"], {
+              providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
     const target = { ...records, providerTurns, contextTransfers: [] };
     return { parent, target, shell, runCount } as const;
   });
@@ -1345,6 +1358,29 @@ const make = Effect.gen(function* () {
       ),
     );
   };
+
+  /**
+   * The user's top starred model on this instance, else their top visible model. With every model
+   * hidden it falls back to the provider's first model, as before, rather than refusing the call.
+   */
+  const instanceDefaultModel = Effect.fn("OrchestratorMcpService.instanceDefaultModel")(function* (
+    provider: ServerProvider,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const starred = new Set(
+      (settings.favorites ?? [])
+        .filter((favorite) => favorite.provider === provider.instanceId)
+        .map((favorite) => resolveModelFavoriteSlug([provider], favorite)),
+    );
+    const models = visibleModels(
+      provider,
+      settings.providerModelPreferences?.[provider.instanceId],
+    );
+    return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
+      ?.slug;
+  });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
@@ -1438,7 +1474,10 @@ const make = Effect.gen(function* () {
       requestedModel ??
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
-        : provider.models[0]?.slug);
+        : input.skipProjectEnablementFilter === true
+          ? // A retry only replays its accepted command, so it resolves as before preferences.
+            provider.models[0]?.slug
+          : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
@@ -1454,12 +1493,16 @@ const make = Effect.gen(function* () {
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
-    const requestedOptions = yield* validateModelOptions(
+    const validatedOptions = validateModelOptions(
       provider,
       model,
       input.target?.options,
       optionCatalogModel,
     );
+    // A retry only replays its accepted command; options it can no longer validate must not refuse it.
+    const requestedOptions = yield* input.skipAgentModeRefusal === true
+      ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
+      : validatedOptions;
     if (input.skipAgentModeRefusal !== true) {
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,
@@ -1914,6 +1957,7 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
+      options: task.modelSelection?.options ?? [],
       summary: task.result,
       resultContextTransferId: null,
       latestTerminalRunId: null,
@@ -2581,7 +2625,8 @@ const make = Effect.gen(function* () {
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
-                favorite.provider === provider.instanceId && favorite.model === model.slug,
+                favorite.provider === provider.instanceId &&
+                resolveModelFavoriteSlug([provider], favorite) === model.slug,
             );
           const { listed, omitted } = listCapabilityModels({
             provider,
@@ -3383,8 +3428,12 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
-      const runLimit = input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT;
-      const loaded = yield* loadReadableThread(scope, input.threadId, runLimit).pipe(
+      const requestedRunLimit =
+        input.runLimit ??
+        (input.itemId !== undefined || input.afterPosition !== undefined
+          ? 0
+          : DEFAULT_THREAD_RUN_LIMIT);
+      const loaded = yield* loadReadableThread(scope, input.threadId, requestedRunLimit).pipe(
         Effect.map((ok) => ({ kind: "local" as const, ...ok })),
         Option.isSome(sharedSessions)
           ? Effect.catchIf(
@@ -3435,6 +3484,10 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
+      const firstPage =
+        input.afterPosition === undefined &&
+        input.itemId === undefined &&
+        (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
       const thread = threadDetail(
         scope,
         target,
@@ -3442,21 +3495,23 @@ const make = Effect.gen(function* () {
         timeline.totalItems,
         shell,
         yield* Clock.currentTimeMillis,
-        input.afterPosition === undefined &&
-          input.itemId === undefined &&
-          (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
+        firstPage,
       );
-      const recentRuns = target.runs
-        .toSorted((left, right) => right.ordinal - left.ordinal)
-        .slice(0, runLimit)
-        .map((run) => threadRun(target, run));
+      const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
+      const recentRuns =
+        effectiveRunLimit === 0
+          ? []
+          : target.runs
+              .toSorted((left, right) => right.ordinal - left.ordinal)
+              .slice(0, effectiveRunLimit)
+              .map((run) => threadRun(target, run));
       const { items, start } = timelineItemsWithinBudget(
         {
           thread,
           recentRuns,
           nextPosition: null,
           hasMore: false,
-          earlierPosition: null,
+          ...(timeline.hasEarlier ? { earlierPosition: 0 } : {}),
           note: THREAD_READ_TRUNCATED_NOTE,
         },
         timeline.items.map((row) => ({
@@ -3518,13 +3573,15 @@ const make = Effect.gen(function* () {
           }
         }
       }
+      const earlierPosition =
+        timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
       return {
         thread,
         recentRuns,
         items,
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
-        earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
+        ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       } satisfies OrchestratorMcpThreadReadResult;
     }),
@@ -3590,15 +3647,17 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
+      // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
+      const timeoutMs =
+        scope.client?.linked === true
+          ? Math.min(MAX_WAIT_TIMEOUT_MS, Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS))
+          : yield* validateThreadWaitTimeoutMs(input.timeoutMs);
       const result = yield* threadManagement
         .waitForThread({
           projectId: target.thread.projectId,
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
-          timeoutMs: Math.min(
-            MAX_WAIT_TIMEOUT_MS,
-            Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
-          ),
+          timeoutMs,
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })

@@ -41,6 +41,11 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -3890,6 +3895,7 @@
   "66b784f787acf8c1": "Another voice recording is already active.",
   "8863b8ff85b21afd": "Voice transcription is not available.",
   "2f7255bb3a8f19cc": "Microphone access is required for voice input.",
+  "a5f87c8cf33a6fcb": "No microphone found.",
   "9f7fb2408b2b8d4c": "Could not start voice recording.",
   "1772cf06f647b1bf": "Voice recording was interrupted.",
   "5b8c82da953a2290": "Voice input stopped when the app moved to the background.",
@@ -6176,6 +6182,7 @@
   "6218c3fb8624cbcd": "Notifications only",
   "763ad513af5fa9d2": "Sound only",
   "9dd3469b2a5a9163": "Notifications with sound",
+  "1fc9a5b50f2757e7": "Could not open the thread window",
   "19b2e495ea84d16a": "Loading messages...",
   "4998b32b94fbd13b": "Syncing messages...",
   "b93a0fc300745519": "Could not sync messages",
@@ -6216,6 +6223,8 @@
   "39616a09efe97827": "Standard",
   "46869d51bf04342d": "Lock aspect ratio",
   "7dbe0ec516217751": "Unlock aspect ratio",
+  "9bcd5d376f71671d": "This browser tab is in the main window",
+  "8d5cae422ef84b98": "Return to main window to view browser",
   "ccb938b1de43bad1": [["label"], ". Use arrow keys to resize."],
   "8fef72f17b8b2003": "Resize browser viewport from left edge",
   "4273d02029fb65eb": "Resize browser viewport from right edge",
@@ -6671,6 +6680,7 @@
   "809d0e3585ae77f9": "Subagent threads cannot start side chats.",
   "2bf8fbd744403f7e": "Side chats are not ready yet. Try again in a moment.",
   "babebe3c45bf72d0": "Update this environment's S3 Code server to use side chats.",
+  "7ce4baaec52762dd": "Return to the main window to start a side chat.",
   "04c97ae61f290b83": "Side chats start after the first message.",
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
   "f8abce94738017ae": "Failed to compact context.",
@@ -7089,6 +7099,9 @@
   "b787aa9ced655c64": "Laptop",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Workstation",
+  "de15a761c845d969": "Previous match",
+  "0a64b8e3c2f85eed": "Next match",
+  "a5c773ea160bd33a": "Close find",
   "02f954df6654aca8": "Pulling latest changes...",
   "d200c02e56cb9211": "Starting source control action...",
   "ee305820609daa52": [
@@ -8505,6 +8518,7 @@
   "0f1b6a056664b5d9": "Unable to open path",
   "6a3e1703658aff72": "Unable to initialize libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Close and reopen the terminal to retry."],
+  "75564189a4660dd1": "Find in terminal",
   "7ddf4a6c388df5f9": "Single",
   "8439849a7c713585": "Stacked",
   "bceed73aed25e9b6": "Side by side",
@@ -10291,6 +10305,7 @@
   "e302f2ff8b95e12b": "Failed to copy relative path",
   "62464c2e857ca14f": "Failed to copy full path",
   "c0da2587fc795ced": "Preview media",
+  "0a669d9783403000": "Open diff",
   "ca22903258f8a238": "Open in integrated browser",
   "46377bad527326ed": "Download",
   "ca2745d6d9c14356": ["File options for ", ["label"]],
@@ -11091,9 +11106,6 @@
   "eb14f029220a1981": "Dismiss error",
   "e2dd1df33d37f171": "ChatGPT usage limit reached",
   "847d9f569fae7112": "Copy request for admin",
-  "de15a761c845d969": "Previous match",
-  "0a64b8e3c2f85eed": "Next match",
-  "a5c773ea160bd33a": "Close find",
   "4a4f474fd09e90fd": ["Moving to ", ["machine"]],
   "735861fe5a3126ac": ["Continues on ", ["machine"]],
   "54636ba8f7b5d514": "This thread was moved here over a limited link",
@@ -11534,6 +11546,7 @@
   ],
   "0832a03c4dc5eac4": "Created thread",
   "34a2e814d1437969": "Mic blocked",
+  "e7f7a1847aaf1a15": "No mic found",
   "fd863349018b1913": "Draft unavailable",
   "d5bb0dc2473a1317": "Already recording",
   "ed7434ecdbb51112": "Voice input unavailable",
@@ -14730,6 +14743,23 @@
   ],
   "becf3e34a74397c7": "Couldn't check stack membership",
   "6b9d2b7e175ebfa0": "Checking stack membership…",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
   "d3e7281c3d7f33f1": "Auto-merge",
   "d37a348d26551bcc": [
     "Collapse ",
@@ -18026,6 +18056,7 @@
   "1c49865d3474a6fc": "Thread: Next",
   "f3d8f81de0f3f663": "Thread: Settle",
   "81af34b9e2bb4ed7": "Thread: Pin",
+  "33f48a29f21532b7": "Thread: Pop Out into Window",
   "8298dd9ebe225f36": "Thread: Regenerate Title",
   "e1fd2948276c18e3": "Thread: Undo",
   "a3bcedcc70a86ee9": "Usage: Cost",
@@ -18101,7 +18132,7 @@
   "2f50aa20dc2b1bf0": "Thread groups",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
-  "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
+  "4d8fc9313e363b2d": "Open a thread in its own window, from its title or right-click menu.",
   "d5955ff43dc976f4": "Thread pop-out windows",
   "cb33526fa6383acb": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to S3 Connect to use guest links.",
   "8d64869059ad6f90": "Guest links",
@@ -18111,6 +18142,7 @@
   "a8db80235fa5f820": "Reset skipped runs kept to default",
   "b02798098387a77e": "Skipped runs kept",
   "bb45f1f3e73b1a88": "Mixed",
+  "bfe8496c33b2169d": "Background compaction",
   "b7d535b49dc06f47": "Agents reach HTTP MCP servers through S3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "889c35cc22f62748": "MCP gateway",
   "a9a30551ce8c448f": "Simlock device hosts",
@@ -18350,7 +18382,6 @@
   "6cb2ba29a0e46a59": "Microphone testing is unavailable in this browser. Use HTTPS or the desktop app.",
   "e1acd960a4559a88": "No audio was recorded. Try again.",
   "d951f80d14c53fe4": "Could not record microphone audio. Try again.",
-  "a5f87c8cf33a6fcb": "No microphone found.",
   "44e71e90eca5da2f": "Could not access the microphone.",
   "81884cf4474c0fab": "Record",
   "dd2d9da97c1faf1f": "Recording time",
@@ -21978,6 +22009,7 @@
   "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
+  "ab8f35e31aabf233": "beta compact compaction context window summarize pause codex claude pi opencode",
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
@@ -22206,6 +22238,8 @@
       }
     ]
   ],
+  "6811326418bac110": ["Waiting for ", ["provider"], " sign-in in ", ["sandbox"]],
+  "5759f168a260f355": ["Waiting for sign-in in ", ["sandbox"]],
   "90a349d827d1dcf5": "Discard draft",
   "849be05c37ee95a4": "Dropping folders needs the desktop app",
   "02851d34961b46f1": "Browsers do not share folder paths. Use Add project to choose a folder.",
@@ -22747,6 +22781,26 @@
       {
         "one": [["servers"], " server"],
         "other": [["servers"], " servers"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Update ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ],
+    " on ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " machine"],
+        "other": [["machines"], " machines"]
       }
     ]
   ],
@@ -23724,7 +23778,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "6811326418bac110": ["Waiting for ", ["provider"], " sign-in in ", ["sandbox"]],
-  "5759f168a260f355": ["Waiting for sign-in in ", ["sandbox"]]
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

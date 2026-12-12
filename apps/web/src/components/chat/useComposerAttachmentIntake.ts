@@ -88,6 +88,8 @@ export function useComposerAttachmentIntake(input: {
   readonly attachmentTargetKey: string;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
+  /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
+  readonly existingAttachmentNames?: ReadonlyArray<string> | undefined;
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
   readonly composerFilesRef: ChatComposerProps["composerFilesRef"];
@@ -139,6 +141,7 @@ export function useComposerAttachmentIntake(input: {
     attachmentTargetKey,
     attachmentDraftTarget,
     fileStagingLimit,
+    existingAttachmentNames,
     promptRef,
     composerImagesRef,
     composerFilesRef,
@@ -648,7 +651,10 @@ It is referenced in your text; removing it also removes every reference.`,
 
     // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
     const draftFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
-    const foldedFileName = nextPastedTextFileName(draftFiles.map((file) => file.name));
+    const foldedFileName = nextPastedTextFileName([
+      ...(existingAttachmentNames ?? []),
+      ...draftFiles.map((file) => file.name),
+    ]);
     const foldedFile = new File([plainText], foldedFileName, {
       type: "text/plain;charset=utf-8",
     });
