@@ -737,6 +737,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       favoriteModelKeys: favoritesSet,
       groupFavorites: selectedInstanceId !== "favorites",
       instanceOrder: selectedInstanceId === "favorites" ? instanceOrder : [],
+      // Favorites list in the order the user saved them.
+      keyOrder:
+        selectedInstanceId === "favorites"
+          ? favorites.map((fav) => providerModelKey(fav.provider, fav.model))
+          : [],
     });
   })();
 
