@@ -5328,13 +5328,23 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           return due.find((candidate) => candidate.id === threadId);
         });
         yield* select(alternateInstanceId, "away");
-        assert.isTrue(
-          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
+        // Clients compare this with the selected instance to show the resume as waiting.
+        assert.deepInclude(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery,
+          {
+            autoResume: true,
+            providerInstanceId: modelSelection.instanceId,
+          },
         );
         // Arming while away is kept for the limited instance, not refused.
         yield* orchestrator.dispatch({ ...arm, commandId: CommandId.make("recovery:rearm") });
         yield* TestClock.adjust("1 minute");
         assert.isUndefined(yield* dueThread);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery
+            ?.providerInstanceId,
+          modelSelection.instanceId,
+        );
         yield* select(modelSelection.instanceId, "back");
         const due = yield* dueThread;
         assert.isTrue(due?.limitRecovery?.autoResume);
