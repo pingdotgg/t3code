@@ -137,8 +137,6 @@ function threadCreatedEvent(
   });
 }
 
-// A Codex thread that inherited its reasoning effort had no option for a step-down to update,
-// so every later turn sent the effort OpenAI had just rejected.
 it.effect("adds an option the agent changed that the thread only inherited", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -171,7 +169,6 @@ it.effect("adds an option the agent changed that the thread only inherited", () 
         : null,
       { ...modelSelection, options: [{ id: "reasoningEffort", value: "max" }] },
     );
-    // The thread now holds its own effort, like a newer pick, which such a report never replaces.
     assert.deepEqual(yield* report("high"), []);
   }).pipe(Effect.provide(makeLayerTest(layerTestEventSink))),
 );

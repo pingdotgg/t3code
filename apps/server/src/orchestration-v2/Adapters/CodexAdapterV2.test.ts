@@ -1457,7 +1457,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   const makeCodexReplayHarness = (
     transcript: CodexReplay.CodexAppServerReplayTranscript & {
-      /** The transcript already holds every config/read, where the adapter sends it. */
       readonly includesConfigReads?: boolean;
     },
     onEvent: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<unknown> = () =>
@@ -4897,15 +4896,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ],
       },
     } satisfies ServerProviderModel;
-    const switched = (targetEffort: string, stepDownFrom: string | undefined) => ({
+    const stepDown = (targetEffort: string, from: string | undefined) => ({
+      kind: "stepDown" as const,
       targetEffort,
-      stepDownFrom,
-      switched: true,
+      from,
     });
-    // Persistent has no rank, so it takes the highest effort the model lists.
     assert.deepEqual(
       select({ selectedEffort: "persistent", rejected, model }),
-      switched("xhigh", "persistent"),
+      stepDown("xhigh", "persistent"),
     );
     assert.deepEqual(
       select({
@@ -4913,12 +4911,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         rejected: { rejectedValue: "disabled", supportedValues: ["low", "medium"] },
         model,
       }),
-      switched("medium", "persistent"),
+      stepDown("medium", "persistent"),
     );
-    // An effort inherited from config.toml is known only by the value Codex sent.
     assert.deepEqual(
       select({ selectedEffort: undefined, rejected, model: undefined }),
-      switched("max", undefined),
+      stepDown("max", undefined),
     );
     const onlyRejected = (selectedEffort: string, supportedValues: ReadonlyArray<string>) =>
       select({
@@ -4926,14 +4923,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         rejected: { rejectedValue: selectedEffort, supportedValues },
         model: undefined,
       });
-    assert.deepEqual(onlyRejected("max", ["high", "xhigh"]), switched("xhigh", "max"));
-    assert.deepEqual(onlyRejected("low", ["medium", "high"]), switched("medium", "low"));
-    assert.deepEqual(onlyRejected("max", ["turbo"]), switched("turbo", "max"));
-    // Codex rejected an effort it pinned earlier, not the one this turn selected.
+    assert.deepEqual(onlyRejected("max", ["high", "xhigh"]), stepDown("xhigh", "max"));
+    assert.deepEqual(onlyRejected("low", ["medium", "high"]), stepDown("medium", "low"));
+    assert.deepEqual(onlyRejected("max", ["turbo"]), stepDown("turbo", "max"));
     assert.deepEqual(select({ selectedEffort: "max", rejected, model: undefined }), {
+      kind: "stalePin",
       targetEffort: "max",
-      stepDownFrom: undefined,
-      switched: false,
     });
     assert.isUndefined(select({ selectedEffort: "ultra", rejected, model }));
   });
@@ -5123,7 +5118,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* start("first", effort);
         yield* Effect.raceFirst(Deferred.await(closing), harness.firstTerminal);
         yield* TestClock.adjust(0);
-        // Codex refuses a resume until the unsubscribed thread finishes closing.
         assert.equal(requests.at(-1), "thread/unsubscribe");
         yield* Deferred.succeed(closed, undefined);
         yield* harness.firstTerminal;
@@ -5135,7 +5129,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           scenario === "resume error" ? 1 : 2,
         );
         if (runFails) {
-          // The next run loads the thread again instead of hitting the same pinned effort.
           yield* start("manual", "max");
           yield* harness.awaitTerminal(2);
           assert.deepEqual(statuses(), ["failed", "completed"]);

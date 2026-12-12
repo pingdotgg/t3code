@@ -1030,7 +1030,6 @@ interface CodexUnsupportedReasoningEffort {
   readonly supportedValues: ReadonlyArray<string>;
 }
 
-/** Reads OpenAI's 400 for an effort the model lacks, as a JSON body or as plain text. */
 export function parseCodexUnsupportedReasoningEffort(
   message: string | null | undefined,
 ): CodexUnsupportedReasoningEffort | undefined {
@@ -1055,6 +1054,8 @@ export function parseCodexUnsupportedReasoningEffort(
   };
 }
 
+const CODEX_PERSISTENT_WIRE_EFFORT = "disabled";
+
 const CODEX_REASONING_EFFORT_ORDER = [
   "none",
   "minimal",
@@ -1065,23 +1066,22 @@ const CODEX_REASONING_EFFORT_ORDER = [
   "max",
 ] as const;
 
-/**
- * Picks the effort to retry with: the nearest lower one the model supports, else the nearest
- * higher one. `switched` is false when the turn's own effort is supported, so Codex rejected
- * one it kept pinned to the loaded thread.
- */
+export type CodexReasoningEffortFallback =
+  | { readonly kind: "stalePin"; readonly targetEffort: string }
+  | { readonly kind: "stepDown"; readonly targetEffort: string; readonly from: string | undefined };
+
 export function selectCodexFallbackReasoningEffort(input: {
   readonly selectedEffort: string | undefined;
   readonly rejected: CodexUnsupportedReasoningEffort;
   readonly model: ServerProviderModel | undefined;
-}) {
+}): CodexReasoningEffortFallback | undefined {
   const { selectedEffort, rejected, model } = input;
   const { rejectedValue, supportedValues } = rejected;
   if (selectedEffort !== undefined && supportedValues.includes(selectedEffort)) {
-    return { targetEffort: selectedEffort, stepDownFrom: undefined, switched: false };
+    return { kind: "stalePin", targetEffort: selectedEffort };
   }
   // Codex sends Persistent to the API as "disabled".
-  const sentValue = selectedEffort === "persistent" ? "disabled" : selectedEffort;
+  const sentValue = selectedEffort === "persistent" ? CODEX_PERSISTENT_WIRE_EFFORT : selectedEffort;
   if (
     selectedEffort !== undefined &&
     selectedEffort !== rejectedValue &&
@@ -1091,6 +1091,9 @@ export function selectCodexFallbackReasoningEffort(input: {
   const rank = CODEX_REASONING_EFFORT_ORDER.findIndex(
     (effort) => effort === (selectedEffort ?? rejectedValue),
   );
+  const unrankedSupported = supportedValues.filter(
+    (effort) => !CODEX_REASONING_EFFORT_ORDER.some((known) => known === effort),
+  );
   const candidates: ReadonlyArray<string> = [
     ...(rank === -1
       ? [...CODEX_REASONING_EFFORT_ORDER].reverse()
@@ -1098,10 +1101,7 @@ export function selectCodexFallbackReasoningEffort(input: {
           ...CODEX_REASONING_EFFORT_ORDER.slice(0, rank).reverse(),
           ...CODEX_REASONING_EFFORT_ORDER.slice(rank + 1),
         ]),
-    // An effort newer than this list still beats failing the turn.
-    ...supportedValues.filter(
-      (effort) => !CODEX_REASONING_EFFORT_ORDER.some((known) => known === effort),
-    ),
+    ...unrankedSupported,
   ];
   const allowed = (effort: string) => effort !== rejectedValue && supportedValues.includes(effort);
   const listed = codexReasoningDescriptor(model)?.options ?? [];
@@ -1110,7 +1110,7 @@ export function selectCodexFallbackReasoningEffort(input: {
     candidates.find(allowed);
   return targetEffort === undefined
     ? undefined
-    : { targetEffort, stepDownFrom: selectedEffort, switched: true };
+    : { kind: "stepDown", targetEffort, from: selectedEffort };
 }
 
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTurnStartParams")(
@@ -1709,13 +1709,11 @@ interface ActiveCodexTurnContext {
   >;
 }
 
-// A speed changed during the failed attempt outlives the retry, like a stepped-down effort.
 function codexRetryModelSelection(
-  context: ActiveCodexTurnContext,
-  effort: string | undefined,
+  modelSelection: ModelSelection,
+  overrides: { readonly serviceTier?: string; readonly effort?: string },
 ): ModelSelection {
-  const { modelSelection } = context.input;
-  const serviceTier = context.appliedServiceTier;
+  const { serviceTier, effort } = overrides;
   if (serviceTier === undefined && effort === undefined) return modelSelection;
   return {
     ...modelSelection,
@@ -2846,10 +2844,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
         };
         // Codex also keeps an effort OpenAI rejected, even after turn/start names another.
-        const threadsWithInvalidEffortPin = new Set<string>();
+        const threadsNeedingReload = new Set<string>();
         const clearThreadPins = (id: string) => {
           loadedConfig.delete(id);
-          threadsWithInvalidEffortPin.delete(id);
+          threadsNeedingReload.delete(id);
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
@@ -8447,51 +8445,51 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly failureDetails?: string;
         };
 
-        // Continues the run with a new native turn, as if Codex had retried the failed one.
         const continueFailedTurn = Effect.fn("CodexAdapterV2.continueFailedTurn")(function* (
           terminal: CodexTurnTerminal,
           nativeThreadId: string,
           next: { readonly retryDelayMs: number } | { readonly targetEffort: string },
-          // Runs after Stop and steers start waiting on the continuation.
-          announce: Effect.Effect<void>,
+          onRetryPending: Effect.Effect<void>,
         ) {
           const { context, nativeTurnId } = terminal;
           const pending = yield* Deferred.make<ActiveCodexTurnContext | undefined>();
           context.turnRetryPending = pending;
-          yield* announce;
+          yield* onRetryPending;
           const effort = "targetEffort" in next ? next.targetEffort : undefined;
+          const claimContinuation = turnTerminalizationPermit.withPermits(1)(
+            Effect.gen(function* () {
+              if (
+                (yield* Ref.get(activeTurns)).get(nativeTurnId) !== context ||
+                goalStops.has(nativeThreadId) ||
+                (yield* Ref.get(interruptingNativeTurns)).has(nativeTurnId)
+              )
+                return undefined;
+              const claim = {
+                context,
+                retry: (yield* Ref.get(providerRetries)).get(context.providerTurnId),
+              };
+              turnContinuations.set(nativeThreadId, claim);
+              yield* finalizeCodexTurn({ ...terminal, continueRun: true });
+              return claim;
+            }),
+          );
           yield* Effect.gen(function* () {
             if ("retryDelayMs" in next) yield* Effect.sleep(next.retryDelayMs);
-            const claimed = yield* turnTerminalizationPermit.withPermits(1)(
-              Effect.gen(function* () {
-                if (
-                  (yield* Ref.get(activeTurns)).get(nativeTurnId) !== context ||
-                  goalStops.has(nativeThreadId) ||
-                  (yield* Ref.get(interruptingNativeTurns)).has(nativeTurnId)
-                )
-                  return undefined;
-                const claim = {
-                  context,
-                  retry: (yield* Ref.get(providerRetries)).get(context.providerTurnId),
-                };
-                turnContinuations.set(nativeThreadId, claim);
-                yield* finalizeCodexTurn({ ...terminal, continueRun: true });
-                return claim;
-              }),
-            );
+            const claimed = yield* claimContinuation;
             if (claimed === undefined) return;
             const { retry } = claimed;
-            // Notifications before the RPC response also take the terminalization permit.
+            const resendPrompt = effort !== undefined && context.promptPending === true;
             yield* Effect.gen(function* () {
-              // Codex never recorded the prompt, so this retry is its only delivery.
-              const codexInput =
-                effort !== undefined && context.promptPending === true
-                  ? yield* toCodexInput(context.input)
-                  : [];
+              const codexInput = resendPrompt ? yield* toCodexInput(context.input) : [];
               yield* startNativeTurn(
                 {
                   ...context.input,
-                  modelSelection: codexRetryModelSelection(context, effort),
+                  modelSelection: codexRetryModelSelection(context.input.modelSelection, {
+                    ...(context.appliedServiceTier === undefined
+                      ? {}
+                      : { serviceTier: context.appliedServiceTier }),
+                    ...(effort === undefined ? {} : { effort }),
+                  }),
                   providerTurnOrdinal: context.providerTurnOrdinal + 1,
                 },
                 codexInput,
@@ -8549,39 +8547,63 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
           if (fallback === undefined) return false;
           context.reasoningEffortFallbackAttempted = true;
-          const { targetEffort, stepDownFrom, switched } = fallback;
+          const { targetEffort } = fallback;
           const explicitEffort = getModelSelectionStringOptionValue(
             modelSelection,
             "reasoningEffort",
           );
-          const rejectedEffort =
-            stepDownFrom ??
-            (rejected.rejectedValue === "disabled" ? "persistent" : rejected.rejectedValue);
-          const announce = Effect.gen(function* () {
-            if (!switched) return;
-            // Later turns keep the new effort, also on a thread that only inherited the old one.
-            if (explicitEffort !== targetEffort) {
-              yield* emitProviderEvent({
-                type: "thread_model_selection.updated",
-                driver: CODEX_PROVIDER,
-                threadId: context.projectionThreadId,
-                instanceId: adapterOptions.instanceId,
-                changes: [
-                  {
-                    id: "reasoningEffort",
-                    ...(explicitEffort === undefined ? {} : { from: explicitEffort }),
-                    to: targetEffort,
-                  },
-                ],
-              });
-            }
-            yield* emitSystemNotice(context, `reasoning-effort:${context.providerTurnId}`, {
-              title: "Switched reasoning effort",
-              message: `Codex rejected ${reasoningEffortLabel(rejectedEffort)} for ${modelSelection.model}. Retrying with ${reasoningEffortLabel(targetEffort)}.`,
-            });
-          });
-          return yield* continueFailedTurn(terminal, nativeThreadId, { targetEffort }, announce);
+          const onRetryPending =
+            fallback.kind === "stalePin"
+              ? Effect.void
+              : Effect.gen(function* () {
+                  const rejectedEffort =
+                    fallback.from ??
+                    (rejected.rejectedValue === CODEX_PERSISTENT_WIRE_EFFORT
+                      ? "persistent"
+                      : rejected.rejectedValue);
+                  if (explicitEffort !== targetEffort) {
+                    yield* emitProviderEvent({
+                      type: "thread_model_selection.updated",
+                      driver: CODEX_PROVIDER,
+                      threadId: context.projectionThreadId,
+                      instanceId: adapterOptions.instanceId,
+                      changes: [
+                        {
+                          id: "reasoningEffort",
+                          ...(explicitEffort === undefined ? {} : { from: explicitEffort }),
+                          to: targetEffort,
+                        },
+                      ],
+                    });
+                  }
+                  yield* emitSystemNotice(context, `reasoning-effort:${context.providerTurnId}`, {
+                    title: "Switched reasoning effort",
+                    message: `Codex rejected ${reasoningEffortLabel(rejectedEffort)} for ${modelSelection.model}. Retrying with ${reasoningEffortLabel(targetEffort)}.`,
+                  });
+                });
+          return yield* continueFailedTurn(
+            terminal,
+            nativeThreadId,
+            { targetEffort },
+            onRetryPending,
+          );
         });
+
+        const detectAndMarkUnsupportedEffort = (
+          terminal: CodexTurnTerminal,
+          nativeThreadId: string,
+        ) => {
+          const rejected = [
+            terminal.failureMessage,
+            terminal.failureDetails,
+            terminal.context.latestProviderFailure?.nativeMessage,
+            terminal.context.latestProviderFailure?.failure.message,
+          ]
+            .map((text) => parseCodexUnsupportedReasoningEffort(text))
+            .find((parsed) => parsed !== undefined);
+          if (rejected !== undefined) threadsNeedingReload.add(nativeThreadId);
+          return rejected;
+        };
 
         // Continue persisted history with empty input instead of resending the user message.
         const retryTerminalFailure = Effect.fn("CodexAdapterV2.retryTerminalFailure")(function* (
@@ -8591,16 +8613,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
           if (terminal.status !== "failed" || context.subagent !== null || nativeThreadId == null)
             return false;
-          const rejected = [
-            terminal.failureMessage,
-            terminal.failureDetails,
-            context.latestProviderFailure?.nativeMessage,
-            context.latestProviderFailure?.failure.message,
-          ]
-            .map((text) => parseCodexUnsupportedReasoningEffort(text))
-            .find((parsed) => parsed !== undefined);
-          // Marked even when this run is not retried, so the next turn still reloads the thread.
-          if (rejected !== undefined) threadsWithInvalidEffortPin.add(nativeThreadId);
+          const rejected = detectAndMarkUnsupportedEffort(terminal, nativeThreadId);
           if (
             context.input.message.attachments.length === 0 &&
             context.input.message.text.trim().toLowerCase() === "/compact"
@@ -8621,7 +8634,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.gen(function* () {
               if ((yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context) return true;
               if (context.turnRetryPending !== undefined) return true;
-              if ((yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId))
+              if (
+                goalStops.has(nativeThreadId) ||
+                (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
+              )
                 return false;
               if (rejected !== undefined) {
                 return yield* retryUnsupportedReasoningEffort(terminal, nativeThreadId, rejected);
@@ -9029,26 +9045,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
-            const invalidEffortPin = threadsWithInvalidEffortPin.has(threadId);
-            // Reloading without the server list loses the user's disabled MCP overrides. Only a
-            // rejected effort, which fails every turn, is worth that.
-            if (
-              invalidEffortPin ||
-              (pinned !== undefined &&
-                mcpServerNames !== undefined &&
-                (pinned.backgroundCompaction !== asyncCompaction ||
-                  [...pinned.servers].some((name) => !mcpServerNames.all.includes(name))))
-            ) {
-              // Only a fresh load drops the removed server's override, changes async compaction,
-              // or forgets a rejected effort. Like withLoadedThread, an MCP or compaction reload
-              // resumes with the thread's saved model and cwd.
+            const needsEffortReload = threadsNeedingReload.has(threadId);
+            // Reloading without the server list loses the user's disabled MCP overrides.
+            const needsConfigReload =
+              pinned !== undefined &&
+              mcpServerNames !== undefined &&
+              (pinned.backgroundCompaction !== asyncCompaction ||
+                [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)));
+            if (needsEffortReload || needsConfigReload) {
               const closing = yield* unsubscribeNativeThread(threadId);
-              // The pinned effort lives on the loaded thread until Codex closes it.
-              if (invalidEffortPin) {
+              if (needsEffortReload) {
                 yield* Deferred.await(closing).pipe(Effect.timeoutOption("10 seconds"));
               }
               clearThreadPins(threadId);
               const names = mcpServerNames ?? NO_CODEX_MCP_SERVER_NAMES;
+              const effortReloadOverrides = needsEffortReload
+                ? {
+                    modelSelection: turnInput.modelSelection,
+                    runtimePolicy: turnInput.runtimePolicy,
+                  }
+                : {};
               yield* resumeNativeThread(threadId, names, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
@@ -9056,20 +9072,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: turnInput.threadId,
                   mcpSession,
                   mcpServerNames: names,
-                  ...(invalidEffortPin
-                    ? {
-                        modelSelection: turnInput.modelSelection,
-                        runtimePolicy: turnInput.runtimePolicy,
-                      }
-                    : {}),
+                  ...effortReloadOverrides,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
               }).pipe(
                 withAppServerDeadline("thread/resume"),
-                // The thread is unloaded now, so the next turn must load it again.
                 Effect.onError(() =>
                   Effect.sync(() => {
-                    if (invalidEffortPin) threadsWithInvalidEffortPin.add(threadId);
+                    if (needsEffortReload) threadsNeedingReload.add(threadId);
                   }),
                 ),
               );
