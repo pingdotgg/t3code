@@ -96,3 +96,39 @@ it("fits a retried TIFF to the pane and follows later resizes", async () => {
     expect(host.querySelector("img")?.getBoundingClientRect().width).toBeCloseTo(308);
   });
 });
+
+it("zooms the image on a trackpad pinch instead of the whole app", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(1600, 900)} name="wide.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const image = host.querySelector("img")!;
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
+  await expect.element(screen.getByText("29%")).toBeVisible();
+
+  // Chromium and Electron send a pinch as a ctrl wheel.
+  const pinch = new WheelEvent("wheel", {
+    deltaY: -50,
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  image.dispatchEvent(pinch);
+  expect(pinch.defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeGreaterThan(468));
+
+  // Safari sends gesture events with a cumulative scale.
+  const before = image.getBoundingClientRect().width;
+  for (const [type, scale] of [
+    ["gesturestart", 1],
+    ["gesturechange", 0.5],
+  ] as const) {
+    const gesture = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(gesture, { scale });
+    image.dispatchEvent(gesture);
+    expect(gesture.defaultPrevented).toBe(true);
+  }
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeLessThan(before));
+});
