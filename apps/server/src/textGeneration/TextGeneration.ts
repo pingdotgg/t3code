@@ -93,20 +93,15 @@ export const make = Effect.gen(function* () {
         selection,
       );
     }
-    const instances = yield* registry.listInstances;
-    const snapshots = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
-    const investigates = (instanceId: string) =>
-      instances.some(
-        (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
-      );
+    const selectedInstance = yield* registry.getInstance(selection.instanceId);
+    const selected = selectedInstance ? yield* selectedInstance.snapshot.getSnapshot : undefined;
     const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
-    const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
       operation === "generateReviewGuide" &&
       (textGenerator !== undefined ||
-        (selected !== undefined && !investigates(selected.instanceId)));
+        (selectedInstance !== undefined && selectedInstance.investigatesCheckout !== true));
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
       cannotInvestigate ||
@@ -131,6 +126,14 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+      const instances = yield* registry.listInstances;
+      const snapshots = yield* Effect.forEach(
+        instances.filter(
+          (instance) =>
+            operation !== "generateReviewGuide" || instance.investigatesCheckout === true,
+        ),
+        (instance) => instance.snapshot.getSnapshot,
+      );
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -148,7 +151,6 @@ export const make = Effect.gen(function* () {
               isProviderTextGenerationCapable(provider) &&
               provider.models.find((candidate) => candidate.slug === model)
                 ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || investigates(instanceId)) &&
               !exhaustedUsageWindow(provider, now, model)
             );
           },
