@@ -1133,6 +1133,29 @@ export function resolveServerConfigValue(
 }
 
 /**
+ * Sets the file limit to what this client may upload over its current route. A projection can
+ * outlive its socket, so only the current session's config can offer more than the usual cap.
+ */
+export function withRouteFileUploadLimit(
+  config: ServerConfig,
+  initialConfig: ServerConfig | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): ServerConfig {
+  const { environment } = config;
+  const advertised = environment.capabilities.fileAttachments;
+  if (advertised === undefined) return config;
+  const offer = initialConfig?.environment.capabilities.fileAttachments;
+  const maxUploadBytes = directFileAttachmentUploadBytes(
+    offer?.maxUploadBytes ?? advertised.maxUploadBytes,
+    offer !== undefined && isDirectUploadConnection(connection, offer.tailscalePeer),
+  );
+  if (maxUploadBytes === advertised.maxUploadBytes) return config;
+  const fileAttachments = { ...advertised, maxUploadBytes };
+  const capabilities = { ...environment.capabilities, fileAttachments };
+  return { ...config, environment: { ...environment, capabilities } };
+}
+
+/**
  * The provider-wide fields a workspace snapshot builds on. A live session, a sign-out, a
  * /usage-limits change, or a server rescan that changed the skills shows up here, so a snapshot
  * fetched before it no longer applies.
@@ -1375,26 +1398,15 @@ export function createServerEnvironmentAtoms<R, E>(
         () => null,
       );
       const initial = get(options.initialConfigValueAtom(environmentId));
-      let config = resolveServerConfigValue(projection, initial);
-      if (config === null) return null;
-      const { environment } = config;
-      const advertised = environment.capabilities.fileAttachments;
-      if (options.fileUploadConnectionAtom && advertised) {
-        // A projection can outlive its socket. Only the current session can offer a larger limit.
-        const files = initial?.environment.capabilities.fileAttachments;
-        const connection = files
-          ? Option.getOrNull(get(options.fileUploadConnectionAtom(environmentId)))
-          : null;
-        const maxUploadBytes = directFileAttachmentUploadBytes(
-          files?.maxUploadBytes ?? advertised.maxUploadBytes,
-          isDirectUploadConnection(connection, files?.tailscalePeer),
-        );
-        if (maxUploadBytes !== advertised.maxUploadBytes) {
-          const fileAttachments = { ...advertised, maxUploadBytes };
-          const capabilities = { ...environment.capabilities, fileAttachments };
-          config = { ...config, environment: { ...environment, capabilities } };
-        }
-      }
+      const resolved = resolveServerConfigValue(projection, initial);
+      if (resolved === null) return null;
+      const config = options.fileUploadConnectionAtom
+        ? withRouteFileUploadLimit(
+            resolved,
+            initial,
+            Option.getOrNull(get(options.fileUploadConnectionAtom(environmentId))),
+          )
+        : resolved;
       const merged = withFetchedWorkspaceSnapshots(
         config,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
