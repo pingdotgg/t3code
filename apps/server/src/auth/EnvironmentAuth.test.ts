@@ -261,6 +261,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           expect(
             (yield* serverAuth.listPairingLinks()).some((link) => link.connectDeviceRequest),
           ).toBe(false);
+          // The denial outlives its ten-minute credential, but only for a day.
+          yield* TestClock.adjust("23 hours");
+          const dayAfterDeny = yield* serverAuth.issueConnectCredential({
+            proofKeyThumbprint: deviceKey,
+            requireApproval: true,
+          });
+          expect(dayAfterDeny.credential).toBe(afterRevoke.credential);
+          // Still in the future, or the relay rejects the signed mint response.
+          expect(dayAfterDeny.expiresAt.epochMilliseconds).toBeGreaterThan(
+            (yield* DateTime.now).epochMilliseconds,
+          );
+          yield* TestClock.adjust("2 hours");
+          const afterDenyLapses = yield* serverAuth.issueConnectCredential({
+            proofKeyThumbprint: deviceKey,
+            requireApproval: true,
+          });
+          expect(afterDenyLapses.credential).not.toBe(afterRevoke.credential);
+          expect((yield* exchange(afterDenyLapses.credential).pipe(Effect.flip))._tag).toBe(
+            "ServerAuthConnectApprovalPendingError",
+          );
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
