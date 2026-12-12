@@ -1,10 +1,12 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { issueAssigneeSearchView } from "@t3tools/client-runtime/issue-selection";
 import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
 import { foldSearchText } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 
+import { useDebouncedValue } from "../../lib/useDebouncedValue.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { mergedIssueCandidates } from "../../state/forge.ts";
@@ -33,6 +35,29 @@ export function IssueFilterSearchScreen() {
   const needle = foldSearchText(query.trim());
   const labels = kind === "labels";
   const unoffered = unofferedIssueFilters(filters, known);
+  const queryText = useDebouncedValue(query.trim(), 250);
+  const searchScopes =
+    labels || queryText === ""
+      ? []
+      : known.assigneeSearch.map((target) => ({
+          ...target,
+          input: { ...target.input, query: queryText },
+        }));
+  const search = useAtomValue(mergedIssueCandidates.atom(searchScopes));
+  const people = issueAssigneeSearchView({
+    loaded: known.assignees,
+    searchable: !labels && known.assigneeSearch.length > 0,
+    query,
+    debouncedQuery: queryText,
+    search: { data: search, error: search.error, isPending: search.isPending },
+  });
+  const assigneesByLogin = new Map(people.candidates.map((actor) => [actor.login, actor]));
+  const held = unoffered.assignee;
+  if (held && !assigneesByLogin.has(held.login) && matches(needle, held.login, held.name)) {
+    assigneesByLogin.set(held.login, { ...held, id: held.login, avatarUrl: null });
+  }
+  const answerIsCurrent = !labels && query.trim() === queryText && queryText !== "";
+  const loadError = (answerIsCurrent ? search.error : null) ?? known.error;
   const candidates = labels
     ? [
         ...unoffered.labels.map((name) => ({ name, description: null, color: null })),
@@ -46,22 +71,17 @@ export function IssueFilterSearchScreen() {
           leading: <LabelDot color={labelColor(label.color)} />,
           selected: filters.labels.includes(label.name),
         }))
-    : [
-        ...(unoffered.assignee ? [{ ...unoffered.assignee, avatarUrl: null }] : []),
-        ...known.assignees,
-      ]
-        .filter((actor) => matches(needle, actor.login, actor.name))
-        .map((actor) => ({
-          key: actor.login,
-          title: actor.login,
-          ...(actor.name ? { subtitle: actor.name } : {}),
-          leading: actor.avatarUrl ? (
-            <RemoteImage url={actor.avatarUrl} size={24} />
-          ) : (
-            <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
-          ),
-          selected: filters.assignee?.login === actor.login,
-        }));
+    : [...assigneesByLogin.values()].map((actor) => ({
+        key: actor.login,
+        title: actor.login,
+        ...(actor.name ? { subtitle: actor.name } : {}),
+        leading: actor.avatarUrl ? (
+          <RemoteImage url={actor.avatarUrl} size={24} />
+        ) : (
+          <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
+        ),
+        selected: filters.assignee?.login === actor.login,
+      }));
   const loaded = labels ? known.labels.length > 0 : known.assignees.length > 0;
   return (
     <IssueCandidatesScreen
@@ -71,11 +91,14 @@ export function IssueFilterSearchScreen() {
       onQueryChange={setQuery}
       candidates={candidates}
       allowed
-      notice={candidates.length > 0 ? known.error : null}
-      pending={known.isPending && !loaded}
-      loadError={known.error}
-      onRetry={() => mergedIssueCandidates.retry(appAtomRegistry, scopes)}
-      truncated={known.truncated}
+      notice={candidates.length > 0 ? loadError : null}
+      pending={(known.isPending && !loaded) || (!labels && people.pending)}
+      loadError={loadError}
+      onRetry={() => {
+        mergedIssueCandidates.retry(appAtomRegistry, scopes);
+        if (answerIsCurrent) mergedIssueCandidates.retry(appAtomRegistry, searchScopes);
+      }}
+      truncated={known.truncated || (answerIsCurrent && search.truncated)}
       onToggle={(key) => {
         if (labels) {
           setFilters({
@@ -86,7 +109,7 @@ export function IssueFilterSearchScreen() {
           });
           return;
         }
-        const actor = known.assignees.find((candidate) => candidate.login === key);
+        const actor = assigneesByLogin.get(key);
         setFilters({
           ...filters,
           assignee:
