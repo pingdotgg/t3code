@@ -547,7 +547,7 @@ it("rename and unread shortcuts ignore closed dialogs but stop for open dialogs 
     expect(unreadCommands()).toHaveLength(before);
     dialog.setAttribute("data-closed", "");
     await userEvent.keyboard("{F8}");
-    await expect.poll(unreadCommands).toHaveLength(before + 1);
+    await vi.waitFor(() => expect(unreadCommands()).toHaveLength(before + 1));
     await userEvent.keyboard("{F7}");
     await expect.element(title).toBeVisible();
     await title.click();
