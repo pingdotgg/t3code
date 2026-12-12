@@ -3033,6 +3033,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
+  const startDictation = () => {
+    if (isComposerCollapsedMobile) expandMobileComposerStable();
+    void speechInput.start();
+  };
+  const startDictationStable = useStableCallback(startDictation);
   const showsSpeechAction = speechInput.available || speechUnavailableReason !== null;
   const speechButton = showsSpeechAction ? (
     <ComposerSpeechButton
@@ -3040,10 +3045,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       shortcutLabel={dictationShortcutLabel}
       disabled={dictationDisabled || speechInput.busyElsewhere || speechDownload !== null}
       unavailableReason={speechUnavailableReason}
-      onStart={() => {
-        if (isComposerCollapsedMobile) expandMobileComposerStable();
-        void speechInput.start();
-      }}
+      onStart={startDictationStable}
       dictation={{
         ownerKey: dictationOwnerKey,
         onStop: () => void speechInput.stop(),
@@ -4513,7 +4515,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         errorAction={speechInput.state.errorAction}
         disabled={dictationDisabled}
         cancelShortcutLabel="Esc"
-        onRetry={() => void speechInput.start()}
+        onRetry={startDictationStable}
         onDismiss={() => speechInput.cancel()}
       />
     ) : null;
@@ -4737,7 +4739,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </span>
               </div>
             ) : null}
-            {isMobileViewport && !isComposerCollapsedMobile && voiceError ? (
+            {isMobileViewport && voiceError ? (
               <div className="flex justify-end px-2 pt-2">{voiceError}</div>
             ) : null}
             {showCollapsedMobilePromptRow ? (
