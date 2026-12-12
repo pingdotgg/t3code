@@ -1,6 +1,7 @@
 import { MessageId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import { Story } from "effect/ui/testing";
+import { compileResolvedKeybindingRule } from "@t3tools/shared/keybindings";
 
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
@@ -8,6 +9,7 @@ import {
   CiteSelectionMessage,
   CiteSelectionReport,
   CiteSelectionToolbar,
+  pressesCiteShortcut,
 } from "./mounts.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -38,6 +40,7 @@ it("Ask in side chat keeps the selection while another side chat starts, as apps
       sideChatStarting,
     })
       .keepPending("settings")
+      .keepPending("config")
       .send(
         CiteSelectionMessage.Reported({
           report: CiteSelectionReport.Selected({ citation, placement }),
@@ -50,4 +53,29 @@ it("Ask in side chat keeps the selection while another side chat starts, as apps
   const idle = asked(false);
   assert.isNull(idle.model.shown);
   idle.emitted(CiteSelectionEvents.AskedInSideChat({ citation }));
+});
+
+it("the Cite Selection shortcut presses Cite, as apps/web (#52017)", () => {
+  const story = Story.start(CiteSelectionToolbar, { environmentId: memoryEnvironmentId, threadId })
+    .keepPending("settings")
+    .keepPending("config")
+    .send(
+      CiteSelectionMessage.Reported({
+        report: CiteSelectionReport.Selected({ citation, placement }),
+      }),
+    )
+    .send(CiteSelectionMessage.Reported({ report: CiteSelectionReport.PressedCiteShortcut() }));
+  assert.isNull(story.model.shown);
+  story.emitted(CiteSelectionEvents.Cited({ citation }));
+});
+
+it("the Cite Selection shortcut runs in a field only while its chat holds the selection, as apps/web (#52017, #53962)", () => {
+  const rule = compileResolvedKeybindingRule({ key: "alt+q", command: "chat.citeSelection" });
+  assert.isNotNull(rule);
+  const keybindings = rule === null ? [] : [rule];
+  const press = { key: "q", code: "KeyQ", meta: false, ctrl: false, shift: false, alt: true };
+  assert.isTrue(pressesCiteShortcut(press, keybindings, () => false));
+  assert.isFalse(pressesCiteShortcut({ ...press, editable: true }, keybindings, () => false));
+  assert.isTrue(pressesCiteShortcut({ ...press, editable: true }, keybindings, () => true));
+  assert.isFalse(pressesCiteShortcut({ ...press, alt: false }, keybindings, () => true));
 });

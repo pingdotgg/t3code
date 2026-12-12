@@ -11,6 +11,7 @@ import {
   ReadAloudSettings,
   EnvironmentId,
   MessageId,
+  ResolvedKeybindingsConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
@@ -37,6 +38,8 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LucideIcon, Toast } from "../../ui/index.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { type KeyPressLike, keybindingsOf, resolveShortcutCommand } from "../../lib/keybindings.ts";
 import { ReadAloud } from "../../services/ReadAloud.ts";
 import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
 import { AsyncResult } from "effect/reactivity";
@@ -247,8 +250,44 @@ export const CiteSelectionReport = UiSchema.TaggedEnum({
   Cleared: {},
   /** Tab from the selection moves to the toolbar, as apps/web's does. */
   RequestedFocus: {},
+  /** The Cite Selection shortcut (`chat.citeSelection`), which presses Cite. */
+  PressedCiteShortcut: {},
 });
 type CiteSelectionReport = typeof CiteSelectionReport.Type;
+
+const EDITABLE_SELECTOR = [
+  "input",
+  "textarea",
+  "select",
+  '[contenteditable=""]',
+  '[contenteditable="true"]',
+  '[contenteditable="plaintext-only"]',
+  '[role="textbox"]',
+].join(",");
+
+const isEditableTarget = (target: EventTarget | null) => {
+  let element = target instanceof Element ? target : null;
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+  return element !== null && element.closest(EDITABLE_SELECTOR) !== null;
+};
+
+/**
+ * apps/web's Cite Selection shortcut: whether a press runs `chat.citeSelection` for a selection.
+ * In an editable field it does only while that field's chat still holds the selection, as when a
+ * screen reader selects reply text with focus left in the composer.
+ */
+export const pressesCiteShortcut = (
+  press: KeyPressLike,
+  keybindings: ResolvedKeybindingsConfig,
+  selectionInTimeline: () => boolean,
+): boolean => {
+  const editableFocus = press.editable === true;
+  return (
+    resolveShortcutCommand(press, { keybindings, context: { editableFocus } }) ===
+      "chat.citeSelection" &&
+    (!editableFocus || selectionInTimeline())
+  );
+};
 
 /**
  * Watches the selections in the timeline's scroller (the host's parent) and reports each citable
@@ -256,7 +295,13 @@ type CiteSelectionReport = typeof CiteSelectionReport.Type;
  */
 export const WatchCiteSelection = Mount.makeStream(
   "WatchCiteSelection",
-  { args: { environmentId: EnvironmentId, threadId: ThreadId } },
+  {
+    args: {
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      keybindings: ResolvedKeybindingsConfig,
+    },
+  },
   (node: HTMLElement, initial, changes) =>
     Stream.callback<CiteSelectionReport>((queue) =>
       Effect.gen(function* () {
@@ -360,15 +405,35 @@ export const WatchCiteSelection = Mount.makeStream(
         };
         const focusActions = (event: KeyboardEvent) => {
           const target = button();
+          if (event.isComposing || event.defaultPrevented || target === null) return;
+          // Cite belongs to whichever visible timeline owns the selection, toolbar focus included.
+          if (
+            target.querySelector('[data-assistant-cite-action="enabled"]') !== null &&
+            pressesCiteShortcut(
+              {
+                key: event.key,
+                code: event.code,
+                meta: event.metaKey,
+                ctrl: event.ctrlKey,
+                shift: event.shiftKey,
+                alt: event.altKey,
+                editable: isEditableTarget(event.target),
+              },
+              args.keybindings,
+              () => captureAssistantTextSelection(viewport, document.getSelection()) !== null,
+            )
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            report(CiteSelectionReport.PressedCiteShortcut());
+            return;
+          }
           if (
             event.key !== "Tab" ||
             event.shiftKey ||
             event.altKey ||
             event.ctrlKey ||
             event.metaKey ||
-            event.isComposing ||
-            event.defaultPrevented ||
-            target === null ||
             target.querySelector("button:enabled") === null ||
             (event.target instanceof Node && target.contains(event.target))
           ) {
@@ -522,7 +587,14 @@ export const CiteSelectionToolbar = Html.component({
   message: CiteSelectionMessage,
   events: CiteSelectionEvents,
   reads: { i18n: I18n },
-  queries: { settings: { query: LiveClientSettings, args: () => ({}) } },
+  queries: {
+    settings: { query: LiveClientSettings, args: () => ({}) },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+  },
   // A selection belongs to the page it was made on.
   restore: false,
 })
@@ -542,6 +614,15 @@ export const CiteSelectionToolbar = Html.component({
                 preventScroll: true,
               }),
             );
+          },
+          PressedCiteShortcut: () => {
+            const shown = $.model.shown;
+            if (shown === null || shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+              return $;
+            }
+            return $.set({ shown: null })
+              .emit(CiteSelectionEvents.Cited({ citation: shown.citation }))
+              .run(ClearSelection.make());
           },
         }),
       PressedCite: ($) => {
@@ -608,6 +689,7 @@ export const CiteSelectionToolbar = Html.component({
           WatchCiteSelection({
             environmentId: h.props.environmentId,
             threadId: h.props.threadId,
+            keybindings: keybindingsOf(h.queries.config),
           }).pipe(Mount.map((report) => CiteSelectionMessage.Reported({ report }))),
         )
         .children(
@@ -638,6 +720,7 @@ export const CiteSelectionToolbar = Html.component({
                   onPress: CiteSelectionMessage.PressedCite(),
                 })
                   .ref(CiteButton)
+                  .attr("data-assistant-cite-action", tooLong ? "disabled" : "enabled")
                   .attr(
                     "aria-label",
                     tooLong
