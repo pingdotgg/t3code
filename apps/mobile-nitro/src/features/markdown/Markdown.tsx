@@ -26,7 +26,7 @@ import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./m
 /** A scroll container can remeasure after an image changes the markdown height. */
 export const MarkdownLayoutContext = createContext<(() => void) | undefined>(undefined);
 
-// Standalone images resolve their dimensions in React, outside the native markdown view.
+// React can change image dimensions or URLs without a native layout notification.
 export function useMarkdownImageLayout() {
   const onLayout = useContext(MarkdownLayoutContext);
   useLayoutEffect(() => onLayout?.());

@@ -631,6 +631,8 @@ function InlineResolvedMarkdown(props: {
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage) => React.ReactNode;
 }) {
+  // A rewritten URL can hit the native image cache without a load callback.
+  useMarkdownImageLayout();
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
   const onResolved = useCallback((href: string, signedUrl: string | null) => {
     setSignedByHref((prev) => {
