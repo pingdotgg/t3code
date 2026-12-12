@@ -2428,6 +2428,7 @@
   "7f4410b72f4ab572": ["Bêta : ", ["feature"]],
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
+  "bfe8496c33b2169d": "Compactage en arrière-plan",
   "6bcab932555ed08c": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "e16a9dad2a2b646f": "Connectez un environnement pour essayer ses bêtas.",
   "115808deb6cce3ae": "Bêta : Retours des agents",
@@ -4518,6 +4519,11 @@
     "La politique de ",
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
+  ],
+  "7f077a6f7a5a8548": [
+    "Prépare le contexte pendant que l’agent travaille avec ",
+    ["providers"],
+    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -8318,6 +8324,7 @@
   "8863b8ff85b21afd": "La transcription vocale n’est pas disponible.",
   "2f7255bb3a8f19cc": "L’accès au micro est nécessaire pour la saisie vocale.",
   "9f7fb2408b2b8d4c": "Impossible de démarrer l’enregistrement vocal.",
+  "a5f87c8cf33a6fcb": "Aucun microphone trouvé.",
   "1772cf06f647b1bf": "L’enregistrement vocal a été interrompu.",
   "5b8c82da953a2290": "La saisie vocale s’est arrêtée quand l’app est passée en arrière-plan.",
   "1d14864a4e15c953": "Impossible de terminer l’enregistrement vocal.",
@@ -11365,8 +11372,6 @@
   "52df2c66071357de": "Filtrer les fils par projet",
   "e0b74d6b4e32d3af": "Réinitialiser les filtres de fils",
   "f046283284b14165": "Ouvre les paramètres de l’environnement",
-  "c690eb4cecfe1ee0": "Afficher les fils de tous les environnements",
-  "95777969dc4e701b": "Afficher les fils de tous les projets",
   "c9490daa2b447b64": "Supprimer le brouillon ?",
   "002002033d8524aa": ["« ", ["title"], " » sera supprimé."],
   "1abf6226cbbaa6cb": "Abandonner",
@@ -12291,6 +12296,7 @@
   "b97458947ebf9019": "cloner dans des dossiers par hôte",
   "a9030c9eba6d00fd": "associer une machine",
   "1760c55a7a195c2c": "cache de clonage",
+  "356b52cd742988fa": "compactage en arrière-plan",
   "e35396ecf826c594": "Impossible d’importer le contenu partagé",
   "e081de9587c0d7b0": "Le contenu partagé n’a pas pu être enregistré.",
   "d7bbfa130e6339e5": "Annuler l’import",
@@ -14164,6 +14170,7 @@
     },
     " % utilisé à ce stade"
   ],
+  "675ace56292fd9f2": "Filtrer par projet",
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
   ],
@@ -14185,5 +14192,24 @@
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "1957ad8996a70911": [
+    "En file d’attente (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "verrouillée",
+        "mergeable": "prête à fusionner",
+        "other": "en attente des vérifications",
+        "queued": "en attente",
+        "unmergeable": "fusion impossible"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Retirer de la file d’attente",
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?"
 }

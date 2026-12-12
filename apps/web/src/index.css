@@ -255,6 +255,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     padding-left: var(--workspace-controls-left);
   }
 
+  /* A macOS thread pop-out has no sidebar, so its title bar starts after the native window buttons. */
+  [data-popout-window-buttons] .workspace-titlebar-inset-left {
+    padding-left: var(--desktop-window-controls-inset, 90px);
+  }
+
   [data-slot="sidebar-wrapper"][data-sidebar-side="right"][data-sidebar-state="collapsed"]:not(
       [data-sidebar-drag-state="expanded"]
     )
@@ -864,7 +869,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transparent
     );
   }
-  :root[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
+  body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
   :root {
