@@ -1155,6 +1155,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         needsUserAction?: boolean;
         stopping?: boolean;
         output: string;
+        /** Output read since the last emit; a running shell streams it instead of storing it. */
+        unsent?: string;
         cursor: number;
         startedAt?: DateTime.Utc;
         recoveredRunId?: RunId | null;
@@ -2051,6 +2053,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       settled = false,
     ) {
       let { cursor, output } = snapshot;
+      let added = "";
       // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
       for (let page = 0; page < (settled ? 5 : 4); page++) {
         const { data } = yield* client.shell.output({
@@ -2060,6 +2063,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           limit: 65536,
         });
         output += data.output;
+        added += data.output;
         const start = Math.max(0, output.length - 262144);
         output = output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
         const previous = cursor;
@@ -2068,10 +2072,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (settled && data.size - data.cursor > 262144) {
           cursor = data.size - 262144;
           output = "";
+          added = "";
         }
       }
-      return { cursor, output };
+      return { cursor, output, added };
     }, Effect.timeout(INVENTORY_TIMEOUT));
+
+    const takeShellOutput = (
+      shell: { output: string; unsent?: string; cursor: number },
+      next: { readonly cursor: number; readonly output: string; readonly added: string },
+    ) => {
+      shell.cursor = next.cursor;
+      shell.output = next.output;
+      shell.unsent = (shell.unsent ?? "") + next.added;
+    };
 
     const readShellOutput = Effect.fn("OpenCode2Adapter.readShellOutput")(function* (
       id: string,
@@ -2079,7 +2093,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return;
-      const output = yield* fetchShellOutput(
+      const next = yield* fetchShellOutput(
         id,
         {
           directory: shell.state.directory,
@@ -2088,7 +2102,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         },
         settled,
       );
-      Object.assign(shell, output);
+      takeShellOutput(shell, next);
     });
 
     const emitShell = Effect.fnUntraced(function* (
@@ -2098,6 +2112,34 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return;
+      const row =
+        shell.turn !== undefined && shell.toolId !== undefined && shell.tool !== undefined
+          ? {
+              threadId: shell.turn.input.threadId,
+              nativeItemId: `${shell.turn.scope}${shell.toolId}`,
+            }
+          : {
+              threadId: shell.state.providerThread.appThreadId ?? input.threadId,
+              nativeItemId: id,
+            };
+      // A stored row per poll would hold the whole retained tail; the hub keeps live output instead.
+      // The first row's output is streamed too, so the hub's tail starts where the row's does.
+      const stream = (chunk: string) =>
+        chunk.length === 0
+          ? Effect.void
+          : emit({
+              type: "command_output.delta",
+              driver,
+              threadId: row.threadId,
+              itemId: idAllocator.derive.turnItemFromProviderItem({
+                driver,
+                nativeItemId: row.nativeItemId,
+              }),
+              chunk,
+            });
+      const unsent = shell.unsent ?? "";
+      delete shell.unsent;
+      if (status === "running" && shell.published === true) return yield* stream(unsent);
       if (shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined) {
         const updatedAt = yield* DateTime.now;
         yield* emit({
@@ -2126,6 +2168,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           },
         });
         shell.published = true;
+        if (status === "running") yield* stream(shell.output);
         return;
       }
       shell.turn.tools.set(shell.toolId, shell.tool);
@@ -2136,6 +2179,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
       shell.turn.tools.delete(shell.toolId);
       shell.published = true;
+      if (status === "running") yield* stream(shell.output);
     });
 
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
@@ -4256,7 +4300,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   )
                     return;
                   if (next.cursor <= shell.cursor) return;
-                  Object.assign(shell, next);
+                  takeShellOutput(shell, next);
                   yield* emitShell(snapshot.id, "running");
                 }),
               ),

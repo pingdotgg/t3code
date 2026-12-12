@@ -1092,6 +1092,71 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
+  it.effect("stores a background shell's launch output once and streams it to live viewers", () =>
+    Effect.gen(function* () {
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        event("session.tool.input.started", { ...tool, name: "shell" }),
+        event("session.tool.called", {
+          ...tool,
+          name: "shell",
+          input: { command: "vp run dev", background: true },
+          executed: false,
+        }),
+        event(
+          "session.tool.success",
+          {
+            ...tool,
+            content: [{ type: "text", text: "Launched" }],
+            metadata: { shellID: "sh_banner" },
+            executed: false,
+          },
+          undefined,
+          2,
+        ),
+        out("shell.output", "<any>"),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "ready\n", cursor: 6, size: 6, truncated: false },
+        }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(withLineage(thread));
+      const collected = yield* Fiber.join(events);
+      // The hub's tail replaces the stored output for viewers, so it must start with the same text.
+      const launched = collected.findIndex(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "command_execution" &&
+          event.turnItem.output === "ready\n",
+      );
+      const row = collected[launched];
+      assert(row?.type === "turn_item.updated");
+      assert.equal(row.turnItem.status, "running");
+      assert.deepEqual(
+        collected.filter((event) => event.type === "command_output.delta"),
+        [
+          {
+            type: "command_output.delta",
+            driver: row.driver,
+            threadId: row.turnItem.threadId,
+            itemId: row.turnItem.id,
+            chunk: "ready\n",
+          },
+        ],
+      );
+      assert.equal(collected[launched + 1]?.type, "command_output.delta");
+    }),
+  );
+
   it.effect.each([
     "shell",
     "job",
