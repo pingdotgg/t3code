@@ -4131,12 +4131,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           yield* runGit(repoDir, ["add", file]);
           yield* runGit(repoDir, ["commit", "-m", file]);
         });
-      const createPr = (manager: GitManager.GitManager["Service"]) =>
+      const createPr = (manager: GitManager.GitManager["Service"], baseBranch?: string) =>
         manager.createPullRequest({
           cwd: repoDir,
           projectId: ProjectId.make("project-1"),
           title: "Feature",
           body: "Body",
+          ...(baseBranch ? { baseBranch } : {}),
         });
 
       // Commits on the base branch are never pushed to it.
@@ -4147,13 +4148,29 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(error.message).toContain("main is the base branch");
       expect(yield* readOrigin("main")).toBe(originMain);
       expect(created(onBase.providerCalls)).toEqual([]);
-      yield* runGit(repoDir, ["reset", "--hard", "origin/main"]);
+
+      // An explicit base other than the current branch makes it an ordinary head.
+      const toProduction = yield* makeManager();
+      expect((yield* createPr(toProduction.manager, "production")).status).toBe("created");
+      expect(yield* readOrigin("main")).not.toBe(originMain);
+      expect(created(toProduction.providerCalls)).toEqual([
+        { baseRefName: "production", headSelector: "main" },
+      ]);
 
       // A push to a separate push remote leaves the upstream behind, and still opens the PR.
       yield* runGit(repoDir, ["checkout", "-b", "topic"]);
       yield* commit("topic.txt");
       yield* runGit(repoDir, ["push", "-u", "origin", "topic"]);
       yield* commit("late.txt");
+
+      // An explicit base equal to the current branch is refused before the push.
+      const originTopic = yield* readOrigin("topic");
+      const toTopic = yield* makeManager({ providerScenario: { prListSequence: [[]] } });
+      const sameBase = yield* Effect.flip(createPr(toTopic.manager, "topic"));
+      expect(sameBase.message).toContain("topic is the base branch");
+      expect(yield* readOrigin("topic")).toBe(originTopic);
+      expect(created(toTopic.providerCalls)).toEqual([]);
+
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
         "origin",
