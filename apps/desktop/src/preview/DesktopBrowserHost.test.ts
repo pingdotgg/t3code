@@ -986,7 +986,13 @@ describe("DesktopBrowserHost", () => {
         expect(yield* Queue.take(replies)).toBe(3);
         const agent = { guid: "agent", state: "completed" };
         const copy = vi.fn(() => Effect.void);
-        debuggee.emit("Page.downloadWillBegin", { guid: "agent" });
+        debuggee.emit("Page.frameStartedNavigating", {
+          frameId: "MAIN",
+          navigationType: "differentDocument",
+        });
+        // A press while the response is in flight did not start this download either.
+        debuggee.tab.webContents.emit("before-input-event", {}, { type: "keyDown" });
+        debuggee.emit("Page.downloadWillBegin", { guid: "agent", frameId: "MAIN" });
         // A press after Chromium announces this download belongs to the next one.
         debuggee.tab.webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
         expect(
