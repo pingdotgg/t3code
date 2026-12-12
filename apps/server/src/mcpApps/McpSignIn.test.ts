@@ -12,6 +12,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
@@ -21,6 +22,11 @@ import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionMana
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSignIn from "./McpSignIn.ts";
+
+class ProviderUnavailable extends Schema.TaggedError<ProviderUnavailable>()(
+  "ProviderUnavailable",
+  {},
+) {}
 
 const threadId = ThreadId.make("thread-a");
 const providerThreadId = ProviderThreadId.make("provider-thread-a");
@@ -32,6 +38,8 @@ const harness = (options: {
   readonly enabled: boolean;
   /** T3's discovery finds no OAuth sign-in for the server. */
   readonly t3CantSignIn?: boolean;
+  /** The agent's own sign-in fails with an error that isn't a sign-in error. */
+  readonly nativeStartFails?: boolean;
   /** T3 refused where the server sends its sign-in. */
   readonly untrusted?: boolean;
   /** Settings no longer have the server the route was recorded for. */
@@ -77,7 +85,7 @@ const harness = (options: {
                   server: server.name,
                   detail: options.untrusted
                     ? "logs sends its sign-in to a server it doesn't trust."
-                    : "logs doesn't offer an OAuth sign-in.",
+                    : "logs needs a client you register with it. Add its client ID (and secret) to the server.",
                   ...(options.untrusted ? { untrusted: true } : {}),
                 }),
               )
@@ -123,10 +131,12 @@ const harness = (options: {
           Effect.succeedSome({
             mcpSignIn: {
               start: () =>
-                Effect.sync(() => {
-                  calls.native.push("start");
-                  return { authorizationUrl: "https://agent.example/authorize" };
-                }),
+                options.nativeStartFails
+                  ? Effect.fail(new ProviderUnavailable())
+                  : Effect.sync(() => {
+                      calls.native.push("start");
+                      return { authorizationUrl: "https://agent.example/authorize" };
+                    }),
               complete: () => Effect.sync(() => void calls.native.push("complete")),
               ...(options.noReconnect
                 ? {}
@@ -183,6 +193,14 @@ it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the s
       assert.deepStrictEqual(calls.t3Completed, []);
       assert.strictEqual(calls.released, 0);
     }
+  }),
+);
+
+it.effect("keeps T3's reason when the agent's own sign-in also fails", () =>
+  Effect.gen(function* () {
+    const { signIn } = harness({ enabled: true, t3CantSignIn: true, nativeStartFails: true });
+    const error = yield* Effect.flip((yield* signIn).start(input));
+    assert.include(error.detail, "needs a client you register with it");
   }),
 );
 
