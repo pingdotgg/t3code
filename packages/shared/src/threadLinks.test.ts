@@ -182,6 +182,28 @@ describe("thread links", () => {
         () => "New",
       ),
     ).toBe("Note [x `a](b)` see [New](t3-thread://v2/local/t1) in `src/app.ts`");
+    const htmlBlock = "2. Intro\n\n<pre>\nExample `<t3-thread://v2/local/t1>`\n</pre>";
+    expect(threadLinkRefs(htmlBlock, local)).toEqual([]);
+    expect(relabelThreadLinks(htmlBlock, local, () => "New")).toBe(htmlBlock);
+  });
+
+  it("keeps multiline code literal across non-interrupting list markers", () => {
+    for (const markdown of [
+      ["Use `example", "2. item"],
+      ["> Use `example", "> 10) item"],
+      ["Use `example", "+ "],
+      ["Use `example", "* \t"],
+    ]) {
+      const source = [...markdown, "<t3-thread://v2/local/t1> end`"].join("\n");
+      expect(threadLinkRefs(source, local)).toEqual([]);
+      expect(relabelThreadLinks(source, local, () => "New")).toBe(source);
+    }
+
+    const nextItem = "1. Use `example\n2. See <t3-thread://v2/env-1/t1> and `code`";
+    expect(threadLinkRefs(nextItem, local)).toEqual([ref("env-1", "t1")]);
+    expect(relabelThreadLinks(nextItem, local, () => "New")).toBe(
+      nextItem.replace("<t3-thread://v2/env-1/t1>", "[New](t3-thread://v2/env-1/t1)"),
+    );
   });
 
   it("lists the threads a message's links can name, outside code", () => {
