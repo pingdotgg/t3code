@@ -23,7 +23,7 @@ import * as BotLaneStateStore from "../assistant/BotLaneStateStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import { IDLE_COMPACTION_MESSAGE_ID_PREFIX, idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -212,7 +212,7 @@ export const make = Effect.gen(function* () {
           type: "message.dispatch",
           // One compaction per completed run, even across duplicate events.
           commandId: CommandId.make(`server:idle-compact:${threadId}:${run.id}`),
-          messageId: MessageId.make(`idle-compact:${threadId}:${run.id}`),
+          messageId: MessageId.make(`${IDLE_COMPACTION_MESSAGE_ID_PREFIX}${threadId}:${run.id}`),
           threadId,
           text: IDLE_COMPACTION_TEXT,
           attachments: [],

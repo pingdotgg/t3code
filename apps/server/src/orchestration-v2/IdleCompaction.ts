@@ -11,6 +11,8 @@ const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
 
+export const IDLE_COMPACTION_MESSAGE_ID_PREFIX = "idle-compact:";
+
 export type IdleCompactionRecords = Pick<
   OrchestrationV2ThreadProjection,
   | "thread"
