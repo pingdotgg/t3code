@@ -3,7 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { readStoredText, storedJson } from "../../lib/storage.ts";
+import { readStoredText, storedJson, storedString } from "../../lib/storage.ts";
 import { appsWebPersistedState } from "./appsWebPanels.ts";
 
 const DiffSelection = Schema.Struct({
@@ -27,6 +27,30 @@ export const storedDiffSelection = (threadKey: string) =>
   storedJson(`t3code.effect.diffPanel.selection.${threadKey}`, DiffSelection);
 
 const APPS_WEB_DIFF_PANEL_KEY = "t3code:diff-panel-state:v1";
+
+/** The scope picked last in the panel's menu, as apps/web's `defaultScope`; threads without their own pick open on it. */
+const DiffDefaultScope = Schema.Literals(["branch", "unstaged", "latest-turn"]);
+export type DiffDefaultScope = typeof DiffDefaultScope.Type;
+
+export const storedDiffDefaultScope = storedString(
+  "t3code.effect.diffPanel.defaultScope",
+  DiffDefaultScope,
+);
+
+const decodeDefaultScope = Schema.decodeUnknownOption(
+  Schema.Struct({ defaultScope: DiffDefaultScope }),
+);
+
+/** This app's default scope, else apps/web's, else the branch. */
+export const readDiffDefaultScope = (): DiffDefaultScope =>
+  Option.match(storedDiffDefaultScope.read(), {
+    onSome: (scope) => scope,
+    onNone: () =>
+      Option.match(
+        decodeDefaultScope(appsWebPersistedState(readStoredText(APPS_WEB_DIFF_PANEL_KEY))),
+        { onNone: () => "branch", onSome: (state) => state.defaultScope },
+      ),
+  });
 
 /** A turn kept by its run, as apps/web keeps it, until the thread's turns load: `run:<id>`. */
 export const RUN_SCOPE_PREFIX = "run:";

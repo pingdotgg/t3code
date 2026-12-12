@@ -120,9 +120,12 @@ import { DiffFileHeaderSkeleton, DiffPanelLoadingState } from "./diffSkeletons.t
 import { failureReason } from "../../lib/failureReason.ts";
 import { storedJson } from "../../lib/storage.ts";
 import {
+  type DiffDefaultScope,
   isTurnScope,
+  readDiffDefaultScope,
   readDiffSelection,
   RUN_SCOPE_PREFIX,
+  storedDiffDefaultScope,
   storedDiffSelection,
 } from "./diffSelection.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
@@ -294,7 +297,8 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   OpenedCommitMenu: {},
   DismissedCommitMenu: {},
   ObservedTurns: { turns: Schema.Array(CheckpointTurn) },
-  PickedScope: { scope: Schema.String },
+  /** `fromMenu`: the reader's pick in the scope menu, which becomes the default for other threads. */
+  PickedScope: { scope: Schema.String, fromMenu: Schema.optional(Schema.Boolean) },
   PressedRefresh: {},
   LoadedDiff: {},
   SettledFilePatch: {},
@@ -1092,6 +1096,13 @@ const persistView = (props: DiffPanelProps, model: Pick<DiffPanelModel, "collaps
     state: { collapsed: model.collapsed, anchors: model.anchors },
   });
 
+/** apps/web's default selection: its latest turn falls back to the branch while it has none. */
+const defaultScopeOf = (props: Pick<DiffPanelProps, "turnCount">, scope: DiffDefaultScope) =>
+  scope === "latest-turn" ? (props.turnCount >= 1 ? `turn:${props.turnCount}` : "branch") : scope;
+
+/** The scope menu's "Latest turn", told apart from the same turn picked in the Turn submenu. */
+const LATEST_TURN_ITEM = "latest";
+
 const restorableScope = (props: DiffPanelProps, scope: string) => {
   // The checkpointed turns arrive after the panel opens, so any saved turn is kept.
   if (scope.startsWith("turn:")) return Number(scope.slice(5)) >= 1;
@@ -1410,7 +1421,9 @@ export const DiffPanelNoDeps = Html.component({
         : { environmentId: $.props.environmentId, threadId: $.props.threadId },
     );
     const restored =
-      selection && restorableScope($.props, selection.scope) ? selection.scope : "branch";
+      selection && restorableScope($.props, selection.scope)
+        ? selection.scope
+        : defaultScopeOf($.props, readDiffDefaultScope());
     // A turn kept by its run waits on the branch until the turns load and place it.
     const pendingRun = restored.startsWith(RUN_SCOPE_PREFIX)
       ? restored.slice(RUN_SCOPE_PREFIX.length)
@@ -1545,8 +1558,16 @@ export const DiffPanelNoDeps = Html.component({
       const { model, commands } = revealRequested($.props, next, diffOf({ ...$, model: next }));
       return $.evolve(model).run(...commands, ...remembered);
     },
-    PickedScope: ($, { scope }) =>
-      $.evolve({
+    PickedScope: ($, { scope: picked, fromMenu }) => {
+      const scope = picked === LATEST_TURN_ITEM ? `turn:${latestTurnOf($.props, $.model)}` : picked;
+      const defaultScope = !fromMenu
+        ? null
+        : picked === LATEST_TURN_ITEM
+          ? "latest-turn"
+          : picked === "branch" || picked === "unstaged"
+            ? picked
+            : null;
+      return $.evolve({
         requestedPath: null,
         revealPending: false,
         treeSelected: null,
@@ -1559,7 +1580,11 @@ export const DiffPanelNoDeps = Html.component({
         repository: "",
         patchLimit: INITIAL_PATCH_COUNT,
         jump: anchorJump($.model, scope),
-      }).run(persistSelection($.props, { ...$.model, scope, repository: "", treeSelected: null })),
+      }).run(
+        persistSelection($.props, { ...$.model, scope, repository: "", treeSelected: null }),
+        ...(defaultScope === null ? [] : [storedDiffDefaultScope.save(defaultScope)]),
+      );
+    },
     PressedRefresh: ($) => {
       const git = gitComparisonOf(
         $.props,
@@ -2004,10 +2029,14 @@ export const DiffPanelNoDeps = Html.component({
             { value: "branch", label: m(msg("Changes")) },
             { value: "unstaged", label: m(msg("Uncommitted")) },
           ]),
-      { value: `turn:${latestTurn}`, label: m(msg("Latest turn")) },
+      { value: LATEST_TURN_ITEM, label: m(msg("Latest turn")) },
     ];
     const scopeItems = [
-      ...topItems.map((item) => ({ ...item, checked: item.value === model.scope })),
+      ...topItems.map((item) => ({
+        ...item,
+        checked:
+          (item.value === LATEST_TURN_ITEM ? `turn:${latestTurn}` : item.value) === model.scope,
+      })),
       ...(turns.length > 0
         ? [{ value: "submenu:turns", label: m(msg({ context: "agent turn" })`Turn`) }]
         : []),
@@ -2030,7 +2059,9 @@ export const DiffPanelNoDeps = Html.component({
       onClose: (id) => DiffPanelMessage.RequestedCloseTooltip({ id }),
     };
     const pickScope = (value: string) =>
-      value.startsWith("submenu:") ? undefined : DiffPanelMessage.PickedScope({ scope: value });
+      value.startsWith("submenu:")
+        ? undefined
+        : DiffPanelMessage.PickedScope({ scope: value, fromMenu: true });
     const scopeMenu = Menu.Root(h, {
       props: { open: model.scopeMenuOpen, items: scopeItems, side: "bottom", align: "start" },
       onEmit: Menu.events(h, {

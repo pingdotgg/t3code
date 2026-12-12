@@ -427,3 +427,36 @@ it("a turn apps/web kept by its run shows once the turns load, else the latest t
   // apps/web's reconcileTurnSelection: a run no longer checkpointed gives way to the latest.
   assert.strictEqual(opened([turns[0]!]).model.scope, "turn:3");
 });
+
+it("the scope picked last in the menu opens threads without their own pick, as apps/web (#53158)", () => {
+  const s = start(props);
+  s.keepPending("gitDiff");
+  s.send(DiffPanelMessage.PickedScope({ scope: "latest", fromMenu: true }));
+  assert.strictEqual(s.model.scope, "turn:1");
+  assert.deepInclude(
+    s.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
+    {
+      name: "PersistStoredValue",
+      args: { key: "t3code.effect.diffPanel.defaultScope", value: "latest-turn" },
+    },
+  );
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+
+  const values = new Map([["t3code.effect.diffPanel.defaultScope", "latest-turn"]]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  try {
+    const other = start({ ...props, threadId: ThreadId.make("thread-other"), turnCount: 3 });
+    other.keepPending("turnDiff");
+    assert.strictEqual(other.model.scope, "turn:3");
+    // Without a turn yet, the latest turn falls back to the branch.
+    const fresh = start({ ...props, threadId: ThreadId.make("thread-fresh"), turnCount: 0 });
+    fresh.keepPending("gitDiff");
+    assert.strictEqual(fresh.model.scope, "branch");
+    values.set("t3code.effect.diffPanel.defaultScope", "unstaged");
+    const uncommitted = start({ ...props, threadId: ThreadId.make("thread-uncommitted") });
+    uncommitted.keepPending("gitDiff");
+    assert.strictEqual(uncommitted.model.scope, "unstaged");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
