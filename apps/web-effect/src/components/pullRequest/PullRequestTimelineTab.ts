@@ -1,4 +1,4 @@
-import type { View } from "effect/ui";
+import { Mount, type View } from "effect/ui";
 import { identity } from "effect/Function";
 import {
   pullRequestConversationThreads,
@@ -39,6 +39,7 @@ import {
   type DetailState,
 } from "./pullRequestDetailSchema.ts";
 import type { PullRequestLoaded } from "./pullRequestWrites.ts";
+import { commentMatchesAnchor, RevealLinked, timelineRevealAnchor } from "./pullRequestReveal.ts";
 
 /** apps/web's timeline events (pullRequestDetail.logic's buildPullRequestTimeline). */
 export type TimelineEvent =
@@ -437,6 +438,35 @@ export function TimelineTab(
   const events = timelineEvents(loaded);
   const ordered = model.timelineOrder === "newest" ? events.toReversed() : events;
   const rows = timelineRows(ordered, model.timelineOrder);
+  const link = model.revealLink;
+  const anchor =
+    link === null
+      ? null
+      : timelineRevealAnchor(
+          link.url,
+          loaded.activity?.comments ?? [],
+          loaded.activity?.reviewThreads ?? [],
+        );
+  // apps/web's linked row: marked, opened, and scrolled into view once it renders.
+  const linked = <R>(
+    matched: boolean,
+    group: string | null,
+    row: View.Content<PullRequestDetailPanelMessage, R>,
+  ) => {
+    if (!matched || link === null) return row;
+    const marked = h.div
+      .key(`linked:${link.seq}`)
+      .attr("data-pr-link-target", "true")
+      .class("scroll-mt-3 rounded-lg ring-1 ring-primary/40 ring-offset-4 ring-offset-background")
+      .children(row);
+    return link.shown
+      ? marked
+      : marked.onMount(
+          RevealLinked({ seq: link.seq, heading: null }).pipe(
+            Mount.map(() => Msg.RevealedLink({ seq: link.seq, group })),
+          ),
+        );
+  };
   const commits = loaded.activity?.commits ?? [];
   const newestCommitAt = Math.max(
     Number.NEGATIVE_INFINITY,
@@ -459,7 +489,17 @@ export function TimelineTab(
           )
           .children(
             rows.map((row) => {
-              if (row.kind === "comments") return CommentsRow(h, model, loaded, row, theme, m);
+              if (row.kind === "comments") {
+                const matched = row.comments.some((comment) =>
+                  commentMatchesAnchor(anchor, comment),
+                );
+                // The linked comment's run is open while it is revealed, then stays open.
+                const shown =
+                  matched && link !== null && !link.shown
+                    ? { ...model, openTimelineGroups: [...model.openTimelineGroups, row.key] }
+                    : model;
+                return linked(matched, row.key, CommentsRow(h, shown, loaded, row, theme, m));
+              }
               const event = row.event;
               switch (event.kind) {
                 case "lifecycle":
@@ -467,34 +507,42 @@ export function TimelineTab(
                 case "commit":
                   return CommitRow(h, event.commit, m);
                 case "thread":
-                  return h.div
-                    .key(event.key)
-                    .class(ROW)
-                    .children(
-                      actorMarker(
-                        h,
-                        event.thread.comments[0]?.author,
-                        LucideIcon(h, MessageSquare, { size: 14 }),
-                        {
-                          top: "top-6 -translate-y-1/2",
-                        },
+                  return linked(
+                    event.thread.comments.some((comment) => commentMatchesAnchor(anchor, comment)),
+                    null,
+                    h.div
+                      .key(event.key)
+                      .class(ROW)
+                      .children(
+                        actorMarker(
+                          h,
+                          event.thread.comments[0]?.author,
+                          LucideIcon(h, MessageSquare, { size: 14 }),
+                          {
+                            top: "top-6 -translate-y-1/2",
+                          },
+                        ),
+                        ThreadCard(h, model, loaded.detail, event.thread, theme, m, identity),
                       ),
-                      ThreadCard(h, model, loaded.detail, event.thread, theme, m, identity),
-                    );
+                  );
                 case "comment": {
                   const outcome = reviewOutcomeOf(event.comment.reviewState);
-                  return outcome === null
-                    ? CommentCard(h, model, loaded, event.comment, theme, m)
-                    : VerdictRow(
-                        h,
-                        model,
-                        loaded,
-                        event.comment,
-                        outcome,
-                        instant(event.comment.createdAt) < newestCommitAt,
-                        theme,
-                        m,
-                      );
+                  return linked(
+                    commentMatchesAnchor(anchor, event.comment),
+                    null,
+                    outcome === null
+                      ? CommentCard(h, model, loaded, event.comment, theme, m)
+                      : VerdictRow(
+                          h,
+                          model,
+                          loaded,
+                          event.comment,
+                          outcome,
+                          instant(event.comment.createdAt) < newestCommitAt,
+                          theme,
+                          m,
+                        ),
+                  );
                 }
               }
             }),

@@ -344,6 +344,10 @@ export const DiffViewModel = Schema.Struct({
   profileMenuOpen: Schema.Boolean,
   /** The latest Cmd+Shift+C a pull request or issue tab copies its own link for, and that tab. */
   copyRequest: Schema.NullOr(Schema.Struct({ seq: Schema.Number, surfaceId: Schema.String })),
+  /** apps/web's revealUrl: the last link into a pull request tab, for that tab's panel to show. */
+  pullRequestReveal: Schema.NullOr(
+    Schema.Struct({ seq: Schema.Number, surfaceId: Schema.String, url: Schema.String }),
+  ),
   browserSubmenuOpen: Schema.Boolean,
   tooltip: OpenTooltip,
   /** Whether the server can fork side chats. */
@@ -510,6 +514,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
     number: Schema.Number,
     projectId: Schema.optional(ProjectId),
     detailTab: Schema.optional(DetailTab),
+    revealUrl: Schema.optional(Schema.String),
   },
   ChangedPullRequestTab: { id: Schema.String, tab: DetailTab },
   RequestedOpenIssue: { issue: IssueTarget },
@@ -1452,13 +1457,14 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     CopyReference: () => DiffViewMessage.PressedCopyReference(),
     Focus: () => DiffViewMessage.RequestedFocus(),
     ShowPreviewTab: ({ tabId }) => DiffViewMessage.RequestedShowPreviewTab({ tabId }),
-    OpenPullRequest: ({ host, repository, number, projectId, detailTab }) =>
+    OpenPullRequest: ({ host, repository, number, projectId, detailTab, revealUrl }) =>
       DiffViewMessage.RequestedOpenPullRequest({
         host,
         repository,
         number,
         ...(projectId === undefined ? {} : { projectId }),
         ...(detailTab === undefined ? {} : { detailTab }),
+        ...(revealUrl === undefined ? {} : { revealUrl }),
       }),
     OpenIssue: ({ projectId, tracker, host, scope, key }) =>
       DiffViewMessage.RequestedOpenIssue({ issue: { projectId, tracker, host, scope, key } }),
@@ -1529,6 +1535,7 @@ export const DiffViewNoDeps = Html.component({
       browserProfiles: [],
       profileMenuOpen: false,
       copyRequest: null,
+      pullRequestReveal: null,
       browserSubmenuOpen: false,
       tooltip: null,
       sideChatsSupported: false,
@@ -1722,11 +1729,22 @@ export const DiffViewNoDeps = Html.component({
     RequestedRevealFolder: ($, { path }) =>
       openSurface($, FILES_SURFACE).evolve({ filesReveal: path.endsWith("/") ? path : `${path}/` }),
     // apps/web's openPullRequest: each pull request in a tab of its own, the list kept.
-    RequestedOpenPullRequest: ($, link) =>
-      openSurface($, {
+    RequestedOpenPullRequest: ($, link) => {
+      const surface = {
         ...pullRequestTab(link, $.model.relations?.projectId ?? null),
         ...(link.detailTab === undefined ? {} : { detailTab: link.detailTab }),
-      }),
+      };
+      const opened = openSurface($, surface);
+      return link.revealUrl === undefined
+        ? opened
+        : opened.evolve({
+            pullRequestReveal: {
+              seq: ($.model.pullRequestReveal?.seq ?? 0) + 1,
+              surfaceId: surface.id,
+              url: link.revealUrl,
+            },
+          });
+    },
     ChangedPullRequestTab: ($, { id, tab }) => {
       const surfaces = $.model.surfaces.map((surface) =>
         surface.id === id && surface.kind === "pull-request"
@@ -3308,6 +3326,14 @@ export const DiffViewNoDeps = Html.component({
                 ...(props.besideComposer === true ? { besideComposer: true } : {}),
                 ...(model.copyRequest?.surfaceId === surface.id
                   ? { copyRequest: model.copyRequest.seq }
+                  : {}),
+                ...(model.pullRequestReveal?.surfaceId === surface.id
+                  ? {
+                      revealRequest: {
+                        seq: model.pullRequestReveal.seq,
+                        url: model.pullRequestReveal.url,
+                      },
+                    }
                   : {}),
               },
               onEmit: (event) => {

@@ -1,3 +1,4 @@
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { closedViewKey, RememberClosedViews } from "./panel/closedViews.ts";
@@ -242,6 +243,10 @@ export const PullRequestsModel = Schema.Struct({
   optionSearch: Schema.Struct({ group: Schema.String, typed: Schema.String, sent: Schema.String }),
   /** apps/web's right panel: hiding it keeps the picked pull request for the toggle to reopen. */
   panelOpen: Schema.Boolean,
+  /** apps/web's revealUrl: a pasted link's comment, file or section, for the panel to show. */
+  panelReveal: Schema.optional(
+    Schema.NullOr(Schema.Struct({ seq: Schema.Number, key: Schema.String, url: Schema.String })),
+  ),
   panelMaximized: Schema.Boolean,
   /** The dragged panel width; null is half the window. */
   panelWidth: Schema.NullOr(Schema.Number),
@@ -296,7 +301,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   /** A paste into the search: a pull request URL opens it instead of searching its text. */
   PastedQuery: { query: Schema.String },
   PressedSearchEnter: {},
-  ResolvedPullRequestLink: { reference: PullRequestRefArgs },
+  ResolvedPullRequestLink: { reference: PullRequestRefArgs, url: Schema.String },
   ReceivedFindRequest: { seq: Schema.Number },
   /** The link the right panel copies changed, keyed into a subscription that reports it. */
   ResolvedPanelCopy: { url: Schema.NullOr(Schema.String) },
@@ -544,6 +549,7 @@ class ResolvePullRequestLink extends Command.Service<ResolvePullRequestLink>()(
                   repository: target.repository,
                   number: target.number,
                 },
+                url,
               });
         });
     }),
@@ -1250,9 +1256,19 @@ export const PullRequestsView = Html.component({
         const resolve = resolveLink($, query);
         return resolve === null ? $.evolve({ sentQuery: query.trim() }) : $.run(resolve);
       },
-      ResolvedPullRequestLink: ($, { reference }) => {
+      ResolvedPullRequestLink: ($, { reference, url }) => {
         const { localRoute, commands } = navigate($, { q: undefined, ...selectPatch(reference) });
-        return $.evolve({ localRoute, panelOpen: true, sentQuery: "" }).run(...commands);
+        const panelReveal =
+          parsePullRequestAnchor(url) === null
+            ? ($.model.panelReveal ?? null)
+            : {
+                seq: ($.model.panelReveal?.seq ?? 0) + 1,
+                key: pullRequestRefKey(reference),
+                url,
+              };
+        return $.evolve({ localRoute, panelOpen: true, sentQuery: "", panelReveal }).run(
+          ...commands,
+        );
       },
       CompletedWaitBeforeSearch: ($, { query }) => $.evolve({ sentQuery: query }),
       PointedAtRow: ($, { reference }) => $.run(PrefetchPullRequest.make({ reference })),
@@ -2651,6 +2667,14 @@ export const PullRequestsView = Html.component({
                         reference: selected,
                         theme: h.props.theme,
                         seed: selectedEntry ?? null,
+                        ...(model.panelReveal?.key === pullRequestRefKey(selected)
+                          ? {
+                              revealRequest: {
+                                seq: model.panelReveal.seq,
+                                url: model.panelReveal.url,
+                              },
+                            }
+                          : {}),
                       },
                       onEmit: (event) => {
                         const reference = selected;

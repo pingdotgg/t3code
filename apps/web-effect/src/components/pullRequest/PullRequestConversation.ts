@@ -1,4 +1,5 @@
-import type { View } from "effect/ui";
+import { Mount, type View } from "effect/ui";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
@@ -17,6 +18,7 @@ import {
 
 import { msg, plural, part, select } from "gt-i18n";
 import { asText } from "../../i18n/messages.ts";
+import { RevealLinked, summaryRevealSection } from "./pullRequestReveal.ts";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
 import { interleave, part as slot } from "../workflows/workflowUi.ts";
@@ -904,27 +906,47 @@ export function SummaryTab(
     children: C,
   ) => {
     const open = !model.collapsedSections.includes(id);
-    return h.section
-      .key(`section:${id}`)
-      .attr("aria-label", title)
-      .children(
-        h.div.class("sticky top-0 z-10 flex w-full items-center bg-background pr-4").children(
-          PlainButton(h, { onPress: Msg.ToggledSection({ id }) })
-            .attr("aria-expanded", open ? "true" : "false")
-            .class(
-              "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground",
+    const sectionNode = h.section.key(`section:${id}`).attr("aria-label", title);
+    return (
+      reveal !== null && reveal.section === id
+        ? sectionNode
+            .class("scroll-mt-1")
+            .onMount(
+              RevealLinked({ seq: reveal.seq, heading: reveal.heading }).pipe(
+                Mount.map(() => Msg.RevealedLink({ seq: reveal.seq, group: null })),
+              ),
             )
-            .children(
-              h.span.children(title),
-              h.span
-                .class("text-muted-foreground/60 transition-transform", open ? "rotate-90" : "")
-                .children(LucideIcon(h, ChevronRight, { size: 14 })),
-            ),
-          actions,
-        ),
-        open ? h.div.class("px-4 pb-4").children(children) : null,
-      );
+        : sectionNode
+    ).children(
+      h.div.class("sticky top-0 z-10 flex w-full items-center bg-background pr-4").children(
+        PlainButton(h, { onPress: Msg.ToggledSection({ id }) })
+          .attr("aria-expanded", open ? "true" : "false")
+          .class(
+            "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground",
+          )
+          .children(
+            h.span.children(title),
+            h.span
+              .class("text-muted-foreground/60 transition-transform", open ? "rotate-90" : "")
+              .children(LucideIcon(h, ChevronRight, { size: 14 })),
+          ),
+        actions,
+      ),
+      open ? h.div.class("px-4 pb-4").children(children) : null,
+    );
   };
+  // apps/web's revealSummary: a link to the checks, the description or a heading in it.
+  const link = model.revealLink;
+  const revealSection = link === null || link.shown ? null : summaryRevealSection(link.url);
+  const linkAnchor = link === null ? null : parsePullRequestAnchor(link.url);
+  const reveal =
+    link === null || revealSection === null
+      ? null
+      : {
+          seq: link.seq,
+          section: revealSection,
+          heading: linkAnchor?.kind === "summary" ? linkAnchor.anchor : null,
+        };
   const metaRow = <C extends View.Children<PullRequestDetailPanelMessage>>(
     icon: LucideIconNode,
     label: string,

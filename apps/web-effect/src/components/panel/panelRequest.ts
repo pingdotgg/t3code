@@ -87,6 +87,8 @@ export const PanelAsk = UiSchema.TaggedEnum({
     projectId: Schema.optional(ProjectId),
     /** The tab the pull request opens on, as apps/web's detailTab. */
     detailTab: Schema.optional(DetailTab),
+    /** apps/web's revealUrl: the clicked link, whose comment, file or section the panel shows. */
+    revealUrl: Schema.optional(Schema.String),
   },
   /** apps/web's openIssue: the issue in its own tab; `host` is empty for the tracker's default. */
   OpenIssue: {

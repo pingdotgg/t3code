@@ -1,4 +1,5 @@
 import { Command, Component, Subscription } from "effect/ui";
+import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t3tools/shared/pullRequestAnchor";
 import {
   chatShortcutContext,
   PAGE_SHORTCUT_CONTEXT,
@@ -69,6 +70,7 @@ import {
   APPROVE_ARM_KEY,
 } from "./PullRequestDetailHeader.ts";
 import { OpenExternal } from "./listShared.ts";
+import { linkedTab, revealsTabOnly } from "./pullRequestReveal.ts";
 import { keybindingsOf, resolveHandledCommand } from "../../lib/keybindings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LinkPullRequestThread } from "./pullRequestThreadLink.ts";
@@ -283,6 +285,22 @@ const termOfDetail = (
   result: AsyncResult.AsyncResult<{ readonly provider: SourceControlProviderKind }, unknown>,
 ) => changeRequestTerm(AsyncResult.isSuccess(result) ? result.value.provider : undefined);
 
+/** What a link into the pull request changes: its tab, the Code tab's commit, Checks opened. */
+function revealPatch(model: PullRequestDetailPanelModel, seq: number, url: string) {
+  const anchor = parsePullRequestAnchor(url);
+  const tab = linkedTab(anchor) ?? model.tab;
+  return {
+    tab,
+    codeCommit: tab === "code" ? pullRequestLinkCommit(url) : model.codeCommit,
+    activityWanted: model.activityWanted || tab !== "guide",
+    collapsedSections:
+      anchor?.kind === "checks"
+        ? model.collapsedSections.filter((id) => id !== "checks")
+        : model.collapsedSections,
+    revealLink: { seq, url, shown: revealsTabOnly(url) },
+  };
+}
+
 export const PullRequestDetailPanel = Html.component({
   name: "PullRequestDetailPanel",
   props: PullRequestDetailPanelProps,
@@ -332,8 +350,8 @@ export const PullRequestDetailPanel = Html.component({
   },
 })
   .make({
-    init: ($) =>
-      $.set({
+    init: ($) => {
+      const base: PullRequestDetailPanelModel = {
         shortcutContext: {},
         threadPicker: null,
         unseenHeadSha: null,
@@ -374,19 +392,30 @@ export const PullRequestDetailPanel = Html.component({
         timelineOrder: "newest",
         openTimelineGroups: savedTimelineGroups($.props.reference),
         codeCommit: null,
+        revealLink: null,
         picker: null,
         pickerQuery: "",
         pickerError: null,
         labelCandidates: null,
         reviewerCandidates: null,
-      }).run(
+      };
+      const reveal = $.props.revealRequest;
+      return $.set(
+        reveal === undefined ? base : { ...base, ...revealPatch(base, reveal.seq, reveal.url) },
+      ).run(
         ReadPullRequestReviewDraft.make({ key: pullRequestReviewKey($.props.reference) }).pipe(
           Command.map(({ body, summary, comments }) =>
             Msg.RestoredCommentDraft({ body, summary, comments }),
           ),
         ),
-      ),
+      );
+    },
     subscriptions: ({ props, queries, model }) => [
+      props.revealRequest !== undefined &&
+        Subscription.make(
+          `reveal:${props.revealRequest.seq}:${props.revealRequest.url}`,
+          Stream.make(Msg.ReceivedRevealLink(props.revealRequest)),
+        ),
       props.copyRequest !== undefined &&
         Subscription.make(
           `copy-reference:${props.copyRequest}`,
@@ -734,6 +763,24 @@ export const PullRequestDetailPanel = Html.component({
           activityWanted: (wanted) => wanted || tab !== "guide",
         });
         return tab === $.model.tab ? step : step.emit(Events.ChangedTab({ tab }));
+      },
+      // apps/web's followLink: a link selects its tab, and its item shows once it renders.
+      ReceivedRevealLink: ($, { seq, url }) => {
+        const shown = $.model.revealLink;
+        if (shown !== null && shown.seq === seq && shown.url === url) return $;
+        const patch = revealPatch($.model, seq, url);
+        const step = $.evolve(patch);
+        return patch.tab === $.model.tab ? step : step.emit(Events.ChangedTab({ tab: patch.tab }));
+      },
+      RevealedLink: ($, { seq, group }) => {
+        const link = $.model.revealLink;
+        if (link === null || link.seq !== seq || link.shown) return $;
+        const step = $.evolve({ revealLink: { ...link, shown: true } });
+        if (group === null || $.model.openTimelineGroups.includes(group)) return step;
+        const open = [...$.model.openTimelineGroups, group];
+        return step
+          .evolve({ openTimelineGroups: open })
+          .run(RememberTimelineGroups.make({ key: timelineKey($.props.reference), open }));
       },
       // apps/web's handleTabIntent: a tab that shows the activity reads it ahead of the press.
       PointedAtTab: ($, { tab }) =>
@@ -1457,10 +1504,16 @@ export const PullRequestDetailPanel = Html.component({
               : null,
         );
 
+      const pendingReveal =
+        model.revealLink !== null && !model.revealLink.shown ? model.revealLink : null;
+      const codeReveal =
+        pendingReveal !== null && parsePullRequestAnchor(pendingReveal.url)?.kind === "diff"
+          ? pendingReveal
+          : null;
       const body =
         tab === "code"
           ? PullRequestCodeTab(h, {
-              key: `code:${detail.repository}#${detail.number}`,
+              key: `code:${detail.repository}#${detail.number}:${codeReveal?.seq ?? ""}`,
               props: {
                 reference: h.props.reference,
                 theme: h.props.theme,
@@ -1469,6 +1522,7 @@ export const PullRequestDetailPanel = Html.component({
                 refreshToken: model.codeRefresh ?? 0,
                 commits: activity?.commits ?? [],
                 initialCommit: model.codeCommit,
+                ...(codeReveal === null ? {} : { revealUrl: codeReveal.url }),
                 changedFiles: detail.changedFiles,
                 reviewThreads: activity?.reviewThreads ?? [],
                 pendingComments: model.pendingComments,
@@ -1516,6 +1570,10 @@ export const PullRequestDetailPanel = Html.component({
                       comment: event.comment,
                       request: event.request,
                     });
+                  case "SettledReveal":
+                    return codeReveal === null
+                      ? undefined
+                      : Msg.RevealedLink({ seq: codeReveal.seq, group: null });
                 }
               },
             })
@@ -1523,7 +1581,12 @@ export const PullRequestDetailPanel = Html.component({
               // Each tab has its own scroller, as apps/web's, which comes back where it was left.
               .key(`scroller:${tab}`)
               .class("scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none")
-              .onMount(KeepTabScroll({ key: `${tab}:${timelineKey(h.props.reference)}` }))
+              .onMount(
+                KeepTabScroll({
+                  key: `${tab}:${timelineKey(h.props.reference)}`,
+                  ...(pendingReveal === null ? {} : { restore: false }),
+                }),
+              )
               .children(
                 h.div
                   .class(

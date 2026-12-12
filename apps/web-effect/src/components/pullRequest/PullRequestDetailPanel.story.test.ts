@@ -125,3 +125,46 @@ it.effect(
       assert.deepStrictEqual(open().model.openTimelineGroups, ["comments:1"]);
     }),
 );
+
+it("a link into the pull request opens the tab its anchor names, as apps/web's revealUrl", () => {
+  const url = "https://github.com/pingdotgg/t3code/pull/142";
+  const commit = "a".repeat(40);
+  const s = Story.start(PullRequestDetailPanel, {
+    reference,
+    theme: "dark",
+    revealRequest: { seq: 1, url: `${url}#issuecomment-7` },
+  })
+    .keepPending(ReadPullRequestReviewDraft)
+    .keepPending("detail")
+    .keepPending("stack")
+    .keepPending("linked")
+    .keepPending("guides")
+    .keepPending("config")
+    .keepPending("cached")
+    .keepPending("activity");
+  assert.strictEqual(s.model.tab, "timeline");
+  assert.deepStrictEqual(s.model.revealLink, {
+    seq: 1,
+    url: `${url}#issuecomment-7`,
+    shown: false,
+  });
+  // The comment scrolled into view: its run stays open, and later renders leave the scroll be.
+  s.send(PullRequestDetailPanelMessage.RevealedLink({ seq: 1, group: "g:7" }));
+  assert.isTrue(s.model.revealLink?.shown);
+  assert.include(s.model.openTimelineGroups, "g:7");
+  s.keepPending(RememberTimelineGroups);
+
+  s.send(
+    PullRequestDetailPanelMessage.ReceivedRevealLink({
+      seq: 2,
+      url: `${url}/commits/${commit}#diff-${"b".repeat(64)}`,
+    }),
+  ).emitted(PullRequestDetailPanelEvents.ChangedTab({ tab: "code" }));
+  assert.strictEqual(s.model.codeCommit, commit);
+
+  s.send(PullRequestDetailPanelMessage.ReceivedRevealLink({ seq: 3, url: `${url}/checks` }));
+  assert.strictEqual(s.model.tab, "summary");
+  // The Checks section opens, and scrolls into view once it renders.
+  assert.notInclude(s.model.collapsedSections, "checks");
+  assert.isFalse(s.model.revealLink?.shown);
+});

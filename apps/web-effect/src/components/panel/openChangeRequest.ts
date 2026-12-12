@@ -76,6 +76,7 @@ export function changeRequestLinkAsk(input: {
         repository: target.repository,
         number: target.number,
         ...(target.project.id === input.projectId ? {} : { projectId: target.project.id }),
+        ...(parsePullRequestAnchor(input.url) === null ? {} : { revealUrl: input.url }),
       });
     }
   }

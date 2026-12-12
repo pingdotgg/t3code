@@ -49,6 +49,8 @@ export const PullRequestDetailPanelProps = Schema.Struct({
   besideComposer: Schema.optional(Schema.Boolean),
   /** Counts the right panel's Cmd+Shift+C presses for this tab, which copy its link. */
   copyRequest: Schema.optional(Schema.Number),
+  /** apps/web's revealUrl: a link into this pull request to show, numbered so a repeat shows again. */
+  revealRequest: Schema.optional(Schema.Struct({ seq: Schema.Number, url: Schema.String })),
 });
 export type PullRequestDetailPanelProps = typeof PullRequestDetailPanelProps.Type;
 
@@ -137,6 +139,10 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   openTimelineGroups: Schema.Array(Schema.String),
   /** The commit a Timeline commit row opens the Code tab on. */
   codeCommit: Schema.NullOr(Schema.String),
+  /** The last link into the pull request; its item stays marked, and scrolls into view once. */
+  revealLink: Schema.NullOr(
+    Schema.Struct({ seq: Schema.Number, url: Schema.String, shown: Schema.Boolean }),
+  ),
   picker: Schema.NullOr(Schema.Literals(["labels", "reviewers"])),
   pickerQuery: Schema.String,
   pickerError: Schema.NullOr(Schema.String),
@@ -171,6 +177,9 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ReceivedRefreshSignal: {},
   RequestedFinishReviewFromGuide: {},
   SelectedTab: { tab: DetailTab },
+  ReceivedRevealLink: { seq: Schema.Number, url: Schema.String },
+  /** The linked item scrolled into view; a Timeline comment run it sits in stays open. */
+  RevealedLink: { seq: Schema.Number, group: Schema.NullOr(Schema.String) },
   /** The pointer rests on a tab, or focus reaches it; null when the pointer leaves the tabs. */
   PointedAtTab: { tab: Schema.NullOr(DetailTab) },
   PressedRefresh: {},

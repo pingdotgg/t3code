@@ -268,7 +268,16 @@ it("a pasted pull request URL opens it instead of searching its text, as apps/we
     repository: "pingdotgg/t3code",
     number: 142,
   };
-  s.send(PullRequestsMessage.ResolvedPullRequestLink({ reference }));
+  s.send(PullRequestsMessage.ResolvedPullRequestLink({ reference, url }));
   assert.isUndefined(s.model.localRoute.search.q);
   assert.deepStrictEqual(selectedOf(s.model.localRoute.search), reference);
+  assert.isNull(s.model.panelReveal ?? null);
+
+  // A pasted link to a comment opens the pull request on it, as apps/web's revealUrl.
+  const commentUrl = `${url}#issuecomment-1`;
+  for (const pending of s.pending) s.keepPending(pending.command);
+  s.keepPending("restored").send(
+    PullRequestsMessage.ResolvedPullRequestLink({ reference, url: commentUrl }),
+  );
+  assert.deepInclude(s.model.panelReveal, { seq: 1, url: commentUrl });
 });

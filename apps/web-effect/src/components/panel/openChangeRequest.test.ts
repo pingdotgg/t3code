@@ -62,6 +62,16 @@ describe("changeRequestLinkAsk", () => {
       resolve("https://github.com/acme/api/pull/3"),
       PanelAsk.OpenPullRequest({ host: "github.com", repository: "acme/api", number: 3 }),
     );
+    // A link to a comment hands the panel the link to show, as apps/web's revealUrl.
+    assert.deepStrictEqual(
+      resolve("https://github.com/acme/api/pull/3#issuecomment-9"),
+      PanelAsk.OpenPullRequest({
+        host: "github.com",
+        repository: "acme/api",
+        number: 3,
+        revealUrl: "https://github.com/acme/api/pull/3#issuecomment-9",
+      }),
+    );
   });
 
   it("opens an issue link in the panel only where the environment reads issues", () => {

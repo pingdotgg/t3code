@@ -85,6 +85,7 @@ import {
 } from "./pullRequestDetailSchema.ts";
 import { CodeTop, sameCodeTop, TrackCodeTop } from "./codeViewTop.ts";
 import { ThreadCard } from "./PullRequestConversation.ts";
+import { revealedDiffPath } from "./pullRequestReveal.ts";
 import {
   findReviewPosition,
   hideWhitespaceChanges,
@@ -122,6 +123,8 @@ export const PullRequestCodeTabProps = Schema.Struct({
   commits: Schema.Array(PullRequestCommit),
   /** The commit the tab opens on, as the Timeline's commit rows pick it; null is all commits. */
   initialCommit: Schema.optional(Schema.NullOr(Schema.String)),
+  /** apps/web's revealUrl: a link to a changed file, shown once its diff page loads. */
+  revealUrl: Schema.optional(Schema.String),
   /** The host's file count for the whole pull request, when it reports one. */
   changedFiles: Schema.optional(Schema.Number),
   reviewThreads: Schema.Array(PullRequestReviewThread),
@@ -224,6 +227,8 @@ export const PullRequestCodeTabModel = Schema.Struct({
   commentError: Schema.NullOr(Schema.String),
   /** The refresh token the diff was last read for. */
   appliedRefresh: Schema.optional(Schema.Number),
+  /** A linked file not shown yet; diff pages load until it is in or none are left. */
+  revealPending: Schema.optional(Schema.Boolean),
 });
 export type PullRequestCodeTabModel = typeof PullRequestCodeTabModel.Type;
 
@@ -307,6 +312,8 @@ export const PullRequestCodeTabEvents = UiSchema.TaggedEnum({
   RequestedFixThread: { threadId: Schema.String },
   /** apps/web's onAddToAgentSelection: the reader's request about the lines they selected. */
   RequestedAskAboutLines: { comment: ReviewCommentContext, request: Schema.String },
+  /** The linked file is shown, or no diff page has it. */
+  SettledReveal: {},
 });
 export type PullRequestCodeTabEvents = typeof PullRequestCodeTabEvents.Type;
 
@@ -751,6 +758,7 @@ export const PullRequestCodeTab = Html.component({
         posting: false,
         commentError: null,
         appliedRefresh: $.props.refreshToken ?? 0,
+        revealPending: $.props.revealUrl !== undefined,
       }).run(loadDiff($.props, commit));
       return $.props.canMarkViewed
         ? step.run(LoadFilesViewed.make({ reference: $.props.reference }))
@@ -808,6 +816,30 @@ export const PullRequestCodeTab = Html.component({
         const reloads = [...loaded.keys()].map((path) =>
           LoadWithheldFile.make({ reference: $.props.reference, commit, path }),
         );
+        if ($.model.revealPending === true && !seeking) {
+          const path = revealedDiffPath(
+            $.props.revealUrl,
+            files.map((file) => file.path),
+          );
+          if (path === null && nextCursor !== null) {
+            return step
+              .evolve({ loadingMore: true })
+              .run(loadDiff($.props, commit, nextCursor), ...reloads);
+          }
+          const settled = step
+            .evolve({ revealPending: false })
+            .emit(PullRequestCodeTabEvents.SettledReveal())
+            .run(...reloads);
+          return path === null
+            ? settled
+            : settled.evolve({
+                activePath: path,
+                scrollRequest: (count) => count + 1,
+                restoreTop: null,
+                seekPath: null,
+                folds: (folds) => ({ ...folds, [path]: "expanded" as const }),
+              });
+        }
         return seeking
           ? step.run(loadDiff($.props, commit, nextCursor), ...reloads)
           : step.run(...reloads);

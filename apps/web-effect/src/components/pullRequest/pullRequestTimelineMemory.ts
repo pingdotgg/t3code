@@ -32,11 +32,12 @@ const STOP_RESTORING = ["wheel", "touchstart", "pointerdown", "keydown"] as cons
  */
 export const KeepTabScroll = Mount.make(
   "KeepPullRequestTabScroll",
-  { args: { key: Schema.String } },
-  (node: HTMLElement, { key }) =>
+  { args: { key: Schema.String, restore: Schema.optional(Schema.Boolean) } },
+  (node: HTMLElement, { key, restore }) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const saved = scrollTops.get(key) ?? 0;
+        // A link being revealed places the tab itself.
+        const saved = restore === false ? 0 : (scrollTops.get(key) ?? 0);
         let restoring = saved > 0;
         const place = () => {
           if (!restoring) return;

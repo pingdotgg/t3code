@@ -65,7 +65,7 @@ const REFERENCE = {
 
 const Host = Html.component({
   name: "PullRequestCodeTabHost",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ revealUrl: Schema.optional(Schema.String) }),
   model: Schema.Null,
   message: Schema.Never,
 })
@@ -90,6 +90,7 @@ const Host = Html.component({
                     canInlineComment: false,
                     canRangeComment: false,
                     canMarkViewed: false,
+                    ...(h.props.revealUrl === undefined ? {} : { revealUrl: h.props.revealUrl }),
                   },
                 }),
               ),
@@ -99,14 +100,16 @@ const Host = Html.component({
   })
   .pipe(Component.provide(pagedDiff), Component.provide(ImageLightbox.layer));
 
-const mountTab = Effect.gen(function* () {
-  const container = yield* Effect.acquireRelease(
-    Effect.sync(() => document.body.appendChild(document.createElement("div"))),
-    (container) => Effect.sync(() => container.remove()),
-  );
-  yield* Layer.build(BrowserHost.mount(Host, {}, container));
-  return container;
-});
+const mountTabWith = (props: { readonly revealUrl?: string }) =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(Host, props, container));
+    return container;
+  });
+const mountTab = mountTabWith({});
 
 const scrollerOf = (container: Element) =>
   container.querySelector<HTMLElement>("[data-diff-scroll]");
@@ -214,4 +217,26 @@ it.live("Space scrolls the Code tab instead of typing into chat, as apps/web (#5
       ),
     ),
   ),
+);
+
+// GitHub names a changed file by its path's SHA-256: this is `src/f4.ts`, on the second diff page.
+const F4_DIGEST = "ed590210a8cec70c358b12fc59194862346c3693275e3600ee1dac9b2598636e";
+
+it.live(
+  "a link to a changed file loads the diff page that has it and scrolls to it, as apps/web's revealUrl",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const container = yield* mountTabWith({
+          revealUrl: `https://github.com/pingdotgg/t3code/pull/50688/files#diff-${F4_DIGEST}`,
+        });
+        yield* Effect.promise(() => poll(() => belowHeader(container, "src/f4.ts", 1)).toBe(0));
+      }),
+    ).pipe(
+      Effect.provide(
+        SettingsCoreApiFixtures.makeMemory({ client: { diffFilesCollapsed: false } }).pipe(
+          Layer.provideMerge(LayersFixtures.makeBrowser()),
+        ),
+      ),
+    ),
 );
