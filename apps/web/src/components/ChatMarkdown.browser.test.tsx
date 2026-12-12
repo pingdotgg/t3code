@@ -957,6 +957,29 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
   });
 
+  it.each([
+    ["<details>", "- Intro\n  <details>\n  <summary>More</summary>\n  </details>"],
+    [
+      "<details open>",
+      "- Intro\n  <details open>\n  <summary>More</summary>\n  Body\n  </details>",
+    ],
+  ])("copies a compact raw HTML %s after list item text on its own line", async (tag, copy) => {
+    setup();
+    await using screen = await renderText(
+      `<ul><li>Intro${tag}<summary>More</summary>Body</details></li></ul>`,
+    );
+    expect(screen.container.querySelector("li [data-markdown-details]")).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+    // Pasted back, the copy shows the same collapsible section under the item.
+    await using pasted = await renderText(copy);
+    expect(pasted.container.querySelector("li [data-markdown-details]")).not.toBeNull();
+  });
+
   it("copies matching footnote labels from separate rendered file chunks", async () => {
     setup();
     const markdown = splitMarkdown(
