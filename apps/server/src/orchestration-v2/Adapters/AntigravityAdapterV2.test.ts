@@ -2372,6 +2372,63 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
 });
 
 describe("AntigravityAdapterV2 work after the prompt ends", () => {
+  // agy rejects a prompt while the running one waits on a question, so a delegated-task wake
+  // must queue behind the question instead of steering into the turn.
+  it.effect("declines a delegated-task steer while a question waits for its answer", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand({}, undefined, {
+        agentVersion: "1.5.11",
+        holdsFirstPrompt: true,
+      });
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      const question = yield* opened
+        .requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: { toolCallId: "interaction_1", kind: "other", title: "Pick a color" },
+            options: [
+              { optionId: "red", name: "Red", kind: "allow_once" },
+              { optionId: "blue", name: "Blue", kind: "allow_once" },
+            ],
+          },
+          { requestId: "question-1", method: "session/request_permission" },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* opened.until(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+
+      const steer = yield* opened.session
+        .steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-delegated-wake"),
+            text: "Delegated task finished",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        })
+        .pipe(Effect.exit);
+      assert.lengthOf(opened.prompts, 1, "no second session/prompt while the question is open");
+      assert.isTrue(Exit.isFailure(steer), "the steer is declined so the wake queues");
+      assert.equal(opened.cancels(), 0);
+      assert.isUndefined(question.pollUnsafe(), "the question stays open for its answer");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy sets `IsDaemon` on a command it does not wait for. When it exits, the agent replies
   // with no prompt open.
   it.effect("continues in one run when a finished daemon wakes the agent", () =>
