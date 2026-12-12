@@ -142,6 +142,10 @@ type SettingsNavGroup = {
 /** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
+    heading: msg("Workspace"),
+    paths: ["/settings/company", "/settings/projects"],
+  },
+  {
     heading: msg("Preferences"),
     headingHidden: true,
     paths: [
@@ -167,7 +171,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    paths: ["/settings/source-control", "/settings/worktrees"],
   },
   {
     heading: msg("Connections"),

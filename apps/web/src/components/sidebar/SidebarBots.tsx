@@ -13,6 +13,7 @@ import { useQuietThreadShells } from "~/state/entities";
 import { companyBrainEnvironment } from "~/state/companyBrain";
 import { useEnvironmentScope } from "~/state/session";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "~/threadRoutes";
+import { resolveCompanyHierarchy, useActiveCompanyKey } from "~/companyWorkspace";
 import { readLastCompany } from "../companyHub/lastCompany";
 import { companyProjectOf } from "../companyHub/CompanySetup";
 import { AskEmployeeDialog } from "../companyHub/CompanyTeamSection";
@@ -34,11 +35,16 @@ const BOT_THREAD_LIMIT = 5;
 
 type CompanyProject = ReturnType<typeof companyProjectOf>;
 
-/** The last company's AI employees, each with its own threads, like a team chat. */
+/** The active company's AI employees, each with its own threads, like a team chat. */
 export const SidebarBots = memo(function SidebarBots() {
   const projectGroups = useSettingsProjectGroups();
-  const last = readLastCompany();
-  const group = projectGroups.find((candidate) => candidate.projectKey === last);
+  const activeCompanyKey = useActiveCompanyKey();
+  const hierarchy = resolveCompanyHierarchy(projectGroups);
+  const key = activeCompanyKey ?? readLastCompany();
+  const group =
+    (key !== null ? hierarchy.byCompanyKey.get(key)?.company : undefined) ??
+    (key !== null ? projectGroups.find((candidate) => candidate.projectKey === key) : undefined) ??
+    hierarchy.companies[0]?.company;
   if (group === undefined) return null;
   return <SidebarCompanyBots project={companyProjectOf(group)} />;
 });

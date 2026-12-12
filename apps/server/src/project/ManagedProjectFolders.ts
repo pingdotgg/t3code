@@ -125,6 +125,9 @@ export class ManagedProjectFolders extends Context.Service<
     readonly createNamedProject: (input: {
       readonly name: string;
       readonly scripts?: readonly ProjectScript[];
+      readonly isCompany?: boolean | undefined;
+      readonly companyProjectId?: ProjectId | null | undefined;
+      readonly codebaseProjectId?: ProjectId | null | undefined;
     }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
@@ -493,6 +496,13 @@ const make = Effect.gen(function* () {
         title: input.name,
         workspaceRoot,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        ...(input.isCompany === undefined ? {} : { isCompany: input.isCompany }),
+        ...(input.companyProjectId === undefined
+          ? {}
+          : { companyProjectId: input.companyProjectId }),
+        ...(input.codebaseProjectId === undefined
+          ? {}
+          : { codebaseProjectId: input.codebaseProjectId }),
       })
       .pipe(
         // Re-check ownership before deleting rejected creations; interruption after commit or conflicts can leave an owner.

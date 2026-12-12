@@ -21,6 +21,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as CompanyBrain from "./CompanyBrain.ts";
 
 const projectId = ProjectId.make("project-1");
+const childProjectId = ProjectId.make("project-child");
 const deals = CompanyBrainCollectionId.make("deals");
 
 const withBrain = <A, E>(
@@ -39,8 +40,18 @@ const withBrain = <A, E>(
             getShell: (id) =>
               Effect.succeed(
                 id === projectId
-                  ? Option.some({ id, workspaceRoot: root } as OrchestrationProjectShell)
-                  : Option.none(),
+                  ? Option.some({
+                      id,
+                      workspaceRoot: root,
+                      isCompany: true,
+                    } as OrchestrationProjectShell)
+                  : id === childProjectId
+                    ? Option.some({
+                        id,
+                        workspaceRoot: `${root}-child`,
+                        companyProjectId: projectId,
+                      } as OrchestrationProjectShell)
+                    : Option.none(),
               ),
           }),
           WorkspaceFileSystem.layer.pipe(
@@ -191,6 +202,32 @@ describe("CompanyBrain", () => {
         expect(yield* fileSystem.readFileString(`${root}/company/deals/x.md`)).toBe(
           "---\nname: [x\n---\nKeep me\n",
         );
+      }),
+    ),
+  );
+
+  it.effect("resolves child projects and linked codebases to the owning company brain", () =>
+    withBrain(({ brain }) =>
+      Effect.gen(function* () {
+        yield* brain.saveCollection({
+          projectId,
+          collection: deals,
+          label: "Deals",
+          stages: ["lead", "won"],
+        });
+        yield* brain.saveRecord({
+          projectId: childProjectId,
+          collection: deals,
+          title: "Struvia Pilot",
+          set: { stage: "lead" },
+        });
+        const fromCompany = yield* brain.listRecords({ projectId, collection: deals });
+        const fromChild = yield* brain.listRecords({
+          projectId: childProjectId,
+          collection: deals,
+        });
+        expect(fromCompany.records.map((r) => r.title)).toEqual(["Struvia Pilot"]);
+        expect(fromChild.records.map((r) => r.title)).toEqual(["Struvia Pilot"]);
       }),
     ),
   );

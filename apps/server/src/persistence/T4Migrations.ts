@@ -3,9 +3,13 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import MuseBridge from "./T4Migrations/001_MuseBridge.ts";
+import ProjectionProjectsCompany from "./T4Migrations/002_ProjectionProjectsCompany.ts";
 
 // Upstream can allocate the next server migration id at any time.
-const entries = { "1_MuseBridge": MuseBridge };
+const entries = {
+  "1_MuseBridge": MuseBridge,
+  "2_ProjectionProjectsCompany": ProjectionProjectsCompany,
+};
 const keys = Object.keys(entries);
 const table = "t4_sql_migrations";
 

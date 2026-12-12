@@ -192,6 +192,9 @@ export const Project = Schema.Struct({
   scripts: Schema.Array(ProjectScript),
   // Absent from older servers; that means a single-folder project.
   trackedFolders: Schema.optional(ProjectTrackedFolders),
+  isCompany: Schema.optional(Schema.Boolean),
+  companyProjectId: Schema.optional(Schema.NullOr(ProjectId)),
+  codebaseProjectId: Schema.optional(Schema.NullOr(ProjectId)),
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   createdAt: IsoDateTime,
@@ -213,6 +216,9 @@ export const ProjectCreatePayload = Schema.Struct({
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
   trackedFolders: Schema.optional(ProjectAddedFolders),
+  isCompany: Schema.optional(Schema.Boolean),
+  companyProjectId: Schema.optional(Schema.NullOr(ProjectId)),
+  codebaseProjectId: Schema.optional(Schema.NullOr(ProjectId)),
 });
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
 
@@ -230,6 +236,9 @@ export const ProjectUpdatePayload = Schema.Struct({
       description: "Extra folders by absolute path. Replaces the whole list.",
     }),
   ),
+  isCompany: Schema.optional(Schema.Boolean),
+  companyProjectId: Schema.optional(Schema.NullOr(ProjectId)),
+  codebaseProjectId: Schema.optional(Schema.NullOr(ProjectId)),
   pinned: Schema.optional(Schema.Boolean),
   archived: Schema.optional(
     Schema.Boolean.annotate({
@@ -573,6 +582,9 @@ export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  isCompany: Schema.optional(Schema.Boolean),
+  companyProjectId: Schema.optional(Schema.NullOr(ProjectId)),
+  codebaseProjectId: Schema.optional(Schema.NullOr(ProjectId)),
 });
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
 

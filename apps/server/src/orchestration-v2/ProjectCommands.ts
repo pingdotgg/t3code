@@ -27,6 +27,9 @@ export interface ProjectCreateCommand {
   readonly defaultModelSelection?: ModelSelection | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  readonly isCompany?: boolean;
+  readonly companyProjectId?: ProjectId | null;
+  readonly codebaseProjectId?: ProjectId | null;
 }
 
 export interface ProjectMetaUpdateCommand {
@@ -42,6 +45,9 @@ export interface ProjectMetaUpdateCommand {
   readonly projectIcon?: ProjectIconOverride | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  readonly isCompany?: boolean;
+  readonly companyProjectId?: ProjectId | null;
+  readonly codebaseProjectId?: ProjectId | null;
   readonly pinned?: boolean;
   readonly archived?: boolean;
 }
@@ -169,6 +175,12 @@ export function planProjectCommand(input: {
           `Project '${command.projectId}' already exists and cannot be created twice.`,
         );
       }
+      if (command.companyProjectId === command.projectId) {
+        return invariant("A project cannot belong to itself as a company.");
+      }
+      if (command.codebaseProjectId === command.projectId) {
+        return invariant("A company cannot link itself as a separate codebase.");
+      }
       const scriptError = invalidScriptId(command.scripts);
       if (scriptError !== undefined) return scriptError;
       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
@@ -187,6 +199,13 @@ export function planProjectCommand(input: {
           ...(command.trackedFolders === undefined || command.trackedFolders.length === 0
             ? {}
             : { trackedFolders: command.trackedFolders }),
+          ...(command.isCompany === undefined ? {} : { isCompany: command.isCompany }),
+          ...(command.companyProjectId === undefined
+            ? {}
+            : { companyProjectId: command.companyProjectId }),
+          ...(command.codebaseProjectId === undefined
+            ? {}
+            : { codebaseProjectId: command.codebaseProjectId }),
           createdAt: occurredAt,
           updatedAt: occurredAt,
         },
@@ -196,6 +215,12 @@ export function planProjectCommand(input: {
     case "project.meta.update": {
       const project = activeProject;
       if (project === undefined) return missingProject();
+      if (command.companyProjectId === command.projectId) {
+        return invariant("A project cannot belong to itself as a company.");
+      }
+      if (command.codebaseProjectId === command.projectId) {
+        return invariant("A company cannot link itself as a separate codebase.");
+      }
       if (
         command.projectIcon?.kind === "monogram" &&
         countProjectMonogramGraphemes(command.projectIcon.text, monogramSegmenter) > 2
@@ -234,6 +259,13 @@ export function planProjectCommand(input: {
           ...(command.trackedFolders === undefined
             ? {}
             : { trackedFolders: command.trackedFolders }),
+          ...(command.isCompany === undefined ? {} : { isCompany: command.isCompany }),
+          ...(command.companyProjectId === undefined
+            ? {}
+            : { companyProjectId: command.companyProjectId }),
+          ...(command.codebaseProjectId === undefined
+            ? {}
+            : { codebaseProjectId: command.codebaseProjectId }),
           // Repeating a pin or archive keeps the original time.
           ...(command.pinned === undefined
             ? {}

@@ -1,11 +1,12 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
-// The Company hub lives in Settings now; old links still land there.
+import { CompanyHomePage } from "../components/companyHub/CompanyHomePage";
+
 export const Route = createFileRoute("/_chat/company/$projectKey")({
-  beforeLoad: ({ params }) => {
-    throw redirect({
-      to: "/settings/company",
-      search: { project: params.projectKey, machine: undefined, checkout: undefined },
-    });
-  },
+  component: CompanyProjectRoute,
 });
+
+function CompanyProjectRoute() {
+  const { projectKey } = Route.useParams();
+  return <CompanyHomePage projectKey={projectKey} />;
+}

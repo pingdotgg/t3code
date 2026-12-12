@@ -4,8 +4,11 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import { resolveCompanyShell } from "../../../companyBrain/resolveCompanyProject.ts";
 import * as CompanyChannels from "../../../companyChannels/CompanyChannels.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../../../provider/ProviderInstanceRegistry.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller, resolveProjectId } from "../../threadAccess.ts";
@@ -35,7 +38,15 @@ export const companyProject = Effect.fn("mcp.companyProject")(function* (
       message: "A thread can only use its own company. Omit projectId.",
     });
   }
-  return { caller, projectId: yield* resolveProjectId(caller, projectId) };
+  const rawProjectId = yield* resolveProjectId(caller, projectId);
+  const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+  if (Option.isNone(projects)) {
+    return { caller, projectId: rawProjectId };
+  }
+  const resolved = yield* resolveCompanyShell(projects.value, rawProjectId).pipe(
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  return { caller, projectId: Option.isSome(resolved) ? resolved.value.id : rawProjectId };
 });
 
 export const callerLabel = Effect.fn("mcp.companyCallerLabel")(function* (

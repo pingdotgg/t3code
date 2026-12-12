@@ -77,6 +77,7 @@ describe("runMigrations", () => {
         assert.deepStrictEqual(yield* history, migrationManifest);
         assert.deepStrictEqual(yield* sql`SELECT migration_id, name FROM t4_sql_migrations`, [
           { migration_id: 1, name: "MuseBridge" },
+          { migration_id: 2, name: "ProjectionProjectsCompany" },
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT title, content, status, client_request_id FROM muse_threads

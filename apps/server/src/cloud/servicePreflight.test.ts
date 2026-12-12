@@ -75,10 +75,11 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       expect(preflight().status).toBe("ready");
       db.exec("CREATE TABLE t4_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
       db.exec("INSERT INTO t4_sql_migrations VALUES (1, 'MuseBridge')");
+      db.exec("INSERT INTO t4_sql_migrations VALUES (2, 'ProjectionProjectsCompany')");
       expect(preflight().status).toBe("ready");
-      db.exec("INSERT INTO t4_sql_migrations VALUES (2, 'FutureT4')");
+      db.exec("INSERT INTO t4_sql_migrations VALUES (3, 'FutureT4')");
       expect(preflight().status).toBe("blocked");
-      db.exec("DELETE FROM t4_sql_migrations WHERE migration_id = 2");
+      db.exec("DELETE FROM t4_sql_migrations WHERE migration_id = 3");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
 
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(

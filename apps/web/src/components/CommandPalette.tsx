@@ -142,6 +142,7 @@ import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
+import { resolveCompanyHierarchy, useActiveCompanyKey } from "../companyWorkspace";
 import { connectedBridgeAgents } from "./companyHub/companyHub.logic";
 import { readHandOff, useHandOffThread } from "./companyHub/useHandOffThread";
 import { useStartWorkThread } from "./companyHub/useStartWorkThread";
@@ -698,6 +699,7 @@ function OpenCommandPaletteDialog(props: {
     await openSyncedProject(projectRef, project, projectOpen);
   };
   const createNewProject = useNewProject();
+  const activeCompanyKey = useActiveCompanyKey();
   const cloneLookupGeneration = useRef(0);
   const [isRemoteProjectLookingUp, setIsRemoteProjectLookingUp] = useState(false);
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
@@ -2048,18 +2050,24 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:company-hub",
-      searchTerms: ["company", "hub", "brain", "work", "agents", "muse", "grok", "outbound"],
-      title: gt`Company hub`,
+      searchTerms: [
+        "company",
+        "hub",
+        "home",
+        "brain",
+        "work",
+        "agents",
+        "muse",
+        "grok",
+        "outbound",
+      ],
+      title: gt`Company home`,
       description: contextualProjectGroup.displayName,
       icon: <BuildingIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({
-          to: "/settings/company",
-          search: {
-            project: contextualProjectGroup.projectKey,
-            machine: undefined,
-            checkout: undefined,
-          },
+          to: "/company/$projectKey",
+          params: { projectKey: contextualProjectGroup.projectKey },
         });
       },
     });
@@ -2490,11 +2498,23 @@ function OpenCommandPaletteDialog(props: {
     using projectOpen = captureProjectOpen();
     newProjectSubmittingRef.current = true;
     setIsCreatingNewProject(true);
+    const activeCompanyEntry =
+      activeCompanyKey !== null
+        ? (resolveCompanyHierarchy(projectGroups).byCompanyKey.get(activeCompanyKey) ?? null)
+        : null;
+    const activeCompanyMemberId =
+      newProjectFlow.kind === "project" && activeCompanyEntry !== null
+        ? (activeCompanyEntry.company.memberProjects.find(
+            (member) => member.environmentId === newProjectFlow.environmentId,
+          )?.id ?? null)
+        : null;
     const created = await settlePromise(() =>
       createNewProject(
         {
           environmentId: newProjectFlow.environmentId,
           name: newProjectName,
+          kind: newProjectFlow.kind,
+          companyProjectId: activeCompanyMemberId,
           publishTo: newProjectPublishes ? newProjectPublishTarget : null,
         },
         (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),

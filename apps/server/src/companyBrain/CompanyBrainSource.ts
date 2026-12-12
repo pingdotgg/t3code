@@ -24,6 +24,7 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { BRAIN_DIR } from "./brainFile.ts";
 import { parseGitStatus, parseRepositoryInput, redactUrl } from "./brainSource.ts";
+import { resolveCompanyShell } from "./resolveCompanyProject.ts";
 
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } satisfies NodeJS.ProcessEnv;
 const NETWORK_TIMEOUT_MS = 120_000;
@@ -71,9 +72,9 @@ const make = Effect.gen(function* () {
       Effect.fail(brainError("storage", message));
 
   const brainPath = Effect.fn("CompanyBrainSource.brainPath")(function* (projectId: ProjectId) {
-    const shell = yield* projects
-      .getShell(projectId)
-      .pipe(Effect.catch(storage("Could not read the project.")));
+    const shell = yield* resolveCompanyShell(projects, projectId).pipe(
+      Effect.catch(storage("Could not read the project.")),
+    );
     if (Option.isNone(shell)) {
       return yield* brainError("unknown_project", "That project does not exist.");
     }

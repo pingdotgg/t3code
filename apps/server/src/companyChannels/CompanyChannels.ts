@@ -46,6 +46,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { resolveCompanyShell } from "../companyBrain/resolveCompanyProject.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as Apis from "./channelApis.ts";
@@ -391,9 +392,9 @@ const make = Effect.gen(function* () {
   const requireProject = Effect.fn("CompanyChannels.requireProject")(function* (
     projectId: ProjectId,
   ) {
-    const shell = yield* projects
-      .getShell(projectId)
-      .pipe(Effect.catch(storageFailure("Could not read the project.")));
+    const shell = yield* resolveCompanyShell(projects, projectId).pipe(
+      Effect.catch(storageFailure("Could not read the project.")),
+    );
     if (Option.isNone(shell)) {
       return yield* channelError("unknown_project", "That project does not exist.");
     }

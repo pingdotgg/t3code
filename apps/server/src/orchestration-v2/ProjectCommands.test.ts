@@ -25,6 +25,9 @@ const row = (overrides: Partial<ProjectRow> = {}): ProjectRow => ({
   projectIcon: null,
   scripts: [],
   trackedFolders: [],
+  isCompany: false,
+  companyProjectId: null,
+  codebaseProjectId: null,
   pinnedAt: null,
   archivedAt: null,
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -219,5 +222,65 @@ describe("planProjectCommand", () => {
         );
       }
     }
+  });
+
+  it("carries company hierarchy metadata and rejects self-links", () => {
+    const companyId = ProjectId.make("company-struvia");
+    const codebaseId = ProjectId.make("codebase-struvia");
+    const created = payloadOf(
+      plan({
+        type: "project.create",
+        commandId: CommandId.make("cmd-company-create"),
+        projectId: companyId,
+        title: "Struvia",
+        workspaceRoot: "/tmp/struvia",
+        isCompany: true,
+        codebaseProjectId: codebaseId,
+      }),
+    );
+    assert.equal(created.isCompany, true);
+    assert.equal(created.codebaseProjectId, codebaseId);
+
+    const updated = payloadOf(
+      plan(
+        {
+          type: "project.meta.update",
+          commandId: CommandId.make("cmd-project-assign"),
+          projectId,
+          companyProjectId: companyId,
+        },
+        { project: row() },
+      ),
+    );
+    assert.equal(updated.companyProjectId, companyId);
+
+    assert.include(
+      failureOf(
+        plan(
+          {
+            type: "project.meta.update",
+            commandId: CommandId.make("cmd-self-company"),
+            projectId,
+            companyProjectId: projectId,
+          },
+          { project: row() },
+        ),
+      ).message,
+      "cannot belong to itself",
+    );
+    assert.include(
+      failureOf(
+        plan(
+          {
+            type: "project.meta.update",
+            commandId: CommandId.make("cmd-self-codebase"),
+            projectId,
+            codebaseProjectId: projectId,
+          },
+          { project: row() },
+        ),
+      ).message,
+      "cannot link itself",
+    );
   });
 });

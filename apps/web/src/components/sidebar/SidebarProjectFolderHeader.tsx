@@ -135,11 +135,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               data-sidebar-action-for={rowId}
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={gt`Company hub for ${{ project: group.displayName }}`}
+              aria-label={gt`Company home for ${{ project: group.displayName }}`}
               onClick={() => props.onOpenCompanyHub(group)}
             />
           }
-          label={<T>Company hub</T>}
+          label={<T>Company home</T>}
         >
           <BuildingIcon aria-hidden />
         </SharedTooltipTrigger>

@@ -34,6 +34,8 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environmen
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
+import { isCompanyGroup, resolveCompanyHierarchy } from "../../companyWorkspace";
+import { useCompanyActions } from "../../hooks/useCompanyActions";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -639,6 +641,7 @@ function ProjectDetail({
               </div>
             }
           />
+          <ProjectCompanyRow group={group} disabled={!canEditGroup} />
           {canOrganize ? (
             <>
               <SettingsRow
@@ -757,5 +760,144 @@ function ProjectDetail({
         </Suspense>
       ) : null}
     </>
+  );
+}
+
+const STANDALONE_COMPANY_VALUE = "__standalone__";
+
+function ProjectCompanyRow(props: {
+  readonly group: SidebarProjectSnapshot;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const allGroups = useSettingsProjectGroups();
+  const {
+    attachProjectToCompany,
+    detachProjectFromCompany,
+    promoteProjectToCompany,
+    demoteCompanyToProject,
+  } = useCompanyActions();
+
+  if (props.group.isScratch) return null;
+
+  const hierarchy = resolveCompanyHierarchy(allGroups);
+  const isCompany = isCompanyGroup(props.group);
+  const owner = hierarchy.ownerByProjectKey.get(props.group.projectKey) ?? null;
+  const isPrimaryCodebase = owner?.codebase?.projectKey === props.group.projectKey;
+
+  if (isCompany) {
+    return (
+      <SettingsRow
+        title={gt`Company`}
+        description={gt`This workspace is a company. Manage its codebase, projects, brain, and team in Company settings.`}
+        control={
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void navigate({
+                  to: "/settings/company",
+                  search: {
+                    project: props.group.projectKey,
+                    machine: undefined,
+                    checkout: undefined,
+                  },
+                })
+              }
+            >
+              <T>Company settings</T>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={props.disabled}
+              onClick={() => void demoteCompanyToProject(props.group)}
+            >
+              <T>Convert to project</T>
+            </Button>
+          </div>
+        }
+      />
+    );
+  }
+
+  const sameEnvCompanies = hierarchy.companies.filter((entry) =>
+    entry.company.memberProjects.some((companyMember) =>
+      props.group.memberProjects.some(
+        (member) => member.environmentId === companyMember.environmentId,
+      ),
+    ),
+  );
+  const currentValue = owner?.company.projectKey ?? STANDALONE_COMPANY_VALUE;
+
+  return (
+    <SettingsRow
+      title={gt`Company`}
+      description={
+        owner
+          ? isPrimaryCodebase
+            ? gt`Primary codebase for ${{ company: owner.company.displayName }}. Shares its company brain.`
+            : gt`Part of ${{ company: owner.company.displayName }}. Shares its company brain.`
+          : gt`Assign this project to a company or promote it to a company workspace.`
+      }
+      control={
+        <div className="flex items-center gap-1.5">
+          {sameEnvCompanies.length > 0 ? (
+            <Select
+              disabled={props.disabled}
+              value={currentValue}
+              onValueChange={(value) => {
+                if (value === null || value === currentValue) return;
+                if (value === STANDALONE_COMPANY_VALUE) {
+                  void detachProjectFromCompany(props.group);
+                  return;
+                }
+                const target = sameEnvCompanies.find((entry) => entry.company.projectKey === value);
+                if (target) {
+                  void attachProjectToCompany(target.company, props.group);
+                }
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Owning company`}>
+                <SelectValue>
+                  {(val: string) =>
+                    val === STANDALONE_COMPANY_VALUE
+                      ? gt`Standalone`
+                      : (sameEnvCompanies.find((e) => e.company.projectKey === val)?.company
+                          .displayName ?? gt`Standalone`)
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value={STANDALONE_COMPANY_VALUE}>
+                  <T>Standalone</T>
+                </SelectItem>
+                {sameEnvCompanies.map((entry) => (
+                  <SelectItem
+                    key={entry.company.projectKey}
+                    hideIndicator
+                    value={entry.company.projectKey}
+                  >
+                    {entry.company.displayName}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : null}
+          {!owner ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={props.disabled}
+              onClick={() => void promoteProjectToCompany(props.group, { open: false })}
+            >
+              <T>Set as company</T>
+            </Button>
+          ) : null}
+        </div>
+      }
+    />
   );
 }

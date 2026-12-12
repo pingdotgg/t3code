@@ -211,5 +211,76 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
           assert.strictEqual(yield* owner("C:\\Work\\Repo"), "case-drive");
         }),
     );
+
+    it.effect("persists company flag, parent company link, and primary codebase link", () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const companyId = ProjectId.make("company-struvia");
+        const codebaseId = ProjectId.make("project-codebase");
+        const at = "2026-03-24T00:00:00.000Z";
+        const meta = { commandId: null, causationEventId: null, correlationId: null, metadata: {} };
+
+        yield* projects.apply({
+          ...meta,
+          aggregateKind: "project",
+          aggregateId: companyId,
+          occurredAt: at,
+          sequence: 1,
+          eventId: EventId.make("event-company-created"),
+          type: "project.created",
+          payload: {
+            projectId: companyId,
+            title: "Struvia",
+            workspaceRoot: "/tmp/struvia",
+            defaultModelSelection: null,
+            scripts: [],
+            isCompany: true,
+            codebaseProjectId: codebaseId,
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        yield* projects.apply({
+          ...meta,
+          aggregateKind: "project",
+          aggregateId: codebaseId,
+          occurredAt: at,
+          sequence: 2,
+          eventId: EventId.make("event-codebase-created"),
+          type: "project.created",
+          payload: {
+            projectId: codebaseId,
+            title: "struvia-app",
+            workspaceRoot: "/tmp/struvia-app",
+            defaultModelSelection: null,
+            scripts: [],
+            companyProjectId: companyId,
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+
+        const companyShell = Option.getOrNull(yield* projects.getShell(companyId));
+        const codebaseShell = Option.getOrNull(yield* projects.getShell(codebaseId));
+        assert.strictEqual(companyShell?.isCompany, true);
+        assert.strictEqual(companyShell?.codebaseProjectId, codebaseId);
+        assert.strictEqual(codebaseShell?.isCompany, false);
+        assert.strictEqual(codebaseShell?.companyProjectId, companyId);
+
+        yield* projects.apply({
+          ...meta,
+          aggregateKind: "project",
+          aggregateId: companyId,
+          occurredAt: at,
+          sequence: 3,
+          eventId: EventId.make("event-company-unlink"),
+          type: "project.meta-updated",
+          payload: { projectId: companyId, codebaseProjectId: null, updatedAt: at },
+        });
+        const updatedCompany = Option.getOrNull(yield* projects.getShell(companyId));
+        assert.strictEqual(updatedCompany?.isCompany, true);
+        assert.strictEqual(updatedCompany?.codebaseProjectId, null);
+      }),
+    );
   },
 );

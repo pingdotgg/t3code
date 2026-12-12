@@ -28,6 +28,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { resolveCompanyShell } from "./resolveCompanyProject.ts";
 import {
   BRAIN_DIR,
   COLLECTION_README,
@@ -93,9 +94,9 @@ const make = Effect.gen(function* () {
   const writes = yield* Semaphore.make(1);
 
   const requireProject = Effect.fn("CompanyBrain.requireProject")(function* (projectId: ProjectId) {
-    const shell = yield* projects
-      .getShell(projectId)
-      .pipe(Effect.catch(storageFailure("Could not read the project.")));
+    const shell = yield* resolveCompanyShell(projects, projectId).pipe(
+      Effect.catch(storageFailure("Could not read the project.")),
+    );
     if (Option.isNone(shell)) {
       return yield* brainError("unknown_project", "That project does not exist.");
     }

@@ -6660,7 +6660,7 @@
   "518bcedca1107e81": "Projekt anheften",
   "c949d7fb3f1488f6": ["New ", ["agent"], " thread"],
   "875e97253899794f": ["Send this thread to ", ["provider"]],
-  "69b1a33f37dd3c43": "Company hub",
+  "4fa8aa698a62fdfc": "Company home",
   "48ac658eee08010e": "Projekteinstellungen",
   "7bb1f03cc97c271a": "Projekt konnte nicht hinzugefügt werden",
   "26e917e1e9996511": "Windows-Pfade werden nur unter Windows unterstützt.",
@@ -8785,6 +8785,20 @@
   "5c08b15651d839e7": [["shortcut"], " zum Rückgängigmachen"],
   "c9d86f68f5e2e61f": "Rückgängig",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
+  "28e68c45bbd52a5f": "Could not create the company",
+  "570f0ed4e9aad38c": "Could not link codebase to company",
+  "0d6e856d1fabda98": "Das Projekt konnte nicht erstellt werden",
+  "e1670cb909e66935": [["name"], " erstellt"],
+  "145a09cb237b5135": "Could not link codebase",
+  "c56b0cea7d60f77e": "Choose a codebase on the same machine as this company.",
+  "6731e3c76cb1d1af": "Could not assign codebase to company",
+  "4ba6a5d512ff49b4": "Could not unlink codebase",
+  "17f6ded54810ff37": "Could not detach codebase from company",
+  "2520b37c6f93e6c3": "Could not add project to company",
+  "0e1dcdf5bf1b7019": "Choose a project on the same machine as this company.",
+  "050a2d567b7c6533": "Could not remove project from company",
+  "7c3c75ed0674127a": "Could not convert project to a company",
+  "0406b567adcf327c": "Could not convert company to a project",
   "1cb8a5dbdef2d085": [
     "Die Zwischenablage-API ist beim Kopieren von ",
     ["target"],
@@ -8801,8 +8815,6 @@
     " Verwende „Repository veröffentlichen“ im Git-Menü, um es erneut zu versuchen."
   ],
   "2b0b172fde910204": ["Auf ", ["label"], " veröffentlicht"],
-  "0d6e856d1fabda98": "Das Projekt konnte nicht erstellt werden",
-  "e1670cb909e66935": [["name"], " erstellt"],
   "d13cfe60eca8e859": [["name"], " ohne ersten Commit erstellt"],
   "9415847bb6dca558": [["error"], " Das Projekt liegt in ", ["path"], "."],
   "6d9a543832f6486a": [
@@ -12102,40 +12114,69 @@
   "657a978ef79b4ba1": "Not your normal password.",
   "5e2dfd746f55afcb": "Defaults to the email address.",
   "b87b541e79393b4e": "Copy code & open Microsoft",
+  "47cb5bbc0d13bcc3": "Company",
+  "5b5bd2b4bd86d753": "Company settings",
+  "129a10882f847788": "Company sections",
+  "d87f14c8d9a1e099": "Overview",
+  "2a4612d0949385ca": "Team & Ops",
+  "04e089ce24112062": "Brain",
+  "3b718cfab9330565": "Unlink codebase",
+  "9a31e58c08c70b10": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread"],
+        "other": [["count"], " active threads"]
+      }
+    ]
+  ],
+  "b6daa8593fbb2c42": ["In ", ["codebase"]],
+  "bee691c88bf48b61": ["Show all ", ["count"], " threads"],
+  "4cca21ce4428645d": "Companies",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Projekt"],
+        "other": [["count"], " Projekte"]
+      }
+    ]
+  ],
+  "4c01af26d9968d75": "Companies",
+  "896b193ddddb0aab": "Company not found",
+  "c5e4f7e0d6193e19": "This company may have been archived or removed.",
+  "d6bb120f57467d81": "View all companies",
+  "ce9a4284583ec40b": "New project",
+  "63918e8f544c8689": "Set as company",
+  "8a135e63b19b5636": "Settings",
+  "40aa397cbf1aac55": "Codebase",
+  "8536c096408c9e01": "Change",
+  "8742386d1cdd43de": "Primary",
+  "f1a1d5bbe0c78854": "Code",
+  "ec6038313902deb5": "No codebase linked",
+  "00d333bffd30e9f3": "Link your main repository so coding tasks work there while sharing this company's brain.",
+  "83a7de30120a2687": "Link codebase",
+  "3a16e63273d7d383": "Projects",
+  "7f0fc2c6900a1f77": "Organize launches, marketing, sales, operations, or secondary repositories as projects inside this company.",
+  "be8267883f5ec9bf": "Create or link project",
+  "111a44209dc6e701": "Entfernen",
+  "aed763efb0a6d555": "New thread",
   "7ba09e5b11e00770": "Start work",
-  "49ab874677c82728": "Company brain",
-  "3a38d8a4f875951a": "Agents",
-  "97fa90a2d6294fc7": [
-    "New ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " thread"
-  ],
-  "707355425c93fb29": [
-    "Connect Muse or Grok Bot in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Settings > Providers"
-    },
-    " ",
-    "to run outbound, email, social, and support work."
-  ],
-  "7a45875c1cadaf11": "No threads yet.",
-  "c14ab88289718a5b": "Start work above, or start a thread from the sidebar.",
-  "911a1381d93aea7e": "Work",
-  "4e7e2c301afe9b80": "Code",
   "ace3070cbeb32e31": "Show fewer",
-  "7f25ea8e6d9478f3": [
-    "Show all ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "1f06d6b73cdd7467": "More workflows",
+  "7a1743863eb6ebe7": "Recent work",
+  "7399505e632984ab": "New company thread",
+  "c443d05e1a75d4a9": "No active threads in this company yet. Pick a workflow above or start a thread.",
+  "49ab874677c82728": "Company brain",
+  "3114548369180dbf": "New company",
+  "195b885e0e97ae9a": "Run your whole company from T4",
+  "ba4da3918e39a910": "Create a company workspace to group its codebase, projects, brain, and team in one place.",
+  "ba9304d0d31e32cf": "Create your first company",
+  "6ebd6b54ceb269a3": "Or promote an existing project",
+  "fd89c36b02e94305": "Standalone projects",
+  "71cc0403ef8f5823": "Make company",
   "204b5bf60fc3f8bb": "Inbox account",
   "22c0a77dccd4a4b8": "Refresh inbox",
   "33db9717f03232b4": "Unread",
@@ -12424,7 +12465,6 @@
       "v": "v"
     }
   ],
-  "aed763efb0a6d555": "New thread",
   "60581bcedefe5b22": [
     "New thread with ",
     {
@@ -12440,6 +12480,40 @@
     " works on it with their instructions and the company brain, and can message teammates for help."
   ],
   "ee1a4b7a694ee433": "Start",
+  "78c72060928c7c42": "e.g. Struvia",
+  "2196f27e8f50a343": "None yet (link later)",
+  "ecafa2a45151d061": "e.g. Q3 Launch, Outbound, Marketing",
+  "a20fb8983dd03dfb": "Create a workspace for your company's brain, projects, codebase, and team. Everything inside shares the same context.",
+  "8063cee3c64620a4": "Company name",
+  "80bbda74ee500b82": "Rechner",
+  "6226194f75abb959": "Primary codebase (optional)",
+  "2e07e49399370f26": "None yet (link later)",
+  "b083770523bfc3ea": "Coding tasks from this company open straight in the linked codebase while sharing the company brain.",
+  "f14c779a83eb59c2": "Create company",
+  "5da5d6e050199ead": [
+    "Link codebase to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a73e8afc6852e37b": [
+    "Add project to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6fe5cad4aef71ff7": "Choose the repository that coding tasks in this company work in by default.",
+  "8f424af69141db08": "Create a new initiative or link an existing folder or repository into this company.",
+  "8fa564c161d64d9d": "Link existing",
+  "8645583332ec940f": "Project name",
+  "f5161e3526718506": "Works for any initiative: marketing, operations, hiring, or a new codebase.",
+  "56086de47f545554": "No available repositories on this machine yet. Add or clone a project first, then link it as this company's codebase.",
+  "37fa893798d22d6d": "Existing codebase",
+  "4727ef9cac943514": "Existing project",
+  "12d945ad7b7a06ac": "Link project",
+  "609f36c98b56c302": "Create project",
   "1d55eb86583bcd2e": "Muse-Zugriff aktualisieren",
   "694f89bdb8aab66d": "Unternehmenszugriff auf Muse",
   "58de530d21fbcf94": "Muse-Antworten prüfen",
@@ -12451,13 +12525,21 @@
   "5a034ae7af665635": "Diesem Unternehmen erlauben, Anhänge an Muse zu senden",
   "46924e5a8f7688b2": [
     "Vom Entzug des Zugriffs betroffene aktive Anfragen: ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
-  "0159cf5fc1756f90": ["Private Antwort für ", { "i": 1, "v": "v" }],
+  "0159cf5fc1756f90": [
+    "Private Antwort für ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "2cbb23224f7fc518": "Antwort teilen",
   "7a7eae94876420e7": "Everyone we know: customers, investors, advisors, candidates.",
   "18023313d1af1767": "One file per person, with email, company, and how we know them.",
-  "4cca21ce4428645d": "Companies",
   "3a49da7f862878f9": "Customers, prospects, partners, and competitors.",
   "31f36d0b15b89177": "One file per company, with website, size, and who we know there.",
   "0540b002fd0849ad": "Deals",
@@ -13607,16 +13689,6 @@
   "29d8b88c443dab1f": "Kürzlich aktualisiert",
   "b09ad1ea73a1d76c": "Neueste",
   "ee07a37a7d4fa36f": "Die nächste Seite konnte nicht geladen werden.",
-  "2efc3a752cd1f1d3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Projekt"],
-        "other": [["count"], " Projekte"]
-      }
-    ]
-  ],
   "66f919cd9fe92841": "Dieser Tracker kann gerade nicht gelesen werden.",
   "487e4bdd845ad99f": "Issue-Pfad",
   "d1e2a4e443e39c86": "Wähle zuerst ein Issue aus",
@@ -17201,7 +17273,23 @@
   "ee07cdc25d1562d0": "Codex aktualisieren",
   "c4e68ca143d1cb28": "Konto wechseln",
   "d356add77d113720": "Trennen",
-  "37cb6514429c7fa3": "Choose a company to run its work, its brain, and its email and social accounts.",
+  "da61794899aa2c38": "No companies yet",
+  "5c93dd4398dafdb7": "Create a company to organize its codebase, projects, brain, and team in one workspace.",
+  "e8580e46ec6de5be": "Promote an existing project",
+  "74930871557c3f4e": "Codebase & projects",
+  "0081132182a17ed0": "Link the repository where coding tasks run for this company.",
+  "eaca981c8a0a8522": "Workspace type",
+  "3e55b9dafd333a9c": "Company workspace",
+  "3d14647a8ccd4b8f": "Standalone project",
+  "c2f456d996c54873": "Convert back to a regular project without deleting any files or threads.",
+  "b793331d3cbd309a": "Promote this project to a company so it can own a codebase and child projects.",
+  "c86cbdf8889a91b9": "Configure",
+  "115c69de3202f664": "Öffnen",
+  "9f2d1990f898aa7a": "All companies",
+  "ad074fdf1b31f82e": "Open company home",
+  "893b294093942691": "Primary codebase",
+  "0873c92c97f73f56": "Unlink",
+  "ed0f2cbb99464d79": "Convert to project",
   "a7c971fa72a5be93": "T3-Connect-Geräte",
   "9cadf972da80c2d7": [["name"], " widerrufen?"],
   "495adccdce09ec07": "Das Gerät konnte nicht widerrufen werden",
@@ -18443,7 +18531,6 @@
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
   "30b696434167411f": "Verknüpft",
-  "80bbda74ee500b82": "Rechner",
   "613383a88d730855": "Mehrere Umgebungen verknüpfen",
   "5b94e4df777b5267": ["Mehrere Rechner von ", ["source"], " aus verknüpfen"],
   "7a06c344a44a1337": "Nichts auswählen",
@@ -18761,7 +18848,6 @@
   "ef0e6fc93fbefb08": [["name"], " zum Projekt hinzufügen"],
   "6d08f0285e2bbf34": "Ordner hinzufügen",
   "b7820a37d8ff1918": "Repositorys in diesem Ordner gehören zum Projekt, sobald sie dort liegen. Füge einen Ordner hinzu, um eines von woanders einzubinden.",
-  "111a44209dc6e701": "Entfernen",
   "daafb41c2b3c066f": "In Arbeitsbereichsdatei",
   "2c5c798252f91fdc": "Hinzufügen",
   "7e4d1ce9725c2327": "Verfolge ein Repository oder einen Ordner an beliebiger Stelle auf dem Rechner dieses Projekts.",
@@ -18825,11 +18911,19 @@
   ],
   "d179fae673996bf1": "Löscht den Projekteintrag und seine Threads. Dateien auf der Festplatte bleiben unberührt.",
   "c10045b02d70533f": "Alle Einträge entfernen",
+  "1c37e97f4d391581": "This workspace is a company. Manage its codebase, projects, brain, and team in Company settings.",
+  "12c386dbf755bcdc": ["Primary codebase for ", ["company"], ". Shares its company brain."],
+  "0f092c02f2c2aa36": ["Part of ", ["company"], ". Shares its company brain."],
+  "e4e57b85b13811f9": "Assign this project to a company or promote it to a company workspace.",
+  "5f32eea405ff9709": "Owning company",
+  "e959f4b7868886bd": "Standalone",
   "49336f518559291d": "Globalen Standard verwenden",
   "fc1af5f5b59bca35": "Dieser Checkout ist im ausgewählten Projekt und in der ausgewählten Umgebung nicht mehr verfügbar.",
   "d2ad2df4c015f417": "Die Gruppierungsregel bestimmt, wie jeder Checkout Projektgruppen in der Seitenleiste beitritt. Eine Änderung kann einen Checkout in ein anderes Projekt verschieben.",
   "0bdf6ae2117b6c23": "Einstellung nicht gefunden? Lass dieses Projekt oben ausgewählt und wechsle zu einer anderen Einstellungsseite.",
   "3310e10f1efdc9bd": "Symbol auswählen",
+  "5cc3ae3f3f8fe732": "Company settings",
+  "1076a330707584c1": "Standalone",
   "c2a156c79373dce9": "Befehl zum Erstellen",
   "bdcdd717b7d6bdb4": "Befehl zum Entfernen",
   "fde32582280275c3": "Worktree-Layout",
@@ -21897,7 +21991,6 @@
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Info",
   "c9fdb65e43b1029c": "Spracheingabe",
-  "47cb5bbc0d13bcc3": "Company",
   "aca65c58e0097e90": "Connectors",
   "b9bb3d505fb6423f": "Versionskontrolle & Issues",
   "b5833e5aa46f8faa": "Freigabe & Zugriff",
@@ -22183,10 +22276,24 @@
   "a294d1740aa48375": "Tastenkürzel drücken…",
   "9648647691fbd9e4": "Tastenkürzel ändern",
   "5d79960ab601b701": "Tastenkürzel wählen",
+  "d225839f5b4840ae": "Switch company workspace",
+  "86a0a9fd44de8ce8": ["Add project to ", ["company"]],
+  "9433c8f0891d6edb": ["Company settings for ", ["company"]],
+  "67939deb3299b324": ["New coding thread in ", ["codebase"]],
+  "0214adced4b0a19b": "All workspaces",
+  "f51bba8e7ef534a5": "Company home",
+  "5716e7ff2cb82df8": "New coding thread",
   "f401263313450c8f": ["New thread with ", ["name"]],
   "cb7da5b3f74799e5": "Bots",
   "105682e782028eaf": "Start a thread",
   "b220e5ea186b88d0": "Show fewer",
+  "7f25ea8e6d9478f3": [
+    "Show all ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
   "18600b36873c0a35": "T3-Code-Startseite",
@@ -22252,8 +22359,7 @@
   "47b0ec14afc8d78e": ", fehlgeschlagen",
   "d65c42826207b5ea": ", fertig",
   "ed6d7d499e49f776": ", arbeitet",
-  "0fcc9fcf788193f2": ["Company hub for ", ["project"]],
-  "456f1542f13d3bbe": "Company hub",
+  "e1cc5530c3a387eb": ["Company home for ", ["project"]],
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
   "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
@@ -22819,7 +22925,6 @@
     " quarantined"
   ],
   "8686297d8ead4c4a": "Company",
-  "9f2d1990f898aa7a": "All companies",
   "35dfd187a3f73c68": "Kind",
   "3b0f1659172107e4": "Alle Arten",
   "066217798e6896ad": "Agent",
@@ -23475,7 +23580,6 @@
   "e5f0a740f34abf81": "Lauf öffnen",
   "b64bad46b0393fcc": "Lauf lesen",
   "8779da9f65deb1b4": "filtern",
-  "115c69de3202f664": "Öffnen",
   "a7cada74ffde72c4": [
     [
       "count",

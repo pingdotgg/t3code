@@ -698,6 +698,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             .createNamedProject({
               name: input.title,
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+              ...(input.isCompany === undefined ? {} : { isCompany: input.isCompany }),
+              ...(input.companyProjectId === undefined
+                ? {}
+                : { companyProjectId: input.companyProjectId }),
+              ...(input.codebaseProjectId === undefined
+                ? {}
+                : { codebaseProjectId: input.codebaseProjectId }),
             })
             .pipe(
               Effect.mapError(

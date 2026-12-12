@@ -12,10 +12,11 @@ import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
+import { setActiveCompanyKey } from "~/companyWorkspace";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { waitForProject } from "~/state/entities";
@@ -84,13 +85,20 @@ export function useNewProject() {
       readonly environmentId: EnvironmentId;
       readonly name: string;
       readonly kind?: "project" | "company";
+      readonly companyProjectId?: ProjectId | null;
       readonly publishTo: NewProjectPublishTarget | null;
     },
     openProject: (projectRef: ScopedProjectRef, project: EnvironmentProject) => Promise<void>,
   ): Promise<boolean> => {
     const result = await createNew({
       environmentId: input.environmentId,
-      input: { name: input.name },
+      input: {
+        name: input.name,
+        ...(input.kind === "company" ? { isCompany: true } : {}),
+        ...(input.kind !== "company" && input.companyProjectId
+          ? { companyProjectId: input.companyProjectId }
+          : {}),
+      },
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -148,16 +156,14 @@ export function useNewProject() {
     if (project === null) return true;
     if (input.kind === "company") {
       await writeCompanyBrain({ environmentId: input.environmentId, workspaceRoot });
+      const projectKey = deriveLogicalProjectKeyFromSettings(
+        project,
+        selectProjectGroupingSettings(getClientSettings()),
+      );
+      setActiveCompanyKey(projectKey);
       await navigate({
-        to: "/settings/company",
-        search: {
-          project: deriveLogicalProjectKeyFromSettings(
-            project,
-            selectProjectGroupingSettings(getClientSettings()),
-          ),
-          machine: undefined,
-          checkout: undefined,
-        },
+        to: "/company/$projectKey",
+        params: { projectKey },
       });
       return true;
     }

@@ -45,6 +45,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { resolveCompanyHierarchy, useActiveCompanyKey } from "../../companyWorkspace";
 import { readLastCompany } from "../companyHub/lastCompany";
 import { useSettingsProjectGroups } from "../settings/useSettingsProjectGroups";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
@@ -240,6 +241,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const projectGroups = useSettingsProjectGroups();
+  const activeCompanyKey = useActiveCompanyKey();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -259,14 +261,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
   const handleCompanyClick = () => {
     closeMobileSidebar();
-    const last = readLastCompany();
-    const projectKey =
-      projectGroups.find((group) => group.projectKey === last)?.projectKey ??
-      projectGroups[0]?.projectKey;
-    void navigate({
-      to: "/settings/company",
-      search: { project: projectKey, machine: undefined, checkout: undefined },
-    });
+    const hierarchy = resolveCompanyHierarchy(projectGroups);
+    const preferred = activeCompanyKey ?? readLastCompany();
+    const targetCompanyKey =
+      (preferred !== null ? hierarchy.byCompanyKey.get(preferred)?.company.projectKey : null) ??
+      hierarchy.companies[0]?.company.projectKey ??
+      null;
+    if (targetCompanyKey !== null) {
+      void navigate({
+        to: "/company/$projectKey",
+        params: { projectKey: targetCompanyKey },
+      });
+      return;
+    }
+    void navigate({ to: "/company" });
   };
   const handleNeedsYouClick = () => {
     closeMobileSidebar();
