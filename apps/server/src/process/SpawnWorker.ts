@@ -230,7 +230,7 @@ class WorkerChild
     };
     // A caller that destroys its end closes the child pipe, as it would with a real pipe.
     const destroy = (error: Error | null, callback: (error?: Error | null) => void) => {
-      if (!this.exited) this.worker.post({ type: "destroy", id: this.id, fd });
+      this.worker.post({ type: "destroy", id: this.id, fd });
       callback(error);
     };
     if (fd === 0) return new NodeStream.Writable({ write, final, destroy });
