@@ -37,7 +37,10 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
-import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
+import {
+  ANTIGRAVITY_PLUGIN_MANIFEST_PATHS,
+  AntigravityPluginPreferences,
+} from "../Drivers/AntigravitySkills.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -612,15 +615,7 @@ const decodeAntigravityMcpConfig = Schema.decodeEffect(
   ),
 );
 
-const decodeAntigravityPluginPreferences = Schema.decodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      plugins: Schema.optional(
-        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
-      ),
-    }),
-  ),
-);
+const decodeAntigravityPluginPreferences = Schema.decodeEffect(AntigravityPluginPreferences);
 
 const decodeAntigravityPluginManifest = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ disabled: Schema.optional(Schema.Boolean) })),
@@ -630,7 +625,7 @@ const decodeAntigravityPluginManifest = Schema.decodeEffect(
 // `"disabled": true` unless config.json enables it.
 const isAntigravityPluginLoaded = Effect.fn("isAntigravityPluginLoaded")(function* (
   pluginDirectory: string,
-  enabled: boolean | undefined,
+  enabled: boolean | null | undefined,
 ) {
   if (enabled === false) return false;
   const fs = yield* FileSystem.FileSystem;
