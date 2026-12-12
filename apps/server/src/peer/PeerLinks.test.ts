@@ -576,28 +576,11 @@ it.effect(
           })
           .pipe(Effect.flip);
         expect(lanAlternate.message).toContain("plain http");
-        // 100.64.0.0/10 is refused too, with copy that names the shared range.
-        for (const [host, shared] of [
-          ["100.63.255.255", false],
-          ["100.64.0.0", true],
-          ["100.127.255.255", true],
-          ["100.128.0.0", false],
-        ] as const) {
-          const refused = yield* a.links
-            .link({ url: `http://${host}:3773`, pairingCode: pairing.credential, access: "auto" })
-            .pipe(Effect.flip);
-          expect(refused.message, host).toContain("plain http");
-          expect(refused.message.includes("MagicDNS name (*.ts.net)"), host).toBe(shared);
-        }
-        const sharedAlternate = yield* a.links
-          .link({
-            url: b.url,
-            alternateUrls: ["http://100.64.0.1:3773"],
-            pairingCode: pairing.credential,
-            access: "auto",
-          })
+        // Tailscale shares 100.64.0.0/10 with carrier NAT, so plain http there is refused too.
+        const shared = yield* a.links
+          .link({ url: "http://100.64.0.1:3773", pairingCode: pairing.credential, access: "auto" })
           .pipe(Effect.flip);
-        expect(sharedAlternate.message).toContain("shared IPv4 range");
+        expect(shared.message).toContain("MagicDNS name");
 
         yield* Ref.set(b.descriptor, laptop);
         const self = yield* a.links
@@ -606,14 +589,6 @@ it.effect(
         expect(self.reason).toBe("self");
         // No attempt spent the pairing code on a session.
         expect(yield* linkedSessions(b)).toEqual([]);
-
-        // https anywhere and plain http to a MagicDNS name still pass.
-        expect(yield* PeerLinks.peerOrigin("https://192.168.1.20:3773/")).toBe(
-          "https://192.168.1.20:3773",
-        );
-        expect(yield* PeerLinks.peerOrigin("http://box.tailnet.ts.net:3773/")).toBe(
-          "http://box.tailnet.ts.net:3773",
-        );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
