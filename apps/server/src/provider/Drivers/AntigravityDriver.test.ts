@@ -135,7 +135,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${root}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -333,6 +333,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
+      { name: "HOME", value: root },
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
       { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
       { name: "GEMINI_API_KEY", value: "must-not-be-used" },
@@ -464,6 +465,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ]);
           expect(launch.profileDirectory).toBe(h.profileDirectory);
           expect(launch.forceFileStorage).toBe("1");
+          expect(launch.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
           expect(launch.extendEnv).toBe(false);
         }
         for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
@@ -1383,6 +1385,48 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
       yield* h.assertClosed;
     }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "an existing Mac sign-in stops using Keychain once it has a profile token",
+    () =>
+      Effect.gen(function* () {
+        const disabled = yield* makeHarness({
+          enabled: false,
+          statusCache: (instanceId) => ({
+            instanceId,
+            driver: AntigravityDriver.driverKind,
+            enabled: true,
+            installed: true,
+            version: "1.5.29",
+            status: "ready",
+            auth: { status: "authenticated", type: "oauth-personal" },
+            checkedAt: "2026-12-10T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          }),
+        });
+        const cached = yield* disabled.instance.snapshot.getSnapshot;
+        const h = yield* makeHarness({
+          statusCache: (instanceId) => ({ ...cached, instanceId }),
+        });
+        const tokenPath = h.path.join(
+          h.profileDirectory,
+          "antigravity-acp",
+          "antigravity-oauth-token",
+        );
+        yield* h.refresh();
+        yield* h.fs.writeFileString(tokenPath, "{}");
+        yield* h.refresh();
+        yield* h.fs.remove(tokenPath);
+        yield* h.refresh();
+        expect(
+          h.launches
+            .filter((launch) => launch.agent)
+            .map((launch) => launch.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE),
+        ).toEqual([undefined, "1", "1"]);
+      }).pipe(Effect.provideService(HostProcess.Platform, "darwin")),
   );
 
   it.effect.skipIf(windowsHost)("keeps API-key limits unsupported without asking for access", () =>

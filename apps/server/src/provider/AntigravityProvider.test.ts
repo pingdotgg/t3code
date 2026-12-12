@@ -141,6 +141,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly usageAccess?: Effect.Effect<boolean>;
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
 ) {
@@ -158,6 +159,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -784,7 +786,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         };
         const usage = yield* Ref.make(limits);
         const reads = yield* Ref.make(0);
+        const identityReads = yield* Ref.make(0);
         const harness = yield* makeHarness({
+          readAccountEmail: Ref.update(identityReads, (n) => n + 1).pipe(
+            Effect.as("a@example.com"),
+          ),
           probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
         });
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
@@ -824,17 +830,47 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
         // Subscribers see the old account's limits removed too, not only getSnapshot.
         expect((yield* cleared)?.usageLimits).toBeUndefined();
-        yield* Ref.set(usage, {
-          checkedAt: "2026-10-09T12:02:00.000Z",
-          windows: [],
-          unavailable: { reason: "unsupported" },
-        });
-        const unsupported = yield* harness.nextPublish(
-          (snapshot) => snapshot.usageLimits?.unavailable?.reason === "unsupported",
-        );
+        const beforeRefresh = yield* Ref.get(reads);
+        const beforeIdentity = yield* Ref.get(identityReads);
         yield* harness.provider.snapshot.refresh;
-        expect((yield* unsupported)?.usageLimits?.windows).toEqual([]);
+        yield* harness.provider.snapshot.refresh;
+        expect(yield* Ref.get(identityReads)).toBe(beforeIdentity);
+        expect(yield* Ref.get(reads)).toBe(beforeRefresh);
       }),
+  );
+
+  it.effect("never publishes unknown account windows under a new address", () =>
+    Effect.gen(function* () {
+      const limits: ServerProviderUsageLimits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 75 }],
+      };
+      let email: string | undefined;
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => email),
+        probeUsage: Effect.sync(() =>
+          email
+            ? {
+                checkedAt: limits.checkedAt,
+                windows: [],
+                unavailable: { reason: "probeFailed" as const },
+              }
+            : limits,
+        ),
+      });
+      const initial = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      expect((yield* initial)?.usageLimits).toEqual(limits);
+      const ready = yield* harness.nextPublish((snapshot) => snapshot.status === "ready");
+      yield* harness.provider.onSessionStarted(started);
+      yield* ready;
+      const next = yield* (yield* harness.nextPublish((snapshot) => !!snapshot.auth.email)).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      email = "new@example.com";
+      yield* harness.provider.onSessionStarted(started);
+      expect((yield* Fiber.join(next))?.usageLimits?.windows.length ?? 0).toBe(0);
+    }),
   );
 
   it.effect("only a user's limits refresh starts a quota read inside the interval", () =>
@@ -944,6 +980,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         );
         const harness = yield* makeHarness({
           usageAccess: Effect.sync(() => allowed),
+          readAccountEmail: Effect.succeed("alice@example.com"),
           probeUsage: Ref.update(reads, (count) => count + 1).pipe(
             Effect.andThen(Ref.get(usage)),
             Effect.flatten,
@@ -998,6 +1035,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 30,
         );
         yield* refreshUsage({ fresh: true });
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBe("alice@example.com");
         expect((yield* fresh)?.usageLimits).toEqual(limits(30));
         expect(yield* Ref.get(reads)).toBe(3);
         // Automatic refreshes keep the interval again.

@@ -1940,6 +1940,16 @@ it.layer(
           ProviderRegistry.mergeProviderSnapshot(merged, restartProbe),
           merged,
         );
+        const saved = { ...signedIn, auth: { ...signedIn.auth, email: "old@example.com" } };
+        const refreshed = ProviderRegistry.mergeProviderSnapshot(saved, {
+          ...restartProbe,
+          auth: { ...restartProbe.auth, email: "current@example.com" },
+        });
+        assert.equal(refreshed.auth.email, "current@example.com");
+        assert.equal(
+          ProviderRegistry.mergeProviderSnapshot(refreshed, restartProbe).auth.email,
+          undefined,
+        );
       });
     });
 

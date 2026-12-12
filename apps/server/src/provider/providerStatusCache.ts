@@ -70,7 +70,9 @@ export const hydrateCachedProvider = (input: {
 
   if (
     !input.fallbackProvider.enabled ||
-    input.cachedProvider.enabled !== input.fallbackProvider.enabled
+    input.cachedProvider.enabled !== input.fallbackProvider.enabled ||
+    (input.fallbackProvider.driver === "antigravity" &&
+      input.fallbackProvider.auth.status === "unauthenticated")
   ) {
     return input.fallbackProvider;
   }
@@ -82,7 +84,10 @@ export const hydrateCachedProvider = (input: {
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,
-    auth: input.cachedProvider.auth,
+    auth:
+      input.fallbackProvider.driver === "antigravity"
+        ? { ...input.cachedProvider.auth, email: input.fallbackProvider.auth.email }
+        : input.cachedProvider.auth,
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
