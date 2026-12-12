@@ -1,4 +1,5 @@
 import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -368,6 +369,7 @@ const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
   WS_METHODS.serverGetProcessResourceHistory,
   WS_METHODS.serverSignalProcess,
 ]);
+const ROUTINE_RPC_METHODS: ReadonlySet<string> = new Set([WS_METHODS.serverReportClientActivity]);
 
 /** Add after RpcScopeAuthorization to wrap authorization and record rejected calls. */
 export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation>()(
@@ -399,6 +401,7 @@ export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect
             ...DEFAULT_RPC_SPAN_ATTRIBUTES,
             "rpc.method": method,
             "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
+            ...(ROUTINE_RPC_METHODS.has(method) ? routineSpan : {}),
           },
         }),
       ),

@@ -1,4 +1,5 @@
 import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { ROUTINE_ATTRIBUTE } from "@t3tools/shared/routineSpan";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -9,6 +10,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
@@ -139,8 +141,16 @@ describe("mobile background activity", () => {
     }),
   );
 
-  it.effect("ignores inactive and skips periodic reports while backgrounded", () =>
-    Effect.gen(function* () {
+  it.effect("ignores inactive and skips periodic reports while backgrounded", () => {
+    const spans: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        spans.push(span);
+        return span;
+      },
+    });
+    return Effect.gen(function* () {
       reports.length = 0;
       const appState = makeAppState();
       const activity = makeActivity(appState);
@@ -163,6 +173,16 @@ describe("mobile background activity", () => {
       );
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(1);
+      expect(
+        spans
+          .find((span) => span.name === "client.backgroundActivity.report")
+          ?.attributes.get(ROUTINE_ATTRIBUTE),
+      ).toBe(true);
+      expect(
+        spans
+          .find((span) => span.name === "BackgroundActivity.forkEnvironmentReport")
+          ?.attributes.get(ROUTINE_ATTRIBUTE),
+      ).toBe(true);
 
       appState.change("background");
       yield* TestClock.adjust("1 second");
@@ -201,8 +221,8 @@ describe("mobile background activity", () => {
       appState.change("unknown");
       yield* TestClock.adjust("90 seconds");
       expect(calls).toBe(6);
-    }),
-  );
+    }).pipe(Effect.withTracer(tracer));
+  });
 
   // The test clock never advances on its own, like Android's JS timers in the background.
   it.effect("tells hosts about backgrounding without waiting on a timer", () =>
