@@ -15,6 +15,7 @@ import {
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type ChatAttachment,
+  type ComposerContextRecord,
   type EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -218,13 +219,14 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
 }
 
 /**
- * Saves the composer's text over the queued message, its kept attachments followed by `added`;
- * resolves an error to show, or null.
+ * Saves the composer's text over the queued message, its kept attachments followed by `added`,
+ * with the mentions the composer sent; resolves an error to show, or null.
  */
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
   text: string,
   added: ReadonlyArray<ChatAttachment> = [],
+  addedRecords: ReadonlyArray<ComposerContextRecord> = composerDraftContext(threadKey(ref), text),
 ): Promise<string | null> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
@@ -239,7 +241,6 @@ export async function saveQueuedRunEdit(
     );
   }
   // The composer draft holds only the chips added while editing; the message keeps its own.
-  const addedRecords = composerDraftContext(key, text);
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
       !("attachmentId" in record) ||
