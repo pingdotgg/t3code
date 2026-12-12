@@ -17908,6 +17908,8 @@
   "1a63f2163cf122a4": "setup",
   "cb07d6a2663a0d1d": "Aucune action configurée.",
   "b6153d9339da71e2": "à la clôture",
+  "950d3d599595e695": "Seule la première action à la clôture s’exécute. Regroupez les commandes dans une seule action.",
+  "a018b2f23e09a1f4": "à la clôture · ignorée",
   "bb6cd3da051f9de8": "aperçu · bureau uniquement",
   "53504c3ce6a2d7d3": "Actions par défaut",
   "863dde9b86f04626": "Héritées par chaque projet de cet environnement, sauf si elles y sont remplacées.",

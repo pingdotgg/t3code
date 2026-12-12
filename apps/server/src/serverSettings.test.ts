@@ -217,6 +217,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("refuses a write that adds a second settle script but keeps stored ones writable", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const scripts = ["stop-emulator", "clean-worktree"].map((id) => ({
+        id,
+        name: id,
+        command: `echo ${id}`,
+        icon: "play" as const,
+        runOnWorktreeCreate: false,
+        runOnSettle: true,
+      }));
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          projectSettingsOverrides: { stored: { defaultProjectScripts: scripts } },
+        }),
+      );
+      const write = (projectId: string, defaultProjectScripts: typeof scripts) =>
+        decodeServerSettingsPatch({
+          projectSettingsOverrides: {
+            [projectId]: { defaultProjectScripts, defaultAutoPull: true },
+          },
+        }).pipe(Effect.flatMap(service.updateSettings));
+
+      assert.deepInclude(yield* Effect.flip(write("fresh", scripts)), {
+        operation: "write-settle-scripts",
+      });
+      yield* write("stored", scripts);
+      const fixed = scripts.map((script) => ({
+        ...script,
+        runOnSettle: script.id === "stop-emulator",
+      }));
+      yield* write("stored", fixed);
+      assert.deepEqual(
+        (yield* service.getSettings).projectSettingsOverrides[ProjectId.make("stored")]
+          ?.defaultProjectScripts,
+        fixed,
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("saves through a symlinked settings file without replacing the link", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

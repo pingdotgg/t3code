@@ -337,6 +337,35 @@ function ensureSecretProviderWritesAllowed(
   return Effect.void;
 }
 
+type ScriptList = ReadonlyArray<ProjectScript> | null | undefined;
+const settleScriptCount = (scripts: ScriptList) =>
+  scripts?.filter((script) => script.runOnSettle).length ?? 0;
+const addsSettleConflict = (next: ScriptList, stored: ScriptList) =>
+  settleScriptCount(next) > Math.max(1, settleScriptCount(stored));
+
+// Settlement runs only the first settle script. Stored conflicts stay writable so unrelated edits
+// and corrections still save; a write may not add one.
+function ensureSettleScriptsUnambiguous(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+  settingsPath: string,
+): Effect.Effect<void, ServerSettingsError> {
+  const addsConflict =
+    addsSettleConflict(patch.defaultProjectScripts, current.defaultProjectScripts) ||
+    Object.entries(patch.projectScriptOverrides ?? {}).some(([id, scripts]) =>
+      addsSettleConflict(scripts, current.projectScriptOverrides[id as ProjectId]),
+    ) ||
+    Object.entries(patch.projectSettingsOverrides ?? {}).some(([id, overrides]) =>
+      addsSettleConflict(
+        overrides?.defaultProjectScripts,
+        current.projectSettingsOverrides[id as ProjectId]?.defaultProjectScripts,
+      ),
+    );
+  return addsConflict
+    ? Effect.fail(new ServerSettingsError({ settingsPath, operation: "write-settle-scripts" }))
+    : Effect.void;
+}
+
 function ensureProviderInstanceMutationAllowed(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
@@ -440,7 +469,9 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     getSettings,
     updateSettings: (patch) =>
       updateTestSettings((currentSettings) =>
-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        ensureSettleScriptsUnambiguous(currentSettings, patch, "test settings").pipe(
+          Effect.as(applyServerSettingsPatch(currentSettings, patch)),
+        ),
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateTestSettings((currentSettings) =>
@@ -1750,6 +1781,7 @@ const make = Effect.gen(function* () {
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+          Effect.andThen(ensureSettleScriptsUnambiguous(current, patch, settingsPath)),
           Effect.as(applyServerSettingsPatch(current, patch)),
         ),
       ),

@@ -17818,6 +17818,8 @@
   "1a63f2163cf122a4": "configuración",
   "cb07d6a2663a0d1d": "No hay acciones configuradas.",
   "b6153d9339da71e2": "al resolver",
+  "950d3d599595e695": "Solo se ejecuta la primera acción al resolver. Combina los comandos en una sola acción.",
+  "a018b2f23e09a1f4": "al resolver · omitida",
   "bb6cd3da051f9de8": "vista previa · solo escritorio",
   "53504c3ce6a2d7d3": "Acciones predeterminadas",
   "863dde9b86f04626": "Las heredan todos los proyectos de este entorno, salvo que las sobrescriban.",

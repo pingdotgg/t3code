@@ -17855,6 +17855,8 @@
   "1a63f2163cf122a4": "setup",
   "cb07d6a2663a0d1d": "Nenhuma ação configurada.",
   "b6153d9339da71e2": "ao concluir",
+  "950d3d599595e695": "Só a primeira ação ao concluir é executada. Combine os comandos em uma única ação.",
+  "a018b2f23e09a1f4": "ao concluir · ignorada",
   "bb6cd3da051f9de8": "pré-visualização · só desktop",
   "53504c3ce6a2d7d3": "Ações padrão",
   "863dde9b86f04626": "Herdadas por todo projeto deste ambiente, a menos que sejam substituídas.",

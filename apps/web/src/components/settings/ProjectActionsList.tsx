@@ -1,10 +1,12 @@
 import type { ProjectScript, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { settleProjectScript } from "@t3tools/shared/projectScripts";
 import { T, useGT } from "gt-react";
 import { SettingsIcon } from "lucide-react";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { commandForProjectScript } from "../../projectScripts";
 import { ScriptIcon } from "../projectScriptEditor";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SettingsRow } from "./settingsLayout";
 
 export function ProjectActionsList({
@@ -25,6 +27,8 @@ export function ProjectActionsList({
         <T>No actions configured.</T>
       </p>
     );
+  // Settlement runs only the first settle action; older settings can still flag more.
+  const settleScript = settleProjectScript(scripts);
   return scripts.map((script) => {
     const shortcutLabel = shortcutLabelForCommand(keybindings, commandForProjectScript(script.id));
     return (
@@ -40,7 +44,23 @@ export function ProjectActionsList({
                 {gt({ context: "badge, action runs when a worktree is created" })`setup`}
               </span>
             ) : null}
-            {script.runOnSettle ? (
+            {script.runOnSettle && script !== settleScript ? (
+              <Tooltip>
+                <TooltipTrigger
+                  delay={200}
+                  render={
+                    <span className="shrink-0 rounded-sm border border-warning/40 px-1.5 py-px text-2xs font-normal text-warning">
+                      {gt({
+                        context: "badge, settle action that does not run",
+                      })`on settle · skipped`}
+                    </span>
+                  }
+                />
+                <TooltipPopup side="top" className="max-w-72">
+                  {gt`Only the first on-settle action runs. Combine the commands in one action.`}
+                </TooltipPopup>
+              </Tooltip>
+            ) : script.runOnSettle ? (
               <span className="shrink-0 rounded-sm border border-border/60 px-1.5 py-px text-2xs font-normal text-muted-foreground">
                 <T>on settle</T>
               </span>

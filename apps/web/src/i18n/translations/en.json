@@ -17607,6 +17607,8 @@
   "1a63f2163cf122a4": "setup",
   "cb07d6a2663a0d1d": "No actions configured.",
   "b6153d9339da71e2": "on settle",
+  "950d3d599595e695": "Only the first on-settle action runs. Combine the commands in one action.",
+  "a018b2f23e09a1f4": "on settle · skipped",
   "bb6cd3da051f9de8": "preview · desktop only",
   "53504c3ce6a2d7d3": "Default actions",
   "863dde9b86f04626": "Inherited by every project on this environment unless overridden.",

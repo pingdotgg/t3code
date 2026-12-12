@@ -17901,6 +17901,8 @@
   "1a63f2163cf122a4": "Setup",
   "cb07d6a2663a0d1d": "Keine Aktionen konfiguriert.",
   "b6153d9339da71e2": "beim Erledigen",
+  "950d3d599595e695": "Nur die erste Aktion beim Erledigen wird ausgeführt. Fasse die Befehle in einer Aktion zusammen.",
+  "a018b2f23e09a1f4": "beim Erledigen · übersprungen",
   "bb6cd3da051f9de8": "Vorschau · nur Desktop",
   "53504c3ce6a2d7d3": "Standardaktionen",
   "863dde9b86f04626": "Gilt für jedes Projekt in dieser Umgebung, sofern es sie nicht überschreibt.",

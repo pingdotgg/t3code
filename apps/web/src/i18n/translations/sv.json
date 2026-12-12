@@ -17718,6 +17718,8 @@
   "1a63f2163cf122a4": "konfiguration",
   "cb07d6a2663a0d1d": "Inga åtgärder konfigurerade.",
   "b6153d9339da71e2": "vid klar",
+  "950d3d599595e695": "Bara den första åtgärden vid klar körs. Slå ihop kommandona i en åtgärd.",
+  "a018b2f23e09a1f4": "vid klar · hoppas över",
   "bb6cd3da051f9de8": "förhandsvisning · endast skrivbord",
   "53504c3ce6a2d7d3": "Standardåtgärder",
   "863dde9b86f04626": "Ärvs av varje projekt i den här miljön om de inte åsidosätts.",

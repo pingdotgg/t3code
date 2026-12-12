@@ -19255,6 +19255,8 @@
   "1a63f2163cf122a4": "setup",
   "cb07d6a2663a0d1d": "Brak skonfigurowanych akcji.",
   "b6153d9339da71e2": "po zakończeniu",
+  "950d3d599595e695": "Po zakończeniu uruchamiana jest tylko pierwsza akcja. Połącz polecenia w jedną akcję.",
+  "a018b2f23e09a1f4": "po zakończeniu · pominięta",
   "bb6cd3da051f9de8": "podgląd · tylko na pulpicie",
   "53504c3ce6a2d7d3": "Domyślne akcje",
   "863dde9b86f04626": "Dziedziczy je każdy projekt w tym środowisku, chyba że je nadpisze.",
