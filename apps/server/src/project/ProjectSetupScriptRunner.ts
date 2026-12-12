@@ -41,8 +41,8 @@ export interface ProjectSetupScriptRunnerResultStarted {
   readonly completion?: Effect.Effect<ProjectSetupScriptCompletion>;
   /** Waits until the command reaches the shell, which can follow a startup prompt; false if it never does. */
   readonly commandWritten?: Effect.Effect<boolean>;
-  /** The settle script that follows this one in the project's list, when there is one. */
-  readonly nextScriptId?: string;
+  /** Whether the project's list holds another settle script after this one. */
+  readonly hasNextSettleScript?: true;
 }
 
 export interface ProjectSetupScriptCompletion {
@@ -75,8 +75,8 @@ export interface ProjectSetupScriptRunnerInput {
   readonly projectCwd?: string;
   readonly worktreePath: string;
   readonly trigger?: "setup" | "settle";
-  /** The settle script to run; the project's first one when absent. */
-  readonly scriptId?: string;
+  /** Position among the project's settle scripts; ids may repeat, so the caller counts. */
+  readonly settleIndex?: number;
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly project?: {
     readonly id: ProjectId;
@@ -517,12 +517,9 @@ export const make = Effect.gen(function* () {
     const trigger = input.trigger ?? "setup";
     const scripts = resolveProjectScripts(settings, project);
     const settleScripts = trigger === "settle" ? settleProjectScripts(scripts) : [];
-    const settleIndex =
-      input.scriptId === undefined
-        ? 0
-        : settleScripts.findIndex((candidate) => candidate.id === input.scriptId);
+    const settleIndex = input.settleIndex ?? 0;
     const script = trigger === "settle" ? settleScripts[settleIndex] : setupProjectScript(scripts);
-    const nextScriptId = settleScripts[settleIndex + 1]?.id;
+    const hasNextSettleScript = settleIndex + 1 < settleScripts.length;
     if (!script) {
       return {
         status: "no-script",
@@ -721,7 +718,7 @@ export const make = Effect.gen(function* () {
       commandWritten: Fiber.await(commandWriter).pipe(
         Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
       ),
-      ...(nextScriptId === undefined ? {} : { nextScriptId }),
+      ...(hasNextSettleScript ? { hasNextSettleScript } : {}),
     } as const;
   });
 

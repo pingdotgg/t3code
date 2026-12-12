@@ -1790,19 +1790,19 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         onScriptRun: (input) =>
           Effect.succeed({
             status: "started",
-            scriptId: input.scriptId ?? "stop-emulator",
+            scriptId: "cleanup",
             scriptName: "Script",
             scriptCommand: "script",
-            terminalId: `settle-${input.scriptId ?? "stop-emulator"}`,
+            terminalId: `settle-${input.settleIndex}`,
             cwd: input.worktreePath,
             async: true,
             commandWritten: Effect.succeed(true),
             // A failing first script does not stop the one after it.
-            completion: (input.scriptId === undefined
+            completion: (input.settleIndex === 0
               ? Deferred.await(firstFinished).pipe(Effect.as(1))
               : Effect.succeed(0)
             ).pipe(Effect.map((exitCode) => ({ exitCode, durationMs: 0 }))),
-            ...(input.scriptId === undefined ? { nextScriptId: "clean-worktree" } : {}),
+            ...(input.settleIndex === 0 ? { hasNextSettleScript: true } : {}),
           } as const),
       });
 
@@ -1811,13 +1811,13 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         const pending = yield* PendingSettleScripts.PendingSettleScripts;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         yield* fixture.publishEvent(settledEvent(thread));
-        assert.isUndefined((yield* Queue.take(fixture.scriptRuns)).scriptId);
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).settleIndex, 0);
         yield* TestClock.adjust("1 minute");
         assert.strictEqual(yield* Queue.size(fixture.scriptRuns), 0);
         // Storage cleanup keeps off the worktree until the last script's command is written.
         assert.isTrue(pending.has(thread.id));
         yield* Deferred.succeed(firstFinished, undefined);
-        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).scriptId, "clean-worktree");
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).settleIndex, 1);
         yield* TestClock.adjust("0 seconds");
         assert.isFalse(pending.has(thread.id));
         assert.strictEqual(yield* Queue.size(fixture.scriptRuns), 0);

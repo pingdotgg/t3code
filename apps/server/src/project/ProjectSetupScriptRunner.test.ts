@@ -50,7 +50,7 @@ const makeHarness = Effect.fn(function* (options: {
   readonly previousSession?: TerminalSessionSnapshot;
   readonly shell?: string | null;
   readonly trigger?: "setup" | "settle";
-  readonly scriptId?: string;
+  readonly settleIndex?: number;
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const opens: TerminalOpenInput[] = [];
@@ -122,7 +122,7 @@ const makeHarness = Effect.fn(function* (options: {
     worktreePath: "/repo/.t3/worktrees/feature",
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     ...(options.trigger ? { trigger: options.trigger } : {}),
-    ...(options.scriptId ? { scriptId: options.scriptId } : {}),
+    ...(options.settleIndex === undefined ? {} : { settleIndex: options.settleIndex }),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -144,7 +144,8 @@ const makeHarness = Effect.fn(function* (options: {
           runOnWorktreeCreate: false,
         },
         {
-          id: "cleanup",
+          // Settings accept repeated ids, so settle scripts are told apart by position.
+          id: "setup",
           name: "Cleanup",
           command: "cargo clean",
           icon: "configure",
@@ -177,20 +178,24 @@ const setup = Effect.fn(function* (
 });
 
 describe("ProjectSetupScriptRunner", () => {
-  it.effect("runs each settle script and names the one that follows", () =>
+  it.effect("runs each settle script once by position, also when their ids repeat", () =>
     Effect.gen(function* () {
-      const first = yield* makeHarness({ trigger: "settle", shell: "pwsh" });
-      expect(yield* first.start).toMatchObject({ scriptId: "setup", nextScriptId: "cleanup" });
-      expect(yield* Queue.take(first.writes)).toContain("vp i");
+      const commands: string[] = [];
+      let settleIndex = 0;
+      while (settleIndex < 5) {
+        const harness = yield* makeHarness({ trigger: "settle", shell: "pwsh", settleIndex });
+        const run = yield* harness.start;
+        if (run.status !== "started") break;
+        commands.push(yield* Queue.take(harness.writes));
+        if (run.hasNextSettleScript !== true) break;
+        settleIndex += 1;
+      }
+      expect(commands).toHaveLength(2);
+      expect(commands[0]).toContain("vp i");
+      expect(commands[1]).toContain("cargo clean");
 
-      const second = yield* makeHarness({ trigger: "settle", shell: "pwsh", scriptId: "cleanup" });
-      const last = yield* second.start;
-      expect(last).toMatchObject({ scriptId: "cleanup" });
-      expect(last).not.toHaveProperty("nextScriptId");
-      expect(yield* Queue.take(second.writes)).toContain("cargo clean");
-
-      const removed = yield* makeHarness({ trigger: "settle", shell: "pwsh", scriptId: "lint" });
-      expect(yield* removed.start).toEqual({ status: "no-script" });
+      const past = yield* makeHarness({ trigger: "settle", shell: "pwsh", settleIndex: 2 });
+      expect(yield* past.start).toEqual({ status: "no-script" });
     }),
   );
 

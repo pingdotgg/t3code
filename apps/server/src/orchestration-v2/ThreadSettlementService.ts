@@ -818,9 +818,9 @@ export const make = Effect.gen(function* () {
       }
       // A project's settle scripts run in list order, each once the one before it has finished.
       const commandsWritten: Array<Effect.Effect<boolean>> = [];
-      let scriptId: string | undefined;
+      let settleIndex = 0;
       while (true) {
-        if (scriptId !== undefined) {
+        if (settleIndex > 0) {
           // An earlier script may have removed the worktree, or the thread re-engaged meanwhile.
           const current = yield* projections.getThread(threadId);
           if (
@@ -834,7 +834,7 @@ export const make = Effect.gen(function* () {
           if (!(yield* fileSystem.exists(worktreePath))) {
             yield* Effect.logWarning(
               "settle script skipped: the thread's worktree no longer exists",
-              { threadId, worktreePath, scriptId },
+              { threadId, worktreePath, settleIndex },
             );
             return yield* dequeue;
           }
@@ -844,14 +844,14 @@ export const make = Effect.gen(function* () {
           projectId: thread.projectId,
           worktreePath,
           trigger: "settle",
-          ...(scriptId === undefined ? {} : { scriptId }),
+          settleIndex,
           observeCompletion: {},
         });
         settleActionRunAt.set(threadId, settledAtMs);
         if (run.status === "started" && run.commandWritten)
           commandsWritten.push(run.commandWritten);
-        const nextScriptId = run.status === "started" ? run.nextScriptId : undefined;
-        if (nextScriptId === undefined) {
+        const last = run.status !== "started" || run.hasNextSettleScript !== true;
+        if (last) {
           yield* Effect.all(commandsWritten).pipe(
             // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
             Effect.flatMap((written) =>
@@ -882,8 +882,8 @@ export const make = Effect.gen(function* () {
             });
           }
         }
-        if (nextScriptId === undefined) return;
-        scriptId = nextScriptId;
+        if (last) return;
+        settleIndex += 1;
       }
     },
     (effect, threadId, queuedAt) =>
