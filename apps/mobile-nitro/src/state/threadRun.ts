@@ -18,6 +18,7 @@ import {
   type EnvironmentId,
   MessageId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
@@ -29,6 +30,7 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
+import { composerDraftContext } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
 
@@ -160,6 +162,7 @@ export interface QueuedRunEdit {
   readonly messageId: MessageId;
   readonly originalText: string;
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
   readonly modelSelection: ModelSelection;
   readonly followsThreadSelection: boolean;
 }
@@ -235,6 +238,13 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
+  // The composer draft holds only the chips added while editing; the message keeps its own.
+  const addedRecords = composerDraftContext(key, text);
+  const keptRecords = (edit.context?.records ?? []).filter(
+    (record) =>
+      !("attachmentId" in record) ||
+      attachments.some((attachment) => attachment.id === record.attachmentId),
+  );
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
@@ -244,7 +254,24 @@ export async function saveQueuedRunEdit(
       runId: edit.runId,
       text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
-      edit: { messageId: edit.messageId, attachments },
+      edit: {
+        messageId: edit.messageId,
+        attachments,
+        ...(addedRecords.length === 0
+          ? {}
+          : {
+              context: {
+                version: 1,
+                records: [
+                  ...new Map(
+                    [...keptRecords, ...addedRecords].map(
+                      (record) => [record.contextId, record] as const,
+                    ),
+                  ).values(),
+                ],
+              },
+            }),
+      },
     },
   });
   if (result._tag === "Success") {
