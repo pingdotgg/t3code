@@ -16,6 +16,21 @@ extension UITableView {
 }
 
 class ReadingTableView: UITableView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { setNeedsLayout() }
+    }
+
+    // A pop or Duo resize can schedule another layout after the list leaves the window.
+    // Wait for real insets and rows before measuring or recording a position.
+    final override func layoutSubviews() {
+        guard window != nil else { return }
+        super.layoutSubviews()
+        didLayoutRows()
+    }
+
+    func didLayoutRows() {}
+
     var anchor: (path: IndexPath, y: CGFloat, height: CGFloat, viewport: CGSize, atEnd: Bool)?
 
     func keepReadingPosition(where matches: (UITableViewCell) -> Bool) {

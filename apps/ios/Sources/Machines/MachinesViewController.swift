@@ -642,9 +642,12 @@ final class MachinesViewController: ThreadListViewController {
         notices = status
         loadingOlder = loading
         displayedCollapsed = hidden
+        // An inbox with only connection notices has no conversation rows to diff.
+        // A pending table update can finish after the next machine takes the inbox.
+        let reload = restoreTop || (display.sections.isEmpty && anchor == nil)
         display = fresh
         resetLayoutAnchor()
-        if restoreTop {
+        if reload {
             // A diff can re-anchor an old result after the offset was reset.
             tableView.contentOffset.y = -tableView.adjustedContentInset.top
             source.applySnapshotUsingReloadData(next)

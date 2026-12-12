@@ -1,8 +1,7 @@
 import UIKit
 
 private final class ThreadTableView: ReadingTableView {
-    override func layoutSubviews() {
-        super.layoutSubviews()
+    override func didLayoutRows() {
         guard let list = delegate as? ThreadListViewController else { return }
         // The hidden sidebar changes width before it leaves the window.
         if let workspace = list.splitViewController as? WorkspaceController, !workspace.isCollapsed,

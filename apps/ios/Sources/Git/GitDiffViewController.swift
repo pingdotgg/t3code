@@ -1080,8 +1080,7 @@ final class DiffColumns: CodeColumns {
             super.scrollToRow(at: indexPath, at: scrollPosition, animated: animated)
         }
 
-        override func layoutSubviews() {
-            super.layoutSubviews()
+        override func didLayoutRows() {
             let columns = superview as? DiffColumns
             guard !isTracking, !isDecelerating, !hasUncommittedUpdates else {
                 columns?.settled = nil
