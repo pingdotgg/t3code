@@ -459,6 +459,20 @@
   "3ca50086601d8df1": "Copiar ruta",
   "d3fb0919525e849b": "Este archivo contiene datos binarios y no se puede mostrar como texto.",
   "aba618e6a2fb5f83": "La vista previa se limita al primer MB de un archivo truncado.",
+  "2f88c222a37f8bb1": "Toca otra línea para seleccionar un rango",
+  "96d0a9d0e6ec43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " línea"],
+        "other": [["count"], " líneas"]
+      }
+    ]
+  ],
+  "1d693f240f41851d": "Citar",
+  "742ebcf8df19d4d8": "Comentar",
+  "33e4f8947262aec9": "Citado en el borrador",
   "403fdca2e97382a8": "Archivos no disponibles",
   "647d0f1fcd176e83": "Cargando archivos…",
   "51b91978b22fe2c8": "Buscando archivos…",
@@ -2211,19 +2225,19 @@
   "01b45ad6a6f25940": "Código QR no válido",
   "67fd501fd7aa6a46": "No se reconoció el código QR escaneado.",
   "43f4881f5172b3f8": "Toca para escanear",
-  "fe7ed9a799b19956": [
-    "Escanea el código de ",
-    ["command"],
-    " o de los ajustes de Conexiones del escritorio"
-  ],
-  "aa07e5e83f9b1045": "O introdúcelo",
+  "c7cdc09400dfe9c4": ["Te damos la bienvenida a ", ["product"]],
+  "c6dc5a0c83a29571": "Inicia sesión una vez para conectarte a todos tus ordenadores.",
+  "7359ca37864018a9": "Conectar en local",
+  "099277a4acd415fa": "Vincula con un código QR o una dirección",
+  "51152091b17b1cf2": "Conéctate a todos tus ordenadores automáticamente.",
+  "f98291ef4a631feb": ["En el ordenador, abre Compartir y acceso o ejecuta ", ["command"], "."],
+  "be83fe1c42b81898": "O introduce la dirección y el código",
   "85a52700c61c0ced": "Dirección",
   "0c883e0c85fa0dc2": "Código",
   "1beaf4a85c14844b": "Código de emparejamiento",
   "db241d2806290873": "Para máquinas de tu red local o tailnet. La máquina conserva sus propias credenciales de proveedores.",
   "28bf693bf7f84961": "O usa el relay gestionado",
   "52e33943213027a8": ["Iniciar sesión en ", ["product"]],
-  "215302adde97fdc9": "Accede a tus máquinas desde cualquier lugar, sin configurar la red.",
   "80015361e96c9fa9": "Sistema",
   "16f6b88e3730bacf": "Claro",
   "72fcf8a60ce58eb4": "Oscuro",
@@ -3684,7 +3698,7 @@
       }
     ]
   ],
-  "dbee4a379a014b98": "Completa las respuestas pendientes",
+  "65ad422d24f5314e": "Selecciona todas las opciones que correspondan",
   "ae12c2b2be63ee1b": "O escribe una respuesta personalizada",
   "3e6dabf84db3ba18": "Enviar respuestas",
   "fab1b6c87b210073": "Descartar sin responder",
@@ -4012,6 +4026,30 @@
   "4a026afae5f2ff86": "Ahora mismo no hay nada que restablecer.",
   "31f9b9adac633168": "No quedan créditos de restablecimiento.",
   "24b652dda26e8062": "Ese crédito ya se canjeó.",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " sesión"],
+        "other": [["formatted"], " sesiones"]
+      }
+    ]
+  ],
+  "b8edb943bfbbf168": [["share"], " del coste"],
+  "c7450e8d6a3fcc4a": [["share"], " de los tokens"],
+  "d818fe0e2e529c56": "Estimación de API",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
   "5994784ab1680709": "Usando…",
   "490557ab1227b83b": "¿Usar un crédito de restablecimiento?",
   "29178d667d6088bb": "Usar crédito",
@@ -4051,22 +4089,8 @@
   "85cec19205032d9a": "Uso",
   "2a9c310dfe03acff": "Uso compartido de ChatGPT",
   "3ef8f53ea80006dd": [["accounts"], ". Abre ChatGPT con la cuenta que conectaste."],
-  "7b93ae1a94cbf801": "Coste bruto de tokens",
   "1970dd579f8318a4": "Tokens procesados",
-  "5adf08393a398d50": "* si se facturara a la tarifa completa de la API",
-  "f76787a89714a83e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["En ", ["sessions"], " sesión"],
-        "other": ["En ", ["sessions"], " sesiones"]
-      }
-    ]
-  ],
   "4564e9e5b4079c9a": "No hay actividad en esta ventana.",
-  "fc558c93bfb05661": [["share"], " del costo · ", ["tokens"], " tokens"],
-  "537e46319d96bb6d": [["share"], " de los tokens · ", ["cost"]],
   "09babaefe414c995": [["tokens"], " por hora activa"],
   "e21525aaf4d46f6c": [["tokens"], " por día activo"],
   "3871b65032981a52": "Ahorro por caché",
@@ -4093,8 +4117,6 @@
   "ad023fae4ab1cca4": "Rápida",
   "7bb15878b4ca3ccb": "Ultrarrápida",
   "6c9aa89730dc32f3": "Por modelo",
-  "fa9f7f538b97854d": [["share"], " de los tokens · sin tarifas conocidas"],
-  "c6cd87704b0dea55": ["sin tarifas conocidas · ", ["tokens"], " tokens"],
   "2f3938b87c64406c": "Sin precio",
   "960c41b8acd78b7a": "se restablece ahora",
   "f7824e97228dad3e": "Se restablece en un momento",
@@ -4105,7 +4127,7 @@
   "acceb71163899fef": "Borrador",
   "3c3a60f7ed588826": "No se pudo leer esta grabación. Vuelve a grabar.",
   "392ddd7038b5cc2b": "Preparando",
-  "357e12a1c75e47a0": ["Grabando ", ["time"]],
+  "b40f317a248dc666": "Grabando",
   "ab3942bf93ba68fc": "Transcribiendo",
   "14818869352bed1b": "La transcripción de voz no pudo preparar este idioma.",
   "cc49f30722bb861a": "La transcripción de voz no admite ninguno de tus idiomas.",
@@ -11113,7 +11135,6 @@
     ", en sus Ajustes → Compartir y acceso o con `t3 auth pairing create`, e introdúcelo aquí."
   ],
   "7faad0b047fe4aa9": "Escanear código QR",
-  "b39cfcc77695cca9": "O introdúcelo",
   "5aecefdf7630f733": "Toca para escanear",
   "230a7de3117292db": "O usa el relay gestionado",
   "5883004554464d02": "Cerrar entornos",
@@ -11248,6 +11269,8 @@
   "b8006d44bea13e81": "Hay más resultados de búsqueda. Afina la búsqueda para verlos.",
   "d7cc941298fa5884": "Archivos no disponibles",
   "4d8592f80d61f581": "No se encontraron archivos",
+  "a8241e5e113bd569": "Seleccionar línea",
+  "3febc68d653d9a80": "Seleccionar rango de líneas",
   "bbb646ab4aec078f": "Seleccionar texto",
   "0894d32c42fe7e31": "Texto sin formato",
   "f6709876b351298a": "Cerrar búsqueda de archivos",
@@ -11870,6 +11893,9 @@
   "7a5d1c9379d91c1d": "Último turno",
   "7e1351b99dc87a64": "Turno",
   "5278f972c1aa05e9": "Repositorio",
+  "fc09b2c29743bc12": "Borrar selección de líneas",
+  "dcb66ca96253d444": "Citar selección en el cuadro de mensaje",
+  "d1e9fedec3944e77": "Comentar la selección",
   "2d6b4e67d9dec4b0": "No hay diffs de revisión",
   "7d35634b7d263808": "Este hilo no tiene diffs de turno listos y el diff del worktree está vacío.",
   "3431477a42a1792e": "Este diff está vacío.",
@@ -11885,6 +11911,8 @@
   ],
   "f9e124abc0696b12": "La vista de diff nativa no está disponible. Se muestra el parche sin procesar.",
   "872ff6a35b52bd14": [["start"], " a ", ["end"]],
+  "d5fee41d56b41893": "Extracto de archivo",
+  "ceaff808ba0d18b9": ["Revisión de la PR #", ["number"]],
   "b0de4bd3441de464": "Revisión",
   "1dfec1c0298657df": "línea",
   "c48d0a86cc82958b": "La vista previa del archivo supera el límite de tamaño. Los recuentos incluyen todos los cambios.",
@@ -12615,7 +12643,7 @@
       "t": "p"
     }
   },
-  "a5ab121035166e53": "Completa las respuestas pendientes",
+  "d6b5637818cf8693": "Selecciona todas las opciones que correspondan",
   "545e67cafc32dc6b": "Esta conexión no puede enviar respuestas.",
   "24072b0c95f5549b": [
     "Clonando ",
@@ -13191,21 +13219,6 @@
   ],
   "d0fa717d49d42313": "Ocultar el correo de la cuenta",
   "9028c87074e02483": "Mostrar el correo de la cuenta",
-  "15e5138588b1ae1d": [
-    "Queda un",
-    " ",
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        " %"
-      ]
-    }
-  ],
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -13265,20 +13278,6 @@
   "68fe54fc4a6d82fb": "Tokens procesados por hora",
   "49d64133cd934a93": "Coste por día",
   "0c581a229e4b9f18": "Tokens procesados por día",
-  "a9f93d88f46da966": [
-    ["share"],
-    " del coste · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
   "0bc681fd24f62161": [
     [
       "n",
@@ -13286,19 +13285,6 @@
       {
         "one": [["tokens"], " token escrito en caché"],
         "other": [["tokens"], " tokens escritos en caché"]
-      }
-    ]
-  ],
-  "cf2ff8847f78cd79": [
-    "sin tarifas conocidas · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
       }
     ]
   ],
@@ -13314,14 +13300,10 @@
   "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
   "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
   "e530f384a0d19632": "Cancelar dictado",
-  "f03e8cc5b9869a42": "Terminar dictado",
   "27462e1470f4846e": "Preparando la entrada de voz",
   "af3f008d527296eb": "Detener la entrada de voz",
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
-  "28e0e9951a3121ab": [["status"], ", dictando en ", ["destination"]],
-  "26fd3bee79115f93": "Muestra los controles de dictado",
-  "c43ff42b3f7fabea": "Oculta los controles de dictado",
   "6cd19936ba9f9f89": "Reintentar dictado",
   "136e886dfbe5951a": "La grabadora de voz no está lista. Inténtalo de nuevo.",
   "8aa3e3ac3bbc5255": "Actualiza T3 Code para transcribir en un entorno.",
@@ -14031,21 +14013,6 @@
   "20102b1884591f73": "Aún no hay agentes",
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "9fb5b0ab2b41bf4d": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "usado"
-  ],
   "e888395725d21116": [
     {
       "i": 1,
@@ -14120,7 +14087,6 @@
   "d3763974939986f2": "porcentaje",
   "0f31682a17c49180": [["used"], "% usado"],
   "c7f781342da64658": ["Ritmo uniforme: ", ["elapsed"], "% usado a estas alturas"],
-  "7a394a97cf7b831e": "usado",
   "e38451cf750023a4": [
     "Ritmo uniforme: debería haberse usado un ",
     {
@@ -14134,7 +14100,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
     ]
   ],
   "ed38905fcb789a13": [

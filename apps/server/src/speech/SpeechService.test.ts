@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import { SILERO_VAD } from "./silero.ts";
@@ -107,8 +108,17 @@ const store = Layer.succeed(
       }),
   }),
 );
+// The cleanup tagger downloads a model; these tests cover the word-list fallback.
+const cleanupTagger = Layer.succeed(
+  SpeechCleanupTagger.SpeechCleanupTagger,
+  SpeechCleanupTagger.SpeechCleanupTagger.of({
+    clean: () => Effect.undefined,
+    release: Effect.void,
+  }),
+);
 const layer = SpeechService.layer.pipe(
   Layer.provide(store),
+  Layer.provide(cleanupTagger),
   Layer.provideMerge(ServerSettings.layerTest({ speechModelId: "test-model" })),
   Layer.provide(NodeServices.layer),
 );
@@ -231,8 +241,8 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect.each(["cancellation", "timeout"] as const)(
-  "releases a stalled model preparation on %s",
+it.effect.each(["timeout", "abandoned request timeout", "manual unload"])(
+  "discards a late model preparation after %s",
   (reason) =>
     Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
@@ -247,14 +257,12 @@ it.effect.each(["cancellation", "timeout"] as const)(
       const request = yield* speech.prepareModel.pipe(Effect.forkChild);
       const signal = yield* Effect.promise(() => started.promise);
       try {
-        if (reason === "cancellation") {
-          yield* Fiber.interrupt(request).pipe(Effect.forkChild({ startImmediately: true }));
-        }
-        yield* TestClock.adjust(reason === "timeout" ? "2 minutes" : 0);
+        if (reason === "abandoned request timeout") yield* Fiber.interrupt(request);
+        if (reason === "manual unload") yield* speech.unloadModel();
+        else yield* TestClock.adjust("2 minutes");
         expect(signal.aborted).toBe(true);
-        const exit = yield* Fiber.await(request);
-        expect(Exit.isFailure(exit)).toBe(true);
         if (reason === "timeout") {
+          const exit = yield* Fiber.await(request);
           expect(Exit.findErrorOption(exit)).toMatchObject({
             value: { _tag: "SpeechOperationError", operation: "model preparation" },
           });
@@ -264,12 +272,43 @@ it.effect.each(["cancellation", "timeout"] as const)(
         expect(yield* transcribe).toBe("hello");
         stalled.resolve(abandoned);
         yield* Effect.promise(() => disposed.promise);
+        if (reason === "manual unload") yield* Fiber.join(request);
         expect(yield* transcribe).toBe("hello");
         expect(loadNative).toHaveBeenCalledTimes(2);
       } finally {
         stalled.resolve(abandoned);
       }
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a recording joins a prewarm in flight, even after its request is abandoned", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const started = Promise.withResolvers<AbortSignal>();
+    const loaded = Promise.withResolvers<typeof native>();
+    loadNative.mockImplementationOnce((_path, signal) => {
+      started.resolve(signal);
+      return loaded.promise;
+    });
+    const request = yield* speech.prepareModel.pipe(Effect.forkChild);
+    const signal = yield* Effect.promise(() => started.promise);
+    yield* Fiber.interrupt(request);
+    expect(signal.aborted).toBe(false);
+    const cancelled = yield* speech
+      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+      .pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+    expect(yield* speech.status).toMatchObject({ modelLoadState: "busy" });
+    yield* Fiber.interrupt(cancelled);
+    yield* Effect.gen(function* () {
+      const stream = yield* speech
+        .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      loaded.resolve(native);
+      yield* (yield* Fiber.join(stream)).feed(pcm());
+    }).pipe(Effect.scoped);
+    yield* speech.prepareModel;
+    expect(loadNative).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("keeps a detached download exclusive until the transfer finishes", () =>
@@ -567,6 +606,11 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
       expect(yield* speech.status).toMatchObject({ modelLoadState: "busy" });
       const unload = yield* Effect.result(speech.unloadModel());
       expect(Result.isFailure(unload) && unload.failure).toMatchObject({ _tag: "SpeechBusyError" });
+      yield* speech.updateAcceleration("cpu");
+      const prewarm = yield* Effect.result(speech.prepareModel);
+      expect(Result.isFailure(prewarm) && prewarm.failure).toMatchObject({
+        _tag: "SpeechBusyError",
+      });
       yield* stream.feed(new Uint8Array(new Float32Array(160).buffer));
       expect(native.feed.mock.calls[0]?.[0]).toHaveLength(160);
       expect(yield* stream.finish).toBe("hello");

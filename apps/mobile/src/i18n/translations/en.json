@@ -455,6 +455,20 @@
   "3ca50086601d8df1": "Copy path",
   "d3fb0919525e849b": "This file contains binary data and cannot be shown as text.",
   "aba618e6a2fb5f83": "Preview limited to the first 1 MB of a truncated file.",
+  "2f88c222a37f8bb1": "Tap another line to select a range",
+  "96d0a9d0e6ec43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " line"],
+        "other": [["count"], " lines"]
+      }
+    ]
+  ],
+  "1d693f240f41851d": "Quote",
+  "742ebcf8df19d4d8": "Comment",
+  "33e4f8947262aec9": "Quoted in draft",
   "403fdca2e97382a8": "Files unavailable",
   "647d0f1fcd176e83": "Loading files…",
   "51b91978b22fe2c8": "Searching files…",
@@ -2193,15 +2207,19 @@
   "01b45ad6a6f25940": "Invalid QR code",
   "67fd501fd7aa6a46": "Scanned QR code was not recognized.",
   "43f4881f5172b3f8": "Tap to scan",
-  "fe7ed9a799b19956": ["Scan the code from ", ["command"], " or desktop Connections settings"],
-  "aa07e5e83f9b1045": "Or enter it",
+  "c7cdc09400dfe9c4": ["Welcome to ", ["product"]],
+  "c6dc5a0c83a29571": "Sign in once to connect to all your computers.",
+  "7359ca37864018a9": "Connect locally instead",
+  "099277a4acd415fa": "Pair with a QR code or address",
+  "51152091b17b1cf2": "Connect to all your computers automatically.",
+  "f98291ef4a631feb": ["On desktop, open Sharing & access or run ", ["command"], "."],
+  "be83fe1c42b81898": "Or enter the address and code",
   "85a52700c61c0ced": "Address",
   "0c883e0c85fa0dc2": "Code",
   "1beaf4a85c14844b": "Pairing code",
   "db241d2806290873": "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
   "28bf693bf7f84961": "Or use the managed relay",
   "52e33943213027a8": ["Sign in to ", ["product"]],
-  "215302adde97fdc9": "Reach your machines from anywhere, no network setup.",
   "80015361e96c9fa9": "System",
   "16f6b88e3730bacf": "Light",
   "72fcf8a60ce58eb4": "Dark",
@@ -3624,7 +3642,7 @@
       }
     ]
   ],
-  "dbee4a379a014b98": "Fill in the pending answers",
+  "65ad422d24f5314e": "Select all that apply",
   "ae12c2b2be63ee1b": "Or type a custom answer",
   "3e6dabf84db3ba18": "Submit answers",
   "fab1b6c87b210073": "Dismiss without answering",
@@ -3947,6 +3965,30 @@
   "4a026afae5f2ff86": "Nothing to reset right now.",
   "31f9b9adac633168": "No reset credit left.",
   "24b652dda26e8062": "That credit was already redeemed.",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " session"],
+        "other": [["formatted"], " sessions"]
+      }
+    ]
+  ],
+  "b8edb943bfbbf168": [["share"], " of cost"],
+  "c7450e8d6a3fcc4a": [["share"], " of tokens"],
+  "d818fe0e2e529c56": "API estimate",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
   "5994784ab1680709": "Using…",
   "490557ab1227b83b": "Use a reset credit?",
   "29178d667d6088bb": "Use credit",
@@ -3983,22 +4025,8 @@
   "85cec19205032d9a": "Usage",
   "2a9c310dfe03acff": "ChatGPT shared usage",
   "3ef8f53ea80006dd": [["accounts"], ". Open ChatGPT with the account you connected."],
-  "7b93ae1a94cbf801": "Raw token cost",
   "1970dd579f8318a4": "Processed tokens",
-  "5adf08393a398d50": "* if billed at full API rate",
-  "f76787a89714a83e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Across ", ["sessions"], " session"],
-        "other": ["Across ", ["sessions"], " sessions"]
-      }
-    ]
-  ],
   "4564e9e5b4079c9a": "No activity in this window.",
-  "fc558c93bfb05661": [["share"], " of cost · ", ["tokens"], " tokens"],
-  "537e46319d96bb6d": [["share"], " of tokens · ", ["cost"]],
   "09babaefe414c995": [["tokens"], " per active hour"],
   "e21525aaf4d46f6c": [["tokens"], " per active day"],
   "3871b65032981a52": "Cache savings",
@@ -4025,8 +4053,6 @@
   "ad023fae4ab1cca4": "Fast",
   "7bb15878b4ca3ccb": "Ultrafast",
   "6c9aa89730dc32f3": "By model",
-  "fa9f7f538b97854d": [["share"], " of tokens · no known rates"],
-  "c6cd87704b0dea55": ["no known rates · ", ["tokens"], " tokens"],
   "2f3938b87c64406c": "Unpriced",
   "960c41b8acd78b7a": "resets now",
   "f7824e97228dad3e": "Resets momentarily",
@@ -4037,7 +4063,7 @@
   "acceb71163899fef": "Draft",
   "3c3a60f7ed588826": "This recording couldn’t be read. Try recording again.",
   "392ddd7038b5cc2b": "Preparing",
-  "357e12a1c75e47a0": ["Recording ", ["time"]],
+  "b40f317a248dc666": "Recording",
   "ab3942bf93ba68fc": "Transcribing",
   "14818869352bed1b": "Voice transcription could not prepare this language.",
   "cc49f30722bb861a": "Voice transcription does not support any of your languages.",
@@ -10912,7 +10938,6 @@
     ", in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here."
   ],
   "7faad0b047fe4aa9": "Scan QR code",
-  "b39cfcc77695cca9": "Or enter it",
   "5aecefdf7630f733": "Tap to scan",
   "230a7de3117292db": "Or use the managed relay",
   "5883004554464d02": "Close environments",
@@ -11047,6 +11072,8 @@
   "b8006d44bea13e81": "More search results available. Refine your search to see them.",
   "d7cc941298fa5884": "Files unavailable",
   "4d8592f80d61f581": "No files found",
+  "a8241e5e113bd569": "Select line",
+  "3febc68d653d9a80": "Select line range",
   "bbb646ab4aec078f": "Select text",
   "0894d32c42fe7e31": "Plain text",
   "f6709876b351298a": "Close file search",
@@ -11675,6 +11702,9 @@
   "7a5d1c9379d91c1d": "Latest turn",
   "7e1351b99dc87a64": "Turn",
   "5278f972c1aa05e9": "Repository",
+  "fc09b2c29743bc12": "Clear line selection",
+  "dcb66ca96253d444": "Quote selection in composer",
+  "d1e9fedec3944e77": "Comment on selection",
   "2d6b4e67d9dec4b0": "No review diffs",
   "7d35634b7d263808": "This thread has no ready turn diffs and the worktree diff is empty.",
   "3431477a42a1792e": "This diff is empty.",
@@ -11691,6 +11721,8 @@
   ],
   "f9e124abc0696b12": "Native diff view unavailable. Showing the raw patch.",
   "872ff6a35b52bd14": [["start"], " to ", ["end"]],
+  "d5fee41d56b41893": "File excerpt",
+  "ceaff808ba0d18b9": ["PR #", ["number"], " review"],
   "b0de4bd3441de464": "Review",
   "1dfec1c0298657df": "line",
   "c48d0a86cc82958b": "File preview exceeds the size limit. Counts include all changes.",
@@ -12410,7 +12442,7 @@
       "t": "p"
     }
   },
-  "a5ab121035166e53": "Fill in the pending answers",
+  "d6b5637818cf8693": "Select all that apply",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
   "24072b0c95f5549b": [
     "Cloning ",
@@ -12973,21 +13005,6 @@
   ],
   "d0fa717d49d42313": "Hide account email",
   "9028c87074e02483": "Reveal account email",
-  "15e5138588b1ae1d": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "left"
-  ],
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -13046,20 +13063,6 @@
   "68fe54fc4a6d82fb": "Hourly processed tokens",
   "49d64133cd934a93": "Daily cost",
   "0c581a229e4b9f18": "Daily processed tokens",
-  "a9f93d88f46da966": [
-    ["share"],
-    " of cost · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
   "0bc681fd24f62161": [
     [
       "n",
@@ -13067,19 +13070,6 @@
       {
         "one": [["tokens"], " token written to cache"],
         "other": [["tokens"], " tokens written to cache"]
-      }
-    ]
-  ],
-  "cf2ff8847f78cd79": [
-    "no known rates · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
       }
     ]
   ],
@@ -13095,14 +13085,10 @@
   "49c4cd88ca4d260a": "No activity in this window.",
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "e530f384a0d19632": "Cancel dictation",
-  "f03e8cc5b9869a42": "Finish dictation",
   "27462e1470f4846e": "Preparing voice input",
   "af3f008d527296eb": "Stop voice input",
   "90a904efa41ed1d8": "Open microphone settings",
   "7b24d6356be51736": "Start dictation",
-  "28e0e9951a3121ab": [["status"], ", dictating into ", ["destination"]],
-  "26fd3bee79115f93": "Shows dictation controls",
-  "c43ff42b3f7fabea": "Hides dictation controls",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
@@ -13804,21 +13790,6 @@
   "20102b1884591f73": "No agents yet",
   "c3a48b9bbe9004ae": "Show usage consumed",
   "9fb5b0ab2b41bf4d": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "used"
-  ],
   "e888395725d21116": [
     {
       "i": 1,
@@ -13893,7 +13864,6 @@
   "d3763974939986f2": "percent",
   "0f31682a17c49180": [["used"], "% used"],
   "c7f781342da64658": ["Even pace: ", ["elapsed"], "% used by now"],
-  "7a394a97cf7b831e": "used",
   "e38451cf750023a4": [
     "Even pace: ",
     {
@@ -13904,7 +13874,14 @@
   ],
   "675ace56292fd9f2": "Filter by project",
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
   ],
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
