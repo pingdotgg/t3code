@@ -12358,6 +12358,11 @@
   "191fbce0f977ee6b": "App",
   "bdbb9f9945e2b8cf": "Avsluta helskärm",
   "d3a4862f72c90c1e": "Appen kan inte visas.",
+  "a4427248763b54c6": ["Tillåtet i den här konversationen: ", ["tools"]],
+  "8905a39c008d0f3d": "Återkalla verktygsåtkomst",
+  "7c1ca44f617dd41f": "Granska verktygsbegäran",
+  "59f3cbf62e5ddeca": "Om du tillåter detta i konversationen kan förhandsvisningen använda verktyget igen, även för att göra ändringar, tills du stänger eller läser in T3 Code på nytt.",
+  "6ca9768b83abaaa0": "Tillåt i den här konversationen",
   "993cd6be4bbfd191": ["Appen ", ["server"]],
   "e9c0acfbae2d8a4e": [
     "Appen ",

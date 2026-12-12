@@ -12267,6 +12267,11 @@
   "191fbce0f977ee6b": "App",
   "bdbb9f9945e2b8cf": "Exit full screen",
   "d3a4862f72c90c1e": "This app cannot be shown.",
+  "a4427248763b54c6": ["Allowed in this conversation: ", ["tools"]],
+  "8905a39c008d0f3d": "Revoke tool access",
+  "7c1ca44f617dd41f": "Review tool request",
+  "59f3cbf62e5ddeca": "Allowing in this conversation also approves future requests from this preview for this tool, including changes it can make, until you close or reload T3 Code.",
+  "6ca9768b83abaaa0": "Allow in this conversation",
   "993cd6be4bbfd191": [["server"], " app"],
   "e9c0acfbae2d8a4e": [
     "The ",

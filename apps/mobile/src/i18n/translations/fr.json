@@ -12514,6 +12514,11 @@
   "191fbce0f977ee6b": "App",
   "bdbb9f9945e2b8cf": "Quitter le plein écran",
   "d3a4862f72c90c1e": "Cette app ne peut pas être affichée.",
+  "a4427248763b54c6": ["Autorisé dans cette conversation : ", ["tools"]],
+  "8905a39c008d0f3d": "Révoquer l’accès aux outils",
+  "7c1ca44f617dd41f": "Examiner la demande de l’outil",
+  "59f3cbf62e5ddeca": "En choisissant « Autoriser dans cette conversation », vous permettez à cet aperçu de réutiliser cet outil, y compris pour apporter des modifications, jusqu’à la fermeture ou au rechargement de T3 Code.",
+  "6ca9768b83abaaa0": "Autoriser dans cette conversation",
   "993cd6be4bbfd191": ["App ", ["server"]],
   "e9c0acfbae2d8a4e": [
     "L’app ",

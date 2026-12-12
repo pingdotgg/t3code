@@ -10038,8 +10038,10 @@
   "ef2f7c9e97179446": ["Permitir que ", ["server"], " execute ", ["tool"], "?"],
   "f068d785016c5b55": ["Enviar esta mensagem de ", ["server"], "?"],
   "87a3348166130447": ["Salvar ", ["names"], " de ", ["server"], "?"],
+  "a4427248763b54c6": ["Permitido nesta conversa: ", ["tools"]],
   "bdbb9f9945e2b8cf": "Sair da tela cheia",
   "993cd6be4bbfd191": ["App ", ["server"]],
+  "cb4e1300af07b4be": "Revogar acesso às ferramentas",
   "dfc9e11501adf0a2": [
     "O app ",
     {
@@ -10062,6 +10064,7 @@
     },
     " mais recente neste ambiente. Atualize o servidor para usá-lo."
   ],
+  "26492f348b3f378b": "Revisar solicitação da ferramenta",
   "d71d9f0421ae5254": [
     "O app ",
     {
@@ -10077,6 +10080,9 @@
       "v": "v"
     }
   ],
+  "64acf77e3e824f0b": "Ao permitir nesta conversa, esta prévia poderá usar a ferramenta novamente, inclusive para fazer alterações, até você fechar ou recarregar o T3 Code.",
+  "51217f7f2c7c9d5d": "Permitir nesta conversa",
+  "65947ad9a6cae20d": "Permitir uma vez",
   "247271111f0b1553": ["Entrar em ", ["server"]],
   "44217ed844aab32e": ["Não pedir novamente para entrar em ", ["server"]],
   "7833bb766b06f6d4": "Não perguntar novamente",

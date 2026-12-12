@@ -13480,6 +13480,11 @@
   "191fbce0f977ee6b": "Aplikacja",
   "bdbb9f9945e2b8cf": "Opuść pełny ekran",
   "d3a4862f72c90c1e": "Tej aplikacji nie można wyświetlić.",
+  "a4427248763b54c6": ["Dozwolone w tej rozmowie: ", ["tools"]],
+  "8905a39c008d0f3d": "Cofnij dostęp do narzędzi",
+  "7c1ca44f617dd41f": "Sprawdź żądanie użycia narzędzia",
+  "59f3cbf62e5ddeca": "Wybranie opcji „Zezwól w tej rozmowie” zatwierdzi również przyszłe żądania użycia tego narzędzia z tego podglądu, w tym zmiany, które narzędzie może wprowadzić, do czasu zamknięcia lub ponownego załadowania T3 Code.",
+  "6ca9768b83abaaa0": "Zezwól w tej rozmowie",
   "993cd6be4bbfd191": ["aplikacja ", ["server"]],
   "e9c0acfbae2d8a4e": [
     "Aplikacja ",

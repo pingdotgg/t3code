@@ -12492,6 +12492,11 @@
   "191fbce0f977ee6b": "App",
   "bdbb9f9945e2b8cf": "Vollbild beenden",
   "d3a4862f72c90c1e": "Diese App kann nicht angezeigt werden.",
+  "a4427248763b54c6": ["In dieser Unterhaltung erlaubt: ", ["tools"]],
+  "8905a39c008d0f3d": "Toolzugriff widerrufen",
+  "7c1ca44f617dd41f": "Tool-Anfrage prüfen",
+  "59f3cbf62e5ddeca": "Wenn du die Anfrage in dieser Unterhaltung zulässt, darf diese Vorschau das Tool erneut verwenden und damit auch Änderungen vornehmen, bis du T3 Code schließt oder neu lädst.",
+  "6ca9768b83abaaa0": "In dieser Unterhaltung zulassen",
   "993cd6be4bbfd191": [["server"], "-App"],
   "e9c0acfbae2d8a4e": [
     "Die App ",

@@ -10979,8 +10979,10 @@
   "ef2f7c9e97179446": ["Pozwolić ", ["server"], " uruchomić ", ["tool"], "?"],
   "f068d785016c5b55": ["Wysłać tę wiadomość z ", ["server"], "?"],
   "87a3348166130447": ["Zapisać ", ["names"], " z ", ["server"], "?"],
+  "a4427248763b54c6": ["Dozwolone w tej rozmowie: ", ["tools"]],
   "bdbb9f9945e2b8cf": "Wyjdź z pełnego ekranu",
   "993cd6be4bbfd191": ["aplikacja ", ["server"]],
+  "cb4e1300af07b4be": "Cofnij dostęp do narzędzi",
   "dfc9e11501adf0a2": [
     "Aplikacja ",
     {
@@ -11003,6 +11005,7 @@
     },
     " w tym środowisku. Zaktualizuj serwer, aby z niej korzystać."
   ],
+  "26492f348b3f378b": "Sprawdź żądanie użycia narzędzia",
   "d71d9f0421ae5254": [
     "Aplikacja ",
     {
@@ -11019,6 +11022,9 @@
     },
     " "
   ],
+  "64acf77e3e824f0b": "Wybranie opcji „Zezwól w tej rozmowie” zatwierdzi również przyszłe żądania użycia tego narzędzia z tego podglądu, w tym zmiany, które narzędzie może wprowadzić, do czasu zamknięcia lub ponownego załadowania T3 Code.",
+  "51217f7f2c7c9d5d": "Zezwól w tej rozmowie",
+  "65947ad9a6cae20d": "Zezwól raz",
   "247271111f0b1553": ["Zaloguj się do ", ["server"]],
   "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
   "7833bb766b06f6d4": "Nie pytaj ponownie",

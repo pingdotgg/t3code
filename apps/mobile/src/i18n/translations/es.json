@@ -12468,6 +12468,11 @@
   "191fbce0f977ee6b": "App",
   "bdbb9f9945e2b8cf": "Salir de pantalla completa",
   "d3a4862f72c90c1e": "No se puede mostrar esta app.",
+  "a4427248763b54c6": ["Permitido en esta conversación: ", ["tools"]],
+  "8905a39c008d0f3d": "Revocar el acceso a las herramientas",
+  "7c1ca44f617dd41f": "Revisar solicitud de herramienta",
+  "59f3cbf62e5ddeca": "Al permitirlo en esta conversación, esta vista previa podrá volver a usar la herramienta, también para hacer cambios, hasta que cierres o recargues T3 Code.",
+  "6ca9768b83abaaa0": "Permitir en esta conversación",
   "993cd6be4bbfd191": ["App ", ["server"]],
   "e9c0acfbae2d8a4e": [
     "La app ",
