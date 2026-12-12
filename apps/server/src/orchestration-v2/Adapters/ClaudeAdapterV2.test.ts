@@ -17809,6 +17809,54 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "settles a workflow that finishes while idle when another provider takes the wake",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWorkflowHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-workflow-idle-settle"),
+            text: "Run the workflow.",
+            attachments: [],
+          }),
+        );
+        yield* launchWorkflow({ harness, snapshotUuid: "00000000-0000-4000-8000-000000001300" });
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000001301", result: "Launched." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+        assert.equal(workflowCoordinatorEvents(harness.events).at(-1)?.subagent.status, "running");
+
+        yield* harness.offerAndWait(
+          workflowSnapshot({ uuid: "00000000-0000-4000-8000-000000001302", state: "done" }),
+        );
+        yield* harness.offerAndWait(
+          workflowNotification({
+            uuid: "00000000-0000-4000-8000-000000001303",
+            status: "completed",
+          }),
+        );
+        // The thread now runs on another provider, so no Claude turn drains this wake.
+        yield* Queue.take(harness.continuationReceipts);
+
+        assert.equal(
+          workflowCoordinatorEvents(harness.events).at(-1)?.subagent.status,
+          "completed",
+        );
+        for (const index of [1, 2]) {
+          assert.equal(
+            workflowMemberEvents(harness.events, index).at(-1)?.subagent.status,
+            "completed",
+          );
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops only a live workflow task and waits for its stopped notification", () =>
     Effect.gen(function* () {
       const stoppedTasks: Array<string> = [];
