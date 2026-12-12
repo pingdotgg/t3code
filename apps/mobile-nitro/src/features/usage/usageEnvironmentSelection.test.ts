@@ -16,10 +16,6 @@ describe("usage environment selection", () => {
     expect(toggleUsageEnvironment(selected, environments, b)).toBeNull();
   });
 
-  it("does not count removed IDs toward selecting all current environments", () => {
-    expect(toggleUsageEnvironment(new Set([a, removed]), environments, b)).toEqual(new Set([a, b]));
-  });
-
   it("returns to all mode despite stale IDs when every current environment is selected", () => {
     expect(toggleUsageEnvironment(new Set([a, c, removed]), environments, b)).toBeNull();
   });

@@ -9,6 +9,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const VOICE_ERROR_LABELS: Readonly<Record<VoiceInputErrorCode, string>> = {
   "microphone-blocked": msg("Mic blocked"),
+  "microphone-missing": msg("No mic found"),
   "draft-unavailable": msg("Draft unavailable"),
   "already-recording": msg("Already recording"),
   unavailable: msg("Voice input unavailable"),

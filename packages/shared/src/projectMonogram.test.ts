@@ -42,6 +42,25 @@ describe("projectMonogram", () => {
     expect(projectMonogram("a\u{11442}\u{1140F}")).toBe("A\u{11442}\u{1140F}");
   });
 
+  it("keeps Brahmi, Grantha, Siddham and Kawi conjunct initials whole", () => {
+    expect(projectMonogram("\u{11013}\u{11046}\u{11031}\u{11013} \u{11014}")).toBe(
+      "\u{11013}\u{11046}\u{11031}\u{11014}",
+    );
+    expect(projectMonogram("\u{11315}\u{1134D}\u{11337}")).toBe("\u{11315}\u{1134D}\u{11337}");
+    expect(projectMonogram("\u{1158E}\u{115BF}\u{115AC}")).toBe("\u{1158E}\u{115BF}\u{115AC}");
+    expect(projectMonogram("\u{11F12}\u{11F42}\u{11F30}")).toBe("\u{11F12}\u{11F42}\u{11F30}");
+  });
+
+  it("keeps a conjunct whole when ZWJ comes before the virama", () => {
+    expect(projectMonogram("\u09B0\u200D\u09CD\u09AF\u09BE\u09AE")).toBe(
+      "\u09B0\u200D\u09CD\u09AF\u09BE\u09AE",
+    );
+    expect(
+      projectMonogram("\u09B0\u200D\u09CD\u09AF\u09BE\u09AE \u099F\u09C7\u09B8\u09CD\u099F"),
+    ).toBe("\u09B0\u200D\u09CD\u09AF\u09BE\u099F\u09C7");
+    expect(projectMonogram("\u0D9A\u200D\u0DCA\u0DC2")).toBe("\u0D9A\u200D\u0DCA\u0DC2");
+  });
+
   it("shows a lone Tibetan stack once", () => {
     expect(projectMonogram("སྒྲ")).toBe("སྒྲ");
     expect(projectMonogram("སྐ")).toBe("སྐ");
@@ -61,13 +80,20 @@ describe("countProjectMonogramGraphemes", () => {
     expect(
       countProjectMonogramGraphemes("\u0D9A\u0DCA\u200D\u0DC2\u0D9A\u0DCA\u200D\u0DC2", segmenter),
     ).toBe(2);
+    expect(countProjectMonogramGraphemes("\u0D9A\u200D\u0DCA\u0DC2", segmenter)).toBe(1);
     expect(countProjectMonogramGraphemes("\u0CB8\u0CCD\u0CA4\u0CCD\u0CB0\u0CC0", segmenter)).toBe(
       1,
     );
+    expect(countProjectMonogramGraphemes("\u{11315}\u{1134D}\u{11337}", segmenter)).toBe(1);
   });
 
   it("counts Burmese vowel and tone signs with their letter", () => {
     expect(countProjectMonogramGraphemes("ကားခါ", segmenter)).toBe(2);
+  });
+
+  it("counts Thai and Lao sara am after NFKC with its letter", () => {
+    expect(countProjectMonogramGraphemes("ทำง".normalize("NFKC"), segmenter)).toBe(2);
+    expect(countProjectMonogramGraphemes("ຄຳນ".normalize("NFKC"), segmenter)).toBe(2);
   });
 
   it("still counts separate letters", () => {
