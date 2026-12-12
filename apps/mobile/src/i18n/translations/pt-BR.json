@@ -14080,6 +14080,15 @@
     "% usado até agora"
   ],
   "675ace56292fd9f2": "Filtrar por projeto",
+  "291741e84bb0c0fd": "Redimensionar imagens anexadas",
+  "602d54948e55dfc7": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas.",
+  "4daec1de835dc173": "anexos",
+  "5af6e43fb2e80520": "redimensionar imagens anexadas",
+  "5875fe560386f2e8": "redimensionamento de imagem",
+  "dc0b6c3b3e9d9c2c": "reduzir",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "resolução total",
+  "d54b1c23533a3a4c": "tamanho original",
   "7a101aceb8045610": [
     [
       "count",
@@ -14123,5 +14132,6 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remover da fila",
-  "a8edc9a3b31cf829": "Remover da fila?"
+  "a8edc9a3b31cf829": "Remover da fila?",
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
 }

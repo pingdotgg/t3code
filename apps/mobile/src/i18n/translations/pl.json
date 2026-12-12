@@ -15187,6 +15187,15 @@
     "% wykorzystano do tej pory"
   ],
   "675ace56292fd9f2": "Filtruj według projektu",
+  "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
+  "602d54948e55dfc7": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach.",
+  "4daec1de835dc173": "załączniki",
+  "5af6e43fb2e80520": "zmieniaj rozmiar załączonych obrazów",
+  "5875fe560386f2e8": "zmiana rozmiaru obrazu",
+  "dc0b6c3b3e9d9c2c": "zmniejszanie",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "pełna rozdzielczość",
+  "d54b1c23533a3a4c": "oryginalny rozmiar",
   "7a101aceb8045610": [
     [
       "count",
@@ -15232,5 +15241,6 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
-  "a8edc9a3b31cf829": "Usuń z kolejki?"
+  "a8edc9a3b31cf829": "Usuń z kolejki?",
+  "eaf3beb8101eccd9": "Nic nie wybrano"
 }
