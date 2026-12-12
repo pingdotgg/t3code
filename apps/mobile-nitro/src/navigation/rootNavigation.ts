@@ -419,16 +419,19 @@ export function openAppLink(link: AppLink): void {
       );
       return;
     }
-    case "new-chat":
+    case "new-chat": {
       beginNewChat();
       if (link.promptSearch) {
         takeNewTaskPromptLink(link.promptSearch);
       }
+      // An unmounted tab gets its stack on a later state change, which resolves the prompt then.
+      const tabMounted = stackOf(hasTab("Chats") ? "Chats" : "SettingsTab") !== undefined;
       openNewChatWithDraft();
-      if (link.promptSearch) {
+      if (link.promptSearch && tabMounted) {
         resolvePendingNewTaskPromptLink(promptLinkNav);
       }
       return;
+    }
     case "thread":
     case "thread-review":
     case "thread-device":
