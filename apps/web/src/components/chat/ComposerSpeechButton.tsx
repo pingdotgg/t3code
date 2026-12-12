@@ -10,8 +10,9 @@ import { composerFloatingLayerProps } from "./composerEventScope";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VoiceInputPill } from "./VoiceInputPill";
+import { updateClientSettings } from "~/hooks/useSettings";
 import { m, type MessageResolver } from "~/i18n/messages";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
   SILENT_LEVEL_HISTORY,
@@ -19,7 +20,7 @@ import {
   useVoiceInputSessionActivity,
 } from "~/speech/voiceInputSession";
 import { Button } from "../ui/button";
-import { MenuItem, MenuPopup } from "../ui/menu";
+import { MenuPopup, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -83,7 +84,6 @@ export function StopGlyph() {
 type AudioInput = {
   action: ClientSettings["composerMicAction"];
   recording: boolean;
-  onRecord(): void;
 };
 
 type SpeechControlsProps = {
@@ -115,9 +115,8 @@ function ComposerMicButton({
   audioInput: AudioInput;
 }) {
   const gt = useGT();
-  const mac = isMacPlatform(navigator.platform);
-  const modifier = mac ? "⌘" : "Ctrl";
-  const recordByDefault = audioInput.action === "record";
+  const recordMode = audioInput.action === "record";
+  const label = recordMode ? gt`Record audio` : gt`Dictate text`;
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const shortcut = shortcutLabel ? ` (${shortcutLabel})` : "";
@@ -128,6 +127,7 @@ function ComposerMicButton({
         disabled={open}
         render={
           <ContextMenu.Trigger
+            className="touch-none select-none"
             render={
               <Button
                 ref={anchor}
@@ -135,21 +135,18 @@ function ComposerMicButton({
                 type="button"
                 size="icon-sm"
                 variant="ghost"
-                aria-label={recordByDefault ? gt`Record audio` : gt`Start voice input`}
+                aria-label={label}
                 onPointerDown={keepFocus}
-                onPointerEnter={recordByDefault ? undefined : onPrewarm}
-                onFocus={recordByDefault ? undefined : onPrewarm}
+                onPointerEnter={recordMode ? undefined : onPrewarm}
+                onFocus={recordMode ? undefined : onPrewarm}
                 onKeyDown={(event) => {
                   if (event.key === "ArrowDown") {
                     event.preventDefault();
                     setOpen(true);
                   }
                 }}
-                onClick={(event) => {
-                  if (open) return;
-                  const alternate = mac ? event.metaKey : event.ctrlKey;
-                  if (recordByDefault !== alternate) audioInput.onRecord();
-                  else onStart();
+                onClick={() => {
+                  if (!open) onStart();
                 }}
               />
             }
@@ -157,16 +154,12 @@ function ComposerMicButton({
         }
         label={
           <>
-            <div>{(recordByDefault ? gt`Record audio` : gt`Start voice input`) + shortcut}</div>
-            <div>
-              {recordByDefault
-                ? gt`${{ modifier }}-click to dictate text`
-                : gt`${{ modifier }}-click to record audio`}
-            </div>
+            <div>{label + shortcut}</div>
+            <div>{gt`Right-click to switch modes`}</div>
           </>
         }
       >
-        {recordByDefault ? <AudioLinesIcon /> : <MicIcon />}
+        {recordMode ? <AudioLinesIcon /> : <MicIcon />}
       </SharedTooltipTrigger>
       <MenuPopup
         anchor={anchor}
@@ -175,14 +168,27 @@ function ComposerMicButton({
         finalFocus={(closeType) => closeType === "keyboard"}
         {...composerFloatingLayerProps}
       >
-        <MenuItem onClick={onStart}>
-          <MicIcon />
-          {gt`Dictate text`}
-        </MenuItem>
-        <MenuItem onClick={audioInput.onRecord}>
-          <AudioLinesIcon />
-          {gt`Record audio`}
-        </MenuItem>
+        <MenuRadioGroup
+          value={audioInput.action}
+          onValueChange={(action) => {
+            if (action === "dictate" || action === "record") {
+              void updateClientSettings({ composerMicAction: action });
+            }
+          }}
+        >
+          <MenuRadioItem value="dictate" closeOnClick>
+            <span className="flex items-center gap-2">
+              <MicIcon />
+              {gt`Dictate text`}
+            </span>
+          </MenuRadioItem>
+          <MenuRadioItem value="record" closeOnClick>
+            <span className="flex items-center gap-2">
+              <AudioLinesIcon />
+              {gt`Record audio`}
+            </span>
+          </MenuRadioItem>
+        </MenuRadioGroup>
       </MenuPopup>
     </ContextMenu.Root>
   );
@@ -216,12 +222,12 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       />
     );
   }
-  const recordByDefault = props.audioInput?.action === "record" && !retries;
+  const recordMode = props.audioInput?.action === "record" && !retries;
   const recordingAudio = recording && props.audioInput?.recording;
   const label = idle
     ? retries
       ? gt`Retry transcription`
-      : recordByDefault
+      : recordMode
         ? gt`Record audio`
         : gt`Start voice input`
     : recording
@@ -270,7 +276,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       }
     >
       {idle ? (
-        recordByDefault ? (
+        recordMode ? (
           <AudioLinesIcon />
         ) : (
           <MicIcon />

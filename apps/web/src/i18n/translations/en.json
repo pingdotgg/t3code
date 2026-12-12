@@ -23127,17 +23127,10 @@
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
   "eaf3beb8101eccd9": "None selected",
-  "8d1c6891e1419f3b": "Composer mic",
   "14392977eaabf32d": "Dictate text",
   "fb3692e31c480e22": "Record audio",
   "81a8a5c96f72c08e": "Finish recording",
   "b4c15e949ebb04e8": "Transcribe",
-  "805537ddccc46a90": [["modifier"], "-click to record audio"],
-  "9e05e67f7fb76c37": [["modifier"], "-click to dictate text"],
-  "05bb0694bd6e4fe6": "Transcribe or remove the recording before stashing this prompt.",
-  "aa97aa1a6b42ca34": [
-    "Record audio adds a clip to your draft. ",
-    ["modifier"],
-    "-click to use the other action."
-  ]
+  "3a9edaa1d05e43b2": "Right-click to switch modes",
+  "05bb0694bd6e4fe6": "Transcribe or remove the recording before stashing this prompt."
 }

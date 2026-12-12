@@ -23268,17 +23268,10 @@
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
   "eaf3beb8101eccd9": "Inget valt",
-  "8d1c6891e1419f3b": "Mikrofon i skrivfältet",
   "14392977eaabf32d": "Diktera text",
   "fb3692e31c480e22": "Spela in ljud",
   "81a8a5c96f72c08e": "Avsluta inspelning",
   "b4c15e949ebb04e8": "Transkribera",
-  "805537ddccc46a90": [["modifier"], "-klicka för att spela in ljud"],
-  "9e05e67f7fb76c37": [["modifier"], "-klicka för att diktera text"],
-  "05bb0694bd6e4fe6": "Transkribera eller ta bort inspelningen innan du lägger undan den här prompten.",
-  "aa97aa1a6b42ca34": [
-    "Spela in ljud lägger till ett ljudklipp i utkastet. ",
-    ["modifier"],
-    "-klicka för att använda den andra åtgärden."
-  ]
+  "3a9edaa1d05e43b2": "Högerklicka för att byta läge",
+  "05bb0694bd6e4fe6": "Transkribera eller ta bort inspelningen innan du lägger undan den här prompten."
 }

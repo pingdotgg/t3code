@@ -23427,17 +23427,10 @@
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
   "eaf3beb8101eccd9": "Ninguna opción seleccionada",
-  "8d1c6891e1419f3b": "Micrófono del editor",
   "14392977eaabf32d": "Dictar texto",
   "fb3692e31c480e22": "Grabar audio",
   "81a8a5c96f72c08e": "Finalizar grabación",
   "b4c15e949ebb04e8": "Transcribir",
-  "805537ddccc46a90": [["modifier"], " + clic para grabar audio"],
-  "9e05e67f7fb76c37": [["modifier"], " + clic para dictar texto"],
-  "05bb0694bd6e4fe6": "Transcribe o elimina la grabación antes de guardar este mensaje para más tarde.",
-  "aa97aa1a6b42ca34": [
-    "Grabar audio añade un clip al borrador. Usa ",
-    ["modifier"],
-    " + clic para realizar la otra acción."
-  ]
+  "3a9edaa1d05e43b2": "Haz clic derecho para cambiar de modo",
+  "05bb0694bd6e4fe6": "Transcribe o elimina la grabación antes de guardar este mensaje para más tarde."
 }

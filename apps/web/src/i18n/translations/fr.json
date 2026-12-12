@@ -23534,17 +23534,10 @@
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
   "eaf3beb8101eccd9": "Aucune sélection",
-  "8d1c6891e1419f3b": "Micro du champ de saisie",
   "14392977eaabf32d": "Dicter du texte",
   "fb3692e31c480e22": "Enregistrer un son",
   "81a8a5c96f72c08e": "Terminer l’enregistrement",
   "b4c15e949ebb04e8": "Transcrire",
-  "805537ddccc46a90": [["modifier"], " + clic pour enregistrer un son"],
-  "9e05e67f7fb76c37": [["modifier"], " + clic pour dicter du texte"],
-  "05bb0694bd6e4fe6": "Transcrivez ou supprimez l’enregistrement avant de mettre ce message de côté.",
-  "aa97aa1a6b42ca34": [
-    "« Enregistrer un son » ajoute un clip à votre brouillon. Utilisez ",
-    ["modifier"],
-    " + clic pour effectuer l’autre action."
-  ]
+  "3a9edaa1d05e43b2": "Clic droit pour changer de mode",
+  "05bb0694bd6e4fe6": "Transcrivez ou supprimez l’enregistrement avant de mettre ce message de côté."
 }

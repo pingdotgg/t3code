@@ -196,7 +196,7 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-  isInsideMarkdownCode,
+  contextInsertionPoint,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -2365,9 +2365,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const prompt = live ? promptRef.current : (getComposerDraft(target)?.prompt ?? "");
       const at =
         prompt === original ? cursor : live ? readLiveComposerSelection().end : prompt.length;
-      // Inside a code block the reference would become literal text.
-      const position = isInsideMarkdownCode(prompt, at) ? prompt.length : at;
-      const insertion = insertInlineContextReference(prompt, position, fileContextReference(clip));
+      const point = contextInsertionPoint(prompt, at);
+      const insertion = insertInlineContextReference(
+        point.prompt,
+        point.cursor,
+        fileContextReference(clip),
+      );
       if (!live) {
         setComposerDraftPrompt(target, insertion.prompt);
         return true;
@@ -2499,14 +2502,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const recordMode =
+    canRecordAudio &&
+    settings.composerMicAction === "record" &&
+    speechInput.state.errorAction !== "retry";
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
-    speech:
-      canRecordAudio &&
-      settings.composerMicAction === "record" &&
-      speechInput.state.errorAction !== "retry"
-        ? { ...speechInput, available: true, start: startRecordingStable }
-        : speechInput,
+    speech: recordMode
+      ? { ...speechInput, available: true, start: startRecordingStable }
+      : speechInput,
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
@@ -2577,7 +2581,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             speechInput.isAudioRecording
               ? {
                   action: settings.composerMicAction,
-                  onRecord: startRecordingStable,
                   recording: speechInput.isAudioRecording,
                 }
               : undefined
@@ -2586,7 +2589,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           state={speechInput.state}
           shortcutLabel={dictationShortcutLabel}
           disabled={dictationDisabled || speechInput.busyElsewhere}
-          onStart={startDictationStable}
+          onStart={recordMode ? startRecordingStable : startDictationStable}
           onPrewarm={speechInput.prewarm}
           onStop={() => void speechInput.stop()}
           onCancel={() => speechInput.cancel()}

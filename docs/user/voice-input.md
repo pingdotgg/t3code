@@ -4,13 +4,13 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Send a voice recording
 
-On web and desktop, right-click or long-press the composer mic and choose **Record audio**. The checkmark inserts a playable clip at the cursor. You can type before and after it. When you send, the text keeps a reference to the clip in that spot, just like an image. The audio travels as a separate attachment. **Esc** cancels recording.
+On web and desktop, right-click or long-press the composer mic and choose **Record audio**. The button changes to a waveform. Click it or use the composer voice shortcut to start recording. Select the checkmark to insert a playable clip at the cursor. You can type before and after it. When you send, the text keeps a reference to the clip in that spot, just like an image. The audio travels as a separate attachment. **Esc** cancels recording.
 
 The clip stays on this device until you send or transcribe it. **… → Transcribe** replaces it with editable text and sends the audio to your chosen dictation destination, which may be a remote environment or cloud provider.
 
 Sending a clip saves it as a thread attachment on the selected environment. T3 passes the audio directly to Codex. Other providers receive a WAV file through their regular attachment flow. Send or transcribe before reloading the app, since unsent recordings are temporary.
 
-Choose your usual action in **Settings → Voice → Composer mic**. **⌘-click** on Mac or **Ctrl-click** on Windows and Linux uses the other action once. In the composer, the keyboard shortcut follows your mic setting. In other text fields it still dictates.
+The composer remembers your choice on this device. To switch back, right-click or long-press the waveform and choose **Dictate text**. Changing modes leaves the microphone off. The shortcut follows the selected mode in the composer and always dictates in other text fields.
 
 ## Choose where dictation audio goes
 

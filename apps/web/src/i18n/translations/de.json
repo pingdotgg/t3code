@@ -23497,17 +23497,10 @@
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
   "eaf3beb8101eccd9": "Nichts ausgewählt",
-  "8d1c6891e1419f3b": "Mikrofon im Eingabefeld",
   "14392977eaabf32d": "Text diktieren",
   "fb3692e31c480e22": "Audio aufnehmen",
   "81a8a5c96f72c08e": "Aufnahme beenden",
   "b4c15e949ebb04e8": "Transkribieren",
-  "805537ddccc46a90": [["modifier"], "-Klick zum Aufnehmen von Audio"],
-  "9e05e67f7fb76c37": [["modifier"], "-Klick zum Diktieren von Text"],
-  "05bb0694bd6e4fe6": "Transkribiere oder entferne die Aufnahme, bevor du diesen Prompt zurücklegst.",
-  "aa97aa1a6b42ca34": [
-    "„Audio aufnehmen“ fügt deinem Entwurf eine Aufnahme hinzu. Mit ",
-    ["modifier"],
-    "-Klick wählst du die andere Aktion."
-  ]
+  "3a9edaa1d05e43b2": "Rechtsklick zum Wechseln des Modus",
+  "05bb0694bd6e4fe6": "Transkribiere oder entferne die Aufnahme, bevor du diesen Prompt zurücklegst."
 }

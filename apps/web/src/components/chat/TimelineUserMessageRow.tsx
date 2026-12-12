@@ -634,7 +634,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text, {
-    skipInlineCode: true,
+    rendered: true,
   }).flatMap((occurrence) => {
     const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
     return record?.kind === "file" || record?.kind === "image"
