@@ -3,6 +3,8 @@ import * as DateTime from "effect/DateTime";
 export function nextLocalHour(now: number): Date {
   const next = DateTime.toDate(DateTime.makeUnsafe(now));
   next.setHours(next.getHours() + 1, 0, 0, 0);
+  // A partial-hour DST gap can normalize a nonexistent 02:00 to 02:30.
+  if (next.getMinutes() !== 0) next.setMinutes(60, 0, 0);
   return next;
 }
 
