@@ -4,13 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import {
-  AppImageUpdater,
-  autoUpdater,
-  DebUpdater,
-  PacmanUpdater,
-  RpmUpdater,
-} from "electron-updater";
+import { AppImageUpdater, autoUpdater } from "electron-updater";
 
 import * as ElectronApp from "./ElectronApp.ts";
 
@@ -99,6 +93,7 @@ export class ElectronUpdater extends Context.Service<
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
+      readonly packageRelaunch?: () => void;
     }) => Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly on: <Args extends ReadonlyArray<unknown>>(
       eventName: string,
@@ -174,23 +169,19 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function* ({
+  quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,
     isForceRunAfter,
+    packageRelaunch,
   }) {
-    const relaunch = yield* ElectronApp.makeRelaunch;
-    return yield* Effect.suspend(() => {
+    return Effect.suspend(() => {
       const channel = autoUpdater.channel;
-      if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
-      if (
-        autoUpdater instanceof DebUpdater ||
-        autoUpdater instanceof RpmUpdater ||
-        autoUpdater instanceof PacmanUpdater
-      ) {
-        // Package installs restart through app.relaunch(), which would set no_new_privs.
-        (autoUpdater as unknown as { app: { relaunch: () => void } }).app.relaunch = () =>
-          relaunch();
+      if (packageRelaunch && !(autoUpdater instanceof AppImageUpdater)) {
+        // Package installers call this only after a successful install, including async .deb installs.
+        (autoUpdater as unknown as { app: { relaunch: () => void } }).app.relaunch =
+          packageRelaunch;
       }
+      if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
       return Effect.try({
         try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
         catch: (cause) =>
