@@ -39,6 +39,8 @@ export function ThreadListSelectionBar(props: {
   readonly onUnpin: () => void;
   readonly onRegenerateTitles: () => void;
   readonly onMarkUnread: () => void;
+  readonly onCopyThreads: () => void;
+  readonly onCopyThreadIds: () => void;
   readonly onArchive: () => void;
   readonly onDelete: () => void;
   readonly onClearanceChange?: (clearance: number) => void;
@@ -100,6 +102,12 @@ export function ThreadListSelectionBar(props: {
   const markUnreadLabel = isSubset(plan.markUnread.length)
     ? m(msg`Mark unread (${{ count: plan.markUnread.length }})`)
     : m(msg("Mark unread"));
+  const copyThreadsLabel = m(
+    msg`${plural({ count: selectedCount }, { "=1": "Copy thread", other: "Copy threads" })}`,
+  );
+  const copyThreadIdsLabel = m(
+    msg`${plural({ count: selectedCount }, { "=1": "Copy thread ID", other: "Copy thread IDs" })}`,
+  );
   const deleteLabel = isSubset(plan.delete.length)
     ? m(msg`Delete (${{ count: plan.delete.length }})`)
     : m(msg({ context: "verb, thread action" })`Delete`);
@@ -226,6 +234,24 @@ export function ThreadListSelectionBar(props: {
           },
         ]
       : []),
+    ...(selectedCount > 0
+      ? [
+          {
+            id: "copy-thread",
+            title: copyThreadsLabel,
+            systemImage: "text.bubble",
+            group: "",
+            on: false,
+          },
+          {
+            id: "copy-thread-id",
+            title: copyThreadIdsLabel,
+            systemImage: "doc.on.doc",
+            group: "",
+            on: false,
+          },
+        ]
+      : []),
     ...(plan.primaryAction !== "archive" && plan.archive.length > 0
       ? [{ id: "archive", title: archiveLabel, systemImage: "archivebox", group: "", on: false }]
       : []),
@@ -250,6 +276,8 @@ export function ThreadListSelectionBar(props: {
     else if (id === "unpin") props.onUnpin();
     else if (id === "regenerate-title") props.onRegenerateTitles();
     else if (id === "mark-unread") props.onMarkUnread();
+    else if (id === "copy-thread") props.onCopyThreads();
+    else if (id === "copy-thread-id") props.onCopyThreadIds();
     else if (id === "archive") props.onArchive();
     else if (id === "delete") props.onDelete();
     else if (id.startsWith("snooze:")) handleSnoozeSelection(id);

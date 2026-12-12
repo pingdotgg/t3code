@@ -17,7 +17,7 @@ import {
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
-import { msg } from "gt-react";
+import { msg, plural } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
@@ -60,7 +60,11 @@ import { isElectron } from "../env";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
+import { isEditableFocused } from "../lib/editableFocus";
+import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPickerVisibility";
+import { isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
@@ -873,6 +877,100 @@ export function buildBulkUnpinContextMenuItem(input: {
 }): ContextMenuItem<"unpin"> | null {
   if (input.pinnedCount === 0) return null;
   return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
+}
+
+export function buildBulkCopyContextMenuItem(input: {
+  count: number;
+  resolve?: MessageResolver;
+}): ContextMenuItem<"copy" | "copy-thread" | "copy-thread-id"> {
+  const resolve = input.resolve ?? m;
+  const { count } = input;
+  return {
+    id: "copy",
+    label: resolve(msg({ context: "submenu of things to copy" })`Copy (${{ count }})`),
+    children: [
+      {
+        id: "copy-thread-id",
+        label: resolve(msg`${plural({ count }, { "=1": "Thread ID", other: "Thread IDs" })}`),
+      },
+      {
+        id: "copy-thread",
+        label: resolve(
+          msg({ context: "copy links to the selected threads" })`${plural(
+            { count },
+            { "=1": "Thread link", other: "Thread links" },
+          )}`,
+        ),
+      },
+    ],
+  };
+}
+
+/** Orders selected threads top-to-bottom as shown in the sidebar, appending any unlisted ones. */
+export function resolveOrderedSelectedThreads<T>(
+  selectedThreadKeys: ReadonlySet<string>,
+  orderedThreadKeys: ReadonlyArray<string>,
+  threadByKey: ReadonlyMap<string, T>,
+): T[] {
+  if (selectedThreadKeys.size === 0) return [];
+  const ordered: T[] = [];
+  const seen = new Set<string>();
+  for (const key of orderedThreadKeys) {
+    if (!selectedThreadKeys.has(key) || seen.has(key)) continue;
+    const thread = threadByKey.get(key);
+    if (thread !== undefined) {
+      seen.add(key);
+      ordered.push(thread);
+    }
+  }
+  for (const key of selectedThreadKeys) {
+    if (seen.has(key)) continue;
+    const thread = threadByKey.get(key);
+    if (thread !== undefined) {
+      seen.add(key);
+      ordered.push(thread);
+    }
+  }
+  return ordered;
+}
+
+const COPY_SELECTED_THREADS_SHORTCUT = {
+  key: "c",
+  metaKey: false,
+  ctrlKey: false,
+  shiftKey: false,
+  altKey: false,
+  modKey: true,
+} as const;
+
+export function isCopySelectedThreadsKeyDown(event: KeyboardEvent, platform: string): boolean {
+  if (event.repeat || event.isComposing || event.keyCode === 229) return false;
+  return matchesKeybindingShortcut(event, COPY_SELECTED_THREADS_SHORTCUT, platform);
+}
+
+export function shouldCopySelectedThreadsForEvent(input: {
+  readonly defaultPrevented: boolean;
+  readonly target: EventTarget | null;
+  readonly doc: Document;
+  readonly hasSelectedThreads: boolean;
+  readonly modalPageOpen: boolean;
+}): boolean {
+  if (input.defaultPrevented || !input.hasSelectedThreads || input.modalPageOpen) return false;
+  if (isCommandPaletteOpen() || isModelPickerOpen(input.doc)) return false;
+  if (isInsideKeybindingCapture(input.target)) return false;
+  if (isTerminalFocused(input.doc) || isPreviewFocused(input.doc)) return false;
+  if (isEditableFocused(input.target) || isEditableFocused(input.doc.activeElement)) return false;
+  const targetEl = input.target instanceof Element ? input.target : null;
+  const activeEl = input.doc.activeElement instanceof Element ? input.doc.activeElement : null;
+  if (
+    targetEl?.closest('[role="dialog"], [role="alertdialog"], dialog') ||
+    activeEl?.closest('[role="dialog"], [role="alertdialog"], dialog')
+  ) {
+    return false;
+  }
+  const selection = input.doc.defaultView?.getSelection();
+  if (selection && !selection.isCollapsed && selection.toString().length > 0) return false;
+  return true;
 }
 
 export interface ThreadStatusPill {

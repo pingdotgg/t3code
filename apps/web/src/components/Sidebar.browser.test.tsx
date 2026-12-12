@@ -26,6 +26,10 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -41,6 +45,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { readLocalApi } from "../localApi";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
@@ -1363,5 +1368,210 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("sidebar multi-select copy", () => {
+  it("copies selected threads via Mod+C, native copy event, and context menu without hijacking editable or text copy", async () => {
+    using _observer = stubGlobal("IntersectionObserver", undefined);
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const activeProject = project("active");
+    const threads = ["aa", "ba", "ca"].map((activeOrderKey, index) => ({
+      ...threadShell(activeProject.id, index),
+      activeOrderKey,
+    }));
+    const keys = threads.map((thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+    const selection = useThreadSelectionStore.getState();
+    selection.clearSelection();
+    stack.defer(() => selection.clearSelection());
+
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReset();
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+    });
+
+    const writtenItems: Array<ClipboardItem> = [];
+    const write = vi.fn(async (items: ClipboardItems) => {
+      writtenItems.push(...items);
+    });
+    const writeText = vi.fn(async () => {});
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write, writeText },
+    });
+    stack.defer(() => {
+      if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+    });
+
+    let menuChoice: string | null = "copy-thread";
+    const shownMenus: Array<
+      ReadonlyArray<{
+        id: string;
+        label: string;
+        children?: ReadonlyArray<{ id: string; label: string }>;
+      }>
+    > = [];
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: {
+        show: vi.fn(async (items) => {
+          shownMenus.push(items);
+          return menuChoice;
+        }),
+      },
+    } as unknown as ReturnType<typeof readLocalApi>);
+    stack.defer(() => vi.mocked(readLocalApi).mockReset());
+
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/local/thread-0"] }),
+      disableGlobalCatchBoundary: true,
+    });
+    await using screen = await render(
+      <I18nProvider>
+        <RouterProvider router={router} />
+      </I18nProvider>,
+      {
+        // The sidebar needs real route params for multi-selection.
+        router: false,
+      },
+    );
+
+    const isMac = isMacPlatform(navigator.platform);
+    const modifier = isMac ? "Meta" : "Control";
+    await userEvent.click(screen.getByText("Thread 2", { exact: true }), { modifiers: [modifier] });
+    expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+      new Set([keys[0], keys[2]]),
+    );
+
+    const modCopy = new KeyboardEvent("keydown", {
+      key: "c",
+      code: "KeyC",
+      metaKey: isMac,
+      ctrlKey: !isMac,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(modCopy);
+    expect(modCopy.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    const lastItem = writtenItems.at(-1)!;
+    expect(await (await lastItem.getType("text/plain")).text()).toBe(
+      "https://app.t3.codes/threads/local/thread-0\nhttps://app.t3.codes/threads/local/thread-2",
+    );
+    const fragment = decodeComposerContextFragment(
+      await (await lastItem.getType(COMPOSER_CONTEXT_CLIPBOARD_MIME)).text(),
+    );
+    expect(
+      fragment?.records.map((record) => ("threadId" in record ? record.threadId : null)),
+    ).toEqual(["thread-0", "thread-2"]);
+
+    // Electron Edit -> Copy dispatches a native copy event without a preceding keydown.
+    const clipboardData = new DataTransfer();
+    const nativeCopy = new ClipboardEvent("copy", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData,
+    });
+    window.dispatchEvent(nativeCopy);
+    expect(nativeCopy.defaultPrevented).toBe(true);
+    expect(clipboardData.getData("text/plain")).toBe(
+      "https://app.t3.codes/threads/local/thread-0\nhttps://app.t3.codes/threads/local/thread-2",
+    );
+    expect(
+      decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
+        ?.records,
+    ).toHaveLength(2);
+
+    // Focused inputs keep normal copy.
+    const input = document.createElement("input");
+    document.body.append(input);
+    stack.defer(() => input.remove());
+    input.focus();
+    const inputCopy = new KeyboardEvent("keydown", {
+      key: "c",
+      code: "KeyC",
+      metaKey: isMac,
+      ctrlKey: !isMac,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(inputCopy);
+    expect(inputCopy.defaultPrevented).toBe(false);
+    input.blur();
+
+    // Non-empty DOM text selection keeps normal copy.
+    const prose = document.createElement("p");
+    prose.textContent = "selectable message text";
+    document.body.append(prose);
+    stack.defer(() => prose.remove());
+    const range = document.createRange();
+    range.selectNodeContents(prose);
+    const domSelection = window.getSelection()!;
+    domSelection.removeAllRanges();
+    domSelection.addRange(range);
+    stack.defer(() => domSelection.removeAllRanges());
+    const proseCopy = new KeyboardEvent("keydown", {
+      key: "c",
+      code: "KeyC",
+      metaKey: isMac,
+      ctrlKey: !isMac,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(proseCopy);
+    expect(proseCopy.defaultPrevented).toBe(false);
+    domSelection.removeAllRanges();
+
+    // Multi-select context menu offers Copy (2) -> Thread links & Thread IDs.
+    const row2 = screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[2]}"]`)!;
+    menuChoice = "copy-thread";
+    row2.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    const copySubmenu = shownMenus.at(-1)?.find((item) => item.id === "copy");
+    expect(copySubmenu).toMatchObject({
+      id: "copy",
+      label: "Copy (2)",
+      children: [
+        { id: "copy-thread-id", label: "Thread IDs" },
+        { id: "copy-thread", label: "Thread links" },
+      ],
+    });
+
+    menuChoice = "copy-thread-id";
+    row2.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("thread-0\nthread-2"));
   });
 });
