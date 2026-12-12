@@ -42,4 +42,19 @@ describe("desktop preload bundle verifier", () => {
       /unsupported sandbox imports: node:fs/,
     );
   });
+  it("rejects Node module shims removed in Electron 45", () => {
+    for (const moduleName of [
+      "events",
+      "node:events",
+      "timers",
+      "node:timers",
+      "url",
+      "node:url",
+    ]) {
+      assert.throws(
+        () => verifyPreloadBundle(`${validPreload}\nrequire("${moduleName}");`),
+        /unsupported sandbox imports/,
+      );
+    }
+  });
 });
