@@ -33,6 +33,7 @@ if (!skillSvg) {
 }
 
 const lucideIcons = [
+  "audio-lines",
   "bot",
   "circle-dashed",
   "film",

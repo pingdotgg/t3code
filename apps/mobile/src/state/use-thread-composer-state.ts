@@ -621,18 +621,19 @@ export function useThreadComposerState(input: {
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });
+    const message = serializeComposerMessageForServer(text, payload.context, payload.attachments);
     const result = await editQueuedRun({
       environmentId: thread.environmentId,
       input: {
         threadId: thread.id,
         runId: edit.runId,
-        text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
+        text: restoreAttachmentOnlyBootstrapPrompt(message.text, message.attachments.length > 0),
         ...(!edit.followsThreadSelection || draft.modelSelection
           ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
           : {}),
         edit: {
           messageId: edit.messageId,
-          attachments: payload.attachments,
+          attachments: message.attachments,
           ...(payload.context ? { context: payload.context } : {}),
         },
       },
@@ -782,8 +783,8 @@ export function useThreadComposerState(input: {
                   prepared.attachments.length > 0,
                 ),
                 uploadedComposerContext(draft.context, attachments, prepared.attachments),
+                prepared.attachments,
               ),
-              attachments: prepared.attachments,
               titleSeed: deriveThreadTitleSeed({ text: sideChatCommand.prompt, attachments }, m),
             },
             {

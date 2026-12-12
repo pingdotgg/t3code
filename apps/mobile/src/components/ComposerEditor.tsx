@@ -261,7 +261,8 @@ export function ComposerEditor({
         onPasteContext={(clipboard) => void pasteContext(clipboard)}
         context={draft.context}
         onContextPress={(selection) => {
-          if (chipsInert) {
+          const document = composerDocumentAttachment(selection.source, draft.context);
+          if (chipsInert && !document?.nativeAudio) {
             onInertChipPress?.();
             return;
           }
@@ -275,7 +276,6 @@ export function ComposerEditor({
             Dialog.alert(model.label, enrichedModelDetails(model));
             return;
           }
-          const document = composerDocumentAttachment(selection.source, draft.context);
           if (document && onOpenAttachment) {
             onOpenAttachment(document);
             return;

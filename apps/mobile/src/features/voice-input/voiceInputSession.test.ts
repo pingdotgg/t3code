@@ -241,6 +241,21 @@ describe("global voice input", () => {
     session.cancel("first");
   });
 
+  it("waits for a clip to reach the draft before sending without a transcriber", async () => {
+    const { session, prepare } = createSession();
+    const saved = Promise.withResolvers<boolean>();
+    const sent = Promise.withResolvers<void>();
+    const send = vi.fn(sent.resolve);
+    const target = createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 });
+    await session.start(target, { kind: "record", save: () => saved.promise });
+    expect(session.queueSend("first", send)).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    saved.resolve(true);
+    await sent.promise;
+    expect(send).toHaveBeenCalledOnce();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
   it("finishes the original draft at the recording limit while it is off screen", async () => {
     const { session, recorder } = createSession();
     const commit = vi.fn();

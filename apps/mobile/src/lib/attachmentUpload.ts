@@ -160,6 +160,7 @@ function uploadedReference(
     : {
         type: "file",
         ...fields,
+        ...(attachment.nativeAudio ? { nativeAudio: true } : {}),
         ...(attachment.source ? { source: attachment.source } : {}),
       };
 }

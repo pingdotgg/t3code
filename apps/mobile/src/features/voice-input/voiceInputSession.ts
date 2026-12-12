@@ -16,6 +16,8 @@ const NO_SPEECH_NOTE_MS = 2_500;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
+type RecordingAction = Parameters<VoiceInputController["start"]>[0];
+
 export type VoiceInputTarget = {
   readonly ownerKey: string;
   readonly label?: string;
@@ -35,6 +37,7 @@ export type VoiceInputSnapshot = {
   readonly pendingSendOwnerKey: string | null;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
+  readonly action: "record" | "transcribe" | undefined;
 };
 
 export type VoiceRecordingSample = {
@@ -93,6 +96,7 @@ export class VoiceInputSession {
     focusedOwners: new Set(),
     pendingSendOwnerKey: null,
     draftHadText: false,
+    action: undefined,
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
@@ -116,6 +120,10 @@ export class VoiceInputSession {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
       },
     });
+  }
+
+  get isRecordingClip() {
+    return this.snapshot.action === "record" && voiceInputBlocksSubmission(this.snapshot.state);
   }
 
   get ownerKey(): string | null {
@@ -187,14 +195,29 @@ export class VoiceInputSession {
     return true;
   }
 
-  start(target: VoiceInputTarget): Promise<void> {
-    if (!this.dependencies.canStart()) return Promise.resolve();
+  start(target: VoiceInputTarget, action?: RecordingAction): Promise<void> {
+    if (action?.kind !== "record" && !this.dependencies.canStart()) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
     this.target = target;
     this.startText = target.readDraft()?.text ?? null;
-    this.publish({ ...this.snapshot, draftHadText: (this.startText?.trim().length ?? 0) > 0 });
-    return this.controller.start();
+    this.publish({
+      ...this.snapshot,
+      action: action?.kind,
+      draftHadText: (this.startText?.trim().length ?? 0) > 0,
+    });
+    if (action?.kind === "record") {
+      return this.controller.start({
+        kind: "record",
+        save: async (uri, signal) => {
+          const saved = await action.save(uri, signal);
+          if (saved && !signal.aborted && this.pendingSend?.ownerKey === target.ownerKey)
+            this.pendingSend.committed = true;
+          return saved;
+        },
+      });
+    }
+    return this.controller.start(action);
   }
 
   dispose(): void {
@@ -231,6 +254,7 @@ export class VoiceInputSession {
     this.publish({
       ...this.snapshot,
       state,
+      action: state.phase === "idle" ? undefined : this.snapshot.action,
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,
@@ -260,6 +284,10 @@ export class VoiceInputSession {
     const sample = this.dependencies.sampleRecording();
     if (!sample) return;
 
+    if (this.isRecordingClip && sample.durationMillis >= 5 * 60_000) {
+      void this.controller.stop();
+      return;
+    }
     const level = normalizeVoiceInputDecibels(sample.metering);
     if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {
       this.setAudioLevels([...this.audioLevels.slice(1), level]);

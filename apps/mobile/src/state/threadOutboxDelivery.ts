@@ -1035,8 +1035,8 @@ export function createThreadOutboxDelivery(): {
               queuedMessage.attachments,
               prepared.attachments,
             ),
+            prepared.attachments,
           ),
-          attachments: prepared.attachments,
         },
         modelSelection: sendSettings.modelSelection,
         titleSeed: deriveThreadTitleSeed(
@@ -1205,6 +1205,15 @@ export function createThreadOutboxDelivery(): {
       };
     }
     launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
+    const { attachments: uploadedAttachments, ...message } = serializeComposerMessageForServer(
+      trimMessageText(queuedMessage.text),
+      uploadedComposerContext(
+        queuedMessage.context,
+        queuedMessage.attachments,
+        prepared.attachments,
+      ),
+      prepared.attachments,
+    );
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: buildProjectThreadStartTurnInput({
@@ -1215,15 +1224,8 @@ export function createThreadOutboxDelivery(): {
         messageId: queuedMessage.messageId,
         createdAt: queuedMessage.createdAt,
         titleText: queuedMessage.text,
-        ...serializeComposerMessageForServer(
-          trimMessageText(queuedMessage.text),
-          uploadedComposerContext(
-            queuedMessage.context,
-            queuedMessage.attachments,
-            prepared.attachments,
-          ),
-        ),
-        uploadedAttachments: prepared.attachments,
+        ...message,
+        uploadedAttachments,
         modelSelection: sendSettings.modelSelection,
         runtimeMode: sendSettings.runtimeMode,
         interactionMode: sendSettings.interactionMode,

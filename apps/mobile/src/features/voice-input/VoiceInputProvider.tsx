@@ -120,7 +120,8 @@ export const voiceInputAtom = Atom.make((get) => {
     void session.controller.appMovedToBackground();
   });
   const recorder = createLazyVoiceRecorder({
-    getDestination: () => (registry.get(voiceRouteAtom) === null ? "local" : "environment"),
+    getDestination: () =>
+      !session.isRecordingClip && registry.get(voiceRouteAtom) === null ? "local" : "environment",
     create: (destination) =>
       destination === "local"
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
@@ -149,7 +150,7 @@ export const voiceInputAtom = Atom.make((get) => {
   });
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
-    canStart: () => registry.get(voiceInputAvailableAtom),
+    canStart: () => session.isRecordingClip || registry.get(voiceInputAvailableAtom),
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
       if (route) return route.transcriber;
@@ -194,9 +195,15 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
-  get.subscribe(voiceRouteAtom, () => session.controller.cancel());
+  get.subscribe(voiceRouteAtom, () => {
+    if (!session.isRecordingClip) session.controller.cancel();
+  });
   get.subscribe(voiceInputAvailableAtom, (available) => {
-    if (!available && session.controller.currentState.phase === "preparing") {
+    if (
+      !session.isRecordingClip &&
+      !available &&
+      session.controller.currentState.phase === "preparing"
+    ) {
       session.controller.cancel();
     }
   });

@@ -9,6 +9,8 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Button } from "../../components/ui/Button";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { m } from "../../i18n/messages";
@@ -23,7 +25,34 @@ import { useRefreshAssetUrl } from "../../state/assets";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
+import { transcribeComposerRecording } from "../voice-input/composerRecording";
+import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
+
+function TranscribeRecording(props: { draftKey: string; attachmentId: string; uri: string }) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const voice = useGlobalVoiceInput();
+  return (
+    <View className="px-5" style={{ paddingBottom: insets.bottom + 16 }}>
+      <Button
+        label={gt`Transcribe`}
+        tone="primary"
+        fullWidth
+        disabled={voice.isBusy}
+        onPress={() => {
+          if (!voice.isAvailable) {
+            navigation.navigate("SettingsVoice");
+            return;
+          }
+          transcribeComposerRecording(voice.session, props.draftKey, props.attachmentId, props.uri);
+          navigation.goBack();
+        }}
+      />
+    </View>
+  );
+}
 
 export type AttachmentFileRouteParams = {
   readonly environmentId?: string;
@@ -271,6 +300,9 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           setNativeOpen(true);
         }}
       />
+      {draftKey && localAttachment?.type === "file" && localAttachment.nativeAudio && uri ? (
+        <TranscribeRecording draftKey={draftKey} attachmentId={params.attachmentId} uri={uri} />
+      ) : null}
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
           source={nativeSource}

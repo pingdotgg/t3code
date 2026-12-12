@@ -26,7 +26,7 @@ import * as Schema from "effect/Schema";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
-  isImageReferencesOnly,
+  replaceComposerContextReferences,
   sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -73,6 +73,7 @@ export function composerMentionPath(source: string, context?: OrchestrationMessa
 }
 
 export interface ComposerDocumentAttachment {
+  readonly nativeAudio?: true;
   readonly attachmentId: string;
   readonly name: string;
   readonly mimeType: string;
@@ -243,12 +244,37 @@ export function uploadedComposerContext(
   };
 }
 
-export function serializeComposerMessageForServer(
+export function serializeComposerMessageForServer<T extends { readonly id?: string }>(
   composerText: string,
   context: OrchestrationMessageContext | undefined,
-): { text: string; context?: OrchestrationMessageContext } {
-  const text = isImageReferencesOnly(composerText)
-    ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
-    : composerText;
-  return { text, ...(context ? { context } : {}) };
+  attachments: readonly T[],
+) {
+  const clips = new Map(
+    context?.records.flatMap((record) =>
+      record.kind === "file" && "nativeAudio" in record && record.nativeAudio
+        ? [[record.contextId, record.attachmentId] as const]
+        : [],
+    ),
+  );
+  const mentioned = new Set<string>();
+  let hasMedia = false;
+  const remaining = replaceComposerContextReferences(composerText, (reference) => {
+    const id = clips.get(reference.contextId);
+    if (!id && reference.kind !== "image") return reference.source;
+    if (id) mentioned.add(id);
+    hasMedia = true;
+    return "";
+  });
+  // Audio inputs carry no reference id. Order just their slots after rebinding the uploads.
+  const byId = new Map(attachments.map((file) => [file.id, file]));
+  const ordered = [...mentioned].flatMap((id) => byId.get(id) ?? []);
+  let slot = 0;
+  return {
+    text: hasMedia && !remaining.trim() ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT : composerText,
+    ...(context ? { context } : {}),
+    attachments:
+      ordered.length < 2
+        ? attachments
+        : attachments.map((file) => (file.id && mentioned.has(file.id) ? ordered[slot++]! : file)),
+  };
 }

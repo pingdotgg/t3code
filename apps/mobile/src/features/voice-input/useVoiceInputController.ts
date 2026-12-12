@@ -1,4 +1,4 @@
-import { StackActions, useFocusEffect, useRoute } from "@react-navigation/native";
+import { StackActions, useFocusEffect, useRoute, useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useRef } from "react";
 import {
@@ -19,6 +19,12 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
+  readonly recording?:
+    | {
+        readonly selected: boolean;
+        readonly save: (uri: string, signal: AbortSignal) => Promise<boolean>;
+      }
+    | undefined;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
   readonly selection: ComposerEditorSelection;
@@ -30,6 +36,7 @@ export function useVoiceInputController(input: {
   const global = useGlobalVoiceInput();
   const { session } = global;
   const route = useRoute();
+  const navigation = useNavigation();
   const latestInput = useRef(input);
   // oxlint-disable-next-line react/refs -- Transcription finishes asynchronously and must reach the composer's current selection setter, not the one captured at start.
   latestInput.current = input;
@@ -56,74 +63,83 @@ export function useVoiceInputController(input: {
     const { ownerKey } = captured;
     if (!ownerKey || captured.disabled) return;
     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
-    void session.start({
-      ...createVoiceInputTarget(
-        ownerKey,
-        captured.readDraftMessage,
-        (text, selection) => {
-          captured.onChangeDraftMessage(text);
-          if (ownsDraft()) {
-            latestInput.current.onChangeSelection(selection);
+    const recording = captured.recording;
+    if (recording && !recording.selected && !appAtomRegistry.get(voiceInputAvailableAtom)) {
+      navigation.navigate("SettingsVoice");
+      return;
+    }
+    void session.start(
+      {
+        ...createVoiceInputTarget(
+          ownerKey,
+          captured.readDraftMessage,
+          (text, selection) => {
+            captured.onChangeDraftMessage(text);
+            if (ownsDraft()) {
+              latestInput.current.onChangeSelection(selection);
+            }
+          },
+          captured.selection,
+        ),
+        label: captured.label,
+        open: () => {
+          // The inspector's private stack can still report its thread after the pane closes.
+          const root = rootNavigationRef.getRootState();
+          if (!root) return;
+          const { routes, index } = root;
+          // Reopening a recording creates a new route key. Sidebar selection can also reuse
+          // the old key for another thread, so match the draft before popping to it.
+          const at = routes.findLastIndex((entry) => {
+            if (entry.key === route.key && (entry.params === route.params || ownsDraft()))
+              return true;
+            if (entry.name === "Issue" && route.name === "Issue") {
+              const key = selectedIssueKeyOf(route.params);
+              return key !== null && selectedIssueKeyOf(entry.params) === key;
+            }
+            if (entry.name !== "Thread" || route.name !== "Thread") return false;
+            const current = entry.params as ReactNavigation.RootParamList["Thread"];
+            const original = route.params as ReactNavigation.RootParamList["Thread"];
+            if (isNewTaskDraftKey(ownerKey)) return current?.draft?.draftId === ownerKey;
+            return (
+              original?.threadId !== undefined &&
+              current?.threadId === original.threadId &&
+              current.environmentId === original.environmentId
+            );
+          });
+          if (at !== -1) {
+            if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
+            return;
           }
+          // Project picker routes create a new draft unless we reopen the one they created.
+          const params =
+            route.name === "Thread" && isNewTaskDraftKey(ownerKey)
+              ? { draft: { draftId: ownerKey } }
+              : route.params;
+          rootNavigationRef.dispatch(StackActions.push(route.name, params));
         },
-        captured.selection,
-      ),
-      label: captured.label,
-      open: () => {
-        // The inspector's private stack can still report its thread after the pane closes.
-        const root = rootNavigationRef.getRootState();
-        if (!root) return;
-        const { routes, index } = root;
-        // Reopening a recording creates a new route key. Sidebar selection can also reuse
-        // the old key for another thread, so match the draft before popping to it.
-        const at = routes.findLastIndex((entry) => {
-          if (entry.key === route.key && (entry.params === route.params || ownsDraft()))
-            return true;
-          if (entry.name === "Issue" && route.name === "Issue") {
-            const key = selectedIssueKeyOf(route.params);
-            return key !== null && selectedIssueKeyOf(entry.params) === key;
-          }
-          if (entry.name !== "Thread" || route.name !== "Thread") return false;
-          const current = entry.params as ReactNavigation.RootParamList["Thread"];
-          const original = route.params as ReactNavigation.RootParamList["Thread"];
-          if (isNewTaskDraftKey(ownerKey)) return current?.draft?.draftId === ownerKey;
-          return (
-            original?.threadId !== undefined &&
-            current?.threadId === original.threadId &&
-            current.environmentId === original.environmentId
-          );
-        });
-        if (at !== -1) {
-          if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
-          return;
-        }
-        // Project picker routes create a new draft unless we reopen the one they created.
-        const params =
-          route.name === "Thread" && isNewTaskDraftKey(ownerKey)
-            ? { draft: { draftId: ownerKey } }
-            : route.params;
-        rootNavigationRef.dispatch(StackActions.push(route.name, params));
       },
-    });
-  }, [route.key, route.name, route.params, session]);
+      recording?.selected ? { kind: "record", save: recording.save } : undefined,
+    );
+  }, [navigation, route.key, route.name, route.params, session]);
   const owns = global.ownerKey === input.ownerKey;
   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
   const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
-  const isAvailable = isBusy || (global.isAvailable && !global.isBusy);
+  const isAvailable = isBusy || ((global.isAvailable || !!input.recording) && !global.isBusy);
   const micVisible = isAvailable && !isBusy && input.ownerKey !== null && !input.hidden;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useFocusEffect(
     useCallback(() => {
-      if (micVisible && prewarmConnection) {
+      if (micVisible && !input.recording?.selected && prewarmConnection) {
         prewarmVoiceDestination(prewarmConnection, () =>
           appAtomRegistry.get(voiceInputAvailableAtom),
         );
       }
-    }, [micVisible, prewarmConnection]),
+    }, [micVisible, input.recording?.selected, prewarmConnection]),
   );
   return {
     isAvailable,
+    recordingClip: owns && global.action === "record" && isBusy,
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
