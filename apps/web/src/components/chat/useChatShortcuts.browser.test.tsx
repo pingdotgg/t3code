@@ -5,6 +5,7 @@ import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
@@ -249,24 +250,34 @@ it("runs a side chat's composer chords only from its composer, and never thread.
 });
 
 it("stops its own thread from a thread pop-out window", async () => {
-  const stops: string[] = [];
+  const popoutStops: string[] = [];
+  const mainStops: string[] = [];
   function PopOut() {
     const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
-    const body = frame?.contentDocument?.body;
+    const view = frame?.contentWindow;
     return (
       <>
+        <Chat composerKeys={[]} stops={mainStops} />
         <iframe title="Pop-out" sandbox="allow-same-origin" ref={setFrame} />
-        {body && createPortal(<SideChat toggles={[]} stops={stops} />, body)}
+        {view &&
+          createPortal(
+            <OwnerWindowContext value={view}>
+              <Chat composerKeys={[]} stops={popoutStops} />
+              <textarea aria-label="Pop-out composer" />
+            </OwnerWindowContext>,
+            view.document.body,
+          )}
       </>
     );
   }
   await using screen = await render(<PopOut />, options);
 
   const frame = screen.getByTitle("Pop-out").element() as HTMLIFrameElement;
-  frame.contentDocument?.querySelector<HTMLElement>("[aria-label='Side chat composer']")?.focus();
+  frame.contentDocument?.querySelector<HTMLElement>("[aria-label='Pop-out composer']")?.focus();
   await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
 
-  expect(stops).toEqual(["stop"]);
+  expect(popoutStops).toEqual(["main"]);
+  expect(mainStops).toEqual([]);
 });
 
 it("steers and edits the side chat's own queue from its pane, not the main chat's", async () => {
