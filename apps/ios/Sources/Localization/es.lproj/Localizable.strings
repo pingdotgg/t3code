@@ -2253,3 +2253,4 @@
 " · Conflicts" = " · Conflictos";
 " · Outdated" = " · Desactualizado";
 " · Resolved" = " · Resuelto";
+"Remote default branch unknown." = "Se desconoce la rama predeterminada del remoto.";

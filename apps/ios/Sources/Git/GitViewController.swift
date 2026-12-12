@@ -840,8 +840,7 @@ extension GitViewController {
         }
         let request = action == "create_pr"
         let title = request ? String(localized: "Create a pull request for \(branch)?") : String(localized: "Push \(branch)?")
-        let warning = request ? String(localized: "T3 Code will push the branch if needed and generate the description.")
-            : local["isDefaultRef"] == true ? String(localized: "This updates the default branch on the remote.") : nil
+        let warning = request ? String(localized: "T3 Code will push the branch if needed and generate the description.") : nil
         let button = request ? String(localized: "Create pull request") : String(localized: "Push")
         guard workspace.catalog?.supportsCheckedPush == true else {
             confirm(title, [warning, GitCommitReview.olderHost].compactMap { $0 }.joined(separator: "\n"), button: button) {

@@ -2253,3 +2253,4 @@
 " · Conflicts" = " · Conflitos";
 " · Outdated" = " · Desatualizado";
 " · Resolved" = " · Resolvido";
+"Remote default branch unknown." = "Branch padrão do repositório remoto desconhecida.";

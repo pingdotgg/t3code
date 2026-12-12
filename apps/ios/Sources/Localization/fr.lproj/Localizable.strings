@@ -2253,3 +2253,4 @@
 " · Conflicts" = " · Conflits";
 " · Outdated" = " · Obsolète";
 " · Resolved" = " · Résolu";
+"Remote default branch unknown." = "Branche par défaut du dépôt distant inconnue.";

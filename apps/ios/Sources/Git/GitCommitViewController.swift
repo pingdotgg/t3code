@@ -152,6 +152,7 @@ struct GitPushPreview {
     let version: String
     let branch: String
     let target: String
+    let isDefaultBranch: Bool?
     let count: Int?
     let generatedMessage: String?
     let commits: [(sha: String, subject: String)]
@@ -193,6 +194,7 @@ struct GitPushPreview {
         generatedMessage = result["generatedMessage"].string
         self.branch = branch
         target = visibleApprovalText(remote + "/" + name)
+        isDefaultBranch = result["isDefaultBranch"].bool
         count = result["outgoingCount"].int
         commits = try list.map {
             guard let sha = $0["sha"].string, [40, 64].contains(sha.utf8.count), sha.allSatisfy(\.isHexDigit),
@@ -208,7 +210,14 @@ struct GitPushPreview {
         } else {
             note = String(localized: "No saved remote tip. This can publish the full branch history.")
         }
-        var rows = [SettingsList.Row(target, detail: note, symbol: "arrow.up", color: count == nil ? .warningInk : .label)]
+        let warning: String? = switch isDefaultBranch {
+        case true: String(localized: "This updates the default branch on the remote.")
+        case false: nil
+        case nil: String(localized: "Remote default branch unknown.")
+        }
+        let detail = [warning, note].compactMap { $0 }.joined(separator: "\n")
+        var rows = [SettingsList.Row(target, detail: detail, symbol: "arrow.up",
+                                    color: count == nil || isDefaultBranch != false ? .warningInk : .label)]
         for (sha, subject) in commits {
             rows.append(.init(subject, detail: String(sha.prefix(8)), accessory: .disclosure) { open(sha, subject) })
         }
@@ -666,7 +675,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             draft.newBranch
             ? pushPreview.map { String(localized: "Create \(visibleApprovalText($0.branch)) from \(name).") }
                 ?? String(localized: "Create a branch from \(name).")
-            : isDefault ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
+            : isDefault && pushPreview == nil ? String(localized: "This changes the default branch \(name).") : String(localized: "Use \(name).")
         let summary = draft.message.isEmpty ? String(localized: "Generate a message with your configured model.") : visibleApprovalText(draft.message)
         let details = SettingsList.Section(nil, [.init(summary, detail: destination + " · " + target)])
         if needsReview {

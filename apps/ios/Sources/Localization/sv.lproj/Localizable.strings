@@ -2253,3 +2253,4 @@
 " · Conflicts" = " · Konflikter";
 " · Outdated" = " · Inaktuell";
 " · Resolved" = " · Löst";
+"Remote default branch unknown." = "Fjärrarkivets standardgren är okänd.";

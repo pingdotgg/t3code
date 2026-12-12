@@ -2253,3 +2253,4 @@
 " · Conflicts" = " · 競合あり";
 " · Outdated" = " · 古い内容";
 " · Resolved" = " · 解決済み";
+"Remote default branch unknown." = "リモートのデフォルトブランチは不明です。";

@@ -6071,10 +6071,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "Git could not pin a single push URL. Check the host’s Git version and remote settings.",
       });
     }
+    const remoteDefault = same ? yield* resolveDefaultBranchName(cwd, remoteName) : null;
+    const isDefaultBranch = remoteDefault === null ? undefined : remoteDefault === branchName;
+    // Bind the warning. A status refresh can learn that an unknown branch is the default,
+    // but a branch shown as non-default must never become the default silently.
     const version = yield* sha256Hex(
-      [branch, head, remoteName, branchName, pushUrls, tracking].join("\0"),
+      [branch, head, remoteName, branchName, pushUrls, tracking, isDefaultBranch !== false].join(
+        "\0",
+      ),
     );
-    return { snapshot: { branch, head, remoteName, branchName, version }, tracking, config, env };
+    const snapshot = {
+      branch,
+      head,
+      remoteName,
+      branchName,
+      version,
+      ...(isDefaultBranch === undefined ? {} : { isDefaultBranch }),
+    };
+    return { snapshot, tracking, config, env };
   });
 
   const previewPush: GitVcsDriver.GitVcsDriver["Service"]["previewPush"] = Effect.fn(

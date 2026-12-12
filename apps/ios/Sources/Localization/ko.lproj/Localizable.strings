@@ -2253,3 +2253,4 @@
 " · Conflicts" = " · 충돌";
 " · Outdated" = " · 오래됨";
 " · Resolved" = " · 해결됨";
+"Remote default branch unknown." = "원격 저장소의 기본 브랜치를 알 수 없습니다.";

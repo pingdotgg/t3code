@@ -172,6 +172,8 @@ export const GitPushPreview = Schema.Struct({
   branch: GitRefName,
   remoteName: GitRefName,
   branchName: GitRefName,
+  /** From the push destination's saved remote HEAD, when its fetch and push URLs agree. */
+  isDefaultBranch: Schema.optionalKey(Schema.Boolean),
   head: Schema.NullOr(CommitObjectId),
   version: GitReviewVersion,
   generatedMessage: Schema.optionalKey(

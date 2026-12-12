@@ -9601,13 +9601,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["remote", "add", "fork", forkRemote]);
           yield* git(cwd, ["checkout", "-b", "topic"]);
           yield* git(cwd, ["push", "upstream", "topic"]);
-          yield* git(cwd, ["push", "fork", "topic"]);
+          yield* git(cwd, ["push", "fork", "topic", "HEAD:refs/heads/trunk"]);
+          yield* git(cwd, ["remote", "set-head", "fork", "trunk"]);
           yield* git(cwd, ["branch", "--set-upstream-to=upstream/topic"]);
           yield* git(cwd, ["config", configKey, "fork"]);
           const upstreamTopicSha = yield* git(cwd, ["rev-parse", "HEAD"]);
           yield* writeTextFile(cwd, "fork.txt", "fork\n");
           yield* git(cwd, ["add", "-A"]);
           yield* driver.commit(cwd, "Add fork update", "");
+
+          const review = yield* driver.previewPush(cwd);
+          assert.equal(review.isDefaultBranch, false);
+          yield* git(cwd, ["remote", "set-head", "fork", "topic"]);
+          const onDefault = yield* driver.previewPush(cwd);
+          assert.equal(onDefault.isDefaultBranch, true);
+          assert.notEqual(onDefault.version, review.version);
 
           const pushed = yield* driver.pushCurrentBranch(cwd, null);
 

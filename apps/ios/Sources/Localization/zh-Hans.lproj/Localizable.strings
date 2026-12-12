@@ -2253,3 +2253,4 @@
 " · Conflicts" = " · 有冲突";
 " · Outdated" = " · 已过时";
 " · Resolved" = " · 已解决";
+"Remote default branch unknown." = "远程仓库的默认分支未知。";
