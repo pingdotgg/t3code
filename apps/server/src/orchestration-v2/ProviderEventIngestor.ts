@@ -33,7 +33,6 @@ import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
 } from "../telemetry/ProviderUsageAnalytics.ts";
-import * as ReplyImageSnapshots from "../assets/ReplyImageSnapshots.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
@@ -282,7 +281,6 @@ export const layer: Layer.Layer<
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
-    const replyImageSnapshots = yield* ReplyImageSnapshots.ReplyImageSnapshots;
     const completedTurnAnalytics = new Set<string>();
 
     const makeDomainEvent =
@@ -983,22 +981,6 @@ export const layer: Layer.Layer<
                       Effect.forkIn(scope, { startImmediately: true }),
                     );
                 }),
-              ),
-              // Copied as the reply is recorded: an agent may delete its scratch files right after.
-              Effect.tap((storedEvents) =>
-                Effect.forEach(
-                  storedEvents,
-                  ({ event }) =>
-                    event.type === "turn-item.updated" &&
-                    event.payload.type === "assistant_message" &&
-                    !event.payload.streaming
-                      ? replyImageSnapshots.capture({
-                          threadId: event.payload.threadId,
-                          text: event.payload.text,
-                        })
-                      : Effect.void,
-                  { discard: true },
-                ),
               ),
               Effect.flatMap((storedEvents) =>
                 Effect.gen(function* () {

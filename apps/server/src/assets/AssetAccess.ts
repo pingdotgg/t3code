@@ -55,6 +55,7 @@ import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import {
+  findReplyImageSnapshot,
   parseAttachmentFileExtension,
   replyImageSnapshotId,
   replyImageSnapshotPaths,
@@ -657,68 +658,69 @@ type MediaFileResource = Extract<AssetResource, { readonly _tag: "media-file" }>
  * Copies the images a finished reply embeds by absolute path into the attachment store, so the
  * reply keeps them when the files are deleted. Only a file `media-file` would serve is copied.
  */
-export const snapshotReplyImages =
-  /* `ReplyImageSnapshots.capture` owns the span. */
-  Effect.fnUntraced(function* (input: { readonly threadId: ThreadId; readonly text: string }) {
-    const imagePaths = replyImageSnapshotPaths(input.text);
-    if (imagePaths.length === 0) return;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const config = yield* ServerConfig.ServerConfig;
-    const random = yield* SecureRandom.SecureRandom;
-    for (const imagePath of imagePaths) {
-      const attachmentId = replyImageSnapshotId(input.threadId, imagePath);
-      const extension = path.extname(imagePath).toLowerCase();
-      const snapshotPath =
-        attachmentId === null
-          ? null
-          : resolveAttachmentRelativePath({
-              attachmentsDir: config.attachmentsDir,
-              relativePath: `${attachmentId}${extension}`,
-            });
-      if (snapshotPath === null) continue;
-      yield* Effect.gen(function* () {
-        const requestedPath = yield* toHostDrivePath(imagePath);
-        if (!path.isAbsolute(requestedPath)) return;
-        const { claims } = yield* finalizeAbsoluteMediaFileAsset({
-          requestedPath,
-          workspaceRoot: undefined,
-          resource: { _tag: "media-file", threadId: input.threadId, path: imagePath },
-          expiresAt: 0,
-        });
-        // The copy is stored, and later served, under the extension the reply names.
-        if (path.extname(claims.filePath).toLowerCase() !== extension) return;
-        const bytes = yield* openMediaFile(claims.filePath, claims).pipe(
-          Effect.flatMap((file) =>
-            file === null || file.info.size > BigInt(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)
-              ? Effect.succeed(null)
-              : readMediaFileHeader(claims.filePath, file, Number(file.info.size)),
-          ),
-          Effect.scoped,
-        );
-        if (bytes === null) return;
-        // Renamed into place, so a request never reads a half-written copy.
-        const partPath = `${snapshotPath}.${yield* random.uuidV4()}.part`;
-        yield* fileSystem.makeDirectory(path.dirname(snapshotPath), { recursive: true });
-        yield* fileSystem.writeFile(partPath, bytes).pipe(
-          Effect.andThen(fileSystem.rename(partPath, snapshotPath)),
-          Effect.onError(() => fileSystem.remove(partPath, { force: true }).pipe(Effect.ignore)),
-        );
-      }).pipe(
-        // A reply may name a file that is not there or is not an image; nothing to keep then.
-        Effect.catchTags({
-          AssetWorkspaceAssetNotFoundError: () => Effect.void,
-          AssetPreviewTypeValidationError: () => Effect.void,
-        }),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to keep a copy of a reply's image.", {
-            threadId: input.threadId,
-            cause,
-          }),
+export const snapshotReplyImages = Effect.fn("AssetAccess.snapshotReplyImages")(function* (input: {
+  readonly threadId: ThreadId;
+  readonly text: string;
+}) {
+  const imagePaths = replyImageSnapshotPaths(input.text);
+  if (imagePaths.length === 0) return;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  const random = yield* SecureRandom.SecureRandom;
+  for (const imagePath of imagePaths) {
+    const attachmentId = replyImageSnapshotId(input.threadId, imagePath);
+    const extension = path.extname(imagePath).toLowerCase();
+    const snapshotPath =
+      attachmentId === null
+        ? null
+        : resolveAttachmentRelativePath({
+            attachmentsDir: config.attachmentsDir,
+            relativePath: `${attachmentId}${extension}`,
+          });
+    if (snapshotPath === null) continue;
+    yield* Effect.gen(function* () {
+      const requestedPath = yield* toHostDrivePath(imagePath);
+      if (!path.isAbsolute(requestedPath)) return;
+      const { claims } = yield* finalizeAbsoluteMediaFileAsset({
+        requestedPath,
+        workspaceRoot: undefined,
+        resource: { _tag: "media-file", threadId: input.threadId, path: imagePath },
+        expiresAt: 0,
+      });
+      // The copy is stored, and later served, under the extension the reply names.
+      if (path.extname(claims.filePath).toLowerCase() !== extension) return;
+      const bytes = yield* openMediaFile(claims.filePath, claims).pipe(
+        Effect.flatMap((file) =>
+          file === null || file.info.size > BigInt(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)
+            ? Effect.succeed(null)
+            : readMediaFileHeader(claims.filePath, file, Number(file.info.size)),
         ),
+        Effect.scoped,
       );
-    }
-  });
+      if (bytes === null) return;
+      // Renamed into place, so a request never reads a half-written copy.
+      const partPath = `${snapshotPath}.${yield* random.uuidV4()}.part`;
+      yield* fileSystem.makeDirectory(path.dirname(snapshotPath), { recursive: true });
+      yield* fileSystem.writeFile(partPath, bytes).pipe(
+        Effect.andThen(fileSystem.rename(partPath, snapshotPath)),
+        Effect.onError(() => fileSystem.remove(partPath, { force: true }).pipe(Effect.ignore)),
+      );
+    }).pipe(
+      // A reply may name a file that is not there or is not an image; nothing to keep then.
+      Effect.catchTags({
+        AssetWorkspaceAssetNotFoundError: () => Effect.void,
+        AssetPreviewTypeValidationError: () => Effect.void,
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to keep a copy of a reply's image.", {
+          threadId: input.threadId,
+          cause,
+        }),
+      ),
+    );
+  }
+});
 
 /**
  * An asset for the copy kept of an image this thread, or a thread it was forked from, showed in
@@ -735,23 +737,23 @@ const replyImageSnapshotAsset = Effect.fn("AssetAccess.replyImageSnapshotAsset")
   let threadId: ThreadId | null = input.resource.threadId;
   while (threadId !== null && !seen.has(threadId)) {
     seen.add(threadId);
-    const attachmentId = replyImageSnapshotId(threadId, input.resource.path);
-    const snapshotPath =
-      attachmentId === null
-        ? null
-        : resolveAttachmentPathById({ attachmentsDir: config.attachmentsDir, attachmentId });
-    if (attachmentId !== null && snapshotPath !== null) {
+    const snapshot = findReplyImageSnapshot({
+      attachmentsDir: config.attachmentsDir,
+      threadIds: [threadId],
+      path: input.resource.path,
+    });
+    if (snapshot !== null) {
       return {
         claims: {
           version: 1 as const,
           kind: "attachment" as const,
-          attachmentId,
+          attachmentId: snapshot.attachmentId,
           ...(input.resource.disposition === "attachment" ? { download: true } : {}),
           fileName: input.fileName,
           expiresAt: input.expiresAt,
         },
         fileName: input.fileName,
-        imageDimensions: yield* readImageDimensionsFromHeader(snapshotPath),
+        imageDimensions: yield* readImageDimensionsFromHeader(snapshot.path),
         fileRevision: undefined,
       };
     }

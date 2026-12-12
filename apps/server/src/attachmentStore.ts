@@ -175,6 +175,23 @@ export function replyImageSnapshotId(threadId: string, path: string): string | n
   return createDeterministicAttachmentId(threadId, `reply-image:${path}`);
 }
 
+/** The copy kept of the image at `path` for the first of `threadIds` that has one, or null. */
+export function findReplyImageSnapshot(input: {
+  readonly attachmentsDir: string;
+  readonly threadIds: Iterable<string>;
+  readonly path: string;
+}): { readonly attachmentId: string; readonly path: string } | null {
+  for (const threadId of input.threadIds) {
+    const attachmentId = replyImageSnapshotId(threadId, input.path);
+    const path =
+      attachmentId === null
+        ? null
+        : resolveAttachmentPathById({ attachmentsDir: input.attachmentsDir, attachmentId });
+    if (attachmentId !== null && path !== null) return { attachmentId, path };
+  }
+  return null;
+}
+
 /** Found from the text alone, so thread deletion can remove copies no record names. */
 export function threadReplyImageSnapshotIds(threadId: string, texts: Iterable<string>) {
   return Array.from(texts).flatMap((text) =>
