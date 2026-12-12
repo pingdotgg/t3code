@@ -2,6 +2,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -43,6 +44,11 @@ export type Step =
       readonly _tag: "Projection";
       readonly threadId: ThreadId;
       readonly check: (projection: OrchestrationV2ThreadProjection) => void;
+    }
+  | {
+      readonly _tag: "Shell";
+      readonly threadId: ThreadId;
+      readonly check: (shell: OrchestrationV2ThreadShell) => void;
     }
   | {
       readonly _tag: "Events";
@@ -126,6 +132,12 @@ export const projection = (
   threadId: ThreadId,
   check: (projection: OrchestrationV2ThreadProjection) => void,
 ): Step => ({ _tag: "Projection", threadId, check });
+
+/** The thread's shell row as thread lists read it from storage. */
+export const shell = (
+  threadId: ThreadId,
+  check: (shell: OrchestrationV2ThreadShell) => void,
+): Step => ({ _tag: "Shell", threadId, check });
 
 export const events = (
   threadId: ThreadId,

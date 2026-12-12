@@ -6,6 +6,7 @@ import {
   ScheduledTaskId,
 } from "@t3tools/contracts";
 
+import { threadShellFromProjection } from "../../ProjectionStore.ts";
 import { Provider, Story, Thread } from "../Story.ts";
 
 describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
@@ -135,6 +136,23 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.projection(child, (p) => {
         assert.isNull(p.thread.settledOverride);
         assert.isNull(p.thread.settledAt);
+        // The child has no runs, so its shell presents the runless work as its activity.
+        assert.lengthOf(p.runs, 0);
+        assert.equal(threadShellFromProjection(p).activityRunStatus, "running");
+      }),
+      Story.shell(child, (shell) => {
+        assert.isNull(shell.latestRunId);
+        assert.equal(shell.activityRunStatus, "running");
+        assert.isNotNull(shell.activityRunStartedAt);
+      }),
+
+      Story.emit(Provider.nativeChild(parent, { child, status: "completed", result: "again" })),
+      Story.projection(child, (p) => {
+        assert.isNull(threadShellFromProjection(p).activityRunStatus);
+      }),
+      Story.shell(child, (shell) => {
+        assert.isNull(shell.activityRunStatus);
+        assert.isNull(shell.activityRunStartedAt);
       }),
     );
   });
