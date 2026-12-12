@@ -322,8 +322,7 @@ export function isBareGitConfig(configText: string): boolean {
 
 export function parseOriginUrlFromGitConfig(configText: string): string | null {
   let section: string | null = null;
-  let originUrl: string | null = null;
-  let firstRemoteUrl: string | null = null;
+  const fetchUrls = new Map<string, string>();
   for (const rawLine of gitConfigLines(configText)) {
     let line = trimGitWhitespace(rawLine);
     if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
@@ -341,14 +340,11 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
     const match = /^url\s*=\s*(.*)$/is.exec(line);
     if (!match) continue;
     const url = parseGitConfigValue(match[1] ?? "");
-    if (url.length === 0) continue;
-    if (section === "origin") {
-      originUrl ??= url;
-    } else {
-      firstRemoteUrl ??= url;
-    }
+    // Git fetches from the first URL after the last empty url setting for that remote.
+    if (url.length === 0) fetchUrls.delete(section);
+    else if (!fetchUrls.has(section)) fetchUrls.set(section, url);
   }
-  return originUrl ?? firstRemoteUrl;
+  return fetchUrls.get("origin") ?? fetchUrls.values().next().value ?? null;
 }
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
