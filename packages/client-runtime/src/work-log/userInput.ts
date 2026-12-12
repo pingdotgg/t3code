@@ -13,9 +13,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 type AnsweredQuestion = Pick<OrchestrationV2UserInputQuestion, "id" | "options">;
 
-export function userInputRequestQuestions(
-  item: OrchestrationV2TurnItem | undefined,
-): ReadonlyArray<AnsweredQuestion> | undefined {
+export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
   return item?.type === "user_input_request" ? item.questions : undefined;
 }
 
@@ -37,6 +35,26 @@ export function getQuestionAnswerText(
   }
   const nested = record(value);
   return nested ? getQuestionAnswerText(nested.answers, question) : "";
+}
+
+export function getQuestionAnswerHistory(
+  answer: UserInputAttachmentAnswerPayload,
+  questions: ReturnType<typeof userInputRequestQuestions>,
+) {
+  const ids = new Set([
+    ...Object.keys(answer.questionTextById ?? {}),
+    ...Object.keys(answer.answers),
+    ...Object.keys(answer.attachmentsByQuestionId),
+  ]);
+  return Array.from(ids, (id) => {
+    const question = questions?.find((candidate) => candidate.id === id);
+    return {
+      id,
+      question: answer.questionTextById?.[id] || question?.question,
+      text: getQuestionAnswerText(answer.answers[id], question),
+      attachments: answer.attachmentsByQuestionId[id] ?? [],
+    };
+  });
 }
 
 export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {
