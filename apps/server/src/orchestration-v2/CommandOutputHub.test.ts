@@ -262,6 +262,34 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("a live tail that starts with the stored output replaces it for an open viewer", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running", output: "ready\n" });
+      const frames = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(frames)).text, "ready\n");
+      yield* TestClock.adjust("1 second");
+      // A recovering adapter stores the same output again, then sends it as the tail's first chunk.
+      yield* writeCommandItem(threadId, { status: "running", output: "ready\n" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "ready\n" });
+      assert.deepEqual(yield* takeFrame(frames), {
+        kind: "replace",
+        text: "ready\n",
+        truncated: false,
+        running: true,
+      });
+      yield* TestClock.adjust("1 second");
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "tick\n" });
+      assert.deepEqual(yield* takeFrame(frames), {
+        kind: "append",
+        text: "tick\n",
+        truncated: false,
+        running: true,
+      });
+    }),
+  );
+
   it.effect("an interrupted command ends the stream with the output it printed", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;

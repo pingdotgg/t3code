@@ -44,6 +44,7 @@ import {
 import {
   type AssistantCitation,
   type EnvironmentId,
+  isOrchestrationV2WorkActive,
   isThreadMoveMessage,
   MessageId,
   type OrchestrationMessageContext,
@@ -77,6 +78,7 @@ import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -117,6 +119,7 @@ import {
 } from "./MessageAttachments.tsx";
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+import { runningCommandOutput } from "./runningCommandOutput.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
@@ -957,17 +960,41 @@ function DetailText(props: {
 
 type DetailResult = ReturnType<typeof detailTarget> extends Atom.Atom<infer R> ? R : never;
 
+type LiveOutput = { readonly text: string; readonly truncated: boolean };
+
 /** Reads the row's settled detail from the server while it is open. */
-function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
+function FetchedWorkRowDetail(props: {
+  readonly row: ThreadFeedActivity;
+  readonly live?: LiveOutput | null;
+}) {
   const { threadRef } = useActions();
   const fetched = useAtomValue(detailTarget(threadRef.environmentId, props.row.projectedItem));
-  return <WorkRowDetail row={props.row} fetched={fetched} />;
+  return <WorkRowDetail row={props.row} fetched={fetched} live={props.live ?? null} />;
+}
+
+/** A running command stores no row per output chunk; its open row follows the live stream. */
+function RunningCommandDetail(props: { readonly row: ThreadFeedActivity }) {
+  const { threadRef } = useActions();
+  const { row } = props;
+  const result = useAtomValue(
+    orchestrationEnvironment.v2.commandOutput({
+      environmentId: threadRef.environmentId,
+      input: { threadId: row.projectedItem.sourceThreadId, itemId: row.projectedItem.sourceItemId },
+    }),
+  );
+  const live = AsyncResult.getOrElse(result, () => null)?.output ?? null;
+  return row.fetchesDetail ? (
+    <FetchedWorkRowDetail row={row} live={live} />
+  ) : (
+    <WorkRowDetail row={row} fetched={null} live={live} />
+  );
 }
 
 /** A work row's expanded body: the call, then its full detail or fetched output (apps/mobile's). */
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
   readonly fetched: DetailResult | null;
+  readonly live?: LiveOutput | null;
 }) {
   const { row } = props;
   const m = useMessages();
@@ -1044,20 +1071,22 @@ function WorkRowDetail(props: {
   const output =
     shown.type === "file_search" || shown.type === "web_search"
       ? turnItemOutputText(shown)
-      : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ??
-          (fetchedItem.type === "notification"
-            ? fetchedItem.summary
-            : fullDetail
-              ? null
-              : m(msg("No output."))))
-        : AsyncResult.isFailure(fetched)
-          ? m(msg("Couldn't load output."))
-          : row.fetchesDetail
-            ? AsyncResult.isSuccess(fetched)
-              ? m(msg("Output is no longer available."))
-              : m(msg("Loading output…"))
-            : null;
+      : props.live
+        ? runningCommandOutput(props.live, fetchedItem ? turnItemOutputText(fetchedItem) : null)
+        : fetchedItem
+          ? (turnItemOutputText(fetchedItem) ??
+            (fetchedItem.type === "notification"
+              ? fetchedItem.summary
+              : fullDetail
+                ? null
+                : m(msg("No output."))))
+          : AsyncResult.isFailure(fetched)
+            ? m(msg("Couldn't load output."))
+            : row.fetchesDetail
+              ? AsyncResult.isSuccess(fetched)
+                ? m(msg("Output is no longer available."))
+                : m(msg("Loading output…"))
+              : null;
   const exitCode =
     call && shown.type === "command_execution" && shown.exitCode ? shown.exitCode : null;
   const lines = call
@@ -1200,6 +1229,7 @@ const WorkRow = memo(function WorkRow(props: {
   const item = row.projectedItem.item;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const tool = resolveWorkEntryToolPresentation(row.workEntry);
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
@@ -1232,6 +1262,10 @@ const WorkRow = memo(function WorkRow(props: {
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
+  const streamsOutput =
+    item.type === "command_execution" &&
+    isOrchestrationV2WorkActive(item.status) &&
+    serverConfig?.environment.capabilities.commandOutputStreaming === true;
   const header = (
     <Pressable
       onPress={() => {
@@ -1349,7 +1383,9 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
-      {!expanded ? null : row.fetchesDetail ? (
+      {!expanded ? null : streamsOutput ? (
+        <RunningCommandDetail row={row} />
+      ) : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (
         <WorkRowDetail row={row} fetched={null} />

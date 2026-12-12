@@ -134,10 +134,12 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
-      const tail = appendTerminalOutputScreen(
-        tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN,
-        chunk,
-      );
+      const live = tails.get(key);
+      if (live === undefined) {
+        // A new tail replaces the stored output viewers hold; appending would repeat what both carry.
+        for (const subscriber of subscribers.get(key) ?? []) subscriber.needsReplace = true;
+      }
+      const tail = appendTerminalOutputScreen(live ?? EMPTY_TERMINAL_OUTPUT_SCREEN, chunk);
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
