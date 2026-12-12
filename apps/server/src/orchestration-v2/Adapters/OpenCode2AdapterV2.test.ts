@@ -3778,6 +3778,190 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
+  it.effect(
+    "keeps a thread's MCP servers across native session replacement until the last session unloads",
+    () =>
+      Effect.gen(function* () {
+        const OTHER = "ses_f148ca2deffeOtherSession000";
+        const WORK_2 = "/work/opencode2-other";
+        const t3Server = "t3-code-c26f2f1fb6fbbcc2";
+        const t3Endpoint = "http://127.0.0.1:3773/mcp";
+        const t3Credential = "Bearer thread-credential";
+        const addT3Mcp = (directory: string) => [
+          out("mcp.add", {
+            server: t3Server,
+            "location[directory]": directory,
+            config: {
+              type: "remote",
+              url: t3Endpoint,
+              headers: { Authorization: t3Credential },
+              oauth: false,
+            },
+          }),
+          reply("mcp.add", null),
+        ];
+        const removeT3Mcp = (directory: string) =>
+          out("mcp.remove", { server: t3Server, "location[directory]": directory });
+        const addUserMcpAt = (server: string, directory: string) => [
+          out("mcp.add", {
+            server: userMcpName(server),
+            "location[directory]": directory,
+            config: { type: "remote", url: `https://${server}.example/mcp` },
+          }),
+          reply("mcp.add", null),
+        ];
+        const removeUserMcpAt = (server: string, directory: string) =>
+          out("mcp.remove", { server: userMcpName(server), "location[directory]": directory });
+        const instructionsPut = (sessionID: string) => [
+          out("session.instructions.entry.put", { sessionID, key: "t3-code", value: "<any>" }),
+          reply("session.instructions.entry.put", null),
+        ];
+        const promptTurn = (sessionID: string) => [
+          out("session.prompt", { sessionID, text: "<any>" }),
+          replyData("session.prompt", {
+            id: PROMPT_ID,
+            sessionID,
+            time: { created: 1790656601410 },
+            type: "user",
+            payload: { text: "hi" },
+            delivery: "steer",
+          }),
+          event("session.execution.succeeded", { sessionID }),
+        ];
+        // Mirrors userToolRules' permission shape for a session.create/update assertion.
+        const userRules = (servers: ReadonlyArray<string>, stale: ReadonlyArray<string>) => [
+          ...t3Rules,
+          ...[
+            ...servers.map((name) => ({
+              action: `${userMcpName(name)}_*`,
+              resource: "*",
+              effect: "allow",
+            })),
+            ...stale.map((name) => ({
+              action: `${userMcpName(name)}_*`,
+              resource: "*",
+              effect: "deny",
+            })),
+          ].toSorted((left, right) => left.action.length - right.action.length),
+        ];
+
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const setTools = (servers: ReadonlyArray<string>) =>
+          mcpSessions.set({
+            environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+            threadId,
+            providerSessionId: "mcp:opencode2-adapter",
+            providerInstanceId: instanceId,
+            endpoint: t3Endpoint,
+            authorizationHeader: t3Credential,
+            browserToolsAvailable: false,
+            tools: {
+              servers: servers.map((name) => ({
+                name,
+                transport: {
+                  type: "http" as const,
+                  url: `https://${name}.example/mcp`,
+                  headers: [],
+                },
+              })),
+              disabledSkills: [],
+              fingerprint: servers.join(","),
+            },
+          });
+
+        yield* setTools(["docs", "docs_wiki"]);
+        const runtime = yield* openCode2ReplayRuntime([
+          ...opening,
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo()),
+          ...noOpenRequests,
+          out("session.update", {
+            sessionID: SESSION,
+            permissions: userRules(["docs", "docs_wiki"], []),
+          }),
+          reply("session.update", null),
+          ...addT3Mcp(WORK),
+          ...addUserMcpAt("docs", WORK),
+          ...addUserMcpAt("docs_wiki", WORK),
+          ...instructionsPut(SESSION),
+          ...promptTurn(SESSION),
+          // Settings drop docs_wiki; the replacement session's create already denies it.
+          out("session.create", {
+            location: { directory: WORK },
+            model: { providerID: "opencode", id: "big-pickle" },
+            permissions: userRules(["docs"], ["docs_wiki"]),
+          }),
+          replyData(
+            "session.create",
+            sessionInfo({ id: OTHER, permissions: userRules(["docs"], ["docs_wiki"]) }),
+          ),
+          // Unloading SESSION while OTHER still serves the thread removes nothing.
+          ...addT3Mcp(WORK),
+          removeUserMcpAt("docs_wiki", WORK),
+          reply("mcp.remove", null),
+          ...addUserMcpAt("docs", WORK),
+          ...instructionsPut(OTHER),
+          ...promptTurn(OTHER),
+          out("session.update", { sessionID: OTHER, permissions: userRules(["docs"], []) }),
+          reply("session.update", null),
+          removeT3Mcp(WORK),
+          reply("mcp.remove", null),
+          ...addT3Mcp(WORK_2),
+          removeUserMcpAt("docs", WORK),
+          reply("mcp.remove", null),
+          ...addUserMcpAt("docs", WORK_2),
+          ...promptTurn(OTHER),
+          // Cold servers list models lazily; the finished turn refreshes the new directory's window.
+          out("model.list", { "location[directory]": WORK_2 }),
+          reply("model.list", { ...modelCatalog, location: { directory: WORK_2 } }),
+          removeT3Mcp(WORK_2),
+          reply("mcp.remove", null),
+          removeUserMcpAt("docs", WORK_2),
+          reply("mcp.remove", null),
+        ]);
+        const session = yield* runtime.resumeThread({
+          providerThread: providerThread(yield* DateTime.now),
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+        const runTurn = (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+          Effect.gen(function* () {
+            const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+            const started = yield* runtime.startTurn(input).pipe(Effect.forkScoped);
+            // Covers the up-to-two 250ms settle sleeps a fresh MCP server add may need.
+            yield* TestClock.adjust("500 millis");
+            yield* Fiber.join(started);
+            assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+          });
+
+        yield* runTurn(turnInput(session));
+
+        yield* setTools(["docs"]);
+        const other = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+
+        yield* runtime.unloadThread!({ providerThread: session });
+
+        yield* runTurn(turnInput(other));
+
+        yield* runTurn({
+          ...turnInput(other),
+          runId: RunId.make("run:opencode2-adapter:2"),
+          runOrdinal: 2,
+          providerTurnOrdinal: 2,
+          attemptId: RunAttemptId.make("attempt:opencode2-adapter:2"),
+          runtimePolicy: { ...policy(), cwd: WORK_2 },
+        });
+
+        yield* runtime.unloadThread!({ providerThread: other });
+      }),
+  );
+
   // regression: #16142 OpenCode 2 threads were missing T3 Code's MCP tools
   it.effect("names each thread's MCP server within OpenCode's limits, one name per thread", () =>
     Effect.gen(function* () {
