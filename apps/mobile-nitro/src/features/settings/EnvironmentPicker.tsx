@@ -119,11 +119,6 @@ export function useSettingsScopeFilter() {
     [projects, groupingMode, m, locale],
   );
 
-  // A removed project's key would otherwise scope settings to nothing and hide the filter.
-  const selectedProjectKey = projectGroups.some((group) => group.key === storedProjectKey)
-    ? storedProjectKey
-    : null;
-
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -133,6 +128,12 @@ export function useSettingsScopeFilter() {
       ),
     [projectGroups, selectedTargets],
   );
+
+  // A project that was removed or sits outside the selected environments would otherwise scope
+  // settings to nothing and hide the filter.
+  const selectedProjectKey = selectableProjectGroups.some((group) => group.key === storedProjectKey)
+    ? storedProjectKey
+    : null;
 
   return {
     availableTargets,
