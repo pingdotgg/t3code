@@ -44,23 +44,46 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
   const limits = new Map<
     string,
     {
-      until: number;
+      confirmedUntil: number;
+      estimatedUntil: number;
       identity: ReturnType<typeof accountIdentity>;
       pendingReset: TurnItemId | undefined;
     }
   >();
+  const activeLimit = (id: string, provider: ServerProvider | undefined, now: number) => {
+    const limit = limits.get(id);
+    if (!limit) return undefined;
+    // Probes may fill in missing fields or temporarily omit them.
+    const current = accountIdentity(provider);
+    const changed = current.some(
+      (value, index) =>
+        value !== undefined &&
+        limit.identity[index] !== undefined &&
+        value !== limit.identity[index],
+    );
+    if (changed || Math.max(limit.confirmedUntil, limit.estimatedUntil) <= now) {
+      limits.delete(id);
+      return undefined;
+    }
+    limit.identity = current.map((value, index) => value ?? limit.identity[index]);
+    return limit;
+  };
   return UsageLimitCooldownStore.of({
     record(instanceId, model, resetAt, now, provider, failureId) {
       for (const [id, limit] of limits) {
-        if (limit.until <= now) limits.delete(id);
+        if (Math.max(limit.confirmedUntil, limit.estimatedUntil) <= now) limits.delete(id);
       }
       const early = failureId === undefined ? undefined : earlyResets.get(failureId);
       if (failureId !== undefined) earlyResets.delete(failureId);
       const reported = Date.parse(resetAt ?? "");
       const reset = Number.isFinite(reported) ? reported : early;
-      limits.set(key(instanceId, canonicalModel(provider, model)), {
-        until: reset ?? now + unknownResetMs,
-        identity: accountIdentity(provider),
+      const id = key(instanceId, canonicalModel(provider, model));
+      const previous = activeLimit(id, provider, now);
+      // A concurrent failure can add an estimate without shortening a confirmed window.
+      limits.set(id, {
+        confirmedUntil: Math.max(previous?.confirmedUntil ?? 0, reset ?? 0),
+        estimatedUntil: reset === undefined ? now + unknownResetMs : 0,
+        identity: previous?.identity ?? accountIdentity(provider),
         pendingReset: reset === undefined ? failureId : undefined,
       });
     },
@@ -69,7 +92,8 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
       if (!Number.isFinite(reset)) return;
       for (const limit of limits.values()) {
         if (limit.pendingReset !== failureId) continue;
-        limit.until = reset;
+        limit.confirmedUntil = Math.max(limit.confirmedUntil, reset);
+        limit.estimatedUntil = 0;
         limit.pendingReset = undefined;
         return;
       }
@@ -86,24 +110,8 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
     resetAt(provider, model, now) {
       const slug = canonicalModel(provider, model);
       const id = key(provider.instanceId, slug);
-      const limit = limits.get(id);
-      let until = 0;
-      if (limit !== undefined) {
-        // Probes may fill in missing fields or temporarily omit them.
-        const current = accountIdentity(provider);
-        const changed = current.some(
-          (value, index) =>
-            value !== undefined &&
-            limit.identity[index] !== undefined &&
-            value !== limit.identity[index],
-        );
-        if (limit.until > now && !changed) {
-          limit.identity = current.map((value, index) => value ?? limit.identity[index]);
-          until = limit.until;
-        } else {
-          limits.delete(id);
-        }
-      }
+      const limit = activeLimit(id, provider, now);
+      let until = limit ? Math.max(limit.confirmedUntil, limit.estimatedUntil) : 0;
       const windows = exhaustedUsageWindows(provider, now, slug);
       for (const window of windows) {
         const reset = Date.parse(window.resetsAt ?? "");
