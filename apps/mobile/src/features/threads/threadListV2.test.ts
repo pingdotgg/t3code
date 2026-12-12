@@ -1149,7 +1149,7 @@ describe("threadListV2ListItemsAreEqual", () => {
       snoozeLabelNow: NOW,
     });
 
-  it("treats rebuilt wrappers over identical rows as equal and detects reorderSupported changes", () => {
+  it("treats rebuilt wrappers over identical rows as equal and detects reorder and draft changes", () => {
     const first = build();
     const second = build();
     expect(first.length).toBe(second.length);
@@ -1168,6 +1168,14 @@ describe("threadListV2ListItemsAreEqual", () => {
     expect(threadListV2ListItemsAreEqual(first[1]!, reorderable[1]!)).toBe(false);
     expect(first[1]).toMatchObject({ type: "v2-thread", reorderSupported: false });
     expect(reorderable[1]).toMatchObject({ type: "v2-thread", reorderSupported: true });
+    const drafted = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [queued],
+      snoozeLabelNow: NOW,
+      unsentDraftThreadKeys: new Set([`${thread.environmentId}:${thread.id}`]),
+    });
+    expect(threadListV2ListItemsAreEqual(first[1]!, drafted[1]!)).toBe(false);
+    expect(drafted[1]).toMatchObject({ type: "v2-thread", hasUnsentDraft: true });
   });
 });
 

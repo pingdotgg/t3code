@@ -55,6 +55,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     pinReorderEnvironmentIds: environmentIds,
     activeReorderEnvironmentIds: environmentIds,
     queuedThreadKeys: new Set(),
+    unsentDraftThreadKeys: new Set(),
     settledLimit: 10,
     now: "2026-01-02T00:00:00.000Z",
     pendingOrder: null,
@@ -305,6 +306,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
   const pendingTasks: Parameters<typeof useThreadListV2>[0]["pendingTasks"] = [];
   const searchMatches = new Map<string, unknown>();
   const queuedThreadKeys = new Set<string>();
+  const unsentDraftThreadKeys = new Set<string>();
   const now = "2026-01-02T00:00:00.000Z";
 
   interface Seen {
@@ -335,6 +337,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       pinReorderEnvironmentIds: envs.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: envs.activeReorderEnvironmentIds,
       queuedThreadKeys,
+      unsentDraftThreadKeys,
       settledLimit: 10,
       now,
       pendingOrder: null,
@@ -520,6 +523,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   const pendingTasks: Parameters<typeof useThreadListV2>[0]["pendingTasks"] = [];
   const searchMatches = new Map<string, unknown>();
   const queuedThreadKeys = new Set<string>();
+  const unsentDraftThreadKeys = new Set<string>();
   let latest: ReturnType<typeof useThreadListV2> | undefined;
   function Probe(props: {
     readonly workingShelfEnabled: boolean;
@@ -540,6 +544,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       pinReorderEnvironmentIds: props.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: props.activeReorderEnvironmentIds,
       queuedThreadKeys,
+      unsentDraftThreadKeys,
       settledLimit: 10,
       now,
       pendingOrder: null,
