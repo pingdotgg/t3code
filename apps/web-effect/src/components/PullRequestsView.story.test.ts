@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
@@ -237,4 +237,30 @@ it("the topbar condenses once the toolbar scrolls away, and its search closes as
   assert.isTrue(s.model.topbarSearchOpen);
   s.send(PullRequestsMessage.ChangedToolbarInView({ inView: true }));
   assert.deepStrictEqual([s.model.condensed, s.model.topbarSearchOpen], [false, false]);
+});
+
+it("a pasted pull request URL opens it instead of searching its text, as apps/web (#53159)", () => {
+  const environmentId = EnvironmentId.make("build-box");
+  const s = Story.start(PullRequestsView, {
+    theme: "dark",
+    environments: [{ environmentId, label: "Build box", primary: true, projectIds: [] }],
+  });
+  s.resolve(HtmlCommand.Focus, { found: true }).keepPending("restored").keepPending("list");
+  const url = "https://github.com/pingdotgg/t3code/pull/142";
+  s.send(PullRequestsMessage.PastedQuery({ query: url }));
+  const resolve = s.pending.find(
+    (entry) => entry.command.name === "pullRequests/ResolvePullRequestLink",
+  );
+  assert.deepInclude(resolve?.command.args, { url, environmentIds: [environmentId] });
+  for (const pending of s.pending) s.keepPending(pending.command);
+  const reference = {
+    environmentId,
+    projectId: ProjectId.make("project-1"),
+    host: "github.com",
+    repository: "pingdotgg/t3code",
+    number: 142,
+  };
+  s.send(PullRequestsMessage.ResolvedPullRequestLink({ reference }));
+  assert.isUndefined(s.model.localRoute.search.q);
+  assert.deepStrictEqual(selectedOf(s.model.localRoute.search), reference);
 });

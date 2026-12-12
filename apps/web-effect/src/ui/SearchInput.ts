@@ -19,6 +19,8 @@ export const SearchInput = <M>(
   options: {
     readonly value: string;
     readonly onUpdate: (value: string) => M | undefined;
+    /** Sent instead of `onUpdate` for a paste. */
+    readonly onPaste?: ((value: string) => M | undefined) | undefined;
     readonly label: string;
     readonly placeholder?: string | undefined;
     readonly size?: InputSize | undefined;
@@ -46,6 +48,7 @@ export const SearchInput = <M>(
   const field = InputGroup.Input(h, {
     value: options.value,
     onUpdate: options.onUpdate,
+    onPaste: options.onPaste,
     disabled: options.disabled,
   });
   const input = options.inputRef === undefined ? field : field.ref(options.inputRef);

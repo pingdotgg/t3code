@@ -111,18 +111,27 @@ export const Input = <M>(
   options: {
     readonly value: string;
     readonly onUpdate?: ((value: string) => M | undefined) | undefined;
+    /** Sent instead of `onUpdate` for an edit that pasted, so the caller can act on the text. */
+    readonly onPaste?: ((value: string) => M | undefined) | undefined;
     readonly disabled?: boolean | undefined;
     readonly invalid?: boolean | undefined;
   },
 ) => {
-  const onUpdate = options.onUpdate;
+  const { onUpdate, onPaste } = options;
+  const element = h.input
+    .attr("data-slot", "input-group-control")
+    .attr("aria-invalid", options.invalid ? "true" : undefined)
+    .class(mergeClasses(CONTROL));
   return KitInput(h, {
-    element: h.input
-      .attr("data-slot", "input-group-control")
-      .attr("aria-invalid", options.invalid ? "true" : undefined)
-      .class(mergeClasses(CONTROL)),
+    element:
+      onPaste === undefined || options.disabled
+        ? element
+        : element.on("input", ({ value, inputType }) =>
+            inputType === "insertFromPaste" ? onPaste(value) : onUpdate?.(value),
+          ),
     props: { value: options.value, disabled: options.disabled },
-    onUpdate: onUpdate === undefined ? undefined : ({ value }) => onUpdate(value),
+    onUpdate:
+      onUpdate === undefined || onPaste !== undefined ? undefined : ({ value }) => onUpdate(value),
   });
 };
 

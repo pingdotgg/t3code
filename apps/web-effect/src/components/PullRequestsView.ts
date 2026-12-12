@@ -150,6 +150,9 @@ import {
   toPullRequestRef,
 } from "./pullRequest/pullRequestRef.ts";
 import { PrefetchPullRequest, PullRequestDetailTag } from "./pullRequest/pullRequestWrites.ts";
+import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
+import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { AskDraft } from "./pullRequest/pullRequestHandoff.ts";
 import { allowedMergeMethods } from "./pullRequest/PullRequestDetailHeader.ts";
 import {
@@ -283,6 +286,10 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   ClosedFilterSubmenu: {},
   PressedClearFilters: {},
   UpdatedQuery: { query: Schema.String },
+  /** A paste into the search: a pull request URL opens it instead of searching its text. */
+  PastedQuery: { query: Schema.String },
+  PressedSearchEnter: {},
+  ResolvedPullRequestLink: { reference: PullRequestRefArgs },
   ReceivedFindRequest: { seq: Schema.Number },
   /** The link the right panel copies changed, keyed into a subscription that reports it. */
   ResolvedPanelCopy: { url: Schema.NullOr(Schema.String) },
@@ -474,11 +481,101 @@ const ALL = "all";
 const CLOSED_MENU = { open: null, submenu: null };
 
 /** apps/web's SEARCH_DEBOUNCE_MS: the typed query filters the rows at once, the hosts after. */
+/** apps/web's pullRequestLinkPanelTarget: the project a pasted pull request URL opens under. */
+class ResolvePullRequestLink extends Command.Service<ResolvePullRequestLink>()(
+  "pullRequests/ResolvePullRequestLink",
+  {
+    args: {
+      url: Schema.String,
+      environmentIds: Schema.Array(EnvironmentId),
+      environmentId: Schema.optional(EnvironmentId),
+      projectId: Schema.optional(ProjectId),
+      primaryEnvironmentId: Schema.NullOr(EnvironmentId),
+    },
+    success: Schema.Union([PullRequestsMessage, Component.Noop]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
+      return ({ url, environmentIds, environmentId, projectId, primaryEnvironmentId }) =>
+        Effect.gen(function* () {
+          if (Option.isNone(shells)) return Component.noop;
+          const projects = (yield* Effect.forEach(environmentIds, (id) =>
+            Stream.runHead(shells.value.changes(id)).pipe(
+              Effect.map((state) =>
+                Option.match(
+                  Option.flatMap(state, (entry) => entry.snapshot),
+                  {
+                    onNone: () => [],
+                    onSome: (shell) =>
+                      shell.projects.map((project) => ({ ...project, environmentId: id })),
+                  },
+                ),
+              ),
+            ),
+          )).flat();
+          const loaded = new Set(projects.map((project) => project.environmentId));
+          const target = resolveChangeRequestLinkTarget({
+            url,
+            projects,
+            configLoaded: (id) => loaded.has(id),
+            environmentId,
+            projectId,
+            primaryEnvironmentId,
+            lendHostProject: true,
+          });
+          return target === null
+            ? Component.noop
+            : PullRequestsMessage.ResolvedPullRequestLink({
+                reference: {
+                  environmentId: target.project.environmentId,
+                  projectId: target.project.id,
+                  host: target.host ?? "",
+                  repository: target.repository,
+                  number: target.number,
+                },
+              });
+        });
+    }),
+  );
+}
+
+const resolveLink = ($: Current, query: string) => {
+  const url = parsePullRequestReference(query);
+  if (url === null) return null;
+  const search = routeOf($).search;
+  const environments = $.props.environments ?? [];
+  return ResolvePullRequestLink.make({
+    url,
+    environmentIds: environments.map((environment) => environment.environmentId),
+    ...(search.environmentId === undefined ? {} : { environmentId: search.environmentId }),
+    ...(search.projectId === undefined ? {} : { projectId: search.projectId }),
+    primaryEnvironmentId:
+      environments.find((environment) => environment.primary)?.environmentId ?? null,
+  });
+};
+
 const WaitBeforeSearch = Command.make(
   "WaitBeforeSearch",
   { args: { query: Schema.String }, mode: "switch" },
   () => Effect.sleep("250 millis"),
 );
+
+/** A typed query: written to the search now, and searched once typing pauses. */
+function updateQuery($: Current, query: string) {
+  const { localRoute, commands } = navigate($, { q: query.length === 0 ? undefined : query });
+  return {
+    localRoute,
+    commands: [
+      ...commands,
+      WaitBeforeSearch.make({ query: query.trim() }).pipe(
+        Command.map(() => PullRequestsMessage.CompletedWaitBeforeSearch({ query: query.trim() })),
+      ),
+    ],
+  };
+}
 const isListSort = Schema.is(PullRequestListSort);
 
 /**
@@ -1104,15 +1201,22 @@ export const PullRequestsView = Html.component({
         return $.evolve({ localRoute, sentQuery: "" }).run(...commands);
       },
       UpdatedQuery: ($, { query }) => {
-        const { localRoute, commands } = navigate($, { q: query.length === 0 ? undefined : query });
-        return $.evolve({ localRoute }).run(
-          ...commands,
-          WaitBeforeSearch.make({ query: query.trim() }).pipe(
-            Command.map(() =>
-              PullRequestsMessage.CompletedWaitBeforeSearch({ query: query.trim() }),
-            ),
-          ),
-        );
+        const { localRoute, commands } = updateQuery($, query);
+        return $.evolve({ localRoute }).run(...commands);
+      },
+      PastedQuery: ($, { query }) => {
+        const { localRoute, commands } = updateQuery($, query);
+        const resolve = resolveLink($, query);
+        return $.evolve({ localRoute }).run(...commands, ...(resolve === null ? [] : [resolve]));
+      },
+      PressedSearchEnter: ($) => {
+        const query = routeOf($).search.q ?? "";
+        const resolve = resolveLink($, query);
+        return resolve === null ? $.evolve({ sentQuery: query.trim() }) : $.run(resolve);
+      },
+      ResolvedPullRequestLink: ($, { reference }) => {
+        const { localRoute, commands } = navigate($, { q: undefined, ...selectPatch(reference) });
+        return $.evolve({ localRoute, panelOpen: true, sentQuery: "" }).run(...commands);
       },
       CompletedWaitBeforeSearch: ($, { query }) => $.evolve({ sentQuery: query }),
       PointedAtRow: ($, { reference }) => $.run(PrefetchPullRequest.make({ reference })),
@@ -2279,6 +2383,8 @@ export const PullRequestsView = Html.component({
                                   autoFocus: model.topbarSearchOpen,
                                   resolve: m,
                                   onUpdate: (query) => PullRequestsMessage.UpdatedQuery({ query }),
+                                  onPaste: (query) => PullRequestsMessage.PastedQuery({ query }),
+                                  onEnter: PullRequestsMessage.PressedSearchEnter(),
                                   height: "toolbar",
                                 }),
                               )
@@ -2340,6 +2446,8 @@ export const PullRequestsView = Html.component({
                               clearOnEscape: true,
                               resolve: m,
                               onUpdate: (query) => PullRequestsMessage.UpdatedQuery({ query }),
+                              onPaste: (query) => PullRequestsMessage.PastedQuery({ query }),
+                              onEnter: PullRequestsMessage.PressedSearchEnter(),
                               inputRef: PullRequestSearchInput,
                               height: "toolbar",
                             }),
@@ -2551,5 +2659,6 @@ export const PullRequestsView = Html.component({
     Component.provide(CopyToClipboard.layer),
     Component.provide(PrefetchPullRequest.layer),
     Component.provide(RunQuickAction.layer),
+    Component.provide(ResolvePullRequestLink.layer),
     Component.provide(CloseBatch.layer),
   );
