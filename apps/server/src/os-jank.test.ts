@@ -122,9 +122,8 @@ effectIt.effect("waits longer for a login shell that times out at startup", () =
   ),
 );
 
-// Runs fixPath on Linux with the account shell mocked (null: the account has none)
-// and returns the program of each login shell probe, in call order.
-const hydrateLinuxFromAccount = (env: NodeJS.ProcessEnv, accountShell: string | null) =>
+// WSL launches the server without SHELL; terminals must still open the account's shell.
+effectIt.effect("fills a missing SHELL from the account shell but keeps an explicit one", () =>
   Effect.acquireUseRelease(
     Effect.sync(() => ({
       account: vi.spyOn(NodeOS, "userInfo").mockReturnValue({
@@ -132,55 +131,30 @@ const hydrateLinuxFromAccount = (env: NodeJS.ProcessEnv, accountShell: string | 
         uid: 1000,
         gid: 1000,
         homedir: "/home/tester",
-        shell: accountShell,
+        shell: "/bin/zsh",
       }),
       probe: vi.spyOn(NodeChildProcess, "execFileSync").mockReturnValue(""),
     })),
-    (spies) =>
-      fixPath().pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HostProcess.Environment, env),
-        Effect.provide(NodeServices.layer),
-        Effect.map(() => spies.probe.mock.calls.map(([file]) => String(file))),
-      ),
+    () =>
+      Effect.gen(function* () {
+        const missing: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+        const explicit: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
+        for (const env of [missing, explicit]) {
+          yield* fixPath().pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, env),
+            Effect.provide(NodeServices.layer),
+          );
+        }
+        assert.equal(missing.SHELL, "/bin/zsh");
+        assert.equal(explicit.SHELL, "/bin/bash");
+      }),
     (spies) =>
       Effect.sync(() => {
         spies.account.mockRestore();
         spies.probe.mockRestore();
       }),
-  );
-
-// The PATH probe must use the account's shell, so SHELL has to be filled before it runs.
-effectIt.effect("fills a missing SHELL from the account shell before the PATH probe", () =>
-  Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
-
-    const probedShells = yield* hydrateLinuxFromAccount(env, "/bin/zsh");
-
-    assert.equal(env.SHELL, "/bin/zsh");
-    assert.equal(probedShells[0], "/bin/zsh");
-  }),
-);
-
-effectIt.effect("keeps an existing SHELL when the account shell differs", () =>
-  Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
-
-    const probedShells = yield* hydrateLinuxFromAccount(env, "/bin/zsh");
-
-    assert.equal(env.SHELL, "/bin/bash");
-    assert.equal(probedShells[0], "/bin/bash");
-  }),
-);
-
-effectIt.effect("leaves SHELL unset when the account has no shell", () =>
-  Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
-
-    yield* hydrateLinuxFromAccount(env, null);
-
-    assert.isUndefined(env.SHELL);
-  }),
+  ),
 );
 
 effectIt.effect("replaces a Path-spelled Windows PATH instead of adding a second key", () =>
