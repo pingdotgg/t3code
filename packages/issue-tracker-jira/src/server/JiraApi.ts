@@ -1,6 +1,6 @@
 /**
- * Jira Cloud's REST API (v3), signed with the account email and API token saved in Settings and
- * sent to the site saved beside them. Jira writes its refusals for people, so they pass through.
+ * Jira's REST API. An account email in the credential means Cloud (v3, basic auth); without one
+ * it is Data Center (v2, bearer, no redirect followed) and answers are read into Cloud's shapes.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -9,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts";
 import {
@@ -17,21 +19,43 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
-import type { AdfNode } from "./adf.ts";
-
 export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
+const MAX_DETAIL = 300;
+/** Data Center answers a redirect to be read, never followed: the token stays on its server. */
+const NO_REDIRECT: RequestInit = { redirect: "manual" };
 
-const User = Schema.Struct({
-  accountId: Schema.String,
+const UserProfile = {
   displayName: Schema.optional(Schema.NullOr(Schema.String)),
   emailAddress: Schema.optional(Schema.NullOr(Schema.String)),
   accountType: Schema.optional(Schema.NullOr(Schema.String)),
   avatarUrls: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
-});
+};
+
+/** Cloud names a person by `accountId`; Data Center by login (`name`), or `key` on old accounts. */
+const User = Schema.Struct({
+  accountId: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  key: Schema.optional(Schema.String),
+  ...UserProfile,
+}).pipe(
+  Schema.check(
+    Schema.makeFilter((user) => (user.accountId ?? user.name ?? user.key) !== undefined),
+  ),
+  Schema.decodeTo(
+    Schema.Struct({ accountId: Schema.String, ...UserProfile }),
+    SchemaTransformation.transform({
+      decode: ({ accountId, name, key, ...profile }) => ({
+        ...profile,
+        accountId: (accountId ?? name ?? key)!,
+      }),
+      encode: (user) => user,
+    }),
+  ),
+);
 export type JiraUser = typeof User.Type;
 
 const Status = Schema.Struct({
@@ -40,7 +64,32 @@ const Status = Schema.Struct({
 });
 export type JiraStatus = typeof Status.Type;
 
-const Transition = Schema.Struct({ id: Schema.String, name: Schema.String, to: Status });
+const TransitionField = Schema.Struct({
+  required: Schema.optional(Schema.Boolean),
+  hasDefaultValue: Schema.optional(Schema.Boolean),
+  name: Schema.optional(Schema.String),
+  // Jira's untyped `List<Object>`: any field on the screen, plugins' included, may send null,
+  // strings or objects here, so only a name that is a string is read, by `allowedNames`.
+  allowedValues: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
+});
+export type JiraTransitionField = typeof TransitionField.Type;
+
+/** The names among a transition field's allowed values; values that carry none are skipped. */
+export function allowedNames(field: JiraTransitionField): ReadonlyArray<string> {
+  return (field.allowedValues ?? []).flatMap((value) =>
+    typeof value === "object" && value !== null && "name" in value && typeof value.name === "string"
+      ? [value.name]
+      : [],
+  );
+}
+
+const Transition = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  to: Status,
+  /** What the move asks for; only read with `expand=transitions.fields`. */
+  fields: Schema.optional(Schema.Record(Schema.String, TransitionField)),
+});
 export type JiraTransition = typeof Transition.Type;
 
 const History = Schema.Struct({
@@ -89,6 +138,9 @@ const Comment = Schema.Struct({
   created: Schema.String,
   /** False on a Service Management internal note. */
   jsdPublic: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  properties: Schema.optional(
+    Schema.NullOr(Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.Unknown }))),
+  ),
 });
 export type JiraComment = typeof Comment.Type;
 
@@ -113,11 +165,27 @@ const ErrorBody = Schema.fromJsonString(
 );
 const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
 
-interface JiraSite {
-  readonly origin: string;
-  readonly email: string;
-  readonly token: string;
-}
+const ServerInfo = Schema.Struct({
+  version: Schema.optional(Schema.String),
+  versionNumbers: Schema.Array(Schema.Number),
+});
+
+/** Personal access tokens arrived in Jira 8.14. */
+const MIN_DATA_CENTER: readonly [number, number] = [8, 14];
+
+const belowMinimum = ([major = 0, minor = 0]: ReadonlyArray<number>) =>
+  major < MIN_DATA_CENTER[0] || (major === MIN_DATA_CENTER[0] && minor < MIN_DATA_CENTER[1]);
+
+type JiraSite =
+  | {
+      readonly deployment: "cloud";
+      readonly origin: string;
+      readonly email: string;
+      readonly token: string;
+    }
+  | { readonly deployment: "datacenter"; readonly origin: string; readonly token: string };
+
+export type Deployment = JiraSite["deployment"];
 
 export const fail = (
   operation: string,
@@ -147,32 +215,102 @@ export function siteOrigin(site: string): string | null {
     : url.origin;
 }
 
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * A Data Center server as requests go to it: https, or http on this machine only, since the token
+ * rides on every request. The host's own port and context path (`https://example.com/jira`) stay;
+ * credentials, query, fragment and a trailing slash do not.
+ */
+export function serverOrigin(server: string): string | null {
+  const url = URL.parse(server.trim());
+  if (
+    url === null ||
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && LOOPBACK.has(url.hostname.toLowerCase()))) ||
+    url.username !== "" ||
+    url.password !== ""
+  ) {
+    return null;
+  }
+  return `${url.origin}${url.pathname.replace(/\/+$/u, "")}`;
+}
+
+/** An account email makes the site Jira Cloud; without one it is a Data Center server. */
 const toSite = (operation: string, credential: IssueTrackerCredential) => {
-  const origin = siteOrigin(credential.fields["site"] ?? "");
   const email = credential.fields["email"]?.trim() ?? "";
+  if (email.length === 0) {
+    const origin = serverOrigin(credential.fields["site"] ?? "");
+    if (origin === null) {
+      return Effect.fail(
+        fail(
+          operation,
+          "unauthenticated",
+          "Enter the Data Center server as https://jira.example.com, or add the account email for Jira Cloud.",
+        ),
+      );
+    }
+    if (URL.parse(origin)?.hostname.endsWith(".atlassian.net") === true) {
+      return Effect.fail(fail(operation, "unauthenticated", "Jira Cloud needs the account email."));
+    }
+    return Effect.succeed<JiraSite>({ deployment: "datacenter", origin, token: credential.token });
+  }
+  const origin = siteOrigin(credential.fields["site"] ?? "");
   if (origin === null) {
     return Effect.fail(
       fail(operation, "unauthenticated", "Enter the Jira site as yourteam.atlassian.net."),
     );
   }
-  if (email.length === 0) {
-    return Effect.fail(fail(operation, "unauthenticated", "Enter the Jira account's email."));
-  }
-  return Effect.succeed<JiraSite>({ origin, email, token: credential.token });
+  return Effect.succeed<JiraSite>({ deployment: "cloud", origin, email, token: credential.token });
 };
+
+/** Where a credential's requests go, by the same rule as `toSite`. */
+export const credentialOrigin = (credential: IssueTrackerCredential) =>
+  (credential.fields["email"]?.trim() ? siteOrigin : serverOrigin)(credential.fields["site"] ?? "");
 
 function retryAt(value: string | undefined, now: number): number | undefined {
   const seconds = /^\d+$/u.test(value?.trim() ?? "") ? Number(value) : Number.NaN;
   return Number.isSafeInteger(seconds) ? now + seconds * 1_000 : undefined;
 }
 
+/**
+ * The server address a redirect names, when `serverOrigin` accepts it. The redirect points at
+ * the route that was asked for, so the address is what comes before `/rest/api/2`; without one,
+ * only the origin is trusted.
+ */
+function movedTo(requestUrl: string, location: string | undefined): string | null {
+  const url = location?.trim() ? URL.parse(location, requestUrl) : null;
+  if (url === null || url.username !== "" || url.password !== "") return null;
+  const at = url.pathname.indexOf("/rest/api/2");
+  const address = serverOrigin(
+    at === -1 ? url.origin : `${url.origin}${url.pathname.slice(0, at)}`,
+  );
+  if (address === null) return null;
+  return address.length > MAX_DETAIL ? `${address.slice(0, MAX_DETAIL)}…` : address;
+}
+
+/** Login failures Data Center reports in `X-Seraph-LoginReason`, lower case. */
+const SIGNED_OUT_REASONS = ["authentication_denied", "authenticated_failed", "out"];
+
+/**
+ * A proxy or SSO front end answers a rejected token with its own page, or a 200 for anonymous.
+ * A request sent without the token is anonymous by design.
+ */
+const isSignInPage = (response: HttpClientResponse.HttpClientResponse, signed: boolean) =>
+  (signed && response.headers["x-ausername"] === "anonymous") ||
+  (response.headers["content-type"] ?? "").toLowerCase().includes("text/html");
+
 type Query = Readonly<Record<string, string | number | undefined>>;
+
+export type AssignableTarget = { readonly project: string } | { readonly issueKey: string };
 
 export class JiraApi extends Context.Service<
   JiraApi,
   {
     /** The site issues are linked on. Fails when Jira is not connected. */
     readonly origin: Effect.Effect<string, IssueTrackerError>;
+    /** Which Jira the stored credential reaches. Fails when Jira is not connected. */
+    readonly deployment: Effect.Effect<Deployment, IssueTrackerError>;
     /** Takes the credential so it can vet a new one before it is stored. */
     readonly myself: (
       credential?: IssueTrackerCredential,
@@ -193,6 +331,11 @@ export class JiraApi extends Context.Service<
     >;
     /** With the description, the transitions the account may make, and the change history. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    /** Project type key (`software`, `service_desk`, …); Data Center falls back to `/project/{key}`. */
+    readonly projectType: (
+      key: string,
+      project: typeof IssueProject.Type | undefined,
+    ) => Effect.Effect<string | undefined, IssueTrackerError>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -220,11 +363,22 @@ export class JiraApi extends Context.Service<
       key: string,
       fields: Record<string, unknown>,
     ) => Effect.Effect<void, IssueTrackerError>;
-    readonly transition: (key: string, id: string) => Effect.Effect<void, IssueTrackerError>;
-    /** On a Service Management issue the comment is an internal note unless `audience` is public. */
+    /** The moves open to the account, with the fields each asks for. */
+    readonly transitions: (
+      key: string,
+    ) => Effect.Effect<ReadonlyArray<JiraTransition>, IssueTrackerError>;
+    readonly transition: (
+      key: string,
+      id: string,
+      fields?: Record<string, unknown>,
+    ) => Effect.Effect<void, IssueTrackerError>;
+    /**
+     * A document on Cloud, wiki markup on Data Center. On a Service Management issue the comment is
+     * an internal note unless `audience` is public.
+     */
     readonly addComment: (
       key: string,
-      body: AdfNode,
+      body: unknown,
       audience: IssueCommentAudience | undefined,
     ) => Effect.Effect<void, IssueTrackerError>;
     readonly labels: Effect.Effect<
@@ -232,7 +386,7 @@ export class JiraApi extends Context.Service<
       IssueTrackerError
     >;
     readonly assignable: (
-      project: string,
+      target: AssignableTarget,
       filter?: { readonly query: string } | { readonly accountId: string },
     ) => Effect.Effect<
       { readonly users: ReadonlyArray<JiraUser>; readonly truncated: boolean },
@@ -259,11 +413,35 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((credential) => toSite(operation, credential)),
     );
 
+  /** Runs the branch for the Jira a credential reaches: the stored one, or one being vetted. */
+  const byDeployment = <A>(
+    operation: string,
+    credential: IssueTrackerCredential | undefined,
+    branches: Readonly<Record<Deployment, (site: JiraSite) => Effect.Effect<A, IssueTrackerError>>>,
+  ) =>
+    (credential === undefined ? storedSite(operation) : toSite(operation, credential)).pipe(
+      Effect.flatMap((site) => branches[site.deployment](site)),
+    );
+
   const refusal = Effect.fn("JiraApi.refusal")(function* (
     operation: string,
     response: HttpClientResponse.HttpClientResponse,
+    deployment: Deployment,
   ): Effect.fn.Return<never, IssueTrackerError> {
     const now = yield* Clock.currentTimeMillis;
+    if (deployment === "datacenter" && response.status >= 300 && response.status < 400) {
+      if (response.status === 301 || response.status === 308) {
+        const destination = movedTo(response.request.url, response.headers["location"]);
+        return yield* fail(
+          operation,
+          "failed",
+          destination === null
+            ? "Jira redirected to an address T3 Code cannot connect to. Use the HTTPS server URL or fix the server redirect."
+            : `Jira moved to ${destination}. Connect with that address as the server URL.`,
+        );
+      }
+      return yield* fail(operation, "unauthenticated", "Jira sent the request to a sign-in page.");
+    }
     const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
     const said = Option.match(decodeErrorBody(body), {
       onNone: () => undefined,
@@ -278,7 +456,29 @@ export const make = Effect.gen(function* () {
       });
     }
     if (response.status === 401) {
-      return yield* fail(operation, "unauthenticated", "Jira rejected the email or API token.");
+      return yield* fail(
+        operation,
+        "unauthenticated",
+        deployment === "cloud"
+          ? "Jira rejected the email or API token."
+          : "Jira rejected the access token.",
+      );
+    }
+    // Several reasons arrive as one comma-separated value: `OUT, AUTHENTICATION_DENIED`.
+    const loginReasons = (response.headers["x-seraph-loginreason"] ?? "")
+      .toLowerCase()
+      .split(",")
+      .map((reason) => reason.trim());
+    if (
+      deployment === "datacenter" &&
+      response.status === 403 &&
+      loginReasons.some((reason) => SIGNED_OUT_REASONS.includes(reason))
+    ) {
+      return yield* fail(
+        operation,
+        "unauthenticated",
+        "Jira refused to sign in with the access token.",
+      );
     }
     if (response.status === 404) {
       return yield* fail(operation, "not-found", said ?? "Jira has nothing at that address.");
@@ -298,35 +498,56 @@ export const make = Effect.gen(function* () {
     schema: S,
     request: {
       readonly method: "GET" | "POST" | "PUT";
+      /** Below the REST root of the site's API version. */
       readonly path: string;
       readonly query?: Query;
       readonly body?: unknown;
-      readonly credential?: IssueTrackerCredential | undefined;
+      readonly site?: JiraSite | undefined;
+      /** Sent without the credential, for what Jira answers anyone. */
+      readonly anonymous?: boolean;
     },
   ): Effect.fn.Return<S["Type"], IssueTrackerError, S["DecodingServices"]> {
     yield* Effect.annotateCurrentSpan({ "jira.operation": operation });
-    const site =
-      request.credential === undefined
-        ? yield* storedSite(operation)
-        : yield* toSite(operation, request.credential);
-    const base = HttpClientRequest.make(request.method)(`${site.origin}${request.path}`, {
-      urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
-        value === undefined ? [] : [[key, String(value)] as const],
-      ),
-    }).pipe(HttpClientRequest.acceptJson, HttpClientRequest.basicAuth(site.email, site.token));
+    const site = request.site ?? (yield* storedSite(operation));
+    const base = HttpClientRequest.make(request.method)(
+      `${site.origin}${site.deployment === "cloud" ? "/rest/api/3" : "/rest/api/2"}${request.path}`,
+      {
+        urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
+          value === undefined ? [] : [[key, String(value)] as const],
+        ),
+      },
+    ).pipe(
+      HttpClientRequest.acceptJson,
+      request.anonymous === true
+        ? (unsigned) => unsigned
+        : site.deployment === "cloud"
+          ? HttpClientRequest.basicAuth(site.email, site.token)
+          : HttpClientRequest.bearerToken(site.token),
+    );
     const unreachable = (cause: unknown) =>
       fail(operation, "failed", "Jira could not be reached.", { cause });
+    const execution = httpClient
+      .execute(
+        request.body === undefined
+          ? base
+          : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
+      )
+      .pipe(
+        // Client spans carry the query string, which holds names searched for.
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      );
     // The deadline covers the body too: a site can send its headers and then stall.
     return yield* Effect.gen(function* () {
-      const response = yield* httpClient
-        .execute(
-          request.body === undefined
-            ? base
-            : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
-        )
-        .pipe(Effect.mapError(unreachable));
+      const response = yield* (
+        site.deployment === "cloud"
+          ? execution
+          : execution.pipe(Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT))
+      ).pipe(Effect.mapError(unreachable));
       if (response.status < 200 || response.status >= 300) {
-        return yield* refusal(operation, response);
+        return yield* refusal(operation, response, site.deployment);
+      }
+      if (site.deployment === "datacenter" && isSignInPage(response, request.anonymous !== true)) {
+        return yield* fail(operation, "unauthenticated", "Jira did not accept the access token.");
       }
       // A write answers 204 with no body; `Schema.Void` reads nothing.
       if (response.status === 204) return undefined as S["Type"];
@@ -361,62 +582,174 @@ export const make = Effect.gen(function* () {
     return { items, truncated: true };
   });
 
+  const me = (site: JiraSite | undefined) =>
+    send("myself", User, { method: "GET", path: "/myself", site });
+
+  // A server too old for access tokens rejects one with a bare 401, so connecting names the version.
+  // Jira answers `serverInfo` without sign-in; when a proxy hides it, `/myself` decides.
+  const supportedServer = (site: JiraSite) =>
+    send("myself", ServerInfo, {
+      method: "GET",
+      path: "/serverInfo",
+      site,
+      anonymous: true,
+    }).pipe(
+      Effect.option,
+      Effect.flatMap((info) =>
+        Option.isSome(info) && belowMinimum(info.value.versionNumbers)
+          ? Effect.fail(
+              fail(
+                "myself",
+                "failed",
+                `Jira ${info.value.version ?? info.value.versionNumbers.join(".")} has no personal access tokens. T3 Code needs Jira Data Center 8.14 or later.`,
+              ),
+            )
+          : Effect.void,
+      ),
+    );
+
   const myself: JiraApi["Service"]["myself"] = (credential) =>
-    send("myself", User, { method: "GET", path: "/rest/api/3/myself", credential });
+    credential === undefined
+      ? me(undefined)
+      : byDeployment("myself", credential, {
+          cloud: (site) => me(site),
+          datacenter: (site) => supportedServer(site).pipe(Effect.andThen(me(site))),
+        });
 
   const projects: JiraApi["Service"]["projects"] = (credential) =>
-    paged((startAt) =>
-      send(
-        "projects",
-        Schema.Struct({
-          values: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String })),
-        }),
-        {
+    byDeployment("projects", credential, {
+      cloud: (site) =>
+        paged((startAt) =>
+          send(
+            "projects",
+            Schema.Struct({
+              values: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String })),
+            }),
+            {
+              method: "GET",
+              path: "/project/search",
+              query: { startAt, maxResults: PAGE, orderBy: "name" },
+              site,
+            },
+          ).pipe(Effect.map((page) => page.values)),
+        ).pipe(Effect.map((page) => page.items)),
+      datacenter: (site) =>
+        send("projects", Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String })), {
           method: "GET",
-          path: "/rest/api/3/project/search",
-          query: { startAt, maxResults: PAGE, orderBy: "name" },
-          credential,
-        },
-      ).pipe(Effect.map((page) => page.values)),
-    ).pipe(Effect.map((page) => page.items));
+          path: "/project",
+          site,
+        }),
+    });
 
   const search: JiraApi["Service"]["search"] = (input) =>
-    send(
-      "search",
-      Schema.Struct({
-        issues: Schema.Array(Issue),
-        nextPageToken: Schema.optional(Schema.NullOr(Schema.String)),
-      }),
-      {
-        method: "POST",
-        path: "/rest/api/3/search/jql",
-        body: {
-          jql: input.jql,
-          maxResults: input.limit,
-          fields: ISSUE_FIELDS,
-          ...(input.pageToken === undefined ? {} : { nextPageToken: input.pageToken }),
-        },
+    byDeployment("search", undefined, {
+      cloud: (site) =>
+        send(
+          "search",
+          Schema.Struct({
+            issues: Schema.Array(Issue),
+            nextPageToken: Schema.optional(Schema.NullOr(Schema.String)),
+          }),
+          {
+            method: "POST",
+            path: "/search/jql",
+            body: {
+              jql: input.jql,
+              maxResults: input.limit,
+              fields: ISSUE_FIELDS,
+              ...(input.pageToken === undefined ? {} : { nextPageToken: input.pageToken }),
+            },
+            site,
+          },
+        ).pipe(
+          Effect.map((page) => ({
+            issues: page.issues,
+            nextPageToken: page.nextPageToken ?? null,
+          })),
+        ),
+      // Data Center pages by offset, which is the token it hands back.
+      datacenter: (site) => {
+        const offset = Number(input.pageToken ?? 0);
+        const startAt = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
+        return send(
+          "search",
+          Schema.Struct({ total: Schema.Number, issues: Schema.Array(Issue) }),
+          {
+            method: "POST",
+            path: "/search",
+            body: {
+              jql: input.jql,
+              startAt,
+              maxResults: input.limit,
+              // A `key = X` clause for an issue that does not exist is a 400 under strict validation.
+              validateQuery: false,
+              fields: ISSUE_FIELDS,
+            },
+            site,
+          },
+        ).pipe(
+          Effect.map((page) => {
+            const reached = startAt + page.issues.length;
+            return {
+              issues: page.issues,
+              nextPageToken:
+                page.issues.length > 0 && reached < page.total ? String(reached) : null,
+            };
+          }),
+        );
       },
-    ).pipe(
-      Effect.map((page) => ({ issues: page.issues, nextPageToken: page.nextPageToken ?? null })),
-    );
+    });
 
   const getIssue: JiraApi["Service"]["getIssue"] = (key) =>
     send("getIssue", Issue, {
       method: "GET",
-      path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
+      path: `/issue/${encodeURIComponent(key)}`,
       query: {
         fields: [...ISSUE_FIELDS, "description"].join(","),
-        expand: "transitions,changelog",
+        expand: "transitions,transitions.fields,changelog",
       },
     });
 
-  const getComments: JiraApi["Service"]["getComments"] = (input) =>
-    send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {
+  const resolveProjectType = Effect.fn("JiraApi.projectType")(function* (
+    key: string,
+    project: typeof IssueProject.Type | undefined,
+    site?: JiraSite,
+  ) {
+    if (project?.projectTypeKey !== undefined) return project.projectTypeKey;
+    const connection = site ?? (yield* storedSite("projectType"));
+    if (connection.deployment === "cloud") return undefined;
+    const projectKey = project?.key ?? key.slice(0, key.lastIndexOf("-"));
+    const answer = yield* send("projectType", Schema.Struct({ projectTypeKey: Schema.String }), {
       method: "GET",
-      path: `/rest/api/3/issue/${encodeURIComponent(input.key)}/comment`,
-      query: { startAt: input.startAt, maxResults: input.limit, orderBy: "-created" },
+      path: `/project/${encodeURIComponent(projectKey)}`,
+      site: connection,
     });
+    return answer.projectTypeKey;
+  });
+
+  const projectType: JiraApi["Service"]["projectType"] = (key, project) =>
+    resolveProjectType(key, project);
+
+  const getComments: JiraApi["Service"]["getComments"] = Effect.fn("JiraApi.getComments")(
+    function* (input) {
+      const site = yield* storedSite("getComments");
+      return yield* send(
+        "getComments",
+        Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }),
+        {
+          method: "GET",
+          path: `/issue/${encodeURIComponent(input.key)}/comment`,
+          query: {
+            startAt: input.startAt,
+            maxResults: input.limit,
+            orderBy: "-created",
+            ...(site.deployment === "datacenter" ? { expand: "properties" } : {}),
+          },
+          site,
+        },
+      );
+    },
+  );
 
   const permissions: JiraApi["Service"]["permissions"] = (key, names) =>
     send(
@@ -429,7 +762,7 @@ export const make = Effect.gen(function* () {
       }),
       {
         method: "GET",
-        path: "/rest/api/3/mypermissions",
+        path: "/mypermissions",
         query: { issueKey: key, permissions: names.join(",") },
       },
     ).pipe(
@@ -440,62 +773,110 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const issueTypes: JiraApi["Service"]["issueTypes"] = (project) =>
-    send(
-      "issueTypes",
-      Schema.Struct({
-        issueTypes: Schema.Array(
-          Schema.Struct({
-            id: Schema.String,
-            name: Schema.String,
-            subtask: Schema.optional(Schema.Boolean),
-          }),
-        ),
-      }),
-      {
-        method: "GET",
-        path: `/rest/api/3/issue/createmeta/${encodeURIComponent(project)}/issuetypes`,
-        query: { maxResults: PAGE },
-      },
-    ).pipe(
-      Effect.map((answer) =>
-        answer.issueTypes.map((type) => ({ ...type, subtask: type.subtask === true })),
-      ),
-    );
+  const issueTypes: JiraApi["Service"]["issueTypes"] = Effect.fn("JiraApi.issueTypes")(
+    function* (project) {
+      const type = Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        subtask: Schema.optional(Schema.Boolean),
+      });
+      const Page = Schema.Struct({
+        // Data Center answers `values`; the same route on Cloud answers `issueTypes`.
+        issueTypes: Schema.optional(Schema.Array(type)),
+        values: Schema.optional(Schema.Array(type)),
+        total: Schema.optional(Schema.Number),
+        isLast: Schema.optional(Schema.Boolean),
+        last: Schema.optional(Schema.Boolean),
+      });
+      const site = yield* storedSite("issueTypes");
+      const items: Array<{
+        readonly id: string;
+        readonly name: string;
+        readonly subtask: boolean;
+      }> = [];
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const answer = yield* send("issueTypes", Page, {
+          method: "GET",
+          path: `/issue/createmeta/${encodeURIComponent(project)}/issuetypes`,
+          query: { startAt: items.length, maxResults: PAGE },
+          site,
+        });
+        const batch = (answer.issueTypes ?? answer.values ?? []).map((candidate) => ({
+          ...candidate,
+          subtask: candidate.subtask === true,
+        }));
+        items.push(...batch);
+        const last = answer.isLast ?? answer.last;
+        if (
+          batch.length === 0 ||
+          last === true ||
+          (answer.total !== undefined && items.length >= answer.total) ||
+          (last === undefined && answer.total === undefined)
+        ) {
+          break;
+        }
+      }
+      return items;
+    },
+  );
 
   const createIssue: JiraApi["Service"]["createIssue"] = (fields) =>
     send("createIssue", Schema.Struct({ key: Schema.String }), {
       method: "POST",
-      path: "/rest/api/3/issue",
+      path: "/issue",
       body: { fields },
     });
 
   const updateIssue: JiraApi["Service"]["updateIssue"] = (key, fields) =>
     send("updateIssue", Schema.Void, {
       method: "PUT",
-      path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
+      path: `/issue/${encodeURIComponent(key)}`,
       body: { fields },
     });
 
-  const transition: JiraApi["Service"]["transition"] = (key, id) =>
+  const transitions: JiraApi["Service"]["transitions"] = (key) =>
+    send("transitions", Schema.Struct({ transitions: Schema.Array(Transition) }), {
+      method: "GET",
+      path: `/issue/${encodeURIComponent(key)}/transitions`,
+      query: { expand: "transitions.fields" },
+    }).pipe(Effect.map((answer) => answer.transitions));
+
+  const transition: JiraApi["Service"]["transition"] = (key, id, fields) =>
     send("transition", Schema.Void, {
       method: "POST",
-      path: `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`,
-      body: { transition: { id } },
+      path: `/issue/${encodeURIComponent(key)}/transitions`,
+      body: { transition: { id }, ...(fields === undefined ? {} : { fields }) },
     });
 
   const addComment: JiraApi["Service"]["addComment"] = Effect.fn("JiraApi.addComment")(
     function* (key, body, audience) {
+      const site = yield* storedSite("addComment");
       const issue = yield* send(
         "addComment",
-        Schema.Struct({ fields: Schema.Struct({ project: Schema.optional(IssueProject) }) }),
+        Schema.Struct({
+          key: Schema.String,
+          fields: Schema.Struct({ project: Schema.optional(IssueProject) }),
+        }),
         {
           method: "GET",
-          path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
+          path: `/issue/${encodeURIComponent(key)}`,
           query: { fields: "project" },
+          site,
         },
       );
-      const serviceDesk = issue.fields.project?.projectTypeKey === "service_desk";
+      const type = yield* resolveProjectType(issue.key, issue.fields.project, site).pipe(
+        Effect.mapError((error) =>
+          error.reason === "rate-limited"
+            ? error
+            : fail(
+                "addComment",
+                "failed",
+                "Jira could not determine who can see comments on this issue. Reload the issue and try again.",
+                { cause: error },
+              ),
+        ),
+      );
+      const serviceDesk = type === "service_desk";
       if (!serviceDesk && audience === "internal") {
         return yield* fail(
           "addComment",
@@ -506,7 +887,7 @@ export const make = Effect.gen(function* () {
       // A service desk comment is a reply the customer sees unless marked internal.
       yield* send("addComment", Schema.Unknown, {
         method: "POST",
-        path: `/rest/api/3/issue/${encodeURIComponent(key)}/comment`,
+        path: `/issue/${encodeURIComponent(key)}/comment`,
         body: serviceDesk
           ? {
               body,
@@ -515,48 +896,103 @@ export const make = Effect.gen(function* () {
               ],
             }
           : { body },
+        site,
       });
     },
   );
 
-  const labels: JiraApi["Service"]["labels"] = paged((startAt) =>
-    send("labels", Schema.Struct({ values: Schema.Array(Schema.String) }), {
-      method: "GET",
-      path: "/rest/api/3/label",
-      query: { startAt, maxResults: PAGE },
-    }).pipe(Effect.map((page) => page.values)),
-  ).pipe(Effect.map((page) => ({ names: page.items, truncated: page.truncated })));
+  const labels: JiraApi["Service"]["labels"] = byDeployment("labels", undefined, {
+    cloud: (site) =>
+      paged((startAt) =>
+        send("labels", Schema.Struct({ values: Schema.Array(Schema.String) }), {
+          method: "GET",
+          path: "/label",
+          query: { startAt, maxResults: PAGE },
+          site,
+        }).pipe(Effect.map((page) => page.values)),
+      ).pipe(Effect.map((page) => ({ names: page.items, truncated: page.truncated }))),
+    // Data Center has no label list; its JQL autocomplete suggests a capped few.
+    datacenter: (site) =>
+      send(
+        "labels",
+        Schema.Struct({
+          results: Schema.optional(Schema.Array(Schema.Struct({ value: Schema.String }))),
+        }),
+        {
+          method: "GET",
+          path: "/jql/autocompletedata/suggestions",
+          query: { fieldName: "labels", fieldValue: "" },
+          site,
+        },
+      ).pipe(
+        Effect.map((answer) => ({
+          names: (answer.results ?? []).map((result) => result.value),
+          truncated: true,
+        })),
+      ),
+  });
 
-  const assignable: JiraApi["Service"]["assignable"] = (project, filter) =>
-    paged(
-      (startAt) =>
+  const assignable: JiraApi["Service"]["assignable"] = (target, filter) =>
+    byDeployment("assignable", undefined, {
+      cloud: (site) =>
+        paged(
+          (startAt) =>
+            send("assignable", Schema.Array(User), {
+              method: "GET",
+              path: "/user/assignable/search",
+              query: { ...target, startAt, maxResults: PAGE, ...filter },
+              site,
+            }),
+          // Jira drops users the caller may not see after paging, so a short page is not the last.
+          true,
+        ).pipe(Effect.map((page) => ({ users: page.items, truncated: page.truncated }))),
+      datacenter: (site) =>
         send("assignable", Schema.Array(User), {
           method: "GET",
-          path: "/rest/api/3/user/assignable/search",
-          query: { project, startAt, maxResults: PAGE, ...filter },
-        }),
-      // Jira drops users the caller may not see after paging, so a short page is not the last.
-      true,
-    ).pipe(Effect.map((page) => ({ users: page.items, truncated: page.truncated })));
+          path: "/user/assignable/search",
+          // `username` matches a login, name or email; an empty one asks for everyone assignable.
+          query: {
+            ...target,
+            username:
+              filter === undefined ? "" : "query" in filter ? filter.query : filter.accountId,
+            maxResults: PAGE,
+          },
+          site,
+        }).pipe(Effect.map((users) => ({ users, truncated: users.length >= PAGE }))),
+    });
 
   const findUsers: JiraApi["Service"]["findUsers"] = (query) =>
-    send("findUsers", Schema.Array(User), {
-      method: "GET",
-      path: "/rest/api/3/user/search",
-      query: { query, maxResults: 20 },
+    byDeployment("findUsers", undefined, {
+      cloud: (site) =>
+        send("findUsers", Schema.Array(User), {
+          method: "GET",
+          path: "/user/search",
+          query: { query, maxResults: 20 },
+          site,
+        }),
+      datacenter: (site) =>
+        send("findUsers", Schema.Array(User), {
+          method: "GET",
+          path: "/user/search",
+          query: { username: query, maxResults: 20 },
+          site,
+        }),
     });
 
   return JiraApi.of({
     origin: storedSite("origin").pipe(Effect.map((site) => site.origin)),
+    deployment: storedSite("deployment").pipe(Effect.map((site) => site.deployment)),
     myself,
     projects,
     search,
     getIssue,
+    projectType,
     getComments,
     permissions,
     issueTypes,
     createIssue,
     updateIssue,
+    transitions,
     transition,
     addComment,
     labels,
