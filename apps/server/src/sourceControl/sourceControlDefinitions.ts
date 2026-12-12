@@ -1,5 +1,39 @@
-import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
-export const sourceControlDefinitions = builtInSourceControlDefinitions;
+import {
+  makeSourceControlDefinitionRegistry,
+  type SourceControlDefinition,
+  type SourceControlDefinitionRegistry,
+} from "@t3tools/source-control-core/shared/definition";
+import {
+  builtInSourceControlDefinitions,
+  builtInSourceControlOrder,
+} from "@t3tools/source-control-definitions/registry";
+
+let registry = builtInSourceControlDefinitions;
+
+/**
+ * The bundled hosts plus the plugins installed on this server, which join at startup. Read it on
+ * use rather than capturing what it holds at import time, which predates the installed plugins.
+ */
+export const sourceControlDefinitions: SourceControlDefinitionRegistry = new Proxy(registry, {
+  get: (_, key) => Reflect.get(registry, key),
+});
+
+/** Installed hosts are asked first: several bundled ones accept their routes on any hostname. */
+export function useInstalledSourceControlDefinitions(
+  definitions: ReadonlyArray<SourceControlDefinition>,
+) {
+  const kinds = definitions.map(({ kind }) => kind);
+  registry = makeSourceControlDefinitionRegistry(
+    [...builtInSourceControlDefinitions.definitions, ...definitions],
+    {
+      claimChangeRequestUrlsFirst: [
+        ...kinds,
+        ...builtInSourceControlOrder.claimChangeRequestUrlsFirst,
+      ],
+      recognizeRemotesIn: [...kinds, ...builtInSourceControlOrder.recognizeRemotesIn],
+    },
+  );
+}
 
 /** A host CLI command that merges or closes a change request, such as `gh pr merge`. */
 export const isChangeRequestCloseCommand = (command: string) =>

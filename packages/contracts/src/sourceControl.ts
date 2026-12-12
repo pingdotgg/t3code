@@ -13,7 +13,6 @@ export const SourceControlProviderInfo = Schema.Struct({
   kind: SourceControlProviderKind,
   name: TrimmedNonEmptyString,
   baseUrl: Schema.String,
-  reviewLookupOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SourceControlProviderInfo = typeof SourceControlProviderInfo.Type;
 
@@ -158,7 +157,6 @@ export const SourceControlProviderDiscoveryItem = Schema.Struct({
   auth: SourceControlProviderAuth,
   /** The server is configured to sign in through the host's app; clients offer it only then. */
   appSignIn: Schema.optionalKey(Schema.Boolean),
-  reviewLookupOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SourceControlProviderDiscoveryItem = typeof SourceControlProviderDiscoveryItem.Type;
 

@@ -75,8 +75,7 @@ export function appSignInTargetForRemote(remoteUrl: string): {
 }
 
 export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
-  item.status === "available" &&
-  (item.reviewLookupOnly === true || item.auth.status === "authenticated");
+  item.status === "available" && item.auth.status === "authenticated";
 
 /** The line under a provider's name: whether it works on this server, and what to do if not. */
 export function sourceControlProviderSummary(
@@ -86,7 +85,6 @@ export function sourceControlProviderSummary(
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
   if (item.status !== "available")
     return resolve(msg`Not available on this server: ${{ hint: installHint }}`);
-  if (item.reviewLookupOnly) return resolve(msg("Read only"));
   const { auth } = item;
   const detail = Option.getOrNull(auth.detail);
   if (auth.status === "authenticated") {

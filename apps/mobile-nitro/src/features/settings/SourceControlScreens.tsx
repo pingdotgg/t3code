@@ -342,15 +342,11 @@ function EnvironmentProviders(props: {
                       navigation.push("SourceControlProvider", { environmentId, kind: item.kind }),
                   }
                 : {})}
-              {...(item.reviewLookupOnly
-                ? {}
-                : {
-                    toggle: {
-                      value: isSourceControlProviderOffered(offered, item.kind),
-                      disabled,
-                      onChange: (value) => setOffered(item.kind, value),
-                    },
-                  })}
+              toggle={{
+                value: isSourceControlProviderOffered(offered, item.kind),
+                disabled,
+                onChange: (value) => setOffered(item.kind, value),
+              }}
             />
           );
         })}

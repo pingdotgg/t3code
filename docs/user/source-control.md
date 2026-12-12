@@ -96,46 +96,90 @@ Open **Issues** from the sidebar utility row or **Open issues** in the command p
 
 ## Add a source control plugin
 
-On the machine running T3 Code, create a directory under `~/.t3/plugins/source-control/` (or `<T3CODE_HOME>/plugins/source-control/` when using a custom server home). Each plugin has a directory named for its ID and two files. Install only code you trust: the server runs the plugin with the server account's permissions.
+Every host T3 Code supports is a source control plugin. The hosts above ship with T3 Code, and you can add one for a host it does not know, such as your organization's own review system. Install the plugin on the machine running the T3 Code server; every client connected to that server can then use it.
 
-For example, create `example/plugin.json`:
+Put each plugin in its own directory under `~/.t3/plugins/source-control/` (or `<T3CODE_HOME>/plugins/source-control/` for a custom server home). Name the directory after the plugin's kind, and put a `plugin.mjs` file in it. Its default export is a function that receives T3 Code's plugin API, `t3`, and returns the plugin. Install only code you trust: it runs inside the server with the server account's permissions.
 
-```json
-{
-  "apiVersion": 1,
-  "id": "example",
-  "label": "Example reviews",
-  "hosts": ["git.example.test"]
-}
-```
-
-Create `example/index.mjs` alongside it. Version 1 handles one `lookupReview` request per invocation. The server sends JSON on standard input with the API version, operation, host, repository path, branch, and commit SHA. Write one JSON review or `null` to standard output. Exit with a nonzero status if the lookup fails. This example calls an organization's review service:
+This `review-hub/plugin.mjs` recognizes remotes on `git.example.com` and looks up the review for the current branch's commit from an internal service:
 
 ```js
-import { json } from "node:stream/consumers";
+export default (t3) => {
+  const { Effect } = t3;
+  const kind = t3.SourceControlProviderKind.make("review-hub");
+  const label = "Review Hub";
+  const definition = t3.Definition.defineSourceControl({
+    ...t3.Definition.UNKNOWN_SOURCE_CONTROL_CLIENT,
+    kind,
+    label,
+    pickerLabel: label,
+    recognizeRemote: (remote) =>
+      remote.host === "git.example.com"
+        ? { kind, name: label, baseUrl: "https://git.example.com" }
+        : null,
+  });
 
-const request = await json(process.stdin);
-const url = new URL("https://reviews.example.test/api/by-commit");
-url.searchParams.set("repository", request.repository);
-url.searchParams.set("commit", request.commit);
-const response = await fetch(url);
-if (response.status === 404) {
-  console.log("null");
-} else {
-  if (!response.ok) throw new Error(`Review lookup failed (${response.status})`);
-  const review = await response.json();
-  console.log(
-    JSON.stringify({
-      number: review.id,
-      title: review.title,
-      baseBranch: review.target,
-      url: review.webUrl,
-      state: review.state,
-    }),
-  );
-}
+  const lookup = async (commit) => {
+    const response = await fetch(`https://reviews.example.com/api/by-commit/${commit}`);
+    if (response.status === 404) return [];
+    if (!response.ok) throw new Error(`Review lookup failed (${response.status})`);
+    return [await response.json()];
+  };
+
+  return t3.defineSourceControlPlugin({
+    apiVersion: 1,
+    definition,
+    loadDriver: async () =>
+      t3.Driver.defineSourceControlDriver({
+        kind,
+        definition,
+        make: Effect.gen(function* () {
+          const { git } = yield* t3.SourceControlHost.SourceControlHost;
+          const fail = (input) => (cause) =>
+            new t3.SourceControlProviderError({
+              provider: kind,
+              operation: "listChangeRequests",
+              cwd: input.cwd,
+              detail: "Could not look up the review.",
+              cause,
+            });
+          return {
+            sourceControl: {
+              ...t3.unsupportedProvider(kind),
+              listChangeRequests: (input) =>
+                git.resolveCommit({ cwd: input.cwd, revision: input.headSelector }).pipe(
+                  Effect.flatMap(({ commitSha }) =>
+                    Effect.tryPromise({ try: () => lookup(commitSha), catch: (cause) => cause }),
+                  ),
+                  Effect.map((reviews) =>
+                    reviews.map((review) => ({
+                      provider: kind,
+                      number: review.id,
+                      title: review.title,
+                      url: review.webUrl,
+                      baseRefName: review.target,
+                      headRefName: input.headSelector,
+                      state: review.state, // "open", "closed" or "merged"
+                      updatedAt: t3.Option.none(),
+                    })),
+                  ),
+                  Effect.mapError(fail(input)),
+                ),
+            },
+            discovery: {
+              type: "api",
+              kind,
+              label,
+              installHint: "Install the Review Hub plugin on the server.",
+              probeAuth: Effect.succeed(t3.Discovery.providerAuth({ status: "authenticated" })),
+            },
+            pullRequests: null,
+          };
+        }),
+      }),
+  });
+};
 ```
 
-Return a positive integer review number, a title, a target branch, an HTTP(S) link, and a state of `open`, `closed`, or `merged`. The response limit is 64 KiB and each lookup has 10 seconds. Configure any credentials on the server. Host matching uses exact lowercase hostnames, including the port for HTTP remotes. Give each plugin its own ID and hosts.
+`unsupportedProvider` answers every operation the plugin does not implement, so this one only reads reviews. Plugins have the same interface as the hosts T3 Code ships with, whose [source](https://github.com/pingdotgg/t3code/tree/main/source-control-plugins) shows how to create reviews, check them out, and more. Plugins cannot add host settings yet, so configure credentials on the server, for example in environment variables.
 
-Restart the server and open **Settings → Source control & issues** on a connected client to see the plugin. Open the checkout to look up the current branch's review. To uninstall, remove the plugin directory and restart the server.
+Restart the server to load the plugin. It appears in **Settings → Source control & issues** on every connected client, and checkouts whose remote it recognizes show their reviews. A plugin that fails to load is skipped and logged. To uninstall, remove its directory and restart the server.

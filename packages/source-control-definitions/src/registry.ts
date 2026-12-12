@@ -16,6 +16,26 @@ export { canonicalizePullRequestUrl as canonicalizeGitCafePullRequestUrl } from 
  * claim before GitHub's, which a nested project path can also match. TanStack Source is a
  * private beta: every reader knows its URLs, and only a server with its flag on offers the forge.
  */
+export const builtInSourceControlOrder = {
+  claimChangeRequestUrlsFirst: [
+    GitCafe.definition.kind,
+    TanStackSource.definition.kind,
+    CursorOrigin.definition.kind,
+    AzureDevOps.definition.kind,
+    GitLab.definition.kind,
+  ],
+  recognizeRemotesIn: [
+    GitCafe.definition.kind,
+    TanStackSource.definition.kind,
+    CursorOrigin.definition.kind,
+    Forgejo.definition.kind,
+    GitHub.definition.kind,
+    GitLab.definition.kind,
+    AzureDevOps.definition.kind,
+    Bitbucket.definition.kind,
+  ],
+};
+
 export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegistry(
   [
     GitHub.definition,
@@ -27,23 +47,5 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
     Bitbucket.definition,
     AzureDevOps.definition,
   ],
-  {
-    claimChangeRequestUrlsFirst: [
-      GitCafe.definition.kind,
-      TanStackSource.definition.kind,
-      CursorOrigin.definition.kind,
-      AzureDevOps.definition.kind,
-      GitLab.definition.kind,
-    ],
-    recognizeRemotesIn: [
-      GitCafe.definition.kind,
-      TanStackSource.definition.kind,
-      CursorOrigin.definition.kind,
-      Forgejo.definition.kind,
-      GitHub.definition.kind,
-      GitLab.definition.kind,
-      AzureDevOps.definition.kind,
-      Bitbucket.definition.kind,
-    ],
-  },
+  builtInSourceControlOrder,
 );

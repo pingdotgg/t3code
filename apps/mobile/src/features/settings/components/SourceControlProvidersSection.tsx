@@ -125,20 +125,16 @@ function EnvironmentProviders(props: {
                     }),
                 }
               : {})}
-            {...(item.reviewLookupOnly
-              ? {}
-              : {
-                  toggle: {
-                    accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
-                    value: isSourceControlProviderOffered(offered, item.kind),
-                    disabled,
-                    onValueChange: (value) =>
-                      void updateSettings({
-                        environmentId,
-                        input: { patch: { offeredSourceControlProviders: { [item.kind]: value } } },
-                      }),
-                  },
-                })}
+            toggle={{
+              accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
+              value: isSourceControlProviderOffered(offered, item.kind),
+              disabled,
+              onValueChange: (value) =>
+                void updateSettings({
+                  environmentId,
+                  input: { patch: { offeredSourceControlProviders: { [item.kind]: value } } },
+                }),
+            }}
           />
         );
       })}

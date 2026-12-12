@@ -17,7 +17,6 @@ import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { parseGitRemoteHost } from "../shared/definition.ts";
 import type * as SourceControlProvider from "./SourceControlProvider.ts";
 import type * as SourceControlHost from "./SourceControlHost.ts";
 
@@ -80,10 +79,6 @@ export type SourceControlManagedCliDiscoverySpec = SourceControlDiscoverySpecBas
 };
 
 export type SourceControlProviderDiscoverySpec =
-  | (SourceControlDiscoverySpecBase & {
-      readonly type: "plugin";
-      readonly hosts: ReadonlyArray<string>;
-    })
   | SourceControlCliDiscoverySpec
   | SourceControlManagedCliDiscoverySpec
   | SourceControlApiDiscoverySpec;
@@ -267,19 +262,6 @@ export function probeSourceControlProvider(input: {
   readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
   readonly cwd: string;
 }): Effect.Effect<SourceControlProviderDiscoveryItem> {
-  if (input.spec.type === "plugin") {
-    const { kind, label, installHint } = input.spec;
-    return Effect.succeed({
-      kind,
-      label,
-      installHint,
-      status: "available",
-      reviewLookupOnly: true,
-      version: Option.none(),
-      detail: Option.none(),
-      auth: unknownAuth(),
-    });
-  }
   if (input.spec.type === "managed-cli") return input.spec.probe(input.cwd);
   if (input.spec.type === "api") {
     return input.spec.probeAuth.pipe(
@@ -498,22 +480,6 @@ export const refineUnknownRemoteProvider = Effect.fn("refineUnknownRemoteProvide
     readonly cwd: string;
     readonly context: SourceControlProvider.SourceControlProviderContext;
   }): Effect.fn.Return<UnknownRemoteVerdict> {
-    const remote = parseGitRemoteHost(input.context.remoteUrl);
-    if (remote) {
-      const plugin = input.specs.find(
-        (spec) => spec.type === "plugin" && spec.hosts.includes(remote.host),
-      );
-      if (plugin)
-        return {
-          provider: {
-            kind: plugin.kind,
-            name: plugin.label,
-            baseUrl: `https://${remote.host}`,
-            reviewLookupOnly: true,
-          },
-          settled: true,
-        };
-    }
     const results = yield* Effect.forEach(input.specs, (spec) =>
       refineWithSpec({ ...input, spec }).pipe(Effect.result),
     );

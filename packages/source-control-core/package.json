@@ -3,10 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./shared/pluginProtocol": {
-      "types": "./src/shared/pluginProtocol.ts",
-      "import": "./src/shared/pluginProtocol.ts"
-    },
     "./shared/definition": {
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"
@@ -30,6 +26,10 @@
     "./server/mergeMessage": {
       "types": "./src/server/mergeMessage.ts",
       "import": "./src/server/mergeMessage.ts"
+    },
+    "./server/plugin": {
+      "types": "./src/server/plugin.ts",
+      "import": "./src/server/plugin.ts"
     },
     "./server/pullRequestUtils": {
       "types": "./src/server/pullRequestUtils.ts",

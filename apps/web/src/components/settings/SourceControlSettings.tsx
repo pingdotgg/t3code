@@ -112,8 +112,7 @@ function RedactedAccount(props: { readonly account: string | null }) {
 function itemStatusDot(item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem): string {
   if (isVcsNotReady(item)) return "bg-muted-foreground/35";
   if (isProviderDiscoveryItem(item)) {
-    return item.status === "available" &&
-      (item.reviewLookupOnly || item.auth.status === "authenticated")
+    return item.status === "available" && item.auth.status === "authenticated"
       ? "bg-success"
       : "bg-muted-foreground/35";
   }
@@ -169,7 +168,6 @@ function itemSummary({
   readonly resolve: MessageResolver;
 }) {
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
-  if ("reviewLookupOnly" in item && item.reviewLookupOnly) return <T>Read only</T>;
   if (isVcsNotReady(item)) {
     return (
       <span>
@@ -285,10 +283,7 @@ function DiscoveryItemRow({
   const gt = useGT();
   const version = optionLabel(item.version);
   const auth = isProviderDiscoveryItem(item) ? item.auth : null;
-  const authStatus =
-    auth && !("reviewLookupOnly" in item && item.reviewLookupOnly)
-      ? authPresentation(auth, messages)
-      : null;
+  const authStatus = auth ? authPresentation(auth, messages) : null;
   const authAccount = auth ? optionLabel(auth.account) : null;
   const [isExpanded, setIsExpanded] = useState(false);
   const hasDetails = children !== undefined;
@@ -628,21 +623,17 @@ export function SourceControlSettingsPanel() {
                 <DiscoveryItemRow
                   key={`provider:${item.kind}`}
                   item={item}
-                  {...(item.reviewLookupOnly
-                    ? {}
-                    : {
-                        offered: {
-                          checked: isSourceControlProviderOffered(offeredProviders, item.kind),
-                          disabled: !canUpdateSettings,
-                          onChange: (checked) =>
-                            void updateSettings({
-                              environmentId,
-                              input: {
-                                patch: { offeredSourceControlProviders: { [item.kind]: checked } },
-                              },
-                            }),
+                  offered={{
+                    checked: isSourceControlProviderOffered(offeredProviders, item.kind),
+                    disabled: !canUpdateSettings,
+                    onChange: (checked) =>
+                      void updateSettings({
+                        environmentId,
+                        input: {
+                          patch: { offeredSourceControlProviders: { [item.kind]: checked } },
                         },
-                      })}
+                      }),
+                  }}
                 >
                   {hostSettingsPanel(item)}
                 </DiscoveryItemRow>

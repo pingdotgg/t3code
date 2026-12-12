@@ -60,8 +60,8 @@ const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 // A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
 const COMMAND_START =
   "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env|time|nohup|timeout\\s+\\S+)\\s+)*";
-const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
-  ({ kind, changeRequestCreateCommand: command }) =>
+const createCommands = () =>
+  sourceControlDefinitions.definitions.flatMap(({ kind, changeRequestCreateCommand: command }) =>
     command === undefined
       ? []
       : // The subcommand must end its shell word: `gh pr create#x` runs another one.
@@ -72,9 +72,9 @@ const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
             run: new RegExp(`${COMMAND_START}${command.source}(?=$|[\\s;&|)])`, "gu"),
           },
         ],
-);
-const createCommandCount = (code: string) =>
-  CREATE_COMMANDS.reduce((count, { run }) => count + [...code.matchAll(run)].length, 0);
+  );
+const createCommandCount = (commands: ReturnType<typeof createCommands>, code: string) =>
+  commands.reduce((count, { run }) => count + [...code.matchAll(run)].length, 0);
 // A push, directly or through a stack tool, that can start checks on a linked pull request.
 const PUSH_COMMAND = new RegExp(
   `${COMMAND_START}(?:git(?:\\s+-[cC]\\s+\\S+)*\\s+push|gh\\s+stack\\s+(?:push|submit)|cafe\\s+stack\\s+submit|jj\\s+git\\s+push)(?=$|[\\s;&|)])`,
@@ -283,21 +283,22 @@ type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "comma
  * some, such as `gh pr list`, so none are taken.
  */
 export function changeRequestsCreatedBy(input: string, output: string) {
-  if (!CREATE_COMMANDS.some(({ command }) => command.test(input))) return [];
+  const commands = createCommands();
+  if (!commands.some(({ command }) => command.test(input))) return [];
   const script = shellScript(input);
   const code = shellCode(script);
-  const creates = createCommandCount(code);
+  const creates = createCommandCount(commands, code);
   if (creates === 0) return [];
   const otherCommands = code
     .split(COMMAND_SEPARATOR)
-    .filter((part) => createCommandCount(part) === 0)
+    .filter((part) => createCommandCount(commands, part) === 0)
     .join("\n");
   if (LISTS_CHANGE_REQUESTS.test(otherCommands)) return [];
   const otherScript = shellSegments(script)
-    .filter((segment) => createCommandCount(shellCode(segment)) === 0)
+    .filter((segment) => createCommandCount(commands, shellCode(segment)) === 0)
     .join("\n");
   const creators = new Set(
-    CREATE_COMMANDS.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),
+    commands.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),
   );
   const created = new Map<string, ThreadPullRequestKey & { readonly url: string }>();
   for (const [, url = ""] of output.matchAll(URL_LINE)) {
