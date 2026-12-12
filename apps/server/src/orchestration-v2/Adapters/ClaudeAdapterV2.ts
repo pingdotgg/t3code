@@ -9668,8 +9668,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const model = input.model ?? priorTask?.model ?? null;
           const movesToCurrentRun =
             input.reopen === true && input.status === "running" && existingSubagent !== undefined;
-          // A forked skill's or stopped agent's summary only repeats its title.
+          // A forked skill's or stopped agent's notification summary only repeats its title.
           const result =
+            (input.nativeOutcome !== undefined || input.processExited === true) &&
             input.result === (input.title ?? existingSubagent?.task.title)
               ? undefined
               : input.result;
