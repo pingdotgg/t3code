@@ -126,6 +126,7 @@ describe("createThreadRowPermissionsAtom", () => {
       canLocalArchiveOrDelete: true,
       canShareWithGuest: false,
       canMoveThreads: false,
+      canGroupThreads: false,
     });
   });
 });
