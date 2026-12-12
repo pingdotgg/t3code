@@ -116,9 +116,7 @@ function spendMetric(
       ? resolve(msg({ context: "a spend total with no value" })`Unknown`)
       : ceilingUsd === null
         ? amount
-        : resolve(
-            msg`${{ spent: amount }} of ${{ ceiling: `$${ceilingUsd.toFixed(2)}` }}`,
-          );
+        : resolve(msg`${{ spent: amount }} of ${{ ceiling: `$${ceilingUsd.toFixed(2)}` }}`);
   return {
     label: resolve(msg({ context: "noun, money spent on runs" })`Spend`),
     value,
@@ -176,9 +174,7 @@ export function initiativeMetrics(
     {
       label: resolve(msg({ context: "noun, choices agents ask for" })`Decisions`),
       value:
-        openDecisions > 0
-          ? resolve(msg`${{ count: openDecisions }} open`)
-          : noneValue(resolve),
+        openDecisions > 0 ? resolve(msg`${{ count: openDecisions }} open`) : noneValue(resolve),
       fill: null,
       tone: openDecisions > 0 ? "warning" : null,
       tooltip: resolve(msg("Decisions waiting for an answer")),
