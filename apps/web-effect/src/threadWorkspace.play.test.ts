@@ -58,6 +58,7 @@ const shell: ShellState = {
     project("proj-1", "codething-mvp", "/repo"),
     project("proj-2", "docs-site", "/docs"),
     project("proj-3", "caf\u00e9", "/notes"),
+    project("proj-4", "\u05e4\u05e8\u05d5\u05d9\u05e7\u05d8", "/hebrew"),
   ],
   threads: [thread("thread-1", "Try Effect UI"), thread("thread-2", "Port the sidebar")],
 };
@@ -132,6 +133,9 @@ it.effect("moves a thread to another project from the sidebar's dialog", () => {
     const router = yield* Router.Router;
     yield* play.click(moveItem);
     yield* play.expect(Locator.text("Move thread to project")).toExist();
+    yield* play
+      .expect(Locator.text("\u05e4\u05e8\u05d5\u05d9\u05e7\u05d8"))
+      .toHaveAttribute("dir", "rtl");
     yield* play.click(HtmlLocator.role("radio", { name: "docs-site" }));
     yield* play.click(HtmlLocator.role("button", { name: "Move thread" }));
     yield* play.expect(Locator.text("Thread workspace updated")).toExist();

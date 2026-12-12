@@ -2,6 +2,8 @@ import type { Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 
+import { textDirection } from "@t3tools/shared/textDirection";
+
 import { mergeClasses } from "./internal.ts";
 
 // apps/web's radio-group.tsx look over ui-kit's `RadioGroup`, which owns roving focus, arrow keys
@@ -85,7 +87,7 @@ export const List = <M, V extends string>(
                 h.span
                   .class("flex min-w-0 flex-col gap-0.5")
                   .children(
-                    option.label,
+                    h.span.attr("dir", textDirection(option.label)).children(option.label),
                     option.description === undefined
                       ? null
                       : h.span.class("text-xs text-muted-foreground").children(option.description),
