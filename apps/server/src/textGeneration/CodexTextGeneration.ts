@@ -158,7 +158,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
                 new TextGenerationError({
                   operation,
                   reason: "usage_limit",
-                  detail: "Codex reached its usage limit.",
+                  detail: "Codex was rate limited.",
                 }),
               )
             : Effect.succeed(message);

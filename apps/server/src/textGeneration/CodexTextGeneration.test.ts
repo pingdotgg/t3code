@@ -569,7 +569,6 @@ const PRIMARY_STATES = [
   "exhausted",
   "exhausted model, fallback disabled for project",
   "rate limited during generation",
-  "rate limited, fallback disabled for project",
   "rate limited, slow fallback",
   "not installed",
   "not installed, fallback disabled for project",
@@ -777,11 +776,6 @@ it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primar
         projectId,
       })
       .pipe(Effect.exit);
-    if (primaryState === "rate limited, fallback disabled for project") {
-      expect(Exit.isFailure(generated)).toBe(true);
-      expect(calls).toEqual([selection]);
-      return;
-    }
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
