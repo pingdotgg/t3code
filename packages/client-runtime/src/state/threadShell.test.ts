@@ -142,6 +142,20 @@ describe("v2 thread shell lists", () => {
         "thread-left-behind",
       ]);
 
+      // A snapshot that left out older settled threads may only have left the continuation out.
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [],
+        olderSettled: {
+          before: "2026-01-01T00:00:00.000Z",
+          asOfSequence: v2ShellSnapshot.snapshotSequence,
+          counts: [{ projectId: v2ThreadShell.projectId, count: 1 }],
+        },
+      });
+      expectListed(["thread-left-behind"]);
+      registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+      expectListed([]);
+
       // Offline or unlinked, the destination cannot say, so the copy stays reachable.
       registry.set(shellStatusAtom(remoteEnvironmentId), "cached");
       expectListed(["thread-left-behind"]);
@@ -1090,7 +1104,8 @@ describe("filterVisibleThreadListThreads", () => {
     expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
 
     // Without the destination's live list, an archived continuation is indistinguishable from an
-    // offline one, so the copy left behind stays; display shell lists drop it when it is live.
+    // offline one, so the copy left behind stays; display shell lists drop it when the destination
+    // lists every unarchived thread.
     const left = {
       ...thread(here, "thread-left"),
       handoff: {

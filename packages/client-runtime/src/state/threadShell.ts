@@ -84,8 +84,8 @@ export function isShownUnderParent(
 /**
  * Keys of the copies that moved threads left behind, where this client also lists the thread
  * they continue as. The two are one conversation, so lists show only where it continues. A copy
- * whose continuation the client cannot list stays, and opening it follows the move. Display
- * shell lists already leave out copies whose destination is live (see `movedCopyKeysAtom`).
+ * whose continuation the client cannot list stays, and opening it follows the move, unless
+ * `movedCopyKeysAtom` already dropped it from display shell lists.
  */
 export function movedThreadCopyKeys(
   threads: Iterable<
@@ -923,10 +923,20 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
-  // A live destination lists every unarchived thread, so a continuation missing there was
-  // archived or deleted, and the copy must not come back as a row that redirects into it.
-  // An offline, disabled or unlinked destination keeps its copy listed, so the conversation
-  // stays reachable.
+  // Shell snapshots leave out older settled threads, so only a live snapshot that left none out
+  // lists every unarchived thread. There a missing continuation was archived or deleted, and the
+  // copy must not come back as a row that redirects into it. Elsewhere the copy stays listed, so
+  // the conversation stays reachable.
+  const listsEveryUnarchivedThreadAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      if (get(input.shellStatusAtom(environmentId)) !== "live") return false;
+      const snapshot = get(input.snapshotAtom(environmentId));
+      return (
+        snapshot !== null &&
+        !(snapshot.olderSettled?.counts.some((entry) => entry.count > 0) ?? false)
+      );
+    }),
+  );
   let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
@@ -936,7 +946,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         if (
           thread.handoff?.state === "departed" &&
           enabled.has(thread.handoff.environmentId) &&
-          get(input.shellStatusAtom(thread.handoff.environmentId)) === "live"
+          get(listsEveryUnarchivedThreadAtom(thread.handoff.environmentId))
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
