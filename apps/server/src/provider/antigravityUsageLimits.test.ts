@@ -208,6 +208,15 @@ describe("Antigravity usage limits", () => {
         expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
       },
       {
+        name: "an account in an unsupported location",
+        script:
+          "echo 'Error: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.' >&2; exit 1",
+        expected: {
+          reason: "unsupported",
+          message: "This account is not eligible for Antigravity in your location.",
+        },
+      },
+      {
         name: "a failed read",
         script: "echo 'Error: network unreachable' >&2; exit 1",
         expected: { reason: "probeFailed" },
