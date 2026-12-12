@@ -3,7 +3,7 @@ import { Mount, UiSchema } from "effect/ui";
 import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { isTerminalUrl } from "@t3tools/terminal-ghostty/links";
-import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
+import { GhosttyTerminalSurface, type TerminalFindMatch } from "@t3tools/terminal-ghostty/surface";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -18,6 +18,7 @@ import * as T3Rpc from "../../services/T3Rpc.ts";
 import { makeTerminalHost } from "./terminalHost.ts";
 import {
   isTerminalClearShortcut,
+  isTerminalFindShortcut,
   TERMINAL_CLEAR,
   terminalDeleteShortcutData,
   terminalNavigationShortcutData,
@@ -48,6 +49,10 @@ export const GhosttyTerminalEvent = UiSchema.TaggedEnum({
   AddedSelectionToChat: { lineStart: Schema.Number, lineEnd: Schema.Number, text: Schema.String },
   /** The mount took `menuAction`: ran it, or dropped one an earlier surface's menu asked for. */
   HandledMenuAction: { seq: Schema.Number },
+  /** apps/web's terminal find shortcut, pressed in this terminal. */
+  RequestedFind: {},
+  /** `findAction` ran: the match shown (-1 for none) among the matches for its query. */
+  FoundMatches: { seq: Schema.Number, active: Schema.Number, total: Schema.Number },
 });
 export type GhosttyTerminalEvent = typeof GhosttyTerminalEvent.Type;
 
@@ -60,6 +65,14 @@ export const TerminalMenuAction = Schema.Literals([
   "scroll-to-bottom",
 ]);
 export type TerminalMenuAction = typeof TerminalMenuAction.Type;
+
+/** apps/web's terminal find: a new query, a step from the shown match, or closing the bar. */
+export const TerminalFindAction = UiSchema.TaggedEnum({
+  Query: { query: Schema.String },
+  Step: { forward: Schema.Boolean },
+  Close: {},
+});
+export type TerminalFindAction = typeof TerminalFindAction.Type;
 
 /** apps/web's normalizeTerminalContextText. */
 const normalizeSelection = (text: string) => text.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
@@ -134,6 +147,8 @@ export const MountGhosttyTerminal = Mount.makeStream(
       linksInApp: Schema.Boolean,
       /** A picked menu item the mount has not reported handled; it runs once per `seq`. */
       menuAction: Schema.NullOr(Schema.Struct({ action: TerminalMenuAction, seq: Schema.Number })),
+      /** A find action the mount has not reported; it runs once per `seq`. */
+      findAction: Schema.NullOr(Schema.Struct({ action: TerminalFindAction, seq: Schema.Number })),
     },
   },
   (node: HTMLDivElement, initial, changes) =>
@@ -179,6 +194,10 @@ export const MountGhosttyTerminal = Mount.makeStream(
             // when the terminal mounts belongs to an earlier surface.
             let menuGeneration = 0;
             let appliedSeq = initial.menuAction?.seq ?? 0;
+            let appliedFindSeq = initial.findAction?.seq ?? 0;
+            let findQuery = "";
+            let findMatches: ReadonlyArray<TerminalFindMatch> = [];
+            let findActive = -1;
 
             const write = (data: string, cancelled?: () => boolean) =>
               writeTerminalInput(
@@ -306,6 +325,12 @@ export const MountGhosttyTerminal = Mount.makeStream(
                     if (deletion !== null) return sendKeys(event, deletion);
                     if (isTerminalClearShortcut(event, platform)) {
                       return sendKeys(event, TERMINAL_CLEAR);
+                    }
+                    if (isTerminalFindShortcut(event, platform)) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      report(GhosttyTerminalEvent.RequestedFind());
+                      return false;
                     }
                     return true;
                   },
@@ -529,11 +554,75 @@ export const MountGhosttyTerminal = Mount.makeStream(
               }
             };
 
+            const runFindAction = (action: TerminalFindAction) => {
+              switch (action._tag) {
+                case "Query": {
+                  const matches = surface.findMatches(action.query);
+                  // The newest match first, nearest the prompt.
+                  const active = matches.length - 1;
+                  const match = matches[active];
+                  if (match !== undefined) surface.revealMatch(match, action.query);
+                  else if (findActive >= 0) surface.clearSelection();
+                  findQuery = action.query;
+                  findMatches = matches;
+                  findActive = active;
+                  return;
+                }
+                case "Step": {
+                  if (findQuery.length === 0) return;
+                  // Output since the last step can add or move matches, so search again from the current one.
+                  const current = findMatches[findActive];
+                  const matches = surface.findMatches(findQuery);
+                  const at =
+                    current === undefined
+                      ? -1
+                      : matches.findIndex(
+                          (match) =>
+                            match.row > current.row ||
+                            (match.row === current.row && match.index >= current.index),
+                        );
+                  const after = at === -1 ? matches.length : at;
+                  const found = matches[at];
+                  const exact =
+                    found !== undefined &&
+                    current !== undefined &&
+                    found.row === current.row &&
+                    found.index === current.index;
+                  const next = action.forward ? (exact ? after + 1 : after) : after - 1;
+                  const active =
+                    matches.length === 0 ? -1 : (next + matches.length) % matches.length;
+                  const match = matches[active];
+                  if (match !== undefined) surface.revealMatch(match, findQuery);
+                  findMatches = matches;
+                  findActive = active;
+                  return;
+                }
+                case "Close":
+                  // A selected match would turn the next Ctrl+C into a copy.
+                  if (findActive >= 0) surface.clearSelection();
+                  findQuery = "";
+                  findMatches = [];
+                  findActive = -1;
+                  surface.focus();
+                  return;
+              }
+            };
+
             let scheme = initial.theme;
             let font = `${initial.fontFamily}:${initial.fontSize}`;
             yield* Effect.forkScoped(attach);
             if (initial.menuAction !== null) {
               report(GhosttyTerminalEvent.HandledMenuAction({ seq: initial.menuAction.seq }));
+            }
+            // A new surface has no matches for a query an earlier one searched.
+            if (initial.findAction !== null) {
+              report(
+                GhosttyTerminalEvent.FoundMatches({
+                  seq: initial.findAction.seq,
+                  active: -1,
+                  total: 0,
+                }),
+              );
             }
             if (initial.visible) surface.focus();
             yield* Stream.runForEach(changes, (next) =>
@@ -562,6 +651,18 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   appliedSeq = menuAction.seq;
                   yield* Effect.forkScoped(runMenuAction(menuAction.action, menuGeneration));
                   report(GhosttyTerminalEvent.HandledMenuAction({ seq: menuAction.seq }));
+                }
+                const findAction = next.findAction;
+                if (findAction !== null && findAction.seq !== appliedFindSeq) {
+                  appliedFindSeq = findAction.seq;
+                  runFindAction(findAction.action);
+                  report(
+                    GhosttyTerminalEvent.FoundMatches({
+                      seq: findAction.seq,
+                      active: findActive,
+                      total: findMatches.length,
+                    }),
+                  );
                 }
               }),
             ).pipe(Effect.forkScoped);

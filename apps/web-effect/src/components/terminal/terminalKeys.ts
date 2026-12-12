@@ -58,3 +58,12 @@ export function terminalNavigationShortcutData(event: KeyLike, platform: string)
   if (isMacPlatform(platform) && event.metaKey && !event.altKey && !event.ctrlKey) return moveLine;
   return null;
 }
+
+/** apps/web's isTerminalFindShortcut: Cmd+F on macOS; elsewhere Ctrl+Shift+F, so Ctrl+F still reaches the shell. */
+export function isTerminalFindShortcut(event: KeyLike, platform: string): boolean {
+  if (event.type !== undefined && event.type !== "keydown") return false;
+  if (normalizeEventKey(event.key) !== "f" || event.altKey) return false;
+  return isMacPlatform(platform)
+    ? event.metaKey && !event.ctrlKey && !event.shiftKey
+    : event.ctrlKey && event.shiftKey && !event.metaKey;
+}

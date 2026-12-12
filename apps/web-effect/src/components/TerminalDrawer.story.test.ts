@@ -20,7 +20,7 @@ import {
   TerminalDrawerEvents,
   TerminalDrawerMessage,
 } from "./TerminalDrawer.ts";
-import { GhosttyTerminalEvent } from "./terminal/GhosttyTerminal.ts";
+import { GhosttyTerminalEvent, TerminalFindAction } from "./terminal/GhosttyTerminal.ts";
 import { draftTerminalProps } from "./NewThreadView.ts";
 
 const props = {
@@ -256,4 +256,42 @@ it.effect("a new-thread draft's drawer has what apps/web kept for the draft's th
       .resolve(PersistStoredValue, Component.noop)
       .resolve(PersistStoredValue, Component.noop);
   }),
+);
+
+it.effect(
+  "the find shortcut opens find over its terminal, which searches and steps there, as apps/web (#53160)",
+  () =>
+    Effect.gen(function* () {
+      const s = (yield* opened).keepPending("access");
+      const report = (event: GhosttyTerminalEvent) =>
+        s.send(TerminalDrawerMessage.ReportedTerminal({ terminalId: DEFAULT_TERMINAL_ID, event }));
+      const sentAction = () => s.model.findAction?.action;
+      report(GhosttyTerminalEvent.RequestedFind());
+      assert.deepStrictEqual(s.model.find, {
+        terminalId: DEFAULT_TERMINAL_ID,
+        query: "",
+        active: -1,
+        total: 0,
+        request: 1,
+      });
+      s.send(TerminalDrawerMessage.ChangedFindQuery({ value: "error" }));
+      assert.deepStrictEqual(s.model.findAction, {
+        terminalId: DEFAULT_TERMINAL_ID,
+        action: TerminalFindAction.Query({ query: "error" }),
+        seq: 1,
+      });
+      report(GhosttyTerminalEvent.FoundMatches({ seq: 1, active: 2, total: 3 }));
+      assert.isNull(s.model.findAction);
+      assert.include(s.model.find, { query: "error", active: 2, total: 3 });
+
+      s.send(TerminalDrawerMessage.PressedFindStep({ forward: false }));
+      assert.deepStrictEqual(sentAction(), TerminalFindAction.Step({ forward: false }));
+      // A shortcut pressed again takes focus back without losing the query.
+      report(GhosttyTerminalEvent.RequestedFind());
+      assert.include(s.model.find, { query: "error", request: 2 });
+
+      s.send(TerminalDrawerMessage.ClosedFind());
+      assert.isNull(s.model.find);
+      assert.deepStrictEqual(sentAction(), TerminalFindAction.Close());
+    }),
 );

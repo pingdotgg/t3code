@@ -51,8 +51,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Camera,
-  ChevronDown,
-  ChevronUp,
   EllipsisVertical,
   ExternalLink,
   Link2,
@@ -63,7 +61,6 @@ import {
   RefreshCw,
   RotateCcw,
   Unlink2,
-  X,
 } from "lucide";
 
 import {
@@ -88,6 +85,7 @@ import { HostedBrowserEvent, HostedBrowserPage } from "../desktop/preview/hosted
 import { makeAnnotationVoice } from "../desktop/speech/annotationVoice.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { PanelIcons } from "../panel/panelIcons.ts";
+import { FindBar } from "../FindBar.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import { BrowserAction } from "../../domain/preview.ts";
 import {
@@ -226,21 +224,6 @@ const StopFindInPage = Command.make(
   ({ tabId }) =>
     Effect.promise(() =>
       (desktopBridge?.preview?.stopFindInPage(tabId) ?? Promise.resolve()).catch(() => undefined),
-    ).pipe(Effect.as(Component.noop)),
-);
-
-/** Focuses the find field with its query selected, and again on each find shortcut. */
-const FocusFindField = Mount.make(
-  "t3/PreviewFocusFindField",
-  { args: { request: Schema.Number } },
-  (input: HTMLInputElement, args, changes) =>
-    Stream.runForEach(Stream.concat(Stream.make(args), changes), () =>
-      Effect.sync(() => {
-        // TestHost nodes are not DOM elements.
-        if (typeof input.select !== "function") return;
-        input.focus();
-        input.select();
-      }),
     ).pipe(Effect.as(Component.noop)),
 );
 
@@ -1747,7 +1730,7 @@ export const PreviewSurfaceNoDeps = Html.component({
                 )
             : null,
           h.div.class("relative flex min-h-0 flex-1 bg-background").children(
-            model.find !== null && native ? FindBar(h, model.find, m) : null,
+            model.find !== null && native ? PreviewFindBar(h, model.find, m) : null,
             page ??
               (model.desktopHosted === null
                 ? null
@@ -2709,69 +2692,23 @@ export const PreviewSurface = PreviewSurfaceNoDeps.pipe(
 );
 
 /** apps/web's PreviewFindBar over the page: the query, its match count, and its steps. */
-const FindBar = (
+const PreviewFindBar = (
   h: Html.H<PreviewSurfaceMessage>,
   find: NonNullable<PreviewSurfaceModel["find"]>,
   m: M,
 ) => {
   const hasQuery = find.query.length > 0;
-  const noResults = hasQuery && find.counted && find.matches === 0;
-  const navigationDisabled = !find.counted || find.matches === 0;
-  const step = (label: string, icon: LucideIconNode, message: PreviewSurfaceMessage) =>
-    Button(h, { variant: "ghost", size: "icon-xs", disabled: navigationDisabled, onPress: message })
-      .attr("aria-label", label)
-      .children(LucideIcon(h, icon, { size: 14 }));
-  return h.div
-    .key("find")
-    .attr("role", "search")
-    .attr("aria-label", m(msg("Find in page")))
-    .class(
-      "pointer-events-auto absolute top-3 right-3 z-40 flex h-9 w-[min(22rem,calc(100%-1.5rem))] items-center gap-1 rounded-lg border border-border bg-popover ps-3 pe-1 text-popover-foreground shadow-lg",
-    )
-    .children(
-      h.input
-        .attr("type", "search")
-        .attr("aria-label", m(msg("Find in page")))
-        .attr("placeholder", m(msg("Find in page")))
-        .attr("maxlength", "200")
-        .attr("spellcheck", "false")
-        .attr("autocomplete", "off")
-        .class("min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-placeholder")
-        .onMount(FocusFindField({ request: find.request }))
-        .value(find.query)
-        .on("input", ({ value }) => PreviewSurfaceMessage.ChangedFindQuery({ value }))
-        .on(
-          "keydown",
-          (press) =>
-            press.composing
-              ? undefined
-              : press.key === "Enter"
-                ? PreviewSurfaceMessage.PressedFindStep({ forward: !press.shift })
-                : press.key === "Escape"
-                  ? PreviewSurfaceMessage.ClosedFind()
-                  : undefined,
-          { preventDefault: true },
-        ),
-      h.span
-        .attr("aria-live", "polite")
-        .class(
-          `min-w-10 text-center text-xs tabular-nums ${noResults ? "text-destructive" : "text-muted-foreground"}`,
-        )
-        .children(
-          hasQuery && find.counted ? `${find.matches === 0 ? 0 : find.active}/${find.matches}` : "",
-        ),
-      step(
-        m(msg("Previous match")),
-        ChevronUp,
-        PreviewSurfaceMessage.PressedFindStep({ forward: false }),
-      ),
-      step(
-        m(msg("Next match")),
-        ChevronDown,
-        PreviewSurfaceMessage.PressedFindStep({ forward: true }),
-      ),
-      Button(h, { variant: "ghost", size: "icon-xs", onPress: PreviewSurfaceMessage.ClosedFind() })
-        .attr("aria-label", m(msg("Close find")))
-        .children(LucideIcon(h, X, { size: 14 })),
-    );
+  return FindBar(h, {
+    label: m(msg("Find in page")),
+    query: find.query,
+    countLabel:
+      hasQuery && find.counted ? `${find.matches === 0 ? 0 : find.active}/${find.matches}` : "",
+    noResults: hasQuery && find.counted && find.matches === 0,
+    navigationDisabled: !find.counted || find.matches === 0,
+    request: find.request,
+    onQuery: (value) => PreviewSurfaceMessage.ChangedFindQuery({ value }),
+    onStep: (forward) => PreviewSurfaceMessage.PressedFindStep({ forward }),
+    onClose: PreviewSurfaceMessage.ClosedFind(),
+    m,
+  });
 };

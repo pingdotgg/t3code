@@ -65,8 +65,11 @@ import { APPS_WEB_TERMINAL_KEY, terminalFromAppsWeb } from "./terminal/appsWebTe
 import {
   GhosttyTerminalEvent,
   MountGhosttyTerminal,
+  TerminalFindAction,
   TerminalMenuAction,
 } from "./terminal/GhosttyTerminal.ts";
+import { FindBar } from "./FindBar.ts";
+import { clampFindIndex } from "./thread/threadFind.ts";
 import { GetTerminalAccess, type TerminalAccess } from "./terminal/GetTerminalAccess.ts";
 import { LiveTerminalSessions, type TerminalSessions } from "./terminal/LiveTerminalSessions.ts";
 import { terminalContextRecord } from "./terminal/terminalContext.ts";
@@ -169,6 +172,22 @@ export const TerminalDrawerModel = Schema.Struct({
   ),
   /** The last `seq` given to a menu action. */
   menuSeq: Schema.Number,
+  /** apps/web's terminal find bar, open over one terminal; `active` is -1 without a match. */
+  find: Schema.NullOr(
+    Schema.Struct({
+      terminalId: Schema.String,
+      query: Schema.String,
+      active: Schema.Number,
+      total: Schema.Number,
+      request: Schema.Number,
+    }),
+  ),
+  /** A find action, until the terminal's mount reports its matches. */
+  findAction: Schema.NullOr(
+    Schema.Struct({ terminalId: Schema.String, action: TerminalFindAction, seq: Schema.Number }),
+  ),
+  /** The last `seq` given to a find action. */
+  findSeq: Schema.Number,
   /** apps/web's terminalCloseConfirm: the terminal waiting on its close question. */
   confirmingClose: ConfirmDialog.State(Schema.String),
   /** The server's last listing of this thread's terminals, which reconciling compares against. */
@@ -199,6 +218,9 @@ export const TerminalDrawerMessage = UiSchema.TaggedEnum({
   RequestedCloseTooltip: { id: Schema.String },
   PickedMenuItem: { value: Schema.String },
   DismissedMenu: {},
+  ChangedFindQuery: { value: Schema.String },
+  PressedFindStep: { forward: Schema.Boolean },
+  ClosedFind: {},
   /** The parent named a terminal to show, such as the worktree setup script's. */
   ChangedRevealTerminal: { terminalId: Schema.String },
 });
@@ -367,6 +389,7 @@ const closeTerminal = (
 ) =>
   applyLayout($, withoutTerminal(layoutOf($.model), terminalId), {
     ...patch,
+    ...($.model.find?.terminalId === terminalId ? { find: null } : {}),
     closing: $.model.closing.includes(terminalId)
       ? $.model.closing
       : [...$.model.closing, terminalId],
@@ -579,6 +602,9 @@ export const TerminalDrawer = Html.component({
         menu: null,
         menuAction: null,
         menuSeq: 0,
+        find: null,
+        findAction: null,
+        findSeq: 0,
         confirmingClose: null,
         observed: null,
         closing: [],
@@ -604,6 +630,33 @@ export const TerminalDrawer = Html.component({
         return GhosttyTerminalEvent.match(event, {
           HandledMenuAction: ({ seq }) =>
             $.model.menuAction?.seq === seq ? $.evolve({ menuAction: null }) : $,
+          RequestedFind: () => {
+            const open = $.model.find;
+            if (open?.terminalId === terminalId) {
+              return $.evolve({ find: { ...open, request: open.request + 1 } });
+            }
+            // One bar at a time: the other terminal's closes, clearing its shown match.
+            const find = { terminalId, query: "", active: -1, total: 0, request: 1 };
+            return open === null
+              ? $.evolve({ find })
+              : $.evolve({
+                  find,
+                  findAction: {
+                    terminalId: open.terminalId,
+                    action: TerminalFindAction.Close(),
+                    seq: $.model.findSeq + 1,
+                  },
+                  findSeq: $.model.findSeq + 1,
+                });
+          },
+          FoundMatches: ({ seq, active, total }) => {
+            if ($.model.findAction?.seq !== seq) return $;
+            const find = $.model.find;
+            return $.evolve({
+              findAction: null,
+              find: find?.terminalId === terminalId ? { ...find, active, total } : find,
+            });
+          },
           ChangedStatus: ({ status }) => {
             if (status === "running") return $.evolve({ error: null });
             // apps/web: the terminal has said why it ended; now its tab closes, unasked.
@@ -656,6 +709,44 @@ export const TerminalDrawer = Html.component({
         });
       },
       DismissedMenu: ($) => $.evolve({ menu: null }),
+      ChangedFindQuery: ($, { value }) => {
+        const find = $.model.find;
+        if (find === null) return $;
+        return $.evolve({
+          find: { ...find, query: value },
+          findAction: {
+            terminalId: find.terminalId,
+            action: TerminalFindAction.Query({ query: value }),
+            seq: $.model.findSeq + 1,
+          },
+          findSeq: $.model.findSeq + 1,
+        });
+      },
+      PressedFindStep: ($, { forward }) => {
+        const find = $.model.find;
+        if (find === null || find.query.length === 0) return $;
+        return $.evolve({
+          findAction: {
+            terminalId: find.terminalId,
+            action: TerminalFindAction.Step({ forward }),
+            seq: $.model.findSeq + 1,
+          },
+          findSeq: $.model.findSeq + 1,
+        });
+      },
+      ClosedFind: ($) => {
+        const find = $.model.find;
+        if (find === null) return $;
+        return $.evolve({
+          find: null,
+          findAction: {
+            terminalId: find.terminalId,
+            action: TerminalFindAction.Close(),
+            seq: $.model.findSeq + 1,
+          },
+          findSeq: $.model.findSeq + 1,
+        });
+      },
       PickedMenuItem: ($, { value }) => {
         const menu = $.model.menu;
         if (menu === null || !isMenuAction(value)) return $.evolve({ menu: null });
@@ -1126,12 +1217,37 @@ export const TerminalDrawer = Html.component({
                       model.menuAction?.terminalId === terminalId
                         ? { action: model.menuAction.action, seq: model.menuAction.seq }
                         : null,
+                    findAction:
+                      model.findAction?.terminalId === terminalId
+                        ? { action: model.findAction.action, seq: model.findAction.seq }
+                        : null,
                   }).pipe(
                     Mount.map((event) =>
                       TerminalDrawerMessage.ReportedTerminal({ terminalId, event }),
                     ),
                   ),
                 ),
+              model.find?.terminalId === terminalId
+                ? FindBar(h, {
+                    label: m(msg("Find in terminal")),
+                    query: model.find.query,
+                    countLabel:
+                      model.find.query.length === 0
+                        ? ""
+                        : model.find.total <= 0
+                          ? "0/0"
+                          : `${clampFindIndex(model.find.active, model.find.total) + 1}/${model.find.total}`,
+                    noResults: model.find.query.length > 0 && model.find.total === 0,
+                    navigationDisabled: model.find.total === 0,
+                    request: model.find.request,
+                    onQuery: (value) => TerminalDrawerMessage.ChangedFindQuery({ value }),
+                    onStep: (forward) => TerminalDrawerMessage.PressedFindStep({ forward }),
+                    onClose: TerminalDrawerMessage.ClosedFind(),
+                    // Over the drawer's split, new and close buttons, which share this corner.
+                    className: "top-2 right-2",
+                    m,
+                  })
+                : null,
             )
         );
       };
