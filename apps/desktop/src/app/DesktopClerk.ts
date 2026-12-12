@@ -1,4 +1,6 @@
 import { createClerkBridge } from "@clerk/electron";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.access has no execute check.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeURL from "node:url";
 import { storage } from "@clerk/electron/storage";
 import * as Context from "effect/Context";
@@ -237,6 +239,24 @@ export const make = Effect.gen(function* () {
               Option.getOrUndefined(mainWindow),
             );
             if (response === 0 && options?.relaunch) {
+              const launcherReady = yield* Effect.tryPromise({
+                try: async () => {
+                  await NodeFSP.access(targetExecPath, NodeFSP.constants.X_OK);
+                  return (await NodeFSP.stat(targetExecPath)).isFile();
+                },
+                catch: () => "LauncherUnavailable" as const,
+              }).pipe(Effect.orElseSucceed(() => false));
+              if (!launcherReady) {
+                yield* electronDialog.showErrorBox(
+                  m(msg`Can't switch to ${{ requestedApp }}`),
+                  m(
+                    msg(
+                      "Check that the app is still installed and you have permission to open it.",
+                    ),
+                  ),
+                );
+                return;
+              }
               switching = true;
               yield* options.relaunch(`switch channel to ${requestedApp}`, targetExecPath);
             }

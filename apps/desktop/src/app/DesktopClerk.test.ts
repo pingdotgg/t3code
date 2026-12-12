@@ -71,6 +71,7 @@ const layerDesktopClerk = (
   },
   listeners = new Map<string, (...args: unknown[]) => void>(),
   stateDir = clerkStateDir,
+  pathLayer = NodePathLayer.layerPosix,
 ) => {
   const branding = DesktopEnvironment.resolveDesktopAppBranding({
     isDevelopment,
@@ -115,7 +116,7 @@ const layerDesktopClerk = (
   return DesktopClerk.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NodePathLayer.layerPosix,
+        pathLayer,
         Layer.succeed(DesktopEnvironment.DesktopEnvironment, environment),
         Layer.succeed(ElectronApp.ElectronApp, electronApp),
         Layer.succeed(ElectronShell.ElectronShell, shell),
@@ -314,7 +315,8 @@ describe("DesktopClerk", () => {
       Effect.sync(() => relaunched.resolve([reason, execPath])),
     );
     const messages: Array<unknown> = [];
-    const responses = [1, 0];
+    const responses = [1, 0, 0];
+    const errorShown = Promise.withResolvers<readonly [string, string]>();
     const electronApp = {
       whenReady: Effect.void,
       on: (name: string, listener: (...args: unknown[]) => void) =>
@@ -326,6 +328,8 @@ describe("DesktopClerk", () => {
           messages.push([options, owner]);
           return { response: responses.shift() ?? 1, checkboxChecked: false };
         }),
+      showErrorBox: (title: string, content: string) =>
+        Effect.sync(() => errorShown.resolve([title, content])),
     } as unknown as ElectronDialog.ElectronDialog["Service"];
     const electronWindow = {
       currentMainOrFirst: Effect.succeedSome(mainWindow),
@@ -334,7 +338,7 @@ describe("DesktopClerk", () => {
     const nightly = {
       stageLabel: "Nightly",
       displayName: "T3 Code (Nightly)",
-      execPath: "/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code (Nightly)",
+      execPath: NodePath.join(clerkStateDir, "T3 Code (Nightly)"),
     };
 
     return Effect.gen(function* () {
@@ -359,6 +363,16 @@ describe("DesktopClerk", () => {
       yield* Effect.yieldNow;
       assert.equal(relaunch.mock.calls.length, 0);
 
+      // A missing launcher keeps this channel running and lets the user retry.
+      listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
+      assert.deepEqual(yield* Effect.promise(() => errorShown.promise), [
+        "Can't switch to T3 Code (Nightly)",
+        "Check that the app is still installed and you have permission to open it.",
+      ]);
+      yield* Effect.yieldNow;
+      assert.equal(relaunch.mock.calls.length, 0);
+      NodeFS.writeFileSync(nightly.execPath, "", { mode: 0o755 });
+
       // Confirm relaunches into the requested channel and keeps the guard set while shutting down.
       listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
       assert.deepEqual(yield* Effect.promise(() => relaunched.promise), [
@@ -367,7 +381,7 @@ describe("DesktopClerk", () => {
       ]);
       listeners.get("second-instance")!({}, ["nightly"], "/tmp", nightly);
       yield* Effect.yieldNow;
-      assert.equal(messages.length, 2);
+      assert.equal(messages.length, 3);
       assert.deepEqual(messages[0], [
         {
           type: "question",
@@ -382,7 +396,18 @@ describe("DesktopClerk", () => {
       ]);
     }).pipe(
       Effect.scoped,
-      Effect.provide(layerDesktopClerk(false, [], "linux", undefined, undefined, listeners)),
+      Effect.provide(
+        layerDesktopClerk(
+          false,
+          [],
+          "linux",
+          undefined,
+          undefined,
+          listeners,
+          clerkStateDir,
+          NodePathLayer.layer,
+        ),
+      ),
       Effect.provideService(HostProcess.Environment, { APPIMAGE: "/opt/T3-Beta.AppImage" }),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(ElectronDialog.ElectronDialog, electronDialog),
