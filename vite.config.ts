@@ -675,9 +675,12 @@ export default defineConfig({
         rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
       },
       {
-        // The server and every client load a forge's shared definition, so a UI runtime
+        // The server and every client load a forge's or tracker's shared module, so a UI runtime
         // imported there would break the server; client-only forge code goes in `src/client/`.
-        files: ["packages/source-control-*/src/shared/**"],
+        files: [
+          "packages/source-control-*/src/shared/**",
+          "packages/issue-tracker-*/src/shared/**",
+        ],
         rules: {
           "eslint/no-restricted-imports": [
             "error",
@@ -702,9 +705,10 @@ export default defineConfig({
                     "../../../server/*",
                     "@t3tools/source-control-*/client/*",
                     "@t3tools/source-control-*/server/*",
+                    "@t3tools/issue-tracker-*/server/*",
                   ],
                   message:
-                    "Shared forge definitions load on the server and every client; keep UI and server code out.",
+                    "Shared forge and tracker modules load on the server and every client; keep UI and server code out.",
                 },
               ],
             },

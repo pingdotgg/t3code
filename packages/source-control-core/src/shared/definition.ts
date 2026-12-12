@@ -1,4 +1,5 @@
 import {
+  type IssueTrackerKind,
   type PullRequestAction,
   type PullRequestActor,
   type PullRequestReviewVerdict,
@@ -43,6 +44,13 @@ export interface IssueLink {
   /** An equivalent binding scope when the provider allows another spelling in URLs. */
   readonly scopeAlias?: string;
   readonly key: string;
+}
+
+/** How clients recognize a standalone tracker's issue links without loading its server driver. */
+export interface StandaloneIssueLinkDefinition {
+  readonly kind: IssueTrackerKind;
+  readonly parseIssueUrl: (url: URL) => (IssueLink & { readonly workspace: string }) | null;
+  readonly mayContainIssueUrl: (text: string) => boolean;
 }
 
 export interface ParsedChangeRequestUrl extends ChangeRequestLink {
