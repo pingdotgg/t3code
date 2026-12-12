@@ -1,6 +1,7 @@
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  PROJECT_TRACKED_FOLDERS_MAX,
   repositoryRewindCheckpoint,
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
   type TaskFolder,
@@ -667,6 +668,9 @@ export interface WorktreeRepositorySelection {
   readonly label: string;
   /** Nothing is selected only because the project tracks too many to take them all by default. */
   readonly needsChoice: boolean;
+  /** A launch takes at most `PROJECT_TRACKED_FOLDERS_MAX` repositories; past it, none is added. */
+  readonly canSelectMore: boolean;
+  readonly canSelectAll: boolean;
   /**
    * What the launch sends as `workspaceStrategy.repositories`. Undefined until the user chooses,
    * so the server applies its own default.
@@ -694,6 +698,8 @@ export function resolveWorktreeRepositorySelection(
       selected,
       label: resolve(msg("Repositories")),
       needsChoice: false,
+      canSelectMore: false,
+      canSelectAll: false,
       strategyRepositories: chosen?.map((path) => ({ path })),
     };
   }
@@ -723,6 +729,8 @@ export function resolveWorktreeRepositorySelection(
               )}`,
             ),
     needsChoice,
+    canSelectMore: selected.length < PROJECT_TRACKED_FOLDERS_MAX,
+    canSelectAll: selected.length < choices.length && choices.length <= PROJECT_TRACKED_FOLDERS_MAX,
     strategyRepositories: chosen === undefined ? undefined : selected.map((path) => ({ path })),
   };
 }

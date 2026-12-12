@@ -391,32 +391,38 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
 
 /**
  * The found repositories, then the folders someone added. Someone chose the added ones, so the
- * found ones give way when both do not fit.
+ * found ones give way when both do not fit in `limit`.
  */
 export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
+  limit: number = PROJECT_TRACKED_FOLDERS_MAX,
 ): ReadonlyArray<ProjectTrackedFolder> => {
   const found = new Set(discovered.map((folder) => folder.path));
   const added = trackedFolders
     .filter((folder) => folder.discovered !== true && !found.has(folder.path))
     .slice(0, PROJECT_TRACKED_FOLDERS_MAX);
-  return [...discovered.slice(0, PROJECT_TRACKED_FOLDERS_MAX - added.length), ...added];
+  return [...discovered.slice(0, limit - added.length), ...added];
 };
 
 /**
  * Every folder a project works in besides its own: the repositories found inside it now, then
  * the folders someone added. Read from disk each time, so a clone or a removal shows at once.
+ * The default `limit` bounds what the project record and a thread in the project folder carry;
+ * a worktree takes only the repositories chosen for it, so choosing them reads every one.
  */
-export const projectFolders = Effect.fn("WorkspaceFolders.projectFolders")(function* (project: {
-  readonly workspaceRoot: string;
-  readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-}): Effect.fn.Return<
-  ReadonlyArray<ProjectTrackedFolder>,
-  never,
-  FileSystem.FileSystem | Path.Path
-> {
-  return mergeProjectFolders(yield* discoverFolders(project.workspaceRoot), project.trackedFolders);
+export const projectFolders = Effect.fn("WorkspaceFolders.projectFolders")(function* (
+  project: {
+    readonly workspaceRoot: string;
+    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
+  },
+  limit: number = PROJECT_TRACKED_FOLDERS_MAX,
+): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
+  return mergeProjectFolders(
+    yield* discoverFolders(project.workspaceRoot),
+    project.trackedFolders,
+    limit,
+  );
 });
 
 /** Whether two tracked lists name the same folders in the same order. */
@@ -461,11 +467,14 @@ const make = Effect.gen(function* () {
 
   const classifyAll = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
     Effect.forEach(folders, classify, { concurrency: DETECTION_CONCURRENCY });
-  const foldersOf = (project: {
-    readonly workspaceRoot: string;
-    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-  }) =>
-    projectFolders(project).pipe(
+  const foldersOf = (
+    project: {
+      readonly workspaceRoot: string;
+      readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
+    },
+    limit?: number,
+  ) =>
+    projectFolders(project, limit).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
@@ -540,7 +549,7 @@ const make = Effect.gen(function* () {
       ]),
     );
     const found = yield* Effect.forEach(
-      yield* foldersOf(project.value),
+      yield* foldersOf(project.value, Number.POSITIVE_INFINITY),
       Effect.fnUntraced(function* (folder) {
         if (recorded.has(folder.path) || !isWithinRoot(path, folder.path, taskFolder.anchor))
           return [];
@@ -640,7 +649,7 @@ const make = Effect.gen(function* () {
   const list: WorkspaceFolders["Service"]["list"] = Effect.fn("WorkspaceFolders.list")(
     function* (input) {
       const project = yield* readProject(input.projectId);
-      const folders = yield* classifyAll(yield* foldersOf(project));
+      const folders = yield* classifyAll(yield* foldersOf(project, Number.POSITIVE_INFINITY));
       return {
         folders: yield* Effect.forEach(
           folders,

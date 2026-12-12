@@ -32,7 +32,7 @@ T3 Code automatically discovers every Git repository inside the project folder�
 
 **New worktree** creates a thread folder matching the project layout, giving each selected repository its own worktree on the thread's branch.
 
-- Choose repositories from the repositories control next to the workspace picker before sending (all repos are selected by default when there are 8 or fewer; none when more; repos with no commits are excluded).
+- Choose repositories from the repositories control next to the workspace picker before sending (all repos are selected by default when there are 8 or fewer; none when more; repos with no commits are excluded). One worktree thread starts with up to 128 repositories.
 - Add more repositories to a running thread from **Other repositories…** (web/desktop) or the mobile Git sheet.
 - Each repository branches from the thread's base branch if it has one, otherwise its own default branch.
 - In a plain project folder, files outside repositories are linked (shared) rather than copied—editing them affects all threads.
