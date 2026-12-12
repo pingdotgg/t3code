@@ -5149,6 +5149,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   it.effect.each([
     "recover",
+    "restart-numbering",
     "late-interrupt",
     "stalled-interrupt",
     "repeated-interrupt",
@@ -5185,6 +5186,25 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               message: "Selected model is at capacity. Please try a different model.",
               codexErrorInfo: "serverOverloaded",
             };
+      const capacityNotice = (
+        turn: number,
+        attempt: number,
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        frame: {
+          method: "error",
+          params: {
+            threadId: nativeThreadId,
+            turnId: nativeTurnId(turn),
+            willRetry: true,
+            error: {
+              message: `Reconnecting... ${attempt}/5`,
+              additionalDetails: "Selected model is at capacity. Please try a different model.",
+              codexErrorInfo: "serverOverloaded",
+            },
+          },
+        },
+      });
       const failureEntries = (attempt: number): Array<CodexReplay.CodexAppServerReplayEntry> => [
         ...(isInterrupt(attempt)
           ? [
@@ -5213,6 +5233,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           : []),
         {
           type: "emit_inbound",
+          afterMs: outcome === "restart-numbering" ? 340_000 : 0,
           frame: {
             method: "error",
             params: {
@@ -5258,6 +5279,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           { type: "emit_inbound", frame: { id: 4, result: {} } },
         );
       }
+      if (outcome === "restart-numbering") entries.push(capacityNotice(0, 5));
       entries.push(
         ...(outcome === "completion-only" ? failureEntries(0).slice(1) : failureEntries(0)),
       );
@@ -5397,7 +5419,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }
         if (outcome === "exhaust" || outcome === "repeated-interrupt")
           entries.push(...failureEntries(attempt));
+        if (outcome === "restart-numbering") entries.push(capacityNotice(attempt, 1));
         if (
+          outcome === "restart-numbering" ||
           outcome === "recover" ||
           outcome === "late-interrupt" ||
           outcome === "keep-changed-tier" ||
@@ -5407,6 +5431,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ) {
           entries.push({
             type: "emit_inbound",
+            afterMs: outcome === "restart-numbering" ? 352_000 : 0,
             frame: {
               method: "turn/completed",
               params: {
@@ -5509,6 +5534,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           }) ?? Effect.void
         );
       }
+      if (outcome === "restart-numbering") {
+        yield* Queue.take(milestones);
+        yield* TestClock.adjust("340 seconds");
+      }
       for (let attempt = 1; attempt <= Math.max(retries, 1); attempt++) {
         const milestone = yield* Queue.take(milestones);
         assert.equal(milestone.type, "turn_item.updated");
@@ -5581,6 +5610,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           }
         }
       }
+      if (outcome === "restart-numbering") {
+        yield* TestClock.adjust("352 seconds");
+      }
       yield* harness.awaitTerminal(1);
       if (outcome === "new-run") {
         assert.equal((yield* Queue.take(milestones)).type, "turn.terminal");
@@ -5598,7 +5630,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const terminal = harness.terminalEvents()[0];
       assert.equal(
         terminal?.status,
-        outcome === "recover" ||
+        outcome === "restart-numbering" ||
+          outcome === "recover" ||
           outcome === "late-interrupt" ||
           outcome === "keep-changed-tier" ||
           outcome === "completion-only" ||

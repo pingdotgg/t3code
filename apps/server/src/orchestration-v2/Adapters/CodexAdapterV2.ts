@@ -8417,9 +8417,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   (yield* resolveItemOrdinal(context, codexFailureItemKey(context))),
                 id: previous === undefined ? codexFailureItemId(context) : previous.id,
                 startedAt: previous?.startedAt ?? now,
+                // A replacement has its own retry numbering. Keep the deadline until
+                // Codex actually reports progress on that native turn.
                 ...(previous?.capacityProgress === undefined
                   ? {}
-                  : { capacityProgress: previous.capacityProgress }),
+                  : { capacityProgress: { attempt: 0, at: previous.capacityProgress.at } }),
               };
               yield* Ref.update(providerRetries, (current) =>
                 new Map(current).set(context.providerTurnId, state),
