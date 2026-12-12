@@ -3398,7 +3398,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             handed = true;
             yield* handPreparedCompaction(
               {
-                sessionFile,
+                // The extension compares against Pi's own, possibly cwd-relative, session path.
+                sessionFile: recordString(now, "sessionFile") ?? sessionFile,
                 model: modelKey,
                 leafId,
                 summary,
