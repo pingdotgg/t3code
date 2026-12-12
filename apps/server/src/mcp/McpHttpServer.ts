@@ -88,6 +88,8 @@ import { CompanyChannelsToolkit } from "./toolkits/companyChannels/tools.ts";
 import * as CompanyChannelsHandlers from "./toolkits/companyChannels/handlers.ts";
 import { ConnectorsToolkit } from "./toolkits/connectors/tools.ts";
 import * as ConnectorsHandlers from "./toolkits/connectors/handlers.ts";
+import { WebsiteAccessToolkit } from "./toolkits/websiteAccess/tools.ts";
+import * as WebsiteAccessHandlers from "./toolkits/websiteAccess/handlers.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -1589,6 +1591,11 @@ const layerCompanyChannelsToolkit = toolkitRegistration(
 
 const layerConnectorsToolkit = toolkitRegistration(ConnectorsToolkit, ConnectorsHandlers.layer);
 
+export const layerWebsiteAccessToolkit = toolkitRegistration(
+  WebsiteAccessToolkit,
+  WebsiteAccessHandlers.layer,
+);
+
 const layerCompanyBrainToolkit = toolkitRegistration(
   CompanyBrainToolkit,
   CompanyBrainHandlers.layer,
@@ -1683,6 +1690,7 @@ export const layerTools = Layer.mergeAll(
   layerAgentBridgeToolkit,
   layerCompanyChannelsToolkit,
   layerConnectorsToolkit,
+  layerWebsiteAccessToolkit,
   layerCompanyBrainToolkit,
 );
 

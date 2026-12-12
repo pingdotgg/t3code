@@ -17,6 +17,7 @@ import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { CompanyBrain } from "../companyBrain/CompanyBrain.ts";
 import { CompanyChannels } from "../companyChannels/CompanyChannels.ts";
 import { Connectors } from "../connectors/Connectors.ts";
+import { WebsiteAccessService } from "../t4/websiteAccess/WebsiteAccessService.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -77,6 +78,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(WorkspaceFileSystem)({}),
   Layer.mock(CompanyChannels)({}),
   Layer.mock(Connectors)({}),
+  Layer.mock(WebsiteAccessService)({}),
   Layer.mock(CompanyBrain)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
