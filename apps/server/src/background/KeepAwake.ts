@@ -183,8 +183,7 @@ export class KeepAwakeInhibitorDenied extends Schema.TaggedError<KeepAwakeInhibi
 
 const isKeepAwakeInhibitorDenied = Schema.is(KeepAwakeInhibitorDenied);
 
-// A denial is remembered until the setting is turned off or the server restarts, so later work
-// does not respawn the inhibitor.
+// A denial is remembered until the server restarts, so later work does not respawn the inhibitor.
 export const holdInhibitor = Effect.fn("KeepAwake.holdInhibitor")(function* (
   holdOnce: Effect.Effect<
     void,
@@ -279,7 +278,6 @@ export const layer = Layer.effectDiscard(
       Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
       Stream.retry(backoff),
     );
-    const denied = yield* Ref.make(false);
     const enabled = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;
@@ -292,9 +290,6 @@ export const layer = Layer.effectDiscard(
           Stream.map(changes, (value) => value.keepAwakeWhileAgentsWork),
         );
       }),
-    ).pipe(
-      // Turning the setting off lets the next time it is on ask the host again after a denial.
-      Stream.tap((on) => (on ? Effect.void : Ref.set(denied, false))),
     );
 
     const askPasswordUnsupported = yield* Ref.make(false);
@@ -348,6 +343,7 @@ export const layer = Layer.effectDiscard(
       });
     }).pipe(Effect.scoped);
     const holdOnce = spawnOnce.pipe(Effect.andThen(spawnOnce));
+    const denied = yield* Ref.make(false);
     const hold = holdInhibitor(holdOnce, denied);
 
     yield* forkParked(
