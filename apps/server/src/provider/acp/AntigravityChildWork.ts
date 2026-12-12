@@ -51,6 +51,39 @@ const MAX_INBOX_DIRECTORY_FILES = 16_384;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
 
+const ANTIGRAVITY_READ_TOOL_PATH_KEYS = [
+  "Path",
+  "AbsolutePath",
+  "File",
+  "DirectoryPath",
+  "path",
+  "file_path",
+  "filePath",
+] as const;
+
+const ANTIGRAVITY_SEARCH_TOOL_PATH_KEYS = [
+  "SearchPath",
+  "SearchDirectory",
+  "DirectoryPath",
+  "path",
+  "Path",
+] as const;
+
+export const ANTIGRAVITY_READ_PERMISSION_PATH_KEYS = [
+  ...new Set([
+    ...ANTIGRAVITY_READ_TOOL_PATH_KEYS,
+    ...ANTIGRAVITY_SEARCH_TOOL_PATH_KEYS,
+    "absolute_path",
+    "directory_path",
+    "search_path",
+    "search_directory",
+    "TargetFile",
+    "target_file",
+    "TargetDirectory",
+    "target_directory",
+  ]),
+] as const;
+
 /** T3's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
 
@@ -556,15 +589,7 @@ function transcriptToolCallToAcpState(input: {
   const lower = name.toLowerCase();
 
   if (READ_TOOL_NAMES.has(lower)) {
-    const targetPath = stringField(rawInput, [
-      "Path",
-      "AbsolutePath",
-      "File",
-      "DirectoryPath",
-      "path",
-      "file_path",
-      "filePath",
-    ]);
+    const targetPath = stringField(rawInput, ANTIGRAVITY_READ_TOOL_PATH_KEYS);
     return {
       projectedStatus,
       toolCall: {
@@ -663,13 +688,7 @@ function transcriptToolCallToAcpState(input: {
 
   if (FILE_SEARCH_TOOL_NAMES.has(lower)) {
     const query = stringField(rawInput, ["Query", "Pattern", "query", "pattern"]);
-    const searchPath = stringField(rawInput, [
-      "SearchPath",
-      "SearchDirectory",
-      "DirectoryPath",
-      "path",
-      "Path",
-    ]);
+    const searchPath = stringField(rawInput, ANTIGRAVITY_SEARCH_TOOL_PATH_KEYS);
     const normalizedInput = {
       ...sanitizedInputRecord,
       ...(query === undefined ? {} : { query, pattern: query }),

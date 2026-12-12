@@ -32,6 +32,7 @@ import {
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
+  ANTIGRAVITY_READ_PERMISSION_PATH_KEYS,
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
@@ -168,7 +169,6 @@ export function makeAntigravityAcpAdapterFlavor(
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
-    options.host.paths.attachmentsDir,
   ];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
@@ -356,13 +356,18 @@ export function makeAntigravityAcpAdapterFlavor(
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
+    // agy subagents can request client reads before start_subagent registers their session ID.
+    fallbackUnregisteredSubagentAttachments: true,
+    readPermissionPathKeys: ANTIGRAVITY_READ_PERMISSION_PATH_KEYS,
     clientFileSystem: {
-      readTextFile: (request, cwd, extraRoots) =>
+      readTextFile: (request, cwd, extraRoots, canReadAttachment) =>
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
           cwd,
           allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
+          attachmentsDir: options.host.paths.attachmentsDir,
+          isAllowedAttachment: canReadAttachment,
           request,
         }),
     },
