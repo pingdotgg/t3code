@@ -1,8 +1,4 @@
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
-import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
-import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
-import { PullRequestInlineCommentScreen } from "./features/pull-requests/PullRequestInlineCommentScreen";
-import { PullRequestDiscussionScreen } from "./features/pull-requests/PullRequestDiscussionScreen";
 import { createWorkspaceStackNavigator } from "./features/layout/createWorkspaceStackNavigator";
 import {
   createPathConfigForStaticNavigation,
@@ -13,7 +9,7 @@ import {
 } from "@react-navigation/native";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
-import type { ReactNode } from "react";
+import { createElement, type ComponentType, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -30,132 +26,17 @@ import {
 } from "./features/home/home-route-visibility";
 import { AndroidWorkspaceTabsProvider } from "./features/layout/workspace/AndroidWorkspaceTabsProvider";
 import {
-  PullRequestRouteScreen,
-  PullRequestFileRouteScreen,
-} from "./features/pull-requests/PullRequestRouteScreen";
-import { PullRequestFilesSheet } from "./features/pull-requests/PullRequestFiles";
-import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestReviewSheet";
-import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
-import { PullRequestLabelsScreen } from "./features/pull-requests/PullRequestLabelsScreen";
-import { PullRequestEditScreen } from "./features/pull-requests/PullRequestEditScreen";
-import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen";
-import { IssueAssigneesScreen } from "./features/issues/IssueAssigneesScreen";
-import { IssueEditScreen } from "./features/issues/IssueEditScreen";
-import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
-import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
-import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
-import {
   RenderErrorBoundary,
   RenderFailureView,
   type RenderFailureProps,
 } from "./components/RenderErrorBoundary";
-import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
-import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
-import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
-import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
 import {
   HardwareKeyboardCommandOverlay,
   HardwareKeyboardCommandProvider,
 } from "./features/keyboard/HardwareKeyboardCommandProvider";
-import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentComposerSheet";
-import { ReviewSheet } from "./features/review/ReviewSheet";
-import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
-import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
-import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
-import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScreen";
-import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
-import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
-import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
-import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
-import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
-import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
-import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
-import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
-import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
-import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
-import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
-import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
-import {
-  FullscreenThreadRouteScreen,
-  ThreadRouteScreen,
-} from "./features/threads/ThreadRouteScreen";
-import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
-import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
-import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
-import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
-import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
-import {
-  AddProjectLocalRoute,
-  ThreadWorkspaceFolderRoute,
-} from "./features/projects/AddProjectLocalRoute";
-import { AddProjectNewRoute } from "./features/projects/AddProjectNewRoute";
-import { AddProjectRepositoryRoute } from "./features/projects/AddProjectRepositoryRoute";
-import { AddProjectSourceRoute } from "./features/projects/AddProjectSourceRoute";
-import {
-  NewTaskBranchPickerRouteScreen,
-  NewTaskEnvironmentPickerRouteScreen,
-  NewTaskRepositoriesPickerRouteScreen,
-} from "./features/threads/NewTaskContextPickerScreens";
-import {
-  ExistingThreadSettingsRouteScreen,
-  NewTaskThreadSettingsRouteScreen,
-} from "./features/threads/ThreadSettingsSheet";
 import { NewTaskFlowProvider } from "./features/threads/new-task-flow-provider";
 import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
-import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
-import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavigationRouteScreen";
-import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThreadRowsRouteScreen";
-import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
-import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
-import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
-import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
-import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
-import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
-import {
-  SettingsIssueTrackerRouteScreen,
-  SettingsSourceControlProviderRouteScreen,
-} from "./features/settings/SettingsSourceControlDetailRouteScreens";
-import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
-import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
-import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
-import {
-  SettingsEnvironmentMaintenanceRouteScreen,
-  SettingsThreadsRouteScreen,
-  SettingsWorktreesRouteScreen,
-  SettingsEnvironmentSourceControlRouteScreen,
-} from "./features/settings/SettingsServerControlsRouteScreen";
-import {
-  SettingsScheduledTasksRouteScreen,
-  SettingsScheduledTaskNewRouteScreen,
-  SettingsScheduledTaskEditRouteScreen,
-} from "./features/settings/SettingsScheduledTasksRouteScreen";
-import {
-  ScheduledTaskModelPickerRouteScreen,
-  ScheduledTaskBranchPickerRouteScreen,
-  ScheduledTaskThreadPickerRouteScreen,
-} from "./features/settings/ScheduledTaskPickerScreens";
-import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
-import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
-import {
-  SettingsVoiceAdvancedRouteScreen,
-  SettingsVoiceRouteScreen,
-} from "./features/settings/SettingsVoiceRouteScreen";
-import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
-import {
-  SettingsOpenSourceLicenseRouteScreen,
-  SettingsOpenSourceLicensesRouteScreen,
-} from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
-import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
-import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
-import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
-import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
-import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
-import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
-import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
-import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
-import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
-import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
@@ -169,6 +50,606 @@ import { deriveLayout } from "./lib/layout";
 import { useNativeLayoutMetrics } from "./native/native-layout-metrics";
 import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
+
+// Route modules evaluate on first render instead of at launch, keeping them off the cold-start path.
+// The wrapper keeps each screen's type so static navigation still infers its params.
+// __DEV__ re-requires every render so Fast Refresh sees updated exports.
+function lazyScreen<T extends ComponentType<never>>(load: () => T): T {
+  const loadScreen = load as unknown as () => ComponentType<object>;
+  let resolved: ComponentType<object> | undefined;
+  function LazyScreen(props: object) {
+    return createElement(__DEV__ ? loadScreen() : (resolved ??= loadScreen()), props);
+  }
+  return LazyScreen as unknown as T;
+}
+
+const ArchivedThreadsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/archive/ArchivedThreadsRouteScreen") as typeof import("./features/archive/ArchivedThreadsRouteScreen")
+    ).ArchivedThreadsRouteScreen,
+);
+const BrowserPreviewRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/browser/BrowserPreviewRouteScreen") as typeof import("./features/browser/BrowserPreviewRouteScreen")
+    ).BrowserPreviewRouteScreen,
+);
+const LocalPreviewRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/browser/LocalPreviewRouteScreen") as typeof import("./features/browser/LocalPreviewRouteScreen")
+    ).LocalPreviewRouteScreen,
+);
+const ConnectOnboardingRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/cloud/ConnectOnboardingRouteScreen") as typeof import("./features/cloud/ConnectOnboardingRouteScreen")
+    ).ConnectOnboardingRouteScreen,
+);
+const ConnectionsNewRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/connection/ConnectionsNewRouteScreen") as typeof import("./features/connection/ConnectionsNewRouteScreen")
+    ).ConnectionsNewRouteScreen,
+);
+const ConnectionsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/connection/ConnectionsRouteScreen") as typeof import("./features/connection/ConnectionsRouteScreen")
+    ).ConnectionsRouteScreen,
+);
+const WelcomeRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/connection/WelcomeRouteScreen") as typeof import("./features/connection/WelcomeRouteScreen")
+    ).WelcomeRouteScreen,
+);
+const ComponentCatalogScreen = lazyScreen(
+  () =>
+    (
+      require("./features/development/ComponentCatalogScreen") as typeof import("./features/development/ComponentCatalogScreen")
+    ).ComponentCatalogScreen,
+);
+const DevicePreviewRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/devices/DevicePreviewRouteScreen") as typeof import("./features/devices/DevicePreviewRouteScreen")
+    ).DevicePreviewRouteScreen,
+);
+const SettingsDiagnosticsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/diagnostics/SettingsDiagnosticsRouteScreen") as typeof import("./features/diagnostics/SettingsDiagnosticsRouteScreen")
+    ).SettingsDiagnosticsRouteScreen,
+);
+const AttachmentFileScreen = lazyScreen(
+  () =>
+    (
+      require("./features/files/AttachmentFileScreen") as typeof import("./features/files/AttachmentFileScreen")
+    ).AttachmentFileScreen,
+);
+const ThreadFileScreen = lazyScreen(
+  () =>
+    (
+      require("./features/files/ThreadFilesRouteScreen") as typeof import("./features/files/ThreadFilesRouteScreen")
+    ).ThreadFileScreen,
+);
+const ThreadFilesTreeScreen = lazyScreen(
+  () =>
+    (
+      require("./features/files/ThreadFilesRouteScreen") as typeof import("./features/files/ThreadFilesRouteScreen")
+    ).ThreadFilesTreeScreen,
+);
+const IssueAssigneesScreen = lazyScreen(
+  () =>
+    (
+      require("./features/issues/IssueAssigneesScreen") as typeof import("./features/issues/IssueAssigneesScreen")
+    ).IssueAssigneesScreen,
+);
+const IssueEditScreen = lazyScreen(
+  () =>
+    (
+      require("./features/issues/IssueEditScreen") as typeof import("./features/issues/IssueEditScreen")
+    ).IssueEditScreen,
+);
+const IssueFilterSearchScreen = lazyScreen(
+  () =>
+    (
+      require("./features/issues/IssueFilterSearchScreen") as typeof import("./features/issues/IssueFilterSearchScreen")
+    ).IssueFilterSearchScreen,
+);
+const IssueLabelsScreen = lazyScreen(
+  () =>
+    (
+      require("./features/issues/IssueLabelsScreen") as typeof import("./features/issues/IssueLabelsScreen")
+    ).IssueLabelsScreen,
+);
+const IssueRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/issues/IssueRouteScreen") as typeof import("./features/issues/IssueRouteScreen")
+    ).IssueRouteScreen,
+);
+const AddProjectDestinationRoute = lazyScreen(
+  () =>
+    (
+      require("./features/projects/AddProjectDestinationRoute") as typeof import("./features/projects/AddProjectDestinationRoute")
+    ).AddProjectDestinationRoute,
+);
+const AddProjectLocalRoute = lazyScreen(
+  () =>
+    (
+      require("./features/projects/AddProjectLocalRoute") as typeof import("./features/projects/AddProjectLocalRoute")
+    ).AddProjectLocalRoute,
+);
+const ThreadWorkspaceFolderRoute = lazyScreen(
+  () =>
+    (
+      require("./features/projects/AddProjectLocalRoute") as typeof import("./features/projects/AddProjectLocalRoute")
+    ).ThreadWorkspaceFolderRoute,
+);
+const AddProjectNewRoute = lazyScreen(
+  () =>
+    (
+      require("./features/projects/AddProjectNewRoute") as typeof import("./features/projects/AddProjectNewRoute")
+    ).AddProjectNewRoute,
+);
+const AddProjectRepositoryRoute = lazyScreen(
+  () =>
+    (
+      require("./features/projects/AddProjectRepositoryRoute") as typeof import("./features/projects/AddProjectRepositoryRoute")
+    ).AddProjectRepositoryRoute,
+);
+const AddProjectSourceRoute = lazyScreen(
+  () =>
+    (
+      require("./features/projects/AddProjectSourceRoute") as typeof import("./features/projects/AddProjectSourceRoute")
+    ).AddProjectSourceRoute,
+);
+const PullRequestGuideStopScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/guide/PullRequestGuideScreen") as typeof import("./features/pull-requests/guide/PullRequestGuideScreen")
+    ).PullRequestGuideStopScreen,
+);
+const PullRequestDiscussionScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestDiscussionScreen") as typeof import("./features/pull-requests/PullRequestDiscussionScreen")
+    ).PullRequestDiscussionScreen,
+);
+const PullRequestEditScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestEditScreen") as typeof import("./features/pull-requests/PullRequestEditScreen")
+    ).PullRequestEditScreen,
+);
+const PullRequestFilesSheet = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestFiles") as typeof import("./features/pull-requests/PullRequestFiles")
+    ).PullRequestFilesSheet,
+);
+const PullRequestFilterSearchScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestFilterSearchScreen") as typeof import("./features/pull-requests/PullRequestFilterSearchScreen")
+    ).PullRequestFilterSearchScreen,
+);
+const PullRequestInlineCommentScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestInlineCommentScreen") as typeof import("./features/pull-requests/PullRequestInlineCommentScreen")
+    ).PullRequestInlineCommentScreen,
+);
+const PullRequestLabelsScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestLabelsScreen") as typeof import("./features/pull-requests/PullRequestLabelsScreen")
+    ).PullRequestLabelsScreen,
+);
+const PullRequestReviewersScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestReviewersScreen") as typeof import("./features/pull-requests/PullRequestReviewersScreen")
+    ).PullRequestReviewersScreen,
+);
+const PullRequestReviewSheet = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestReviewSheet") as typeof import("./features/pull-requests/PullRequestReviewSheet")
+    ).PullRequestReviewSheet,
+);
+const PullRequestFileRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestRouteScreen") as typeof import("./features/pull-requests/PullRequestRouteScreen")
+    ).PullRequestFileRouteScreen,
+);
+const PullRequestRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/pull-requests/PullRequestRouteScreen") as typeof import("./features/pull-requests/PullRequestRouteScreen")
+    ).PullRequestRouteScreen,
+);
+const ReviewCommentComposerSheet = lazyScreen(
+  () =>
+    (
+      require("./features/review/ReviewCommentComposerSheet") as typeof import("./features/review/ReviewCommentComposerSheet")
+    ).ReviewCommentComposerSheet,
+);
+const ReviewSheet = lazyScreen(
+  () =>
+    (require("./features/review/ReviewSheet") as typeof import("./features/review/ReviewSheet"))
+      .ReviewSheet,
+);
+const ScheduledTaskBranchPickerRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/ScheduledTaskPickerScreens") as typeof import("./features/settings/ScheduledTaskPickerScreens")
+    ).ScheduledTaskBranchPickerRouteScreen,
+);
+const ScheduledTaskModelPickerRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/ScheduledTaskPickerScreens") as typeof import("./features/settings/ScheduledTaskPickerScreens")
+    ).ScheduledTaskModelPickerRouteScreen,
+);
+const ScheduledTaskThreadPickerRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/ScheduledTaskPickerScreens") as typeof import("./features/settings/ScheduledTaskPickerScreens")
+    ).ScheduledTaskThreadPickerRouteScreen,
+);
+const SettingsAboutRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsAboutRouteScreen") as typeof import("./features/settings/SettingsAboutRouteScreen")
+    ).SettingsAboutRouteScreen,
+);
+const SettingsAppearanceRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsAppearanceRouteScreen") as typeof import("./features/settings/SettingsAppearanceRouteScreen")
+    ).SettingsAppearanceRouteScreen,
+);
+const SettingsAuthRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsAuthRouteScreen") as typeof import("./features/settings/SettingsAuthRouteScreen")
+    ).SettingsAuthRouteScreen,
+);
+const SettingsClientStorageRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsClientStorageRouteScreen") as typeof import("./features/settings/SettingsClientStorageRouteScreen")
+    ).SettingsClientStorageRouteScreen,
+);
+const SettingsEnvironmentDetailRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsEnvironmentDetailRouteScreen") as typeof import("./features/settings/SettingsEnvironmentDetailRouteScreen")
+    ).SettingsEnvironmentDetailRouteScreen,
+);
+const SettingsEnvironmentsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsEnvironmentsRouteScreen") as typeof import("./features/settings/SettingsEnvironmentsRouteScreen")
+    ).SettingsEnvironmentsRouteScreen,
+);
+const SettingsFollowUpRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsFollowUpRouteScreen") as typeof import("./features/settings/SettingsFollowUpRouteScreen")
+    ).SettingsFollowUpRouteScreen,
+);
+const SettingsKeyboardRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsKeyboardRouteScreen") as typeof import("./features/settings/SettingsKeyboardRouteScreen")
+    ).SettingsKeyboardRouteScreen,
+);
+const SettingsLanguageRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsLanguageRouteScreen") as typeof import("./features/settings/SettingsLanguageRouteScreen")
+    ).SettingsLanguageRouteScreen,
+);
+const SettingsLegalRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsLegalRouteScreen") as typeof import("./features/settings/SettingsLegalRouteScreen")
+    ).SettingsLegalRouteScreen,
+);
+const SettingsNavigationRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsNavigationRouteScreen") as typeof import("./features/settings/SettingsNavigationRouteScreen")
+    ).SettingsNavigationRouteScreen,
+);
+const SettingsNotificationsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsNotificationsRouteScreen") as typeof import("./features/settings/SettingsNotificationsRouteScreen")
+    ).SettingsNotificationsRouteScreen,
+);
+const SettingsOpenSourceLicenseRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsOpenSourceLicensesRouteScreen") as typeof import("./features/settings/SettingsOpenSourceLicensesRouteScreen")
+    ).SettingsOpenSourceLicenseRouteScreen,
+);
+const SettingsOpenSourceLicensesRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsOpenSourceLicensesRouteScreen") as typeof import("./features/settings/SettingsOpenSourceLicensesRouteScreen")
+    ).SettingsOpenSourceLicensesRouteScreen,
+);
+const SettingsProjectGroupingRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsProjectGroupingRouteScreen") as typeof import("./features/settings/SettingsProjectGroupingRouteScreen")
+    ).SettingsProjectGroupingRouteScreen,
+);
+const SettingsProjectOverviewRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsProjectOverviewRouteScreen") as typeof import("./features/settings/SettingsProjectOverviewRouteScreen")
+    ).SettingsProjectOverviewRouteScreen,
+);
+const SettingsProviderAccountsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsProviderAccountsRouteScreen") as typeof import("./features/settings/SettingsProviderAccountsRouteScreen")
+    ).SettingsProviderAccountsRouteScreen,
+);
+const SettingsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsRouteScreen") as typeof import("./features/settings/SettingsRouteScreen")
+    ).SettingsRouteScreen,
+);
+const SettingsScheduledTaskEditRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsScheduledTasksRouteScreen") as typeof import("./features/settings/SettingsScheduledTasksRouteScreen")
+    ).SettingsScheduledTaskEditRouteScreen,
+);
+const SettingsScheduledTaskNewRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsScheduledTasksRouteScreen") as typeof import("./features/settings/SettingsScheduledTasksRouteScreen")
+    ).SettingsScheduledTaskNewRouteScreen,
+);
+const SettingsScheduledTasksRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsScheduledTasksRouteScreen") as typeof import("./features/settings/SettingsScheduledTasksRouteScreen")
+    ).SettingsScheduledTasksRouteScreen,
+);
+const SettingsEnvironmentMaintenanceRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen")
+    ).SettingsEnvironmentMaintenanceRouteScreen,
+);
+const SettingsEnvironmentSourceControlRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen")
+    ).SettingsEnvironmentSourceControlRouteScreen,
+);
+const SettingsThreadsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen")
+    ).SettingsThreadsRouteScreen,
+);
+const SettingsWorktreesRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsServerControlsRouteScreen") as typeof import("./features/settings/SettingsServerControlsRouteScreen")
+    ).SettingsWorktreesRouteScreen,
+);
+const SettingsIssueTrackerRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsSourceControlDetailRouteScreens") as typeof import("./features/settings/SettingsSourceControlDetailRouteScreens")
+    ).SettingsIssueTrackerRouteScreen,
+);
+const SettingsSourceControlProviderRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsSourceControlDetailRouteScreens") as typeof import("./features/settings/SettingsSourceControlDetailRouteScreens")
+    ).SettingsSourceControlProviderRouteScreen,
+);
+const SettingsThreadRowsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsThreadRowsRouteScreen") as typeof import("./features/settings/SettingsThreadRowsRouteScreen")
+    ).SettingsThreadRowsRouteScreen,
+);
+const SettingsVoiceModelsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsVoiceModelsRouteScreen") as typeof import("./features/settings/SettingsVoiceModelsRouteScreen")
+    ).SettingsVoiceModelsRouteScreen,
+);
+const SettingsVoiceRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsVoiceRouteScreen") as typeof import("./features/settings/SettingsVoiceRouteScreen")
+    ).SettingsVoiceRouteScreen,
+);
+const SettingsVoiceAdvancedRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsVoiceRouteScreen") as typeof import("./features/settings/SettingsVoiceRouteScreen")
+    ).SettingsVoiceAdvancedRouteScreen,
+);
+const SettingsLabsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/settings/ThreadSettingsSections") as typeof import("./features/settings/ThreadSettingsSections")
+    ).SettingsLabsRouteScreen,
+);
+const ThreadTerminalRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/terminal/ThreadTerminalRouteScreen") as typeof import("./features/terminal/ThreadTerminalRouteScreen")
+    ).ThreadTerminalRouteScreen,
+);
+const GitBranchesSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/git/GitBranchesSheet") as typeof import("./features/threads/git/GitBranchesSheet")
+    ).GitBranchesSheet,
+);
+const GitCommitSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/git/GitCommitSheet") as typeof import("./features/threads/git/GitCommitSheet")
+    ).GitCommitSheet,
+);
+const GitConfirmSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/git/GitConfirmSheet") as typeof import("./features/threads/git/GitConfirmSheet")
+    ).GitConfirmSheet,
+);
+const GitOverviewSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/git/GitOverviewSheet") as typeof import("./features/threads/git/GitOverviewSheet")
+    ).GitOverviewSheet,
+);
+const LinkedThreadSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/LinkedThreadSheet") as typeof import("./features/threads/LinkedThreadSheet")
+    ).LinkedThreadSheet,
+);
+const McpAppFullscreenScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/McpAppFullscreenScreen") as typeof import("./features/threads/McpAppFullscreenScreen")
+    ).McpAppFullscreenScreen,
+);
+const NewTaskBranchPickerRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/NewTaskContextPickerScreens") as typeof import("./features/threads/NewTaskContextPickerScreens")
+    ).NewTaskBranchPickerRouteScreen,
+);
+const NewTaskEnvironmentPickerRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/NewTaskContextPickerScreens") as typeof import("./features/threads/NewTaskContextPickerScreens")
+    ).NewTaskEnvironmentPickerRouteScreen,
+);
+const NewTaskRepositoriesPickerRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/NewTaskContextPickerScreens") as typeof import("./features/threads/NewTaskContextPickerScreens")
+    ).NewTaskRepositoriesPickerRouteScreen,
+);
+const NewTaskRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/NewTaskRouteScreen") as typeof import("./features/threads/NewTaskRouteScreen")
+    ).NewTaskRouteScreen,
+);
+const ThreadAgentsSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadAgentsSheet") as typeof import("./features/threads/ThreadAgentsSheet")
+    ).ThreadAgentsSheet,
+);
+const ThreadBackgroundWorkSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadBackgroundWorkSheet") as typeof import("./features/threads/ThreadBackgroundWorkSheet")
+    ).ThreadBackgroundWorkSheet,
+);
+const ThreadGuestShareSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadGuestShareSheet") as typeof import("./features/threads/ThreadGuestShareSheet")
+    ).ThreadGuestShareSheet,
+);
+const ThreadHandoffSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadHandoffSheet") as typeof import("./features/threads/ThreadHandoffSheet")
+    ).ThreadHandoffSheet,
+);
+const ThreadPullRequestsSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadPullRequestsSheet") as typeof import("./features/threads/ThreadPullRequestsSheet")
+    ).ThreadPullRequestsSheet,
+);
+const ThreadQueueSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadQueueControl") as typeof import("./features/threads/ThreadQueueControl")
+    ).ThreadQueueSheet,
+);
+const FullscreenThreadRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadRouteScreen") as typeof import("./features/threads/ThreadRouteScreen")
+    ).FullscreenThreadRouteScreen,
+);
+const ThreadRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadRouteScreen") as typeof import("./features/threads/ThreadRouteScreen")
+    ).ThreadRouteScreen,
+);
+const ExistingThreadSettingsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadSettingsSheet") as typeof import("./features/threads/ThreadSettingsSheet")
+    ).ExistingThreadSettingsRouteScreen,
+);
+const NewTaskThreadSettingsRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadSettingsSheet") as typeof import("./features/threads/ThreadSettingsSheet")
+    ).NewTaskThreadSettingsRouteScreen,
+);
+const ThreadWorkspaceSheet = lazyScreen(
+  () =>
+    (
+      require("./features/threads/ThreadWorkspaceSheet") as typeof import("./features/threads/ThreadWorkspaceSheet")
+    ).ThreadWorkspaceSheet,
+);
+const UsageLimitAccountScreen = lazyScreen(
+  () =>
+    (
+      require("./features/usage/UsageLimitsPooled") as typeof import("./features/usage/UsageLimitsPooled")
+    ).UsageLimitAccountScreen,
+);
+const UsageRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/usage/UsageRouteScreen") as typeof import("./features/usage/UsageRouteScreen")
+    ).UsageRouteScreen,
+);
+const WorkflowRunRouteScreen = lazyScreen(
+  () =>
+    (
+      require("./features/workflows/WorkflowRunRouteScreen") as typeof import("./features/workflows/WorkflowRunRouteScreen")
+    ).WorkflowRunRouteScreen,
+);
+const WorkflowStepSheet = lazyScreen(
+  () =>
+    (
+      require("./features/workflows/WorkflowStepSheet") as typeof import("./features/workflows/WorkflowStepSheet")
+    ).WorkflowStepSheet,
+);
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
 
