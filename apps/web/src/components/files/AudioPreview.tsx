@@ -90,9 +90,9 @@ function AudioChip(props: AudioPreviewProps) {
   const gt = useGT();
   const audio = useRef<HTMLAudioElement | null>(null);
   const onUnmount = useContext(AudioPreviewUnmountContext);
-  const [loadedSource, setLoadedSource] = useState<string | null>(null);
-  const src = loadedSource ?? props.src;
-  const [playing, setPlaying] = useState(false);
+  const [playingSrc, setPlayingSrc] = useState<string | null>(null);
+  const playing = playingSrc !== null;
+  const src = playingSrc ?? props.src;
   const [ready, setReady] = useState(false);
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
@@ -195,7 +195,6 @@ function AudioChip(props: AudioPreviewProps) {
           src={src}
           aria-label={props.name}
           onLoadedMetadata={(event) => {
-            setLoadedSource(src);
             setReady(true);
             const value = event.currentTarget.duration;
             setDuration(Number.isFinite(value) ? value : 0);
@@ -207,15 +206,14 @@ function AudioChip(props: AudioPreviewProps) {
             setDuration(Number.isFinite(value) ? value : 0);
           }}
           onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime)}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onEnded={() => setPlaying(false)}
+          onPlay={() => setPlayingSrc(src)}
+          onPause={() => setPlayingSrc(null)}
+          onEnded={() => setPlayingSrc(null)}
           onError={() => {
             if (src === props.src) props.onError?.();
             else {
-              setPlaying(false);
+              setPlayingSrc(null);
               setReady(false);
-              setLoadedSource(null);
             }
           }}
         />
