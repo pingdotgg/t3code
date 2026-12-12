@@ -13898,5 +13898,16 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "52326d7a70b668ee": ["Delete ", ["model"], "?"],
+  "17fa7b92208c0ff6": [
+    ["environment"],
+    " will free ",
+    ["size"],
+    " and need to download it again to use it."
+  ],
+  "bb69bfede12c1c8b": "Delete",
+  "61dcc4eb4e4ea337": "Could not delete the model",
+  "3a77f85dc1edd82f": ["Delete ", ["model"]],
+  "2d3af88fb4399ee0": [["environment"], " will stop using ", ["path"], ". The file stays on disk."]
 }

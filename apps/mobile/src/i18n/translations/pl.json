@@ -15214,5 +15214,21 @@
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
   "a8edc9a3b31cf829": "Usuń z kolejki?",
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "52326d7a70b668ee": ["Usunąć ", ["model"], "?"],
+  "17fa7b92208c0ff6": [
+    ["environment"],
+    " zwolni ",
+    ["size"],
+    " i konieczne będzie ponowne pobranie modelu, aby z niego korzystać."
+  ],
+  "bb69bfede12c1c8b": "Usuń",
+  "61dcc4eb4e4ea337": "Nie udało się usunąć modelu",
+  "3a77f85dc1edd82f": ["Usuń ", ["model"]],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " przestanie używać ",
+    ["path"],
+    ". Plik pozostanie na dysku."
+  ]
 }

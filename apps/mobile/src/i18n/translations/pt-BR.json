@@ -14105,5 +14105,21 @@
   ],
   "c868b348e6b2f4b0": "Remover da fila",
   "a8edc9a3b31cf829": "Remover da fila?",
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "52326d7a70b668ee": ["Excluir ", ["model"], "?"],
+  "17fa7b92208c0ff6": [
+    ["environment"],
+    " vai liberar ",
+    ["size"],
+    " e precisará baixá-lo novamente para usá-lo."
+  ],
+  "bb69bfede12c1c8b": "Excluir",
+  "61dcc4eb4e4ea337": "Não foi possível excluir o modelo",
+  "3a77f85dc1edd82f": ["Excluir ", ["model"]],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " deixará de usar ",
+    ["path"],
+    ". O arquivo continua no disco."
+  ]
 }
