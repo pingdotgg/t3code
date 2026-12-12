@@ -5705,6 +5705,8 @@ const attachLongPaste = (
   const name = nextPastedTextFileName(
     question === null
       ? [
+          // A queued message being edited keeps its attachments outside the draft.
+          ...($.model.replacing?.existing ?? []).map((a) => a.name),
           ...$.model.attachments.map((a) => a.name),
           ...$.model.pending.map((entry) => entry.file.name),
         ]

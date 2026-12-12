@@ -3158,3 +3158,50 @@ it.effect(
       assert.deepStrictEqual(names(), ["pasted-text.txt"]);
     }),
 );
+
+it.effect(
+  "a large paste in a queued-message edit gets its own filename, as apps/web (#53878)",
+  () =>
+    Effect.sync(() => {
+      const s = Story.start(ComposerNoDeps, props)
+        .shared(DraftReviewComments, [])
+        .shared(CodexFeedbackSubmissions, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {});
+      const settle = () => {
+        for (const pending of s.current.pending) s.keepPending(pending.command);
+      };
+      settle();
+      s.keepPending("settings").keepPending("catalog").keepPending("notices");
+      s.send(
+        ComposerMessage.ReceivedReplaceRequest({
+          seq: 1,
+          id: "run-1",
+          text: "Queued text",
+          attachments: [
+            {
+              type: "file",
+              id: ChatAttachmentId.make("attachment-1"),
+              name: "pasted-text.txt",
+              mimeType: "text/plain",
+              sizeBytes: 40_000,
+            },
+          ],
+          previews: {},
+        }),
+      );
+      settle();
+      s.emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+      s.send(
+        ComposerMessage.PastedLongText({
+          text: "x".repeat(40_000),
+          selection: { start: 0, end: 0 },
+        }),
+      );
+      settle();
+      assert.deepStrictEqual(
+        s.model.pending.map((entry) => entry.file.name),
+        ["pasted-text-2.txt"],
+      );
+    }),
+);
