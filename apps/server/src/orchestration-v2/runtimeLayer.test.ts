@@ -3688,6 +3688,222 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("a scheduled check reopens a settled thread only when it reports", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("runtime-layer-scheduled-settled-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-scheduled-settled-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-scheduled-settled-project"),
+        title: "Scheduled monitor",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-scheduled-settled",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("runtime-layer-scheduled-settled-settle"),
+        threadId,
+      });
+      const nextUnsettle = Effect.gen(function* () {
+        return yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
+            eventType: "thread.unsettled",
+          })
+          .pipe(Stream.runHead, Effect.forkChild);
+      });
+      const unsettled = yield* nextUnsettle;
+      const dispatchCheck = (key: string, start: boolean) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          scheduledTaskId: ScheduledTaskId.make("runtime-layer-scheduled-settled-task"),
+          commandId: CommandId.make(`runtime-layer-scheduled-settled-${key}`),
+          threadId,
+          messageId: MessageId.make(`runtime-layer-scheduled-settled-${key}`),
+          text: "Check the PR.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
+        });
+      const check = (key: string, answer: string, queueNext?: string) =>
+        Effect.gen(function* () {
+          const messageId = MessageId.make(`runtime-layer-scheduled-settled-${key}`);
+          yield* dispatchCheck(key, true);
+          // The next occurrence waits in the queue while this check reports.
+          if (queueNext !== undefined) yield* dispatchCheck(queueNext, false);
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(projection.thread.settledOverride, "settled");
+          const run = projection.runs.find((candidate) => candidate.userMessageId === messageId);
+          if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+          const now = yield* DateTime.now;
+          const sequence = yield* orchestrator.getThreadEventSequence(threadId);
+          yield* eventSink.write({
+            commandId: CommandId.make(`${messageId}:completed`),
+            events: [
+              {
+                id: EventId.make(`${messageId}:answer`),
+                type: "message.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make(`${messageId}:answer`),
+                  threadId,
+                  runId: run.id,
+                  nodeId: null,
+                  role: "assistant",
+                  createdBy: "agent",
+                  creationSource: "server",
+                  text: answer,
+                  attachments: [],
+                  streaming: false,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make(`${messageId}:run`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          // The wake commits with the run's end, so a stop before it runs still reopens the thread.
+          assert.isTrue(Option.isSome(yield* outbox.get(`effect:${run.id}:thread.wake`)));
+          assert.equal((yield* projectionStore.getThread(threadId)).settledOverride, "settled");
+          yield* worker.drain();
+          return { runId: run.id, sequence };
+        });
+
+      // The wake runs after the report commits, so it also shows the quiet check left the shell.
+      const latestRunIds = Effect.gen(function* () {
+        const memory = ProjectionStore.threadShellFromProjection(
+          yield* projectionStore.getThreadProjection(threadId),
+        );
+        const stored = yield* projectionStore.getThreadShell(threadId);
+        return [memory.latestRunId, stored?.latestRunId];
+      });
+      yield* check("quiet", " \n");
+      assert.deepEqual(yield* latestRunIds, [null, null]);
+      const report = yield* check("report", "PR checks are failing.");
+      const wake = yield* Fiber.join(unsettled);
+      assert.isTrue(Option.isSome(wake) && wake.value.sequence > report.sequence);
+      const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      assert.isNull(thread.settledOverride);
+      assert.isNotNull(thread.unsettledAt);
+      assert.deepEqual(yield* latestRunIds, [report.runId, report.runId]);
+
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("runtime-layer-scheduled-settled-resettle"),
+        threadId,
+      });
+      const unsettledAgain = yield* nextUnsettle;
+      const masked = yield* check("masked", "PR checks are failing again.", "next");
+      const maskedWake = yield* Fiber.join(unsettledAgain);
+      assert.isTrue(Option.isSome(maskedWake) && maskedWake.value.sequence > masked.sequence);
+    }),
+  );
+
+  it.effect(
+    "a sign-in an earlier session waits on reopens a settled thread after a fresh one",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("runtime-layer-retained-sign-in");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Scheduled monitor",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: `/tmp/${threadId}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`${threadId}:settle`),
+          threadId,
+        });
+        const thread = Effect.map(orchestrator.getThreadProjection(threadId), (p) => p.thread);
+        const { settledAt } = yield* thread;
+        if (settledAt === null) return yield* Effect.die(new Error("Thread did not settle."));
+        const afterSettle = DateTime.add(settledAt, { seconds: 1 });
+        let eventCount = 0;
+        // A later check opens the fresh session while the earlier one holds `marks`.
+        const earlierWaitsThenFresh = (marks: ReadonlyArray<[string, DateTime.Utc]>) =>
+          eventSink.write({
+            events: [["earlier", marks] as const, ["fresh", []] as const].map(([key, tasks]) => ({
+              id: EventId.make(`${threadId}:${(eventCount += 1)}`),
+              type: "provider-thread.updated" as const,
+              threadId,
+              occurredAt: afterSettle,
+              payload: {
+                id: ProviderThreadId.make(`${threadId}:${key}`),
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                providerSessionId: null,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                nativeThreadRef: null,
+                nativeConversationHeadRef: null,
+                status: "active" as const,
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                pendingBackgroundTasks: tasks.map(([taskId, markedAt]) => ({
+                  taskId,
+                  kind: "command" as const,
+                  awaited: true as const,
+                  needsUserAction: true as const,
+                  needsUserActionAt: DateTime.formatIso(markedAt),
+                })),
+                createdAt: afterSettle,
+                updatedAt: afterSettle,
+              },
+            })),
+          });
+
+        // A wait asked for before the settle, which the user saw, stays quiet.
+        yield* earlierWaitsThenFresh([["seen", DateTime.subtract(settledAt, { seconds: 1 })]]);
+        yield* worker.drain();
+        assert.equal((yield* thread).settledOverride, "settled");
+
+        yield* earlierWaitsThenFresh([["sign-in", afterSettle]]);
+        assert.equal(
+          (yield* thread).activeProviderThreadId,
+          ProviderThreadId.make(`${threadId}:fresh`),
+        );
+        yield* worker.drain();
+        assert.isNull((yield* thread).settledOverride);
+      }),
+  );
+
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
   it.effect("cancels preparing work on archive and keeps it cancelled through replay", () =>
     Effect.gen(function* () {

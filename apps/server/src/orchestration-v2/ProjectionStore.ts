@@ -1487,6 +1487,8 @@ type ShellThreadRow = {
   readonly latest_run_requested_at: string | null;
   readonly latest_run_started_at: string | null;
   readonly latest_run_completed_at: string | null;
+  readonly quiet_run_id: string | null;
+  readonly quiet_run_status: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
@@ -1533,7 +1535,10 @@ type SettlementThreadRow = Pick<
   | "latest_run_requested_at"
   | "latest_run_started_at"
   | "latest_run_completed_at"
+  | "quiet_run_id"
+  | "quiet_run_status"
   | "latest_user_message_at"
+  | "latest_user_authored_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
 };
@@ -2110,9 +2115,10 @@ export function threadShellFromProjection(
         (left, right) =>
           DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
       )[0] ?? null;
-  // T3 Code's own idle compactions stay out of the shell unless they fail, so thread lists,
-  // notifications and the relay keep presenting the user's last turn.
-  const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
+  // T3 Code's own idle compactions and scheduled runs that said nothing stay out of the shell
+  // unless they fail, so thread lists, notifications and the relay keep presenting the last turn.
+  const silentRuns = projection.runs.filter((run) => isSilentRunForShell(run, projection));
+  const runs = projection.runs.filter((run) => !silentRuns.includes(run));
   const latestRun =
     usageLimitRunPresentedAsLatest(
       runs,
@@ -2144,7 +2150,12 @@ export function threadShellFromProjection(
   );
 
   const userMessages = projection.messages
-    .filter((message) => message.role === "user" && idleCompactionOf(message) === undefined)
+    .filter(
+      (message) =>
+        message.role === "user" &&
+        idleCompactionOf(message) === undefined &&
+        !silentRuns.some((run) => run.userMessageId === message.id),
+    )
     .toSorted(
       (left, right) =>
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
@@ -2188,17 +2199,34 @@ export function threadShellFromProjection(
     }
   }
   const latestUserMessage = userMessages[0] ?? null;
+  // Background work follows the newest run, shown or quiet: a quiet run after a rewind keeps its
+  // work, and a rewind after a quiet run still hides it.
+  const newestSilentRun = silentRuns.toSorted((left, right) => right.ordinal - left.ordinal)[0];
+  const backgroundRun =
+    newestSilentRun !== undefined &&
+    (latestRun == null || newestSilentRun.ordinal > latestRun.ordinal)
+      ? newestSilentRun
+      : latestRun;
+  // The projection also loads provider threads its child nodes own. Shell reads from SQL group
+  // provider threads by appThreadId, so only this thread's own count here too.
+  const ownProviderThreads = projection.providerThreads.filter(
+    (thread) => thread.appThreadId === projection.thread.id,
+  );
   const pendingBackgroundTasks = derivePendingBackgroundWork({
-    latestRun,
-    providerThreads: projection.providerThreads,
+    latestRun: backgroundRun,
+    providerThreads: ownProviderThreads,
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
     pullRequests: projection.thread.pullRequests,
+    otherProviderMarksSince: latestUserActionMillis(
+      latestUserAuthoredMessageAt,
+      latestRun?.status === "rolled_back" ? latestRun.completedAt : null,
+    ),
   });
   const runningSubagentCount = deriveRunningSubagentCount({
-    latestRun,
-    providerThreads: projection.providerThreads,
+    latestRun: backgroundRun,
+    providerThreads: ownProviderThreads,
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
@@ -2351,17 +2379,43 @@ function activeProviderGoalForShell(
   return providerThreads.find((thread) => thread.id === activeProviderThreadId)?.goal ?? null;
 }
 
-function isSilentRunForShell(
+/** A run the shell leaves out, so the thread stays where its earlier turn left it. */
+export function isSilentRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
 ): boolean {
   return (
-    run.status !== "failed" &&
+    (run.status !== "failed" &&
+      projection.messages.some(
+        (message) => message.id === run.userMessageId && idleCompactionOf(message) !== undefined,
+      ) &&
+      !projection.turnItems.some(
+        (item) => item.runId === run.id && item.type === "compaction" && item.status === "failed",
+      )) ||
+    isEmptyScheduledRunForShell(run, projection)
+  );
+}
+
+/**
+ * A scheduled run that completed without a report, such as a monitor that found nothing. It
+ * keeps its history, but the thread stays where its earlier turn left it. A steer or an answer
+ * in the run, with text or attachments, makes it a normal turn.
+ */
+function isEmptyScheduledRunForShell(
+  run: OrchestrationV2ThreadProjection["runs"][number],
+  projection: Pick<OrchestrationV2ThreadProjection, "messages">,
+): boolean {
+  return (
+    run.status === "completed" &&
+    run.output === undefined &&
     projection.messages.some(
-      (message) => message.id === run.userMessageId && idleCompactionOf(message) !== undefined,
+      (message) => message.id === run.userMessageId && message.scheduledTaskId !== undefined,
     ) &&
-    !projection.turnItems.some(
-      (item) => item.runId === run.id && item.type === "compaction" && item.status === "failed",
+    !projection.messages.some(
+      (message) =>
+        message.runId === run.id &&
+        message.id !== run.userMessageId &&
+        (message.text.trim() !== "" || message.attachments.length > 0),
     )
   );
 }
@@ -2450,6 +2504,20 @@ function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2S
     default:
       return "failed";
   }
+}
+
+/** The latest prompt a person wrote, or rewind. A wait marked before it on another provider thread is stale. */
+function latestUserActionMillis(...times: ReadonlyArray<DateTime.Utc | null | undefined>) {
+  const millis = times.flatMap((at) => (at == null ? [] : [DateTime.toEpochMillis(at)]));
+  return millis.length === 0 ? null : Math.max(...millis);
+}
+
+/** Mirrors the background run threadShellFromProjection picks when a quiet run is the newest. */
+function quietRunForBackground(row: Pick<ShellThreadRow, "quiet_run_id" | "quiet_run_status">) {
+  const status = shellStatusFromStoredRunStatus(row.quiet_run_status);
+  return row.quiet_run_id === null || status === "idle"
+    ? null
+    : { id: RunId.make(row.quiet_run_id), ordinal: 0, status };
 }
 
 function itemCountThroughRun(input: {
@@ -10470,15 +10538,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
-    // Mirror idleCompactionOf, including JavaScript trim whitespace.
+    // A message's text with JavaScript trim whitespace removed.
+    const trimmedText = (
+      payload: Statement.Fragment,
+    ) => sql`trim(json_extract(${payload}, '$.text'),
+      char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
+        8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
+    )`;
+    // Mirror idleCompactionOf.
     const isIdleCompactionMessage = (alias: string) => {
       const payload = sql.literal(`${alias}.payload_json`);
       return sql`(
         ${sql.literal(`${alias}.role`)} = 'user'
-        AND lower(trim(json_extract(${payload}, '$.text'),
-          char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
-            8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
-        )) = ${IDLE_COMPACTION_TEXT}
+        AND lower(${trimmedText(payload)}) = ${IDLE_COMPACTION_TEXT}
         AND coalesce(json_array_length(${payload}, '$.attachments'), 0) = 0
         AND (
           json_extract(${payload}, '$.idleCompaction') IS NOT NULL
@@ -10489,10 +10561,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
       )`;
     };
+    // Mirrors isEmptyScheduledRunForShell.
+    const isEmptyScheduledShellRun = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`(
+        ${run}.status = 'completed'
+        AND json_extract(${run}.payload_json, '$.output') IS NULL
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages scheduled_prompt
+          WHERE scheduled_prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
+            AND json_extract(scheduled_prompt.payload_json, '$.scheduledTaskId') IS NOT NULL
+        ) AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages run_message
+          WHERE run_message.run_id = ${run}.run_id
+            AND run_message.message_id <> json_extract(${run}.payload_json, '$.userMessageId')
+            AND (
+              ${trimmedText(sql.literal("run_message.payload_json"))} <> ''
+              OR coalesce(json_array_length(run_message.payload_json, '$.attachments'), 0) > 0
+            )
+        )
+      )`;
+    };
     // Mirrors isSilentRunForShell.
     const isSilentShellRun = (alias: string) => {
       const run = sql.literal(alias);
-      return sql`(
+      return sql`((
         ${run}.status <> 'failed'
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages prompt
@@ -10504,8 +10597,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND compaction.type = 'compaction'
             AND compaction.status = 'failed'
         )
+      ) OR ${isEmptyScheduledShellRun(alias)})`;
+    };
+    // The prompt of a scheduled run that said nothing, which the shell leaves out with its run.
+    const isEmptyScheduledPrompt = (alias: string) => {
+      const message = sql.literal(alias);
+      return sql`(
+        json_extract(${message}.payload_json, '$.scheduledTaskId') IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs prompted_run
+          WHERE prompted_run.run_id = ${message}.run_id
+            AND json_extract(prompted_run.payload_json, '$.userMessageId') = ${message}.message_id
+            AND ${isEmptyScheduledShellRun("prompted_run")}
+        )
       )`;
     };
+    // Mirrors latestUserAuthoredMessageAt in threadShellFromProjection: the newest prompt a
+    // person wrote, not a scheduled task.
+    const latestUserAuthoredMessageAtQuery = sql`(
+      SELECT message.updated_at
+      FROM orchestration_v2_projection_messages message
+      WHERE message.thread_id = t.thread_id
+        AND message.role = 'user'
+        AND json_extract(message.payload_json, '$.createdBy') = 'user'
+        AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+        AND NOT ${isIdleCompactionMessage("message")}
+      ORDER BY message.updated_at DESC, message.message_id DESC
+      LIMIT 1
+    )`;
+    // The newest run the shell leaves out, when it is newer than the run shown as `shown`.
+    // Ordinals start at 1, and a plain bound keeps this a range seek on the ordinal index.
+    const quietRunField = (shown: string, field: "run_id" | "status") => sql`(
+      SELECT ${sql.literal(`quiet.${field}`)} FROM orchestration_v2_projection_runs quiet
+      WHERE quiet.thread_id = t.thread_id
+        AND quiet.ordinal > coalesce(${sql.literal(`${shown}.ordinal`)}, 0)
+        AND ${isSilentShellRun("quiet")}
+      ORDER BY quiet.ordinal DESC, quiet.run_id DESC
+      LIMIT 1
+    )`;
     // The newest run not held or outlived before it started, matching latestUnheldRun.
     const presentedShellRunId = (threadId: Statement.Fragment) => sql`(
       SELECT candidate.run_id
@@ -10609,6 +10738,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
               presented.completed_at AS latest_run_completed_at,
+              ${quietRunField("presented", "run_id")} AS quiet_run_id,
+              ${quietRunField("presented", "status")} AS quiet_run_status,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
                   INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
@@ -10739,20 +10870,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
+                  AND NOT ${isEmptyScheduledPrompt("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,
-              (
-                SELECT message.updated_at
-                FROM orchestration_v2_projection_messages message
-                WHERE message.thread_id = t.thread_id
-                  AND message.role = 'user'
-                  AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
-                  AND NOT ${isIdleCompactionMessage("message")}
-                ORDER BY message.updated_at DESC, message.message_id DESC
-                LIMIT 1
-              ) AS latest_user_authored_message_at,
+              ${latestUserAuthoredMessageAtQuery} AS latest_user_authored_message_at,
               EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
@@ -11091,14 +11213,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               r.requested_at AS latest_run_requested_at,
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
+              ${quietRunField("r", "run_id")} AS quiet_run_id,
+              ${quietRunField("r", "status")} AS quiet_run_status,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
+                  AND NOT ${isEmptyScheduledPrompt("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,
+              ${latestUserAuthoredMessageAtQuery} AS latest_user_authored_message_at,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -11245,14 +11371,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:
-                      latestRunId === null || status === "idle"
+                      quietRunForBackground(row) ??
+                      (latestRunId === null || status === "idle"
                         ? null
-                        : { id: latestRunId, ordinal: 0, status },
+                        : { id: latestRunId, ordinal: 0, status }),
                     providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
                     turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
                     activeProviderThreadId: thread.activeProviderThreadId,
                     hasActiveRun: false,
                     pullRequests: thread.pullRequests,
+                    otherProviderMarksSince: latestUserActionMillis(
+                      row.latest_user_authored_message_at === null
+                        ? null
+                        : DateTime.makeUnsafe(row.latest_user_authored_message_at),
+                      status === "rolled_back" && row.latest_run_completed_at !== null
+                        ? DateTime.makeUnsafe(row.latest_run_completed_at)
+                        : null,
+                    ),
                   }),
                 } satisfies ProjectionSettlementCandidate;
               }),
@@ -11500,13 +11635,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const providerThreads = providerThreadsByThreadId.get(thread.id) ?? [];
         const pendingTurnItems = pendingTurnItemsByThreadId.get(thread.id) ?? [];
         const latestRunForBackground =
-          latestRunId === null || latestRunStatus === "idle"
+          quietRunForBackground(row) ??
+          (latestRunId === null || latestRunStatus === "idle"
             ? null
-            : {
-                id: latestRunId,
-                ordinal: 0,
-                status: latestRunStatus,
-              };
+            : { id: latestRunId, ordinal: 0, status: latestRunStatus });
         const pendingBackgroundTasks = [
           ...derivePendingBackgroundWork({
             latestRun: latestRunForBackground,
@@ -11515,6 +11647,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             activeProviderThreadId: thread.activeProviderThreadId,
             hasActiveRun: row.active_run_id !== null,
             pullRequests: thread.pullRequests,
+            otherProviderMarksSince: latestUserActionMillis(
+              latestUserAuthoredMessageAt,
+              latestRunStatus === "rolled_back" ? latestRunCompletedAt : null,
+            ),
           }),
         ];
         const runningSubagentCount = deriveRunningSubagentCount({

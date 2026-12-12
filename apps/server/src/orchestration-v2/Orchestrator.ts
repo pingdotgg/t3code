@@ -204,6 +204,7 @@ import {
 import {
   applyToProjection,
   emptyProjection,
+  isSilentRunForShell,
   isSnoozed,
   threadShellFromProjection,
   ProjectionStoreV2,
@@ -471,6 +472,15 @@ export interface OrchestratorV2DispatchResult {
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
+  /**
+   * Reopens a settled thread for a report, failure, question, move request or user-marked wait
+   * after its settle.
+   * The thread.wake effect runs it; that effect commits with the event that asks for it.
+   */
+  readonly wakeSettledThread: (input: {
+    readonly threadId: ThreadId;
+    readonly runId?: RunId;
+  }) => Effect.Effect<void, OrchestratorProjectionError>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
     options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
@@ -8282,7 +8292,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : run.id === command.restartContinuationOfRunId,
     )?.delegatedTaskId;
 
-    if (projection.thread.settledOverride !== null) {
+    // A scheduled check keeps the thread's override: a settled thread stays settled until
+    // wakeSettledThread reopens it, and a reopened one stays open.
+    if (projection.thread.settledOverride !== null && command.scheduledTaskId === undefined) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -19008,6 +19020,110 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  // A scheduled check leaves a settled thread settled. The thread returns once a run from after
+  // the settle reports or fails, or a question, move request or user-marked wait comes up. Only a
+  // run that kept the thread settled is that new. The ended run decides for itself, so a newer
+  // queued check cannot hide its report.
+  const wakeSettledThread: OrchestratorV2Shape["wakeSettledThread"] = Effect.fn(
+    "Orchestrator.wakeSettledThread",
+  )(
+    function* ({ threadId, runId: endedRunId }) {
+      // Provider ingestion skips the dispatch lock, so decide on what the write transaction reads:
+      // a sign-in cleared or a question answered just before it no longer reopens the thread.
+      const reopens = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+        const settledAt = thread.settledOverride === "settled" ? thread.settledAt : null;
+        if (settledAt === null || thread.deletedAt !== null) return false;
+        const since = (at: DateTime.Utc | null | undefined) =>
+          at != null && !DateTime.isLessThan(at, settledAt);
+        if (endedRunId !== undefined) {
+          const records = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["runs", "messages", "turnItems"],
+            {
+              runIds: [endedRunId],
+              messageRunIds: [endedRunId],
+              turnItemRunIds: [endedRunId],
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["failed"],
+            },
+          );
+          const run = records.runs.find((candidate) => candidate.id === endedRunId);
+          return (
+            run !== undefined &&
+            (run.status === "completed" || run.status === "failed") &&
+            since(run.requestedAt) &&
+            !isSilentRunForShell(run, records)
+          );
+        }
+        // A move request waits on the user without a runtime request, so the shell leaves it out.
+        const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["handoff_request"],
+          turnItemStatuses: ["waiting"],
+          messageRoles: [],
+        });
+        if (
+          turnItems.some(
+            (item) =>
+              item.type === "handoff_request" &&
+              item.handoffStatus === "pending" &&
+              since(item.startedAt),
+          )
+        ) {
+          return true;
+        }
+        // The shell hides background work while a run is active, so read the rosters. A later
+        // check can open a fresh session while an earlier one still waits on the user.
+        const { providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
+          "providerThreads",
+        ]);
+        if (
+          providerThreads.some(
+            (providerThread) =>
+              providerThread.appThreadId === threadId &&
+              (providerThread.pendingBackgroundTasks ?? []).some(
+                (task) =>
+                  task.needsUserAction === true &&
+                  task.needsUserActionAt !== undefined &&
+                  since(DateTime.makeUnsafe(task.needsUserActionAt)),
+              ),
+          )
+        ) {
+          return true;
+        }
+        const shell = yield* projectionStore.getThreadShell(threadId);
+        return since(shell?.pendingRuntimeRequest?.createdAt);
+      });
+      yield* threadDispatch.withLock(
+        threadId,
+        eventSink.writeFromCurrentThread({
+          threadId,
+          events: Effect.fnUntraced(function* (thread) {
+            if (!(yield* reopens(thread))) return [];
+            const now = yield* DateTime.now;
+            return [
+              yield* makeSystemEvent({
+                type: "thread.unsettled",
+                threadId,
+                providerInstanceId: thread.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...thread,
+                  settledOverride: null,
+                  settledAt: null,
+                  unsettledAt: now,
+                  updatedAt: now,
+                },
+              }),
+            ];
+          }),
+        }),
+      );
+    },
+    // Failures reach the thread.wake effect so the worker retries them.
+    (effect, { threadId }) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -19548,6 +19664,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   return OrchestratorV2.of({
     resumeQueuedRuns,
     recoverDelegatedTasks,
+    wakeSettledThread,
     recoverDelegatedTask,
     cancelDelegatedTask,
     delegatedTaskResultPending,

@@ -222,8 +222,16 @@ function scenarioCommands(scenario: OrchestratorV2Scenario): ReadonlyArray<Orche
   );
 }
 
+// Adapters emit a question's request before its item, and its answer keys come from the item.
 const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) =>
-  projection.runtimeRequests.find((request) => request.status === "pending");
+  projection.runtimeRequests.find(
+    (request) =>
+      request.status === "pending" &&
+      (request.kind !== "user_input" ||
+        projection.turnItems.some(
+          (item) => item.type === "user_input_request" && item.requestId === request.id,
+        )),
+  );
 
 // A run completes before its turn-end checkpoint capture; the scenario settles after both.
 const hasActiveRun = (projection: OrchestrationV2ThreadProjection) =>
