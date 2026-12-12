@@ -425,6 +425,7 @@ function modelItems(
     query,
     (option) => ({
       name: option.label,
+      slug: option.selection.model,
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
