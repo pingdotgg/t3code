@@ -10309,7 +10309,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(cwd, commit(cwd, subject, body, options));
     }),
     pushHooks,
-    resolvePushTarget,
+    // A refused target can come from a remote added outside T3 Code that cached status has not
+    // seen yet; drop the cache so the status refresh after the failure offers the choice.
+    resolvePushTarget: Effect.fnUntraced(function* (cwd, current) {
+      return yield* resolvePushTarget(cwd, current).pipe(
+        Effect.tapError(() => invalidateStatusStaticCaches(cwd).pipe(Effect.ignore)),
+      );
+    }),
     resolvePushRemoteChoices,
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));

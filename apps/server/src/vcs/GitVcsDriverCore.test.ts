@@ -9991,6 +9991,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("offers the push remote choice once a refused push sees a remote added outside", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const upstreamRemote = yield* makeTmpDir("git-upstream-remote-");
+        const forkRemote = yield* makeTmpDir("git-fork-remote-");
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["remote", "add", "upstream", upstreamRemote]);
+        yield* git(cwd, ["checkout", "-b", "topic"]);
+        const current = { branch: "topic", hasUpstream: false };
+        // Status caches the single remote.
+        assert.equal(yield* driver.resolvePushRemoteChoices(cwd, current), null);
+        yield* git(cwd, ["remote", "add", "fork", forkRemote]);
+
+        yield* driver.resolvePushTarget(cwd, current).pipe(Effect.flip);
+
+        assert.deepEqual(yield* driver.resolvePushRemoteChoices(cwd, current), {
+          remoteNames: ["fork", "upstream"],
+          currentRemoteName: null,
+        });
+      }),
+    );
+
     it.effect.each(["branch.topic.pushRemote"] as const)(
       "pushes a branch tracking its upstream head to the %s remote",
       (configKey) =>
