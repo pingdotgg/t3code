@@ -30,6 +30,8 @@ const state = vi.hoisted(() => ({
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
+  listTargets: [] as ReadonlyArray<{ environmentId: string }>,
+  remoteEnabled: false,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -53,6 +55,13 @@ vi.mock(import("~/state/environments"), async (original) => ({
       {
         environmentId: "env-1",
         label: "Local",
+        entry: { enabled: true },
+        serverConfig: { environment: { capabilities: { issues: true } } },
+      },
+      {
+        environmentId: "env-2",
+        label: "Switched off",
+        entry: { enabled: state.remoteEnabled },
         serverConfig: { environment: { capabilities: { issues: true } } },
       },
     ],
@@ -74,15 +83,18 @@ vi.mock(import("~/state/issues"), async (original) => {
         return actual.issueEnvironment.detail(target);
       }) as never,
     },
-    useIssueList: () => ({
-      answers: useAtomValue(answers),
-      readAnswers: () => state.registry.get(answers),
-      isPending: false,
-      error: null,
-      refresh: () => {},
-      reload: () => {},
-      retry: () => {},
-    }),
+    useIssueList: (targets: ReadonlyArray<{ environmentId: string }>) => {
+      state.listTargets = targets;
+      return {
+        answers: useAtomValue(answers),
+        readAnswers: () => state.registry.get(answers),
+        isPending: false,
+        error: null,
+        refresh: () => {},
+        reload: () => {},
+        retry: () => {},
+      };
+    },
     useIssueFilterCandidates: () => ({
       labels: [
         { name: "bug", color: "d73a4a", description: null },
@@ -122,6 +134,7 @@ function setup() {
   state.loadPage.mockReset();
   state.detailReads = [];
   state.search = null;
+  state.remoteEnabled = false;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -172,6 +185,26 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
     nextCursors: { [cursorKey]: next },
   };
 }
+
+describe("IssuesPage targets", () => {
+  it("does not read an environment switched off in Settings", async () => {
+    using setupState = setup();
+    state.search = { ...selectedIssue, selectedEnvironmentId: "env-2" };
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    expect(state.listTargets.map((target) => target.environmentId)).toEqual(["env-1"]);
+    expect(state.detailReads.filter((target) => target.includes('"env-2"'))).toEqual([]);
+    state.remoteEnabled = true;
+    await screen.rerender(ui());
+    await vi.waitFor(() => {
+      expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(true);
+    });
+  });
+});
 
 describe("IssuesPage selection", () => {
   it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {
