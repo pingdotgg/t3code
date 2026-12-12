@@ -90,6 +90,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private var highlights: Task<Void, Never>?
     private var reviewTask: Task<Void, Never>?
     private var files: [GitPatch] = [] {
+        willSet { columns.search?.invalidateFoundResults() }
         didSet { columns.usesReadingWindow = files.reduce(0) { $0 + $1.lines.count } > 256 }
     }
     private var revision = 0
@@ -254,17 +255,28 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 let anchor = columns.readingPosition
                 let x = bookmark?.horizontalOffset ?? columns.contentOffset.x
                 let previous = self.files
+                func updated(_ path: IndexPath) -> IndexPath? {
+                    guard previous.indices.contains(path.section),
+                          previous[path.section].lines.indices.contains(path.row) else { return nil }
+                    let file = previous[path.section]
+                    // The staged and working patches can have the same name.
+                    let same = files.indices.contains(path.section) && files[path.section].path == file.path
+                    guard let section = same ? path.section : files.firstIndex(where: { $0.path == file.path }),
+                          let row = files[section].row(matching: file.lines[path.row], near: path.row) else { return nil }
+                    return IndexPath(row: row, section: section)
+                }
+                let selected = columns.search?.hit.flatMap { hit in
+                    updated(hit.path).map { GitDiffFind.Hit(path: $0, range: hit.range) }
+                }
+                let following = columns.search?.following == true
                 highlights?.cancel()
                 self.files = files
                 if !files.isEmpty { onPartialChange?(files.contains(where: \.isPartial)) }
                 columns.reset()
                 refreshComments()
                 tableView.reloadData()
-                if let anchor, previous.indices.contains(anchor.index.section),
-                   previous[anchor.index.section].lines.indices.contains(anchor.index.row),
-                   let section = files.firstIndex(where: { $0.path == previous[anchor.index.section].path }),
-                   let row = files[section].row(matching: previous[anchor.index.section].lines[anchor.index.row], near: anchor.index.row) {
-                    columns.restore(IndexPath(row: row, section: section), fraction: anchor.fraction)
+                if let anchor, let index = updated(anchor.index) {
+                    columns.restore(index, fraction: anchor.fraction)
                 } else if let file = files.first, let row = initialRow?(file), file.lines.indices.contains(row) {
                     tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: false)
                 } else if let position = bookmark?.readingPosition(in: files) {
@@ -277,6 +289,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 bookmark?.horizontalOffset = nil
                 bookmark?.position = nil
                 initialRow = nil
+                if let search = columns.search, !search.isHidden {
+                    search.reload(files, keeping: selected, follow: following)
+                }
                 if files.isEmpty {
                     var empty = UIContentUnavailableConfiguration.empty()
                     if liveSource?.staged == true {
@@ -301,6 +316,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 tableView.isUserInteractionEnabled = true
                 highlights?.cancel()
                 files = []
+                columns.search?.close()
                 columns.reset()
                 tableView.reloadData()
                 setDiffAction(nil)
@@ -318,10 +334,25 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         }
     }
 
+    override var keyCommands: [UIKeyCommand]? {
+        guard !files.isEmpty else { return nil }
+        return [UIKeyCommand(input: "f", modifierFlags: .command, action: #selector(findInPatch))]
+    }
+
+    @objc func findInPatch() {
+        guard !files.isEmpty else { return }
+        columns.find(in: files)
+    }
+
     private func menuActions() -> [UIMenuElement] {
         var actions: [UIMenuElement] = []
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
             actions.append(action)
+        }
+        if !files.isEmpty {
+            actions.append(UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
+                [weak self] _ in self?.findInPatch()
+            })
         }
         if canSelectLines, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
             actions.append(selectLines())
@@ -459,6 +490,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "line", for: indexPath) as! GitLineCell
         cell.display(files[indexPath.section].lines[indexPath.row], fonts: fonts, columns: columns)
+        if let hit = columns.search?.hit, hit.path == indexPath { cell.showMatch(hit.range) }
         configureSelection(cell, at: indexPath)
         return cell
     }
@@ -479,6 +511,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        columns.search?.following = false
         highlights?.cancel()
         highlights = nil
     }
@@ -812,6 +845,7 @@ final class DiffColumns: CodeColumns {
         get {
             guard usesReadingWindow else { return super.accessibilityElements }
             var elements: [UIView] = []
+            if let search, !search.isHidden { elements.append(search) }
             let viewport = table.bounds.inset(by: table.adjustedContentInset)
             var section: Int?
             var top = viewport.minY
@@ -876,6 +910,53 @@ final class DiffColumns: CodeColumns {
     let table: ReadingTableView = Table()
     private(set) var wraps = ReadingPreferences().wrapsCode
     private var previousX: CGFloat = 0
+    private(set) var search: GitDiffFind?
+
+    func find(in files: [GitPatch]) {
+        if search == nil {
+            let bar = GitDiffFind(columns: self)
+            search = bar
+            addSubview(bar)
+            table.keyboardDismissMode = .interactive
+            // The software keyboard can reopen after editing without a bounds change.
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged),
+                                                   name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        }
+        search?.open(files)
+    }
+
+    @objc private func keyboardChanged() {
+        if search?.isHidden == false { setNeedsLayout() }
+    }
+
+    func cell(at path: IndexPath) -> GitLineCell? {
+        table.cellForRow(at: path) as? GitLineCell
+    }
+
+    func revealMatch() {
+        guard let search, search.following, let hit = search.hit,
+              hit.path.section < table.numberOfSections, hit.path.row < table.numberOfRows(inSection: hit.path.section)
+        else { return }
+        table.stopScrollingAndZooming()
+        table.scrollToRow(at: hit.path, at: .middle, animated: false)
+        table.layoutIfNeeded()
+        guard let cell = cell(at: hit.path) else { return }
+        cell.showMatch(hit.range)
+        // Keyboard and bar layout can both reveal before the next horizontal layout pass.
+        cell.alignCode()
+        guard let target = cell.matchRect(in: table) else { return }
+        let visible = table.bounds.inset(by: table.adjustedContentInset)
+        let top = max(visible.minY, table.headerView(forSection: hit.path.section)?.frame.maxY ?? visible.minY)
+        if target.rect.minY < top || target.rect.maxY > visible.maxY {
+            let delta = target.rect.midY - (top + visible.maxY) / 2
+            table.anchor = nil
+            table.contentOffset.y += max(-visible.minY, min(delta, table.contentSize.height - visible.maxY))
+        }
+        if !wraps, !target.clip.contains(target.rect) {
+            let offset = contentOffset.x + target.rect.midX - target.clip.midX
+            contentOffset.x = max(0, min(offset, contentSize.width - bounds.width))
+        }
+    }
 
     init() {
         super.init(frame: .zero)
@@ -910,6 +991,7 @@ final class DiffColumns: CodeColumns {
     }
 
     func jump(to index: IndexPath) {
+        search?.following = false
         let animate = !UIAccessibility.isReduceMotionEnabled
         setContentOffset(.zero, animated: animate)
         table.scrollToRow(at: index, at: .top, animated: animate)
@@ -920,6 +1002,7 @@ final class DiffColumns: CodeColumns {
         reset()
         table.reloadData()
         if let anchor { restore(anchor.index, fraction: anchor.fraction) }
+        revealMatch()
     }
 
     func reset() {
@@ -932,7 +1015,23 @@ final class DiffColumns: CodeColumns {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if table.frame != bounds { table.frame = bounds }
+        var frame = bounds
+        if let search, !search.isHidden {
+            let safe = bounds.inset(by: safeAreaInsets).insetBy(dx: 8, dy: 0)
+            let height = search.sizeThatFits(safe.size).height
+            search.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: height)
+            frame.origin.y = search.frame.maxY
+            let keyboard = keyboardLayoutGuide.layoutFrame.minY
+            frame.size.height = max(0, min(bounds.maxY, keyboard > 0 ? keyboard : bounds.maxY) - frame.minY)
+        }
+        if table.frame != frame {
+            let resized = table.frame.size != frame.size
+            // Moving the table below Find removes the navigation bar's automatic inset.
+            let anchor = table.frame.minY != frame.minY ? readingPosition : nil
+            table.frame = frame
+            if let anchor { restore(anchor.index, fraction: anchor.fraction) }
+            if resized { revealMatch() }
+        }
         if previousX != bounds.minX {
             previousX = bounds.minX
             for case let line as GitLineCell in table.visibleCells { line.alignCode() }
@@ -949,6 +1048,8 @@ final class GitLineCell: UITableViewCell {
     private weak var columns: DiffColumns?
     private var revision = 0
     private var indent = 0
+    private var match: NSRange?
+    private var styled: NSAttributedString?
     private(set) var needsHighlight = false
 
     override func accessibilityElementDidBecomeFocused() {
@@ -1008,6 +1109,14 @@ final class GitLineCell: UITableViewCell {
         if clip.bounds.minX != x { clip.bounds.origin.x = x }
     }
 
+    nonisolated static func preview(_ line: GitPatch.Line) -> (text: String, indent: Int, clipped: Bool) {
+        let preview = line.text.prefix(previewLimit)
+        let clipped = preview.endIndex != line.text.endIndex
+        let body = preview.utf8.contains(9) ? preview.replacingOccurrences(of: "\t", with: "    ") : String(preview)
+        let source = preview.isEmpty ? " " : clipped ? body + " …" : body
+        return (source, source.prefix { $0 == " " }.count, clipped)
+    }
+
     func display(_ line: GitPatch.Line, fonts: (code: UIFont, gutter: UIFont), columns: DiffColumns) {
         self.columns = columns
         fit.isActive = columns.wraps
@@ -1030,10 +1139,11 @@ final class GitLineCell: UITableViewCell {
         let textColor: UIColor = line.number == nil ? .secondaryLabel : .label
         code.font = fonts.code
         needsHighlight = line.number != nil && !line.text.isEmpty
-        let preview = line.text.prefix(Self.previewLimit)
-        let tail = preview.endIndex == line.text.endIndex ? "" : " …"
-        let source = preview.isEmpty ? " " : preview.replacingOccurrences(of: "\t", with: "    ") + tail
-        indent = source.prefix { $0 == " " }.count
+        let preview = Self.preview(line)
+        let source = preview.text
+        indent = preview.indent
+        match = nil
+        styled = nil
         let paragraph = Self.paragraph(indent, font: fonts.code)
         code.lineBreakMode = paragraph.lineBreakMode
         let displayed = indent == source.count ? " " : String(source.dropFirst(indent))
@@ -1050,7 +1160,39 @@ final class GitLineCell: UITableViewCell {
         let text = await Self.color(source, indent: indent, language: language, font: code.font, comparison: comparison)
         guard !Task.isCancelled, needsHighlight, request == revision else { return }
         code.attributedText = text
+        styled = nil
+        if let match { showMatch(match) }
         needsHighlight = false
+    }
+
+    func showMatch(_ range: NSRange?) {
+        if range == match, styled != nil { return }
+        guard let text = styled ?? code.attributedText else { return }
+        guard let range, NSMaxRange(range) <= text.length else {
+            code.attributedText = text
+            styled = nil
+            match = nil
+            return
+        }
+        match = range
+        styled = text
+        let marked = NSMutableAttributedString(attributedString: text)
+        marked.addAttributes([.backgroundColor: UIColor.systemYellow, .foregroundColor: UIColor.black], range: range)
+        code.attributedText = marked
+    }
+
+    // A single wrapped row can be taller than the pane. Measure only the active hit.
+    func matchRect(in table: UITableView) -> (rect: CGRect, clip: CGRect)? {
+        guard let match, let styled, code.bounds.width > 0 else { return nil }
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: code.bounds.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        let storage = NSTextStorage(attributedString: styled)
+        storage.addLayoutManager(layout)
+        let glyphs = layout.glyphRange(forCharacterRange: match, actualCharacterRange: nil)
+        let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        return (code.convert(rect, to: table), clip.convert(clip.bounds, to: table))
     }
 
     private nonisolated static func paragraph(_ indent: Int, font: UIFont) -> NSParagraphStyle {

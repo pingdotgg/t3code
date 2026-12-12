@@ -252,15 +252,15 @@ class FindBar: UIView, UITextFieldDelegate {
     func showCount(index: Int, total: Int, part: String? = nil, searching: Bool = false) {
         previous.isEnabled = total > 0
         nextButton.isEnabled = total > 0
-        let label: String?
+        var label: String?
         if searching {
             label = "…"
         } else if total > 0 {
-            let progress = String(localized: "\(index) of \(total)")
-            label = part.map { progress + "\n" + $0 } ?? progress
+            label = String(localized: "\(index) of \(total)")
         } else {
             label = field.hasText ? String(localized: "No matches") : nil
         }
+        if let part { label = label.map { $0 + "\n" + part } }
         guard count.text != label else { return }
         count.numberOfLines = part == nil ? 1 : 2
         count.text = label

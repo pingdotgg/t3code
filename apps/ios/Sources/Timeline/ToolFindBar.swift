@@ -10,7 +10,7 @@ protocol FindText: UITextView {
 
 // A one-letter query can produce millions of matches. Keep enough positions
 // to reach any result with a short scan, even when matches are far apart.
-private struct TextMatches: Sendable {
+struct TextMatches: Sendable {
     let query: TimelineQuery
     let source: String
     var anchors: [(index: Int, range: NSRange)] = []
