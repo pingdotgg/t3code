@@ -1867,12 +1867,13 @@ it.layer(
       // Captured from bash 5.2 with Ubuntu's default prompt, whose text follows the directory.
       const prompt = (cwd: string) =>
         `\u001b[?2004h\u001b]0;user@host: ${cwd}\u0007\u001b[01;32muser@host\u001b[00m:\u001b[01;34m${cwd}\u001b[00m$ `;
-      const ran = `${prompt("~")}echo HELLO_REPRO\r\n\u001b[?2004l\rHELLO_REPRO\r\n${prompt("~")}cd /tmp\r\n`;
+      // `printf` ends its output without a newline, so the next prompt shares its row.
+      const ran = `${prompt("~")}printf HELLO_REPRO\r\n\u001b[?2004l\rHELLO_REPRO${prompt("~")}cd /tmp\r\n\u001b[?2004l\r`;
 
       yield* manager.open(openInput());
-      yield* emit(0, `${prompt("~")}echo HELLO_REPRO`);
+      yield* emit(0, `${prompt("~")}printf HELLO_REPRO`);
       yield* type("\r");
-      yield* emit(0, `\r\n\u001b[?2004l\rHELLO_REPRO\r\n${prompt("~")}cd /tmp`);
+      yield* emit(0, `\r\n\u001b[?2004l\rHELLO_REPRO${prompt("~")}cd /tmp`);
       yield* type("\r");
       yield* emit(0, `\r\n\u001b[?2004l\r${prompt("/tmp")}`);
       // ConPTY turns focus reporting on, so a viewer reports focus at an idle prompt.
@@ -1889,6 +1890,40 @@ it.layer(
       expect((yield* manager.open(openInput())).history).toContain(
         `${prompt("/tmp")}echo HELLO\u001b[?1049h`,
       );
+    }),
+  );
+
+  it.effect("a shutdown before the next process poll still saves no idle prompt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const logsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-terminal-" });
+      const ptyAdapter = new FakePtyAdapter();
+      const make = TerminalManager.makeWithOptions({
+        logsDir,
+        ptyAdapter,
+        subprocessInspector: () =>
+          Effect.succeed({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+        processKillGraceMs: 1,
+      }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
+      const scope = yield* Scope.make();
+      const stopping = yield* make.pipe(Effect.provideService(Scope.Scope, scope));
+      const ran = "\u001b[?2004h$ echo hi\r\n\u001b[?2004l\rhi\r\n";
+      const output = `${ran}\u001b[?2004h$ `;
+      const seen = yield* Deferred.make<void>();
+      const unsubscribe = yield* stopping.subscribe((event) =>
+        event.type === "output" && event.data === output
+          ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+
+      yield* stopping.open(openInput());
+      ptyAdapter.processes[0]!.emitData(output);
+      yield* Deferred.await(seen);
+      unsubscribe();
+      yield* Scope.close(scope, Exit.void);
+
+      const reopened = yield* (yield* make).open(openInput());
+      expect(reopened.history.split("\u001b[?1049h")[0]).toBe(ran);
     }),
   );
 
@@ -1910,6 +1945,17 @@ it.layer(
     );
     expect(cmd.slice(0, start("C:\\repo>echo HELLO_REPRO", cmd))).toBe(
       "\r\n\u001b[?25lHELLO_REPRO\u001b[7;1H",
+    );
+    // bash 5.2 after `printf %s "$BASH_VERSION"`: the output shares the prompt's row.
+    const unterminated = "\r\n\u001b[?2004l\r5.2.21(1)-release\u001b[?2004hTEST$ ";
+    expect(unterminated.slice(0, start("TEST$ printf", unterminated))).toBe(
+      "\r\n\u001b[?2004l\r5.2.21(1)-release",
+    );
+    // zsh 5.9 with `-o nopromptsp` and a two-line prompt: ZLE turns the marker on last.
+    const zsh =
+      "\u001b[?2004l\r\r\nHELLO_REPRO\r\n\r\u001b[0m\u001b[27m\u001b[24m\u001b[JTOP\r\nTEST$ \u001b[K\u001b[?2004h";
+    expect(zsh.slice(0, start("TEST$ echo HELLO_REPRO", zsh))).toBe(
+      "\u001b[?2004l\r\r\nHELLO_REPRO\r\n",
     );
     // `read -p` runs inside bash with no child process: its question is output, not a prompt.
     const reading = "\r\n\u001b[?2004l\rContinue? ";

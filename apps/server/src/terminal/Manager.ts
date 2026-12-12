@@ -1465,6 +1465,7 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
 // ConPTY enables focus reporting for every shell, so these arrive at an idle prompt.
 const FOCUS_REPORTS = /^(?:\u001b\[[IO])+$/u;
 const SUBMITTED_LINE = /[\r\n\u0003]$/u;
+const ZLE_REDRAW = "\r\u001b[0m\u001b[27m\u001b[24m\u001b[J";
 
 /**
  * Where the prompt of an idle shell starts in the history it wrote, or the end of the history
@@ -1473,17 +1474,23 @@ const SUBMITTED_LINE = /[\r\n\u0003]$/u;
 export function idlePromptStart(history: string, outputSinceSubmit: number): number {
   const floor = Math.max(0, history.length - outputSinceSubmit);
   const tail = history.slice(floor);
-  // Readline enables bracketed paste before it draws a prompt of any height and
-  // disables it when a line is accepted, so a builtin reading input is not idle.
+  // A line editor enables bracketed paste while it waits and disables it when a
+  // line is accepted, so a builtin reading input is not idle.
   const lineEditor = tail.lastIndexOf("\u001b[?2004h");
   if (tail.lastIndexOf("\u001b[?2004l") > lineEditor) return history.length;
+  if (lineEditor >= 0) {
+    // Readline enables it right before a prompt of any height, after output that may
+    // share the prompt's row. ZLE enables it after a prompt it began with a redraw.
+    const redraw = tail.lastIndexOf(ZLE_REDRAW, lineEditor);
+    return floor + (redraw < 0 ? lineEditor : redraw);
+  }
   // Shells without that marker leave only the row the cursor is on. ConPTY may
   // reach that row by cursor position, not by newline.
   let row = 0;
   for (const move of tail.matchAll(/\n|\u001b\[\d*(?:;(\d*))?[Hf]/gu)) {
     row = Number(move[1] || 1) > 1 ? tail.length : move.index + move[0].length;
   }
-  return floor + (lineEditor < 0 ? row : Math.min(lineEditor, row));
+  return floor + row;
 }
 
 function isCsiFinalByte(codePoint: number): boolean {
@@ -3937,12 +3944,42 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           ] as const,
       );
 
+      // The poll may not have seen the latest output yet, so inspect as closeIdle does.
+      const running = sessions.filter(
+        (session): session is TerminalSessionState & { pid: number } =>
+          session.status === "running" && Number.isInteger(session.pid),
+      );
+      const marks = new Map(running.map((session) => [session, terminalActivityMark(session)]));
+      const idleSessions = new Set<TerminalSessionState>();
+      if (running.length > 0) {
+        const { inspector } = yield* acquireSubprocessInspector(
+          platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
+        );
+        if (Result.isSuccess(inspector)) {
+          yield* Effect.forEach(
+            running,
+            (session) =>
+              inspector.success(session.pid, session.shell).pipe(
+                Effect.map((result) => {
+                  if (
+                    !result.hasRunningSubprocess &&
+                    terminalActivityMark(session) === marks.get(session)
+                  ) {
+                    idleSessions.add(session);
+                  }
+                }),
+                Effect.ignore,
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        }
+      }
+
       const cleanupSession = Effect.fn("terminal.cleanupSession")(function* (
         session: TerminalSessionState,
       ) {
-        const idle = isIdleShell(session);
         cleanupProcessHandles(session);
-        if (idle && dropIdlePrompt(session)) {
+        if (idleSessions.has(session) && dropIdlePrompt(session)) {
           yield* persistHistory(session.threadId, session.terminalId, session.history);
         }
         if (!session.process) return;
