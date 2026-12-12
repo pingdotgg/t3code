@@ -14389,5 +14389,24 @@
   "19263db00cd9f2e1": "Modelle, Cloud-Anbieter, Mikrofone und Vorlesen",
   "488fc9e2bd5323f0": [["model"], " herunterladen"],
   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
-  "af3f008d527296eb": "Spracheingabe stoppen"
+  "af3f008d527296eb": "Spracheingabe stoppen",
+  "1957ad8996a70911": [
+    "In Warteschlange (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "gesperrt",
+        "mergeable": "bereit zum Mergen",
+        "other": "wartet auf Prüfungen",
+        "queued": "wartet",
+        "unmergeable": "Merge nicht möglich"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
+  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?"
 }

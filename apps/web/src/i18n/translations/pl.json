@@ -26554,5 +26554,22 @@
       }
     ]
   ],
-  "cfabc77556534791": "Nie wykryto mowy"
+  "cfabc77556534791": "Nie wykryto mowy",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ]
 }

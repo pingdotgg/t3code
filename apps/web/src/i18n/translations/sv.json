@@ -24688,5 +24688,22 @@
       }
     ]
   ],
-  "cfabc77556534791": "Inget tal hördes"
+  "cfabc77556534791": "Inget tal hördes",
+  "1957ad8996a70911": [
+    "I kö (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "låst",
+        "mergeable": "redo att slås ihop",
+        "other": "väntar på kontroller",
+        "queued": "väntar",
+        "unmergeable": "kan inte slås ihop"
+      }
+    ],
+    ")"
+  ]
 }

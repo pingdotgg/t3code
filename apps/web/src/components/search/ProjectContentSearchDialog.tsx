@@ -335,7 +335,7 @@ function OpenContentSearchDialog(props: {
                       className={cn(
                         "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-meta rounded-control hover:bg-(--search-hit-fill) disabled:pointer-events-none",
                         match.resultIndex === selectedIndex &&
-                          "bg-(--search-hit-fill) text-strong-foreground",
+                          "bg-(--search-hit-fill) text-strong-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                       )}
                       disabled={!canOpenMatches}
                       onMouseEnter={() => {

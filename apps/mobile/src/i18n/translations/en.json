@@ -14124,5 +14124,24 @@
   "19263db00cd9f2e1": "Models, cloud providers, microphones, and read aloud",
   "488fc9e2bd5323f0": ["Download ", ["model"]],
   "27462e1470f4846e": "Preparing voice input",
-  "af3f008d527296eb": "Stop voice input"
+  "af3f008d527296eb": "Stop voice input",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Remove from queue",
+  "a8edc9a3b31cf829": "Remove from queue?"
 }

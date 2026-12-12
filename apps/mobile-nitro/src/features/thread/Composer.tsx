@@ -1137,7 +1137,16 @@ export function Composer(props: {
       insert();
       return;
     }
-    if (await addPastedTextAttachment({ key: composerKey, environmentId, text })) return;
+    const existingAttachmentNames = keptAttachments.map(({ name }) => name);
+    if (
+      await addPastedTextAttachment({
+        key: composerKey,
+        environmentId,
+        text,
+        existingAttachmentNames,
+      })
+    )
+      return;
     if (!wouldExceedInputLimit) insert();
     else {
       void showAlert(

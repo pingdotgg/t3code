@@ -24850,5 +24850,22 @@
       }
     ]
   ],
-  "cfabc77556534791": "No se oyó voz"
+  "cfabc77556534791": "No se oyó voz",
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ]
 }

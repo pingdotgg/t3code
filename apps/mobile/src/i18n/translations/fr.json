@@ -14396,5 +14396,24 @@
   "19263db00cd9f2e1": "Modèles, fournisseurs cloud, micros et lecture à voix haute",
   "488fc9e2bd5323f0": ["Télécharger ", ["model"]],
   "27462e1470f4846e": "Préparation de la saisie vocale",
-  "af3f008d527296eb": "Arrêter la saisie vocale"
+  "af3f008d527296eb": "Arrêter la saisie vocale",
+  "1957ad8996a70911": [
+    "En file d’attente (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "verrouillée",
+        "mergeable": "prête à fusionner",
+        "other": "en attente des vérifications",
+        "queued": "en attente",
+        "unmergeable": "fusion impossible"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Retirer de la file d’attente",
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?"
 }

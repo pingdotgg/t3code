@@ -14355,5 +14355,24 @@
   "19263db00cd9f2e1": "Modelos, proveedores en la nube, micrófonos y lectura en voz alta",
   "488fc9e2bd5323f0": ["Descargar ", ["model"]],
   "27462e1470f4846e": "Preparando la entrada de voz",
-  "af3f008d527296eb": "Detener la entrada de voz"
+  "af3f008d527296eb": "Detener la entrada de voz",
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Quitar de la cola",
+  "a8edc9a3b31cf829": "¿Quitar de la cola?"
 }

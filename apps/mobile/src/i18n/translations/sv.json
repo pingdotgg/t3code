@@ -14193,5 +14193,24 @@
   "19263db00cd9f2e1": "Modeller, molnleverantörer, mikrofoner och uppläsning",
   "488fc9e2bd5323f0": ["Ladda ned ", ["model"]],
   "27462e1470f4846e": "Förbereder röstinmatning",
-  "af3f008d527296eb": "Stoppa röstinmatning"
+  "af3f008d527296eb": "Stoppa röstinmatning",
+  "1957ad8996a70911": [
+    "I kö (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "låst",
+        "mergeable": "redo att slås ihop",
+        "other": "väntar på kontroller",
+        "queued": "väntar",
+        "unmergeable": "kan inte slås ihop"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Ta bort från kön",
+  "a8edc9a3b31cf829": "Ta bort från kön?"
 }

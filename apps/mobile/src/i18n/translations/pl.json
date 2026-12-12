@@ -15422,5 +15422,24 @@
   "19263db00cd9f2e1": "Modele, dostawcy chmury, mikrofony i czytanie na głos",
   "488fc9e2bd5323f0": ["Pobierz ", ["model"]],
   "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
-  "af3f008d527296eb": "Zatrzymaj wejście głosowe"
+  "af3f008d527296eb": "Zatrzymaj wejście głosowe",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Usuń z kolejki",
+  "a8edc9a3b31cf829": "Usuń z kolejki?"
 }
