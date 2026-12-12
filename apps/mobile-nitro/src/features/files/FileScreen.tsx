@@ -33,6 +33,7 @@ import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
+import { isQueuedRunEditSaving } from "../../state/queuedRunEdits.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -389,6 +390,10 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   };
   const quoteSelection = () => {
     if (activeTarget === null) return;
+    if (isQueuedRunEditSaving(threadRef)) {
+      alert(m(msg("Could not add the comment")), m(msg("Try again.")));
+      return;
+    }
     if (!addReviewComment(threadRef, activeTarget, "")) {
       alert(
         m(msg("Too many context items")),

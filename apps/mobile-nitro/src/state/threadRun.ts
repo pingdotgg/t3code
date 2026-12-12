@@ -26,7 +26,12 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
-import { type QueuedRunEdit, queuedRunEditKey, queuedRunEdits } from "./queuedRunEdits.ts";
+import {
+  type QueuedRunEdit,
+  queuedEditSaveContext,
+  queuedRunEditKey,
+  queuedRunEdits,
+} from "./queuedRunEdits.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { takeReviewComments } from "./reviewComments.ts";
 import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
@@ -224,6 +229,7 @@ export async function saveQueuedRunEdit(
     comments.restore();
     return null;
   }
+  const context = queuedEditSaveContext(edit.context, comments.text, comments.context);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
@@ -237,7 +243,7 @@ export async function saveQueuedRunEdit(
       edit: {
         messageId: edit.messageId,
         attachments,
-        ...(comments.context ? { context: comments.context } : {}),
+        ...(context ? { context } : {}),
       },
     },
   });

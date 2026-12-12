@@ -119,9 +119,14 @@ export function relocateReviewComments(
 ): void {
   const atom = pendingReviewCommentsAtom(ref);
   const current = appAtomRegistry.get(atom);
+  const editRunId = queuedRunEdits.get(queuedRunEditKey(ref))?.runId;
   let moved = false;
   const next = current.map((comment) => {
-    if (comment.record.sectionId !== sectionId || comment.record.pullRequest !== undefined) {
+    if (
+      !inScope(comment, editRunId) ||
+      comment.record.sectionId !== sectionId ||
+      comment.record.pullRequest !== undefined
+    ) {
       return comment;
     }
     const file = files.find((candidate) => candidate.path === comment.record.filePath);

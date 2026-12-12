@@ -17,8 +17,13 @@ vi.mock("../platform/native.ts", () => ({
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const { appAtomRegistry } = await import("./registry.ts");
-const { addReviewComment, pendingReviewCommentsAtom, takeReviewComments } =
-  await import("./reviewComments.ts");
+const {
+  addReviewComment,
+  pendingReviewCommentsAtom,
+  relocateReviewComments,
+  scopedReviewCommentsAtom,
+  takeReviewComments,
+} = await import("./reviewComments.ts");
 const { queuedRunEditKey, queuedRunEdits } = await import("./queuedRunEdits.ts");
 
 const target: ReviewCommentTarget = {
@@ -110,4 +115,33 @@ it("sends a comment added while editing a queued message with that edit, not the
   appAtomRegistry.set(queuedRunEdits.atom, {});
   const send = takeReviewComments(ref, "next");
   expect(send.context?.records).toMatchObject([{ text: "already pending" }]);
+});
+
+it("shows and moves only an open edit's comments", () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("relocate") };
+  expect(addReviewComment(ref, target, "thread note")).toBe(true);
+  appAtomRegistry.set(queuedRunEdits.atom, {
+    [queuedRunEditKey(ref)]: {
+      runId: RunId.make("run-1"),
+      messageId: MessageId.make("message-1"),
+      originalText: "queued",
+      existingAttachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      followsThreadSelection: true,
+    },
+  });
+  expect(addReviewComment(ref, target, "edit note")).toBe(true);
+  expect(appAtomRegistry.get(scopedReviewCommentsAtom(ref))).toMatchObject([
+    { record: { text: "edit note" } },
+  ]);
+
+  const unchanged = { ...target.lines[0]!, content: "const other = 1;" };
+  relocateReviewComments(ref, target.sectionId, [
+    { path: target.filePath, lines: [unchanged, target.lines[0]!] },
+  ]);
+  expect(appAtomRegistry.get(pendingReviewCommentsAtom(ref))).toMatchObject([
+    { record: { text: "thread note", startIndex: 0 } },
+    { record: { text: "edit note", startIndex: 1 } },
+  ]);
+  appAtomRegistry.set(queuedRunEdits.atom, {});
 });
