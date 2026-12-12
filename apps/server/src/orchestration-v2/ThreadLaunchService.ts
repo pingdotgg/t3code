@@ -1030,12 +1030,12 @@ const make = Effect.gen(function* () {
                         }
                       : { cwd: project.workspaceRoot, refName: existing.name, path: null }
                     : {
-                    cwd: project.workspaceRoot,
-                    refName: startRef,
-                    newRefName: branch!,
-                    baseRefName,
-                    path: null,
-                  },
+                        cwd: project.workspaceRoot,
+                        refName: startRef,
+                        newRefName: branch!,
+                        baseRefName,
+                        path: null,
+                      },
                   { progress },
                 )
                 .pipe(
@@ -1456,13 +1456,13 @@ const make = Effect.gen(function* () {
                   removalFailed = true;
                 }).pipe(
                   Effect.andThen(
-                Effect.logWarning("Failed to remove an abandoned thread worktree", {
-                  commandId: input.commandId,
-                  threadId,
-                  path: removedPath,
-                  cause: removeCause,
-                }),
-              ),
+                    Effect.logWarning("Failed to remove an abandoned thread worktree", {
+                      commandId: input.commandId,
+                      threadId,
+                      path: removedPath,
+                      cause: removeCause,
+                    }),
+                  ),
                 ),
               ),
             );
@@ -1722,9 +1722,9 @@ const make = Effect.gen(function* () {
                 onSome: (worktreePath) => ({ type: "existing_worktree", worktreePath }),
               },
             )
-            : Option.isNone(launchReceipt)
-              ? yield* bindCheckedOutBranch(input, candidateThreadId)
-              : input.workspaceStrategy;
+          : Option.isNone(launchReceipt)
+            ? yield* bindCheckedOutBranch(input, candidateThreadId)
+            : input.workspaceStrategy;
       const initialBranch = yield* Effect.interruptible(
         launchBranch(workspaceStrategy, project.workspaceRoot),
       );
@@ -1894,26 +1894,25 @@ const make = Effect.gen(function* () {
           // A retry prepares the workspace the accepted launch asked for, not the
           // retry's own strategy, whose defaults may resolve differently.
           const accepted = current?.runs.find((run) => run.id === runId)?.workspacePreparation;
-            const acceptedStrategy: ThreadLaunchWorkspaceStrategy =
-              Option.isSome(launchReceipt) &&
-              (accepted?.type === "root" ||
-                accepted?.type === "worktree" ||
-                accepted?.type === "existing_worktree")
+          const acceptedStrategy: ThreadLaunchWorkspaceStrategy =
+            Option.isSome(launchReceipt) &&
+            (accepted?.type === "root" ||
+              accepted?.type === "worktree" ||
+              accepted?.type === "existing_worktree")
               ? accepted
               : workspaceStrategy;
-            // A worktree already bound to the thread is reused, never created again.
+          // A worktree already bound to the thread is reused, never created again.
           const preparationStrategy: ThreadLaunchWorkspaceStrategy =
             Option.isSome(launchReceipt) &&
-              boundWorktreePath !== null &&
-              (acceptedStrategy.type === "root" ||
-                (acceptedStrategy.type === "worktree" &&
-                  acceptedStrategy.checkoutExisting === true))
-                ? {
-                    type: "existing_worktree",
-                    worktreePath: boundWorktreePath,
-                    branch: current?.thread.branch ?? acceptedStrategy.branch,
-                  }
-                : acceptedStrategy;
+            boundWorktreePath !== null &&
+            (acceptedStrategy.type === "root" ||
+              (acceptedStrategy.type === "worktree" && acceptedStrategy.checkoutExisting === true))
+              ? {
+                  type: "existing_worktree",
+                  worktreePath: boundWorktreePath,
+                  branch: current?.thread.branch ?? acceptedStrategy.branch,
+                }
+              : acceptedStrategy;
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
           const { linkOrigin: _requestLinkOrigin, ...preparation } = input;

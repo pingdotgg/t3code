@@ -1511,8 +1511,8 @@ it.effect("joins the worktree that already has the branch checked out and keeps 
     const settled = yield* preparationSettled(launched.threadId);
     assert.equal(harness.createWorktree.mock.calls.length, 0);
     assert.equal(settled.thread.worktreePath, "/repo-worktrees/existing-login");
-      assert.equal(settled.thread.branch, branch);
-      assert.equal(harness.generateBranchName.mock.calls.length, 0);
+    assert.equal(settled.thread.branch, branch);
+    assert.equal(harness.generateBranchName.mock.calls.length, 0);
   }).pipe(Effect.provide(harness.layer));
 });
 
