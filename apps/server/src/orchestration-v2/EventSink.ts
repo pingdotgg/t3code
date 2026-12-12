@@ -1145,6 +1145,9 @@ const layerBase: Layer.Layer<
       readonly threadId?: ThreadId;
       readonly eventType?: OrchestrationV2DomainEvent["type"];
     }): Stream.Stream<OrchestrationV2StoredEvent, unknown> => {
+      if (input.throughSequence <= input.afterSequence) {
+        return Stream.empty;
+      }
       const pageSize = 256;
       const loop = (afterSequence: number): Stream.Stream<OrchestrationV2StoredEvent, unknown> =>
         Stream.unwrap(
