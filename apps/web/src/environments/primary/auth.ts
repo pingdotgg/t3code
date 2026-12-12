@@ -406,6 +406,33 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     });
 }
 
+/**
+ * Drops the cached authenticated gate when the server says the session is gone, as after a
+ * revocation. Returns whether it did, so the caller can rerun the gate.
+ */
+export async function revalidateCachedServerAuth(): Promise<boolean> {
+  const cached = resolvedAuthenticatedGateState;
+  if (cached?.status !== "authenticated") {
+    return false;
+  }
+  try {
+    const session = await runPrimaryHttp(
+      PrimaryEnvironmentHttpClient.pipe(
+        Effect.flatMap((client) => client.auth.session({ headers: {} })),
+        Effect.timeout("10 seconds"),
+      ),
+    );
+    if (session.authenticated || resolvedAuthenticatedGateState !== cached) {
+      return false;
+    }
+  } catch {
+    // An unreachable or silent server says nothing about the session; the connection keeps retrying.
+    return false;
+  }
+  resolvedAuthenticatedGateState = null;
+  return true;
+}
+
 export function __resetServerAuthBootstrapForTests() {
   bootstrapPromise = null;
   resolvedAuthenticatedGateState = null;
