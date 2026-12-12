@@ -33,7 +33,13 @@ Device video streams through the environment server (works over LAN, Tailscale, 
 
 ## SSH device hosts
 
-Use devices on another macOS, Linux, or Windows machine. The host needs a POSIX-compatible `sh`, Node.js 22.12 or newer, and a compatible npm version on the PATH used by non-interactive SSH sessions. On Windows, add Git for Windows' `bin` directory (for example `C:\Program Files\Git\bin`) to that PATH. The Windows SSH account also needs permission to create symbolic links for device-tool installation and runtime locks. Enable Developer Mode or grant the account the symbolic-link creation privilege.
+Use devices on another macOS or Linux machine. The host needs a POSIX-compatible `sh`, Node.js 22.12 or newer, and a compatible version of npm on the `PATH` used by non-interactive SSH sessions.
+
+**Windows hosts have limited support.** Only SSH command transport and the read-only **Test connection** check have been verified. A passing check does not confirm that you can run devices. When you turn off **Use devices**, T3 Code can remove the hub's record while the hub is still running.
+
+- Install Node.js 22.12 or newer. For a POSIX-compatible `sh`, add Git for Windows' `bin` directory (for example `C:\Program Files\Git\bin`) to the non-interactive SSH `PATH`.
+- Install a compatible npm package so that `node_modules/npm/bin/npm-cli.js` exists under the directory containing `node.exe` or a directory on that `PATH`. An npm launcher alone is insufficient.
+- Enable Developer Mode or grant the SSH account permission to create symbolic links for device-tool installation and runtime locks.
 
 1. Open **Settings → Devices → Add source → Machine over SSH** and enter an SSH alias or `user@host` (uses the environment server's SSH config/keys; no password prompts).
 2. Run **Test connection** to verify the SSH host and SDK tools. Android on SSH hosts requires the full SDK tools. Emulators also need `ffmpeg` for video.
