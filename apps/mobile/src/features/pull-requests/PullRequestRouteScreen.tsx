@@ -1502,7 +1502,13 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                       else next.add(file.path);
                       return next;
                     });
-                  else void viewed.toggle(file.path);
+                  else
+                    void viewed.toggle(
+                      file.path,
+                      parsed.kind === "files"
+                        ? parsed.files.find((entry) => entry.id === file.id)?.newObjectId
+                        : undefined,
+                    );
                 }}
                 onPressNotice={(event) => {
                   const file = data.files.find((file) => file.id === event.nativeEvent.fileId);

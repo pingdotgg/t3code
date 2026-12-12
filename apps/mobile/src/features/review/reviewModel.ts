@@ -84,6 +84,8 @@ export interface ReviewRenderableFile {
   readonly withheld?: boolean;
   readonly path: string;
   readonly previousPath: string | null;
+  /** The file's blob id in this diff, when the patch names one; a Viewed press sends it. */
+  readonly newObjectId?: string;
   readonly changeType: ChangeTypes;
   readonly additions: number;
   readonly deletions: number;
@@ -542,6 +544,7 @@ function mapRenderableFile(
     cacheKey,
     path,
     previousPath,
+    ...(file.newObjectId ? { newObjectId: file.newObjectId } : {}),
     changeType: file.type,
     additions,
     deletions,
