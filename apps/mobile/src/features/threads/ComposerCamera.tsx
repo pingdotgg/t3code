@@ -1,9 +1,11 @@
 import { useIsFocused, useRoute } from "@react-navigation/native";
+import { fitImageAttachmentSize } from "@t3tools/client-runtime/image-attachment-size";
 import { Camera, CameraView, type CameraType } from "expo-camera";
+import type { ImageManipulatorContext, ImageRef } from "expo-image-manipulator";
 import type { ImagePickerResult } from "expo-image-picker";
 import { useGT } from "gt-react-native";
 import { use, useEffect, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 
 import { CameraPanel } from "../../components/ui/CameraPanel";
@@ -82,10 +84,40 @@ export function useComposerCamera() {
   return { camera: capture && <ComposerCamera request={capture} />, takePhoto };
 }
 
+async function capturePhoto(camera: CameraView, previewRatio: number) {
+  if (Platform.OS !== "android") return camera.takePictureAsync({ quality: 0.9 });
+
+  // Expo crops on iOS. Android's CameraX fills the preview but returns the whole sensor frame.
+  const photo = await camera.takePictureAsync({ pictureRef: true });
+  let edit: ImageManipulatorContext | undefined;
+  let framed: ImageRef | undefined;
+  try {
+    const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
+    const width = Math.min(photo.width, Math.round(photo.height * previewRatio));
+    const height = Math.min(photo.height, Math.round(photo.width / previewRatio));
+    edit = ImageManipulator.manipulate(photo);
+    edit.crop({
+      originX: Math.floor((photo.width - width) / 2),
+      originY: Math.floor((photo.height - height) / 2),
+      width,
+      height,
+    });
+    const size = fitImageAttachmentSize({ width, height });
+    if (size) edit.resize(size);
+    framed = await edit.renderAsync();
+    return await framed.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
+  } finally {
+    framed?.release();
+    edit?.release();
+    photo.release();
+  }
+}
+
 function ComposerCamera({ request }: { request: Capture }) {
   const overSheet = useRoute().name === "ThreadReviewComment";
   const gt = useGT();
   const camera = useRef<CameraView>(null);
+  const previewRatio = useRef(0);
   const [facing, setFacing] = useState<CameraType>("back");
   const [phase, setPhase] = useState<"starting" | "ready" | "capturing">("starting");
 
@@ -102,10 +134,15 @@ function ComposerCamera({ request }: { request: Capture }) {
     request.resolve(null);
   };
   const shoot = async () => {
-    if (phase !== "ready" || !camera.current) return;
+    if (
+      phase !== "ready" ||
+      !camera.current ||
+      (Platform.OS === "android" && !previewRatio.current)
+    )
+      return;
     setPhase("capturing");
     try {
-      const { uri, width, height } = await camera.current.takePictureAsync({ quality: 0.9 });
+      const { uri, width, height } = await capturePhoto(camera.current, previewRatio.current);
       const accepted = request.resolve({
         canceled: false,
         assets: [
@@ -127,6 +164,9 @@ function ComposerCamera({ request }: { request: Capture }) {
           key={facing}
           facing={facing}
           responsiveOrientationWhenOrientationLocked
+          onLayout={({ nativeEvent: { layout } }) => {
+            previewRatio.current = layout.height > 0 ? layout.width / layout.height : 0;
+          }}
           style={StyleSheet.absoluteFill}
           onCameraReady={() => setPhase((current) => (current === "starting" ? "ready" : current))}
           onMountError={(error) => {
