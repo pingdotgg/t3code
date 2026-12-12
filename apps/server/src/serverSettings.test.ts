@@ -198,6 +198,64 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("drops per-project overrides for removed custom and default-off instances", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const gone = ProviderInstanceId.make("codex_work");
+      const kept = ProviderInstanceId.make("codex_home");
+      const defaultOff = ProviderInstanceId.make("antigravity");
+      const builtIn = ProviderInstanceId.make("codex");
+      const project = ProjectId.make("project-a");
+
+      yield* service.updateSettings({
+        providerInstances: {
+          [gone]: { driver: ProviderDriverKind.make("codex") },
+          [kept]: { driver: ProviderDriverKind.make("codex") },
+          [defaultOff]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+          [builtIn]: { driver: ProviderDriverKind.make("codex") },
+        },
+        projectSettingsOverrides: {
+          [project]: {
+            providerInstances: {
+              [gone]: { enabled: false },
+              [kept]: { enabled: false },
+              [defaultOff]: { enabled: true },
+              [builtIn]: { enabled: false },
+            },
+          },
+        },
+      });
+
+      const afterCustom = yield* service.updateProviderInstance({
+        operation: "remove",
+        instanceId: gone,
+      });
+      assert.deepEqual(afterCustom.projectSettingsOverrides[project]?.providerInstances, {
+        [kept]: { enabled: false },
+        [defaultOff]: { enabled: true },
+        [builtIn]: { enabled: false },
+      });
+
+      const afterDefaultOff = yield* service.updateProviderInstance({
+        operation: "remove",
+        instanceId: defaultOff,
+      });
+      assert.deepEqual(afterDefaultOff.projectSettingsOverrides[project]?.providerInstances, {
+        [kept]: { enabled: false },
+        [builtIn]: { enabled: false },
+      });
+
+      const afterReset = yield* service.updateProviderInstance({
+        operation: "remove",
+        instanceId: builtIn,
+      });
+      assert.deepEqual(afterReset.projectSettingsOverrides[project]?.providerInstances, {
+        [kept]: { enabled: false },
+        [builtIn]: { enabled: false },
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("stores no secret provider of an unloaded kind or with a config its kind rejects", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

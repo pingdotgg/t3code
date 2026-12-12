@@ -11,6 +11,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
+  isUnconfiguredDefaultInstanceEnabled,
   isProviderDriverKind,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -268,8 +269,12 @@ export function applyProviderInstanceMutation(
   }
   const driver = providerInstances[mutation.instanceId]?.driver;
   delete providerInstances[mutation.instanceId];
-  // Resetting a built-in default keeps its per-project switches; a custom id may be reused.
-  if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
+  // Resetting an always-on default slot keeps its per-project switches; a removed id may be reused.
+  if (
+    driver === undefined ||
+    (mutation.instanceId === defaultInstanceIdForDriver(driver) &&
+      isUnconfiguredDefaultInstanceEnabled(mutation.instanceId))
+  ) {
     return { ...settings, providerInstances };
   }
   // A new instance given the same id must not inherit the removed one's per-project switch.

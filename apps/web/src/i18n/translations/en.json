@@ -18073,7 +18073,6 @@
   "e2b388715f77b641": "Provider deleted, but managed files remain",
   "07d441d36e89e44a": "Managed binary cleanup failed.",
   "589d377cc1945adc": ["Reset the ", ["provider"], " provider to its defaults?"],
-  "a8c47158ab868bc5": "It will also be turned off.",
   "83df3974f69b8f9e": "Could not reset provider instance",
   "0886ab613479add3": "Refreshing providers",
   "70637b2572ccdabd": "Limited permissions",
