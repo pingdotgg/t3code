@@ -60,6 +60,15 @@ const make = Effect.gen(function* () {
         message: "The bundle must be a pending upload from t3_attachment_prepare_upload.",
       });
     }
+    // A retry can take the import lock before the original request. Only a spent
+    // upload rules out that request still landing over the original link.
+    if (!uploadOwners.has(input.bundle.attachmentId)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The bundle upload expired or was already used. Try moving again.",
+        refusedHandoffId: input.handoffId,
+      });
+    }
     if (!uploadOwners.owns(input.bundle.attachmentId, input.uploadOwner)) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
@@ -149,7 +158,17 @@ const make = Effect.gen(function* () {
         branch: applied.branch,
         undo: applied.undo,
       } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.ensuring(cleanupPendingUpload));
+    }).pipe(
+      Effect.ensuring(cleanupPendingUpload),
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({
+            code: error.code,
+            message: error.message,
+            refusedHandoffId: input.handoffId,
+          }),
+      ),
+    );
   });
 
   return HandoffImport.of({ applyBundle });
