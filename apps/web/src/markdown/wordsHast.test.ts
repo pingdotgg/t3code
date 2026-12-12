@@ -503,3 +503,19 @@ describe("chunked footnote references", () => {
     expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
   });
 });
+
+describe("wordsHast text direction", () => {
+  it("leaves formulas out of a block's direction, as it does inline code", () => {
+    const math = { math: true };
+    // The inline code twin already reads right to left.
+    expect(wordsHtml("السرعة تساوي `distance over time`")).toMatch(/^<p dir="rtl">/);
+    expect(wordsHtml("السرعة تساوي $\\text{distance over time}$", math)).toMatch(/^<p dir="rtl">/);
+    expect(wordsHtml("- המהירות היא $\\text{distance over time}$", math)).toMatch(
+      /^<ul dir="rtl">/,
+    );
+    expect(wordsHtml("Speed is $\\text{المسافة على الزمن}$", math)).toMatch(/^<p dir="ltr">/);
+    // A block that is only a formula keeps the direction of its text.
+    expect(wordsHtml("$\\text{المسافة على الزمن}$", math)).toMatch(/^<p dir="rtl">/);
+    expect(wordsHtml("$\\text{distance over time}$", math)).toMatch(/^<p dir="ltr">/);
+  });
+});
