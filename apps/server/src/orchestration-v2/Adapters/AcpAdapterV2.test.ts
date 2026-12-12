@@ -8366,7 +8366,8 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("does not report the active foreground prompt as background work", () =>
+  // A worktree handoff runs during its caller's own turn; that turn is not background work.
+  const activeTurnIsNotBackgroundWork = (followAgentWorkState: boolean) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -8376,19 +8377,33 @@ describe("AcpAdapterV2", () => {
           Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>
         >();
       const instanceId = ProviderInstanceId.make("acp-test-active-prompt");
+      let notify:
+        | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
+        | undefined;
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation,
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
+          followAgentWorkState,
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
             wrapRuntime: (runtime) => ({
               ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  notify = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
               prompt: () =>
                 Effect.gen(function* () {
+                  if (followAgentWorkState) {
+                    yield* notify!({
+                      sessionId: "mock-session-1",
+                      update: { sessionUpdate: "state_update", state: "running" },
+                    });
+                  }
                   const response = yield* Deferred.make<
                     EffectAcpSchema.PromptResponse,
                     EffectAcpErrors.AcpError
@@ -8399,6 +8414,7 @@ describe("AcpAdapterV2", () => {
             }),
           }),
         },
+        ...(followAgentWorkState ? { continuationRequests: { offer: () => Effect.void } } : {}),
       });
       const threadId = ThreadId.make("thread-acp-active-prompt");
       const modelSelection = { instanceId, model: "default" } as const;
@@ -8423,13 +8439,19 @@ describe("AcpAdapterV2", () => {
         makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 1 }),
       );
       const prompt = yield* Queue.take(prompts);
-      // A worktree handoff runs during its caller's own turn; that turn is not background work.
       assert.isFalse(
         yield* runtime.hasPendingBackgroundWork!,
-        "the running turn's own prompt call must not count as background work",
+        "the running turn must not count as background work",
       );
       yield* Deferred.succeed(prompt, { stopReason: "end_turn" });
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.provide(layerTest));
+
+  it.effect("does not report the active foreground prompt as background work", () =>
+    activeTurnIsNotBackgroundWork(false),
+  );
+
+  it.effect("does not report the active turn's running root state as background work", () =>
+    activeTurnIsNotBackgroundWork(true),
   );
 
   it.effect("session/load replay does not leave post-settle background work pending", () =>

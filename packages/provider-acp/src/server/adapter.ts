@@ -13006,10 +13006,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasWorkingDescendant(rootSessionId)
           )
             return true;
+          const active = yield* Ref.get(activeTurn);
+          // The root's own state is foreground while its turn is still open.
+          const rootTurnOpen =
+            active !== null && !active.finalized && active.nativeThreadId === rootSessionId;
           if (
             followsAgentWorkState &&
-            (agentWork?.state === "running" ||
-              agentWork?.state === "requires_action" ||
+            ((!rootTurnOpen &&
+              (agentWork?.state === "running" || agentWork?.state === "requires_action")) ||
               agentRequests.size > 0)
           )
             return true;
@@ -13018,7 +13022,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
           if (yield* hasRunningDetachedOutlivingCommands(rootSessionId)) return true;
-          const active = yield* Ref.get(activeTurn);
           if (
             active !== null &&
             [...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)
