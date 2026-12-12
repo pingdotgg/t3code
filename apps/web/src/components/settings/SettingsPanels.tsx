@@ -1805,27 +1805,25 @@ export function DiffsSettingsPanel() {
             ) : null
           }
           control={
-            <Select
-              value={settings.defaultDiffScope}
-              onValueChange={(value) => {
-                if (isDefaultDiffScope(value)) updateSettings({ defaultDiffScope: value });
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-40"
-                aria-label={gt`Default diff scope`}
+            <div className="w-full sm:w-40">
+              <Select
+                value={settings.defaultDiffScope}
+                onValueChange={(value) => {
+                  if (isDefaultDiffScope(value)) updateSettings({ defaultDiffScope: value });
+                }}
               >
-                <SelectValue>{diffScopeLabels[settings.defaultDiffScope]}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {DefaultDiffScope.literals.map((scope) => (
-                  <SelectItem key={scope} hideIndicator value={scope}>
-                    {diffScopeLabels[scope]}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
+                <SelectTrigger size="sm" aria-label={gt`Default diff scope`}>
+                  <SelectValue>{diffScopeLabels[settings.defaultDiffScope]}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {DefaultDiffScope.literals.map((scope) => (
+                    <SelectItem key={scope} hideIndicator value={scope}>
+                      {diffScopeLabels[scope]}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
           }
         />
         <SettingsRow
