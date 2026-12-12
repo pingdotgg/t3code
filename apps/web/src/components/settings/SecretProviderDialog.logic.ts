@@ -5,8 +5,8 @@ import {
   type SecretProviderConfig,
 } from "@t3tools/contracts";
 import {
+  OnePasswordAccount,
   OnePasswordSecretProviderConfig,
-  type OnePasswordAccount,
 } from "@t3tools/secret-provider-onepassword/shared/definition";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -17,9 +17,10 @@ import { m, type MessageResolver } from "../../i18n/messages";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
 const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
+const decodeOnePasswordAccount = Schema.decodeResult(OnePasswordAccount);
 
 export type ClassifiedSecretProvider =
-  | { readonly kind: "one_password"; readonly account: OnePasswordAccount }
+  | { readonly kind: "one_password"; readonly account: OnePasswordAccount | undefined }
   | { readonly kind: "unsupported" };
 
 /** Unknown kinds and configs that no longer decode are shown read-only; removal stays available. */
@@ -59,7 +60,7 @@ export function draftFromSecretProvider(provider: SecretProviderConfig): SecretP
   const classified = classifySecretProvider(provider);
   return {
     name: provider.label,
-    account: classified.kind === "one_password" ? classified.account : "",
+    account: classified.kind === "one_password" ? (classified.account ?? "") : "",
   };
 }
 
@@ -92,11 +93,12 @@ export function secretProviderFromDraft(
   SecretProviderDraftIssues
 > {
   const label = decodeField(SecretProviderLabel, draft.name, resolve(msg("Enter a name.")));
-  const account = decodeField(
-    OnePasswordSecretProviderConfig.fields.account,
-    draft.account,
-    resolve(msg("Enter the 1Password account.")),
-  );
+  // Blank leaves the account to the server's environment: a service account or Connect.
+  const accountText = draft.account.trim();
+  const account =
+    accountText.length === 0
+      ? Result.succeed(undefined)
+      : Result.mapError(decodeOnePasswordAccount(accountText), (error) => error.message);
 
   let id: SecretProviderId | null = null;
   let nameIssue: string | undefined;
@@ -125,7 +127,7 @@ export function secretProviderFromDraft(
     config: {
       kind: SecretProviderKind.make("one_password"),
       label: label.success,
-      config: { account: account.success },
+      config: account.success === undefined ? {} : { account: account.success },
     },
   });
 }

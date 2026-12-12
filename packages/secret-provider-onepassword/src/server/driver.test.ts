@@ -94,6 +94,30 @@ describe("1Password driver", () => {
     }).pipe(Effect.provide(op.layer));
   });
 
+  it.effect("passes no --account for a service account", () => {
+    const op = fakeOp((args) =>
+      args.includes("inject")
+        ? injectFrom({ "op://Ops/OpenAI/credential": "sk-a", "op://Ops/Anthropic/key": "sk-b" })(
+            args,
+          )
+        : { stdout: "sk-a" },
+    );
+    return Effect.gen(function* () {
+      assert.deepStrictEqual(yield* driver.read({}, ["op://Ops/OpenAI/credential"]), ["sk-a"]);
+      assert.deepStrictEqual(
+        yield* driver.read({}, ["op://Ops/OpenAI/credential", "op://Ops/Anthropic/key"]),
+        ["sk-a", "sk-b"],
+      );
+      assert.deepStrictEqual(op.invocations[0], [
+        "--cache=false",
+        "read",
+        "--no-newline",
+        "op://Ops/OpenAI/credential",
+      ]);
+      assert.deepStrictEqual(op.invocations[1]?.slice(0, 3), ["--cache=false", "inject", "-i"]);
+    }).pipe(Effect.provide(op.layer));
+  });
+
   it.effect("reads a failed reference as undefined", () => {
     const op = fakeOp(() => ({ code: 1, stderr: "[ERROR] account is locked" }));
     return Effect.gen(function* () {

@@ -149,13 +149,17 @@ function EnvironmentSecretProviders({
                   classified.kind === "one_password" && kind ? (
                     <span className="flex min-w-0 items-center gap-1">
                       <span className="shrink-0">{kind.name} ·</span>
-                      <RedactedSensitiveText
-                        value={classified.account}
-                        ariaLabel={gt`Toggle account visibility`}
-                        revealTooltip={gt`Click to reveal account`}
-                        hideTooltip={gt`Click to hide account`}
-                        className="max-w-full truncate"
-                      />
+                      {classified.account === undefined ? (
+                        <span className="min-w-0 truncate">{gt`Service account or Connect`}</span>
+                      ) : (
+                        <RedactedSensitiveText
+                          value={classified.account}
+                          ariaLabel={gt`Toggle account visibility`}
+                          revealTooltip={gt`Click to reveal account`}
+                          hideTooltip={gt`Click to hide account`}
+                          className="max-w-full truncate"
+                        />
+                      )}
                     </span>
                   ) : (
                     gt`Unsupported provider (${{ kind: config.kind }})`

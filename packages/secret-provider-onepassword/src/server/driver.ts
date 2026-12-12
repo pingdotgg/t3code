@@ -25,14 +25,23 @@ const runOnePassword = Effect.fn("OnePasswordDriver.runOnePassword")(function* (
   );
 });
 
+// A service account (`OP_SERVICE_ACCOUNT_TOKEN`) or Connect names no account, so none is passed.
+const accountArgs = (account: OnePasswordAccount | undefined) =>
+  account === undefined ? [] : [`--account=${account}`];
+
 // A secret is passed on verbatim; surrounding whitespace can be part of it.
 const nonEmpty = (value: string) => (value.trim().length > 0 ? value : undefined);
 
 const readOne = Effect.fn("OnePasswordDriver.readOne")(function* (
-  account: OnePasswordAccount,
+  account: OnePasswordAccount | undefined,
   reference: string,
 ) {
-  const result = yield* runOnePassword(["read", `--account=${account}`, "--no-newline", reference]);
+  const result = yield* runOnePassword([
+    "read",
+    ...accountArgs(account),
+    "--no-newline",
+    reference,
+  ]);
   if (result.code !== 0) {
     yield* Effect.logWarning("Could not read secret from 1Password", {
       stage: "read",
@@ -47,7 +56,7 @@ const readOne = Effect.fn("OnePasswordDriver.readOne")(function* (
 // from Node, so the template goes through a temp file. A random separator after every reference
 // keeps one secret from shifting the others, and leaves any trailing newline outside the values.
 const readTogether = Effect.fn("OnePasswordDriver.readTogether")(function* (
-  account: OnePasswordAccount,
+  account: OnePasswordAccount | undefined,
   references: ReadonlyArray<string>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -57,7 +66,7 @@ const readTogether = Effect.fn("OnePasswordDriver.readTogether")(function* (
     templatePath,
     references.map((reference) => `{{ ${reference} }}${separator}`).join(""),
   );
-  const result = yield* runOnePassword(["inject", `--account=${account}`, "-i", templatePath]);
+  const result = yield* runOnePassword(["inject", ...accountArgs(account), "-i", templatePath]);
   const values = result.stdout.split(separator);
   const trailing = values.pop();
   if (

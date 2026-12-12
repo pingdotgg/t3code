@@ -20,6 +20,16 @@ describe("secretProviderFromDraft", () => {
       }),
     );
 
+    // A blank account is a service account or Connect: the server's `op` picks it.
+    expect(
+      secretProviderFromDraft({ name: "Ops", account: "  " }, new Set(), { mode: "add" }),
+    ).toEqual(
+      Result.succeed({
+        id: "ops",
+        config: { kind: "one_password", label: "Ops", config: {} },
+      }),
+    );
+
     const blocked = secretProviderFromDraft(
       { name: "1Password", account: "--help" },
       new Set(["1password"]),
