@@ -148,20 +148,21 @@ const attempt = Effect.fn("Opencode2TextGeneration.attempt")(function* (
             _tag: "text",
             text: [...texts.values()].join("\n").trim(),
           });
-        case "session.execution.failed":
+        case "session.execution.failed": {
+          const { error } = event.data;
+          const modelUnavailable =
+            error.type === "provider.no-route" &&
+            error.status === undefined &&
+            error.message === `Model unavailable: ${parsed.providerID}/${parsed.modelID}`;
           return Deferred.succeed(outcome, {
             _tag: "failed",
-            detail: failedExecutionDetail(event.data.error),
-            retry:
-              waitForDiscovery &&
-              !stepStarted &&
-              event.data.error.type === "provider.no-route" &&
-              event.data.error.status === undefined &&
-              event.data.error.message ===
-                `Model unavailable: ${parsed.providerID}/${parsed.modelID}` &&
-              texts.size === 0,
-            cause: event.data.error,
+            detail: modelUnavailable
+              ? "The selected model is not available in OpenCode yet. Try again or choose another model."
+              : failedExecutionDetail(error),
+            retry: waitForDiscovery && !stepStarted && modelUnavailable && texts.size === 0,
+            cause: error,
           });
+        }
         case "session.execution.interrupted":
           return Deferred.succeed(outcome, {
             _tag: "failed",

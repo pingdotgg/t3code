@@ -144,6 +144,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
     "still missing",
     "already started",
     "other directory",
+    "other route",
     "free limit",
   ] as const)(
     "only retries a missing model before execution after a catalog update (%s)",
@@ -158,7 +159,9 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
           const error =
             scenario === "free limit"
               ? { type: "provider.free-limit", message: "Free usage limit reached.", status: 429 }
-              : { type: "provider.no-route", message: "Model unavailable: opencode/big-pickle" };
+              : scenario === "other route"
+                ? { type: "provider.no-route", message: "Model unavailable: private/other" }
+                : { type: "provider.no-route", message: "Model unavailable: opencode/big-pickle" };
           return [
             ...OPENCODE2_TITLE_GENERATION.slice(0, started + 1),
             {
@@ -233,10 +236,16 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
             yield* TestClock.adjust("3 seconds");
           }
           const failure = yield* Fiber.join(pending);
-          assert.match(
-            failure.detail,
-            scenario === "free limit" ? /usage limit/i : /not available/i,
-          );
+          if (scenario === "free limit") {
+            assert.match(failure.detail, /usage limit/i);
+          } else {
+            assert.equal(
+              failure.detail,
+              scenario === "other route"
+                ? "The selected model is not available. Choose another model."
+                : "The selected model is not available in OpenCode yet. Try again or choose another model.",
+            );
+          }
         }
       }),
   );
