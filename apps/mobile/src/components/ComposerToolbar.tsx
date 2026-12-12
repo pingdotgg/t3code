@@ -292,6 +292,8 @@ export function ComposerActionButton(props: {
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly onPress: () => void;
   readonly variant?: "primary" | "danger";
+  /** The ComposerSurface tone behind the button, which Android blends the disabled icon over. */
+  readonly surfaceTone?: "warning";
   // Menu injects onLongPress on Android and onTouchStart/onPress on iOS.
   readonly onLongPress?: PressableProps["onLongPress"];
   readonly onTouchStart?: PressableProps["onTouchStart"];
@@ -310,9 +312,13 @@ export function ComposerActionButton(props: {
       theme["--color-composer-surface"],
       theme["--color-screen"],
     );
+    const surface =
+      props.surfaceTone === "warning"
+        ? flattenThemeColor(theme["--color-warning"], composerSurface)
+        : composerSurface;
     const disabledCircle = flattenThemeColor(
       themeColorWithAlpha(theme["--color-foreground"], 0.12),
-      composerSurface,
+      surface,
     );
     androidDisabledIconTint = flattenThemeColor(
       themeColorWithAlpha(theme["--color-foreground"], 0.38),
