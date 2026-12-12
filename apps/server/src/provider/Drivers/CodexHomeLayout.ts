@@ -39,7 +39,15 @@ function isPrivateEntryName(entryName: string): boolean {
 }
 
 // Finder maintains metadata separately for each directory, including shadow homes.
-const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
+// The app-server daemon runs under its home's login, so each shadow home needs its own.
+const SHADOW_LOCAL_ENTRY_NAMES = new Set([
+  "log",
+  "memories",
+  "tmp",
+  ".DS_Store",
+  "app-server-control",
+  "app-server-daemon",
+]);
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
 const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
   "mcp-oauth-locks",
@@ -242,6 +250,40 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
+// Older setups linked some shadow-local entries to the shared home; drop only those links.
+const removeSharedLinkToShadowLocalEntry = Effect.fn(
+  "CodexHomeLayout.removeSharedLinkToShadowLocalEntry",
+)(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly entryName: string;
+}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const linkPath = path.join(input.effectiveHomePath, input.entryName);
+  const state = yield* readLinkState({ ...input, linkPath });
+  if (
+    state._tag !== "Symlink" ||
+    path.resolve(input.effectiveHomePath, state.target) !==
+      path.join(input.sharedHomePath, input.entryName)
+  ) {
+    return;
+  }
+  yield* input.fileSystem.remove(linkPath).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        new CodexShadowHomeFileSystemError({
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          operation: "remove",
+          path: linkPath,
+          entryName: input.entryName,
+          cause,
+        }),
+    }),
+  );
+});
+
 const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
@@ -438,15 +480,20 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
 
   yield* Effect.forEach(
     shadowEntryNames,
-    (entryName) =>
-      entryName !== "auth.json" && isPrivateEntryName(entryName)
-        ? removePrivateSymlink({
-            fileSystem,
-            sharedHomePath: layout.sharedHomePath,
-            effectiveHomePath,
-            entryName,
-          })
-        : Effect.void,
+    (entryName) => {
+      const input = {
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        entryName,
+      };
+      if (entryName !== "auth.json" && isPrivateEntryName(entryName)) {
+        return removePrivateSymlink(input);
+      }
+      return SHADOW_LOCAL_ENTRY_NAMES.has(entryName)
+        ? removeSharedLinkToShadowLocalEntry(input)
+        : Effect.void;
+    },
     { discard: true },
   );
 

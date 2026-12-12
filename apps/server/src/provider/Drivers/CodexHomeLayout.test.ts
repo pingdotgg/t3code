@@ -155,6 +155,81 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
 
     it.effect.skipIf(!symlinksSupported)(
+      "does not link the shared home's app-server daemon state into the shadow home",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "app-server-control", "stub"), "");
+          yield* writeTextFile(path.join(sharedHome, "app-server-daemon", "app-server.pid"), "1");
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadow":true}\n');
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          const controlLinkResult = yield* fileSystem
+            .readLink(path.join(shadowHome, "app-server-control"))
+            .pipe(Effect.result);
+          const daemonLinkResult = yield* fileSystem
+            .readLink(path.join(shadowHome, "app-server-daemon"))
+            .pipe(Effect.result);
+
+          expect(controlLinkResult._tag).toBe("Failure");
+          expect(daemonLinkResult._tag).toBe("Failure");
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "removes app-server daemon links an earlier setup made in the shadow home",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "app-server-control", "stub"), "");
+          yield* writeTextFile(path.join(sharedHome, "app-server-daemon", "app-server.pid"), "1");
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadow":true}\n');
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "app-server-control"),
+            path.join(shadowHome, "app-server-control"),
+          );
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "app-server-daemon"),
+            path.join(shadowHome, "app-server-daemon"),
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          const shadowEntries = yield* fileSystem.readDirectory(shadowHome);
+          expect(shadowEntries).not.toContain("app-server-control");
+          expect(shadowEntries).not.toContain("app-server-daemon");
+          expect(
+            yield* fileSystem.exists(path.join(sharedHome, "app-server-daemon", "app-server.pid")),
+          ).toBe(true);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
       "accepts Codex-created shadow-local runtime directories",
       () =>
         Effect.gen(function* () {
