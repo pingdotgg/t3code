@@ -17,6 +17,76 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 describe("HTML in native Markdown", () => {
+  it.each(["> <div>\n> Quoted text\n> </div>", ">\t<div>\n>\tQuoted text\n>\t</div>"])(
+    "keeps HTML-wrapped prose inside its blockquote: %j",
+    async (markdown) => {
+      const tree = await parseMarkdown(
+        markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+      );
+
+      expect(tree.children).toEqual([
+        {
+          type: "Blockquote",
+          children: [{ type: "Paragraph", children: [{ type: "Text", content: "Quoted text" }] }],
+        },
+      ]);
+    },
+  );
+
+  it("preserves consecutive blank lines in fenced code inside a quoted list item", async () => {
+    const markdown = "> - <pre>\n>   ```text\n>   a\n>   \n>   \n>   b\n>   ```\n>   </pre>";
+    const tree = await parseMarkdown(
+      markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+    );
+
+    const code = tree.children?.[0]?.children?.[0]?.children?.[0]?.children?.[0];
+    expect(code).toMatchObject({
+      type: "CodeBlock",
+      children: [{ type: "Text", content: "a\n\n\nb\n" }],
+    });
+  });
+
+  it.each([
+    ["> - <div>\n>   Quoted text\n>   </div>", ["Quoted text"]],
+    ["> - item\n>   <div>\n>   Quoted text\n>   </div>", ["item", "Quoted text"]],
+    ["> - <div>\n>   Quoted text\n>   </div>\n>   Next para", ["Quoted text", "Next para"]],
+    ["> - <div>\n>   First\n>   </div>\n>   <div>\n>   Second\n>   </div>", ["First", "Second"]],
+    ["> - <pre>\n>   <div>\n>   First\n>   </div></pre>\n>   Next para", ["First", "Next para"]],
+    [
+      "> - <pre>\n>   <div>First</div>\n>       <!-- comment -->\n>   Second\n>   </pre>",
+      ["First", "Second"],
+    ],
+    ["> - <!-- first\n>   -->\n>   <div>\n>   Second\n>   </div>", ["Second"]],
+    [
+      "> - <pre>\n>   <div>\n>   First\n>   </div></pre>\n>   <!-- comment -->\n>   Second",
+      ["First", "Second"],
+    ],
+  ])("keeps HTML-wrapped prose in a quoted list item: %j", async (markdown, paragraphs) => {
+    const tree = await parseMarkdown(
+      markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+    );
+
+    expect(tree.children).toMatchObject([
+      {
+        type: "Blockquote",
+        children: [
+          {
+            type: "UnorderedList",
+            children: [
+              {
+                type: "ListItem",
+                children: paragraphs.map((content) => ({
+                  type: "Paragraph",
+                  children: [{ type: "Text", content }],
+                })),
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
   it.each([
     [":codex-followup[# Draft]", ["# Draft"]],
     ["Intro<br>:codex-followup[# Draft]", ["Intro", "# Draft"]],

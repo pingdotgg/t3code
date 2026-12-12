@@ -234,7 +234,11 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
  */
 export function markdownHtmlContent(
   content: string,
-  options: { readonly anchors?: AnchorState; readonly inTableCell?: boolean } = {},
+  options: {
+    readonly anchors?: AnchorState;
+    readonly inTableCell?: boolean;
+    readonly compactBlockBreaks?: boolean;
+  } = {},
 ): string {
   const tags = markdownHtmlTags(content);
   const anchors =
@@ -242,20 +246,39 @@ export function markdownHtmlContent(
     anchorMarkdown(tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag)));
   let result = "";
   let end = 0;
-  for (const match of tags) {
-    const text = content.slice(end, match.index);
+  let afterBlockBreak = false;
+  const blankLines = /(?:[ \t]*[\r\n])+/y;
+  const appendText = (until: number) => {
+    if (afterBlockBreak) {
+      blankLines.lastIndex = end;
+      if (blankLines.test(content)) {
+        result = result.slice(0, result.lastIndexOf("\n") + 1);
+        end = blankLines.lastIndex;
+      }
+    }
+    const text = content.slice(end, until);
     result += anchors.open > 0 ? escapeLinkLabel(text) : text;
+    if (afterBlockBreak && /[^ \t]/.test(text)) afterBlockBreak = false;
+  };
+  for (const match of tags) {
+    appendText(match.index);
     const replacement = htmlTagMarkdown(match[0], anchors, options);
     if (replacement === "[" && bangBefore(result, result.length))
       result = `${result.slice(0, -1)}\\!`;
+    if (options.compactBlockBreaks && replacement.startsWith("\n\n")) {
+      let boundary = result.length;
+      while (boundary > 0 && /[ \t\r\n]/.test(result[boundary - 1]!)) boundary -= 1;
+      result = result.slice(0, boundary);
+    }
     result +=
       anchors.open > 0 && /[\s[]/.test(result.at(-1) ?? "")
         ? replacement.replace(/^ /, "")
         : replacement;
     end = match.index + match[0].length;
+    if (replacement) afterBlockBreak = !!options.compactBlockBreaks && replacement.endsWith("\n\n");
   }
-  const text = content.slice(end);
-  return result + (anchors.open > 0 ? escapeLinkLabel(text) : text);
+  appendText(content.length);
+  return result;
 }
 
 function htmlTagMarkdown(
@@ -308,7 +331,7 @@ export function markdownWithHtml(markdown: string): string {
                 : [],
             ),
           );
-    for (const child of children) {
+    for (const [index, child] of children.entries()) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
@@ -323,11 +346,36 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
-      const content = markdownHtmlContent(child.value, { anchors, inTableCell });
       if (start === undefined || end === undefined) continue;
+      const block = node.type === "blockquote" || node.type === "listItem";
+      const sourcePrefix =
+        block && child.position ? source.slice(start - child.position.start.column + 1, start) : "";
+      const quoted = sourcePrefix.includes(">");
+      let content = markdownHtmlContent(child.value, {
+        anchors,
+        inTableCell,
+        compactBlockBreaks: quoted && node.type === "listItem",
+      });
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
         edits.push({ start: start - 1, end: start, content: "\\!" });
+      // An html node's value has its container's "> " prefixes stripped, but the edit replaces
+      // the source span, so every line break the replacement keeps must restore that prefix.
+      if (child.position && quoted) {
+        let prefix = sourcePrefix.replace(/[^> \t]/g, " ");
+        if (node.type === "blockquote") prefix = prefix.replace(/>\t$/, "> ");
+        else {
+          const previous = children[index - 1];
+          const next = children[index + 1];
+          const leading =
+            previous?.position?.end.line === child.position.start.line - 1 &&
+            (previous.type !== "html" || edits.at(-1)?.content);
+          content = content.replace(/^(?:[ \t]*[\r\n])+/, leading ? "\n" : "").trimEnd();
+          if (next?.position?.start.line === child.position.end.line + 1 && next.type !== "html")
+            content = content && `${content}\n`;
+        }
+        content = content.replace(/\r\n?|\n/g, (ending) => ending + prefix);
+      }
       edits.push({ start, end, content });
     }
   };
