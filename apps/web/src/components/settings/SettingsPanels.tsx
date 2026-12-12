@@ -23,6 +23,7 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import {
+  DefaultDiffScope,
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -175,6 +176,7 @@ const DIFF_LAYOUT_LABELS: Record<DiffLayout, string | Msg> = {
   stacked: msg({ context: "diff layout" })`Stacked`,
   split: msg({ context: "diff layout" })`Split`,
 };
+const isDefaultDiffScope = Schema.is(DefaultDiffScope);
 
 const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
   direct: msg("Direct"),
@@ -600,6 +602,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(settings))
       ? [gt`Thread details`]
       : []),
+    ...(settings.defaultDiffScope !== DEFAULT_UNIFIED_SETTINGS.defaultDiffScope
+      ? [gt`Default diff scope`]
+      : []),
     ...(settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed
       ? [gt`Default diff file state`]
       : []),
@@ -751,6 +756,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
+      defaultDiffScope: DEFAULT_UNIFIED_SETTINGS.defaultDiffScope,
       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
       diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
       diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
@@ -1765,10 +1771,53 @@ export function DiffsSettingsPanel() {
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const diffScopeLabels: Record<DefaultDiffScope, string> = {
+    "last-used": gt`Last used`,
+    branch: gt`Changes`,
+    unstaged: gt`Uncommitted`,
+    "latest-turn": gt`Latest turn`,
+  };
 
   return (
     <SettingsPageContainer>
       <SettingsSection id="diffs" title={gt`Diffs`}>
+        <SettingsRow
+          {...setting("default-diff-scope")}
+          description={gt`Choose what the diff panel shows when you open it.`}
+          resetAction={
+            settings.defaultDiffScope !== DEFAULT_UNIFIED_SETTINGS.defaultDiffScope ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset diff scope to default`}
+                onClick={() =>
+                  updateSettings({ defaultDiffScope: DEFAULT_UNIFIED_SETTINGS.defaultDiffScope })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.defaultDiffScope}
+              onValueChange={(value) => {
+                if (isDefaultDiffScope(value)) updateSettings({ defaultDiffScope: value });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-40"
+                aria-label={gt`Default diff scope`}
+              >
+                <SelectValue>{diffScopeLabels[settings.defaultDiffScope]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {DefaultDiffScope.literals.map((scope) => (
+                  <SelectItem key={scope} hideIndicator value={scope}>
+                    {diffScopeLabels[scope]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
         <SettingsRow
           {...setting("diff-layout")}
           description={gt`Show diffs stacked or side by side. The toggle in the diff toolbar changes this too.`}

@@ -39,6 +39,7 @@ import {
   readOpenPanelPullRequestUrl,
   useOpenPanelPullRequestUrl,
 } from "./useOpenPanelPullRequestUrl";
+import { getClientSettings, useClientSettings } from "./useSettings";
 
 export interface UseActiveCopyReferenceTargetInput {
   /** Thread or page sentinel ref owning the right panel, or null when no right panel is rendered. */
@@ -110,7 +111,11 @@ function readActiveCopyReferenceTarget(
 
   const diffSelection =
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(useDiffPanelStore.getState(), panelRef)
+      ? selectThreadDiffPanelSelection(
+          useDiffPanelStore.getState(),
+          panelRef,
+          getClientSettings().defaultDiffScope,
+        )
       : null;
 
   const sideThreadTitle =
@@ -197,9 +202,10 @@ export function useActiveCopyReferenceTarget(
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(
     activeSurface?.kind === "pull-request" ? panelRef : null,
   );
+  const defaultDiffScope = useClientSettings((settings) => settings.defaultDiffScope);
   const diffSelection = useDiffPanelStore((state) =>
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(state, panelRef)
+      ? selectThreadDiffPanelSelection(state, panelRef, defaultDiffScope)
       : null,
   );
   const panelEnvironmentId =

@@ -888,6 +888,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("collapsed expanded collapse expand files pull request pr code tab")],
   },
   {
+    id: "default-diff-scope",
+    title: msg("Default diff scope"),
+    to: "/settings/diffs",
+    searchTerms: [msg("uncommitted changes latest turn last used diff sidebar")],
+  },
+  {
     id: "diff-layout",
     title: msg("Diff layout"),
     to: "/settings/diffs",
