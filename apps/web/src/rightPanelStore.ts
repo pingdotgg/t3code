@@ -189,6 +189,8 @@ interface RightPanelStoreState {
   requestMaximize: (ref: ScopedThreadRef) => void;
   consumeMaximizeRequest: (ref: ScopedThreadRef) => boolean;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
+  /** The last time the user toggled a thread's inline details card, so chat glides only then. */
+  threadPanelToggle: { readonly threadKey: string; readonly revision: number } | null;
   userActionRevisionByThreadKey: Record<string, number>;
   closeRevisionByThreadKey: Record<string, number>;
   /** Panel terminals the server last listed, per thread and terminal manager snapshot. */
@@ -999,6 +1001,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         return true;
       },
       threadPanelVisibilityByThreadKey: {},
+      threadPanelToggle: null,
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},
       terminalObservationsByThreadKey: {},
@@ -1682,6 +1685,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 ? { ...visibility, inlineOpen: !visibility.inlineOpen }
                 : { ...visibility, popoverOpen: !visibility.popoverOpen },
           ),
+          ...(presentation === "inline"
+            ? {
+                threadPanelToggle: {
+                  threadKey: scopedThreadKey(ref),
+                  revision: (state.threadPanelToggle?.revision ?? 0) + 1,
+                },
+              }
+            : {}),
         })),
       removeThread: (ref) =>
         set((state) => {

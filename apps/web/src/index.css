@@ -9,6 +9,25 @@
   initial-value: 0px;
 }
 
+/* Registered so the chat lane glides when the user opens or closes the thread details card. */
+@property --chat-lane-inset-start {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --chat-lane-inset-end {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --html-preview-lane-offset {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
@@ -2827,6 +2846,24 @@ code {
     padding-inline-end: calc(
       0.75rem + var(--chat-lane-inset-end, 0px) - var(--chat-timeline-gutter, 0px)
     );
+  }
+  /* Transitions retarget from where they are, so a resize mid-glide curves instead of snapping. */
+  [data-chat-canvas][data-lane-glide] {
+    transition:
+      --chat-lane-inset-start 200ms ease-out,
+      --chat-lane-inset-end 200ms ease-out,
+      --html-preview-lane-offset 200ms ease-out;
+  }
+  /* The lane's width falls back to auto when a preview narrows to the chat column. */
+  [data-chat-canvas][data-lane-glide] .html-preview-lane {
+    interpolate-size: allow-keywords;
+    transition: width 200ms ease-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-chat-canvas][data-lane-glide],
+    [data-chat-canvas][data-lane-glide] .html-preview-lane {
+      transition: none;
+    }
   }
   .chat-scroll-to-bottom,
   .chat-banner-lane {
