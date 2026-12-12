@@ -5,6 +5,10 @@ import {
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  readHtmlRenderStateChange,
+  isHtmlRenderStateRequest,
+  htmlRenderStateMessage,
+  HTML_RENDER_STATE_MAX_LENGTH,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
@@ -93,6 +97,38 @@ describe("readHtmlRenderLinkRequest", () => {
     expect(
       readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
+  });
+});
+
+describe("HTML render state messages", () => {
+  it("reads page state up to the size cap and recognizes state requests", () => {
+    const changed = (state: unknown) => ({
+      jsonrpc: "2.0",
+      method: "t3/notifications/state-changed",
+      params: { state },
+    });
+    expect(readHtmlRenderStateChange(changed('{"name":"Ada"}'))).toBe('{"name":"Ada"}');
+    expect(readHtmlRenderStateChange(changed(""))).toBe("");
+    expect(
+      readHtmlRenderStateChange(changed("x".repeat(HTML_RENDER_STATE_MAX_LENGTH))),
+    ).toHaveLength(HTML_RENDER_STATE_MAX_LENGTH);
+    expect(
+      readHtmlRenderStateChange(changed("x".repeat(HTML_RENDER_STATE_MAX_LENGTH + 1))),
+    ).toBeUndefined();
+    expect(readHtmlRenderStateChange(changed({ name: "Ada" }))).toBeUndefined();
+    expect(
+      isHtmlRenderStateRequest({
+        jsonrpc: "2.0",
+        method: "t3/notifications/state-request",
+        params: {},
+      }),
+    ).toBe(true);
+    expect(isHtmlRenderStateRequest(changed("x"))).toBe(false);
+    expect(htmlRenderStateMessage("x")).toEqual({
+      jsonrpc: "2.0",
+      method: "t3/notifications/state",
+      params: { state: "x" },
+    });
   });
 });
 

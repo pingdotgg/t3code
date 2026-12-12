@@ -13,6 +13,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+import { htmlRenderStateKey, readHtmlRenderState } from "~/htmlRenderStateStore";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 
 const links = vi.hoisted(() => ({
@@ -198,6 +199,119 @@ describe("HtmlRenderDocument", () => {
 
     await frame.getByAltText("Top").click();
     await expect.element(page.getByRole("dialog").getByRole("img", { name: "Top" })).toBeVisible();
+  });
+
+  it("keeps a page's state across a remount and gives it back when the page asks", async () => {
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", (event) => reported(event.data), {
+      signal: listener.signal,
+    });
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
+      addEventListener("message", (event) => {
+        if (event.data?.method === "t3/notifications/state") {
+          parent.postMessage({ restored: event.data.params.state }, "*");
+        } else if (event.data === "type") {
+          parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
+            params: { state: '{"name":"Ada"}' } }, "*");
+          parent.postMessage({ typed: true }, "*");
+        }
+      });
+      parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-request", params: {} }, "*");
+      parent.postMessage({ asked: true }, "*");
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("state-thread"));
+    const renderId = "state-render";
+    localStorage.clear();
+
+    {
+      await using screen = await render(
+        <HtmlRenderDocument src={src} title="Form" threadRef={threadRef} renderId={renderId} />,
+      );
+      await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ asked: true }));
+      const frame = screen.getByTitle("Form").element() as HTMLIFrameElement;
+      frame.contentWindow?.postMessage("type", "*");
+      await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ typed: true }));
+      expect(reported).not.toHaveBeenCalledWith(
+        expect.objectContaining({ restored: expect.anything() }),
+      );
+    }
+
+    reported.mockClear();
+    await using _remounted = await render(
+      <HtmlRenderDocument src={src} title="Form" threadRef={threadRef} renderId={renderId} />,
+    );
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ restored: '{"name":"Ada"}' }));
+  });
+
+  it("gives a state saved in one view of a render to its other mounted view", async () => {
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    const views = new Map<MessageEventSource | null, string>();
+    window.addEventListener("message", (event) => reported(views.get(event.source), event.data), {
+      signal: listener.signal,
+    });
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
+      addEventListener("message", (event) => {
+        if (event.data?.method === "t3/notifications/state") {
+          parent.postMessage({ restored: event.data.params.state }, "*");
+          // Pages echo the state they apply; the host must not bounce it back.
+          parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
+            params: { state: event.data.params.state } }, "*");
+        } else if (event.data?.ping !== undefined) {
+          parent.postMessage({ pong: event.data.ping }, "*");
+        } else if (event.data === "type") {
+          for (const name of ["Grace", "Hopper"]) {
+            parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
+              params: { state: JSON.stringify({ name }) } }, "*");
+          }
+        }
+      });
+      parent.postMessage({ ready: true }, "*");
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("state-thread"));
+    localStorage.clear();
+
+    await using screen = await render(
+      <>
+        <HtmlRenderDocument src={src} title="Inline" threadRef={threadRef} renderId="shared" />
+        <HtmlRenderDocument src={src} title="Fullscreen" threadRef={threadRef} renderId="shared" />
+      </>,
+    );
+    const fullscreen = (screen.getByTitle("Fullscreen").element() as HTMLIFrameElement)
+      .contentWindow;
+    const inline = (screen.getByTitle("Inline").element() as HTMLIFrameElement).contentWindow;
+    views.set(inline, "inline");
+    views.set(fullscreen, "fullscreen");
+    await vi.waitFor(() => {
+      expect(reported).toHaveBeenCalledWith("inline", { ready: true });
+      expect(reported).toHaveBeenCalledWith("fullscreen", { ready: true });
+    });
+    fullscreen?.postMessage("type", "*");
+    await vi.waitFor(() =>
+      expect(reported).toHaveBeenCalledWith("inline", { restored: '{"name":"Hopper"}' }),
+    );
+    // Round trips through both pages drain any echo still bouncing between them.
+    for (const round of [1, 2, 3]) {
+      inline?.postMessage({ ping: round }, "*");
+      fullscreen?.postMessage({ ping: round }, "*");
+      await vi.waitFor(() => {
+        expect(reported).toHaveBeenCalledWith("inline", { pong: round });
+        expect(reported).toHaveBeenCalledWith("fullscreen", { pong: round });
+      });
+    }
+    expect(readHtmlRenderState(htmlRenderStateKey(threadRef, "shared"))).toBe('{"name":"Hopper"}');
+    expect(reported.mock.calls.filter(([, data]) => "restored" in data)).toHaveLength(2);
+    expect(reported).not.toHaveBeenCalledWith(
+      "fullscreen",
+      expect.objectContaining({ restored: expect.anything() }),
+    );
   });
 });
 
