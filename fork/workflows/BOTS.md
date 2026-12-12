@@ -44,6 +44,9 @@ A bot is its record in the workflow store, `bots/<name>`:
 - `budget`: `taskUsd` and `dayUsd`, $1 and $5 when left out, each $0.01 or more. `taskUsd` may be `"none"`: the bot's
   tasks then run with no cap of their own (see "Spend").
 - `listen`: whether the bot hears messages that name no bot. `true` when left out.
+- `machine`: the machine its runs go to, a linked machine's environment id or `"here"`. Left out, Invincible picks one
+  (see "Placement").
+- `runsOn`: `"macos"` or `"linux"`, the platform its runs need, such as macOS for an Apple build. Any when left out.
 
 A record with any other field, or one that fails a check, is refused when a task starts (and when saved via `bots.set`),
 and the room is told why. Both `bots.set` and task start (`threads.provider`) resolve the agent's driver through
@@ -294,6 +297,27 @@ among its own (its own children are). A message, a queue edit, a switch of agent
 unwalled thread, a more widely walled one, a thread on a linked machine, or one it can't find (gone or deleted) is
 refused, since that thread would act on it with servers the walled one can't have. Nor does it delete a saved task. A
 wall isn't a sandbox, though: an agent with a full-access shell can still edit the server's settings files.
+
+## Placement
+
+A run goes to one machine, chosen once when it starts and kept in its record, so a run picked up again stays there:
+here (the machine whose workflow runs it) or a linked machine. `placeBot` (`lib/bot.mjs`) decides, from what the machines
+already say over their links (Your machines, their room as `t3_environment_read` reports it, their projects and
+agents). Nothing new leaves them.
+
+- **Pinned** (`machine`): only that machine. When it doesn't qualify, or is no longer linked, the run is refused with
+  the reason.
+- **Auto:** a machine qualifies when it is reachable, has the project, has the record's agent instance, runs on
+  `runsOn`'s platform when set, has no severe memory or disk pressure and at least 10 GB of disk free. A linked machine
+  must also hold a walled bot's MCP wall (`launchToolScope`) and count a capped task's spend (`linkThreadUsage`).
+  Among those that qualify, the one with the fewest pressured axes, then the most free memory, then the most idle cores
+  takes it; here on a tie. Cost isn't a signal: the agent's spend is the same anywhere, and the machines are your own.
+- **A branch or pull request** is pushed with that machine's forge account. A walled bot delivers one only from here
+  (as its thread sends no forge write to a linked machine), an unwalled one from another machine only when pinned to
+  it.
+- **When no machine qualifies**, the run is refused with each machine's reason. It is never sent here anyway.
+
+The rule and the record's fields come first; until a run reads its machines and asks `placeBot`, every run goes here.
 
 ## Spend
 

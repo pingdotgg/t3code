@@ -545,6 +545,51 @@ describe("BotsService", () => {
   );
 
   it.effect(
+    "bots.set keeps a record's machine pin and runsOn, and a record without them stays auto",
+    () =>
+      Effect.gen(function* () {
+        const { fullLayer } = yield* setup({
+          providers: [
+            {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              instanceId: ProviderInstanceId.make("my-inv"),
+              displayName: "Invincible-Agent",
+              enabled: true,
+              installed: true,
+              status: "ready",
+              models: [{ slug: "m1", name: "M1" }],
+            } as never,
+          ],
+          providerInstances: {
+            [ProviderInstanceId.make("my-inv")]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              config: { agentId: "invincible-agent" },
+            },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const bots = yield* BotsService.BotsService;
+          const record = {
+            project: PROJECT_A,
+            agent: { instanceId: "my-inv", model: "m1", ceiling: true },
+            instructions: "Keep the docs right.",
+          };
+          const pinned = yield* bots.set({
+            name: "docs",
+            record: { ...record, machine: "environment-mac", runsOn: "macos" },
+          });
+          assert.include(pinned.bot, { machine: "environment-mac", runsOn: "macos" });
+          const listed = yield* bots.list({ project: PROJECT_A });
+          assert.include(listed.bots[0]?.record, { machine: "environment-mac", runsOn: "macos" });
+          // Saved again without them, it's back to auto on any platform.
+          const auto = yield* bots.set({ name: "docs", record });
+          assert.notProperty(auto.bot, "machine");
+          assert.notProperty(auto.bot, "runsOn");
+        }).pipe(Effect.provide(fullLayer));
+      }),
+  );
+
+  it.effect(
     "bots.set refuses an edit made from a revision the bot has moved past, and one with no revision still saves",
     () =>
       Effect.gen(function* () {

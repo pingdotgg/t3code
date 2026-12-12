@@ -112,6 +112,12 @@ export type BotBudget = typeof BotBudget.Type;
 export const BotTools = Schema.Struct({ mcp: Schema.Array(TrimmedNonEmptyString) });
 export type BotTools = typeof BotTools.Type;
 
+/** The machine a bot's runs go to: a linked machine's environment id, or "here". Absent, the one with most room. */
+export const BotMachine = TrimmedNonEmptyString;
+/** The platform a bot's runs need, such as macOS for an Apple build. Absent, any. */
+export const BotRunsOn = Schema.Literals(["macos", "linux"]);
+export type BotRunsOn = typeof BotRunsOn.Type;
+
 export const BotRecordInput = refusingUnknownFields(
   Schema.Struct({
     project: BotProjectPath,
@@ -122,6 +128,8 @@ export const BotRecordInput = refusingUnknownFields(
     budget: Schema.optional(BotBudgetInput),
     listen: Schema.optional(Schema.Boolean),
     tools: Schema.optional(refusingUnknownFields(BotTools)),
+    machine: Schema.optional(BotMachine),
+    runsOn: Schema.optional(BotRunsOn),
   }),
 );
 export type BotRecordInput = typeof BotRecordInput.Type;
@@ -136,6 +144,8 @@ export const BotRecord = Schema.Struct({
   budget: BotBudget,
   listen: Schema.Boolean,
   tools: Schema.optional(BotTools),
+  machine: Schema.optional(BotMachine),
+  runsOn: Schema.optional(BotRunsOn),
 });
 export type BotRecord = typeof BotRecord.Type;
 

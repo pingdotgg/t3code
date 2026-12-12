@@ -3,6 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import {
+  BotRecord,
   BotsDeleteInput,
   BotsListInput,
   BotsOpenRoomInput,
@@ -56,6 +57,49 @@ describe("Bots RPC contracts", () => {
     expect(
       Exit.isFailure(decodeSet({ name: "docs", record: { ...record, budget: { dayusd: 5 } } })),
     ).toBe(true);
+  });
+
+  it("takes a record's machine pin and runsOn, and an old record without them", () => {
+    const record = {
+      project: "/repos/web",
+      agent: { instanceId: "claudeAgent", model: "claude-sonnet-4-5", ceiling: true },
+      instructions: "Keep docs accurate.",
+    };
+    // The old form: no pin, no platform, which means "auto" on any platform.
+    expect(Exit.isSuccess(decodeSet({ name: "docs", record }))).toBe(true);
+    for (const placement of [
+      { machine: "environment-ultra" },
+      { machine: "here" },
+      { runsOn: "macos" },
+      { runsOn: "linux", machine: "environment-ultra" },
+    ]) {
+      expect(
+        Exit.isSuccess(decodeSet({ name: "docs", record: { ...record, ...placement } })),
+        JSON.stringify(placement),
+      ).toBe(true);
+    }
+    for (const placement of [{ machine: "" }, { machine: "  " }, { runsOn: "windows" }]) {
+      expect(
+        Exit.isFailure(decodeSet({ name: "docs", record: { ...record, ...placement } })),
+        JSON.stringify(placement),
+      ).toBe(true);
+    }
+    // A stored record as listed, from before the fields and after.
+    const listed = {
+      name: "docs",
+      ...record,
+      base: "main",
+      deliver: "answer",
+      budget: { taskUsd: 1, dayUsd: 5 },
+      listen: true,
+    };
+    const decodeRecord = Schema.decodeUnknownExit(BotRecord);
+    expect(Exit.isSuccess(decodeRecord(listed))).toBe(true);
+    const placed = decodeRecord({ ...listed, machine: "environment-mac", runsOn: "macos" });
+    expect(Exit.isSuccess(placed) && placed.value).toMatchObject({
+      machine: "environment-mac",
+      runsOn: "macos",
+    });
   });
 
   it("validates BotsSetInput boundaries (name, project path, base branch, deliver, budget)", () => {

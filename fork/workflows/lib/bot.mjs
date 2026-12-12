@@ -23,6 +23,8 @@ const FIELDS = new Set([
   "budget",
   "listen",
   "tools",
+  "machine",
+  "runsOn",
 ]);
 // A base git can't read as an option, or as a path out of refs: what `git fetch origin <base>` is given.
 const BASE = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u;
@@ -190,6 +192,15 @@ export function readBot(name, raw) {
   ) {
     problems.push('tools is { "mcp": [the names of MCP servers, each once] }');
   }
+  // Where its runs go (BOTS.md, "Placement"): pinned to one machine, or "auto" when absent.
+  if (raw.machine !== undefined && !nonBlank(raw.machine)) {
+    problems.push(
+      'machine is a linked machine\'s environment id, or "here": leave it out for auto',
+    );
+  }
+  if (raw.runsOn !== undefined && !RUNS_ON.has(raw.runsOn)) {
+    problems.push(`runsOn is "macos" or "linux": not ${JSON.stringify(raw.runsOn)}`);
+  }
   if (problems.length > 0) return { bot: null, problems };
   return {
     bot: {
@@ -202,8 +213,157 @@ export function readBot(name, raw) {
       budget: { ...DEFAULT_BUDGET, ...budget },
       listen: raw.listen ?? true,
       ...(tools === undefined ? {} : { tools: { mcp: [...tools.mcp] } }),
+      ...(raw.machine === undefined ? {} : { machine: raw.machine.trim() }),
+      ...(raw.runsOn === undefined ? {} : { runsOn: raw.runsOn }),
     },
     problems: [],
+  };
+}
+
+const RUNS_ON = new Set(["macos", "linux"]);
+// A machine's os as its platform reports it (Node's `process.platform`), for a record's runsOn.
+const OS_OF = { macos: "darwin", linux: "linux" };
+const OS_NAME = { macos: "macOS", linux: "Linux" };
+// Below it, a machine has no room for a task's worktree, build and logs.
+const MIN_DISK_GB = 10;
+const PRESSURES = ["memory", "cpu", "io", "disk"];
+
+/**
+ * Why `bot` can't run on `candidate`, or null: the hard filters of its placement (BOTS.md, "Placement"). Here is the
+ * machine the run's workflow is on, so what a link has to say of another one (its wall, its spend) holds there anyway.
+ */
+function placementProblem(bot, candidate, pinned, linkedDelivery) {
+  if (!candidate.reachable) return "not reachable";
+  if (!candidate.hasProject) return "doesn't have the project";
+  if (!candidate.hasAgent) return `doesn't have agent "${bot.agent.instanceId}"`;
+  if (bot.runsOn !== undefined) {
+    const os = candidate.platform?.os;
+    if (typeof os !== "string") return "its platform isn't known";
+    if (os !== OS_OF[bot.runsOn]) return `not ${OS_NAME[bot.runsOn]}`;
+  }
+  const room = candidate.room;
+  if (room !== null && room !== undefined) {
+    for (const axis of ["memory", "disk"]) {
+      if (room.pressure?.[axis] === "severe") return `${axis} pressure is severe`;
+    }
+    if (typeof room.diskFreeGb === "number" && room.diskFreeGb < MIN_DISK_GB) {
+      return `${room.diskFreeGb} GB of disk free, under ${MIN_DISK_GB}`;
+    }
+  }
+  if (candidate.here) return null;
+  if (bot.tools !== undefined && candidate.capabilities?.launchToolScope !== true) {
+    return "can't hold the bot's MCP wall there";
+  }
+  if (bot.budget.taskUsd !== NO_CAP && candidate.capabilities?.linkThreadUsage !== true) {
+    return "can't count the task's spend there";
+  }
+  if (bot.deliver === "branch" || bot.deliver === "pr") {
+    // The push would be that machine's forge account's: never a walled bot's, whose thread sends no forge write to a
+    // linked machine, and an unwalled one's only by choice.
+    if (bot.tools !== undefined)
+      return "a walled bot delivers a branch or pull request only from here";
+    if (!linkedDelivery) return "delivers a branch or pull request only from here for now";
+    if (!pinned)
+      return "delivers a branch or pull request from another machine only when pinned to it";
+  }
+  return null;
+}
+
+/** How much room a qualifying machine has, for ranking: fewer pressured axes, then free memory, then idle cores. */
+function roomOf(candidate) {
+  const room = candidate.room;
+  if (room === null || room === undefined) return null;
+  return {
+    pressured: PRESSURES.filter((axis) => (room.pressure?.[axis] ?? "none") !== "none").length,
+    memoryGb: typeof room.memoryAvailableGb === "number" ? room.memoryAvailableGb : 0,
+    idleCores:
+      typeof room.cpuCount === "number"
+        ? room.cpuCount *
+          (1 - (typeof room.cpuUsedPercent === "number" ? room.cpuUsedPercent : 100) / 100)
+        : 0,
+  };
+}
+
+/** Whether `a` ranks before `b`: known room first, then less pressure, more memory, more idle cores, here on a tie. */
+function roomier(a, b) {
+  const [ra, rb] = [roomOf(a), roomOf(b)];
+  if ((ra === null) !== (rb === null)) return ra !== null;
+  if (ra !== null && rb !== null) {
+    if (ra.pressured !== rb.pressured) return ra.pressured < rb.pressured;
+    if (ra.memoryGb !== rb.memoryGb) return ra.memoryGb > rb.memoryGb;
+    if (ra.idleCores !== rb.idleCores) return ra.idleCores > rb.idleCores;
+  }
+  return a.here && !b.here;
+}
+
+/**
+ * Where a bot's run goes, once, from the machines it could run on (here and each linked one, as `threads.machines`
+ * reads them): a pinned bot on its machine alone, any other on the one with the most room that passes every hard filter.
+ * When none does, the run is refused with each machine's reason; it is never sent here anyway. `linkedDelivery` lets a
+ * pinned, unwalled bot deliver a branch or pull request from another machine.
+ */
+export function placeBot(bot, candidates, { linkedDelivery = false } = {}) {
+  const pinned = bot.machine !== undefined;
+  const named = (candidate) => candidate.label || candidate.machine;
+  const considered = candidates.map((candidate) => {
+    const problem = pinned
+      ? bot.machine === "here"
+        ? candidate.here
+          ? placementProblem(bot, candidate, true, linkedDelivery)
+          : "the bot is pinned here"
+        : candidate.machine === bot.machine
+          ? placementProblem(bot, candidate, true, linkedDelivery)
+          : `the bot is pinned to another machine`
+      : placementProblem(bot, candidate, false, linkedDelivery);
+    return { candidate, problem };
+  });
+  const rows = considered.map(({ candidate, problem }) => ({
+    machine: candidate.machine,
+    label: named(candidate),
+    verdict: problem ?? "qualifies",
+  }));
+  if (pinned && bot.machine !== "here" && !candidates.some((c) => c.machine === bot.machine)) {
+    return {
+      refused: `@${bot.name} is pinned to ${bot.machine}: machine no longer linked`,
+      considered: rows,
+    };
+  }
+  const qualified = considered
+    .filter(({ problem }) => problem === null)
+    .map(({ candidate }) => candidate);
+  if (qualified.length === 0) {
+    if (pinned) {
+      const target = considered.find(({ candidate }) =>
+        bot.machine === "here" ? candidate.here : candidate.machine === bot.machine,
+      );
+      return {
+        refused: `@${bot.name} is pinned to ${target === undefined ? bot.machine : named(target.candidate)}, which can't take it: ${target?.problem ?? "machine no longer linked"}`,
+        considered: rows,
+      };
+    }
+    return {
+      refused: `@${bot.name}'s run has nowhere to go, no machine qualifies: ${considered
+        .map(({ candidate, problem }) => `${named(candidate)}: ${problem}`)
+        .join("; ")}`,
+      considered: rows,
+    };
+  }
+  const chosen = qualified.reduce((best, candidate) =>
+    roomier(candidate, best) ? candidate : best,
+  );
+  const room = roomOf(chosen);
+  const why = pinned
+    ? "the bot is pinned there"
+    : qualified.length === 1
+      ? "the only machine that qualifies"
+      : room === null
+        ? "the only one whose room is known"
+        : `most room: ${chosen.room.memoryAvailableGb} GB of memory free`;
+  return {
+    machine: chosen.machine,
+    label: named(chosen),
+    reason: `${named(chosen)}: has the project and the agent; ${why}`,
+    considered: rows,
   };
 }
 
