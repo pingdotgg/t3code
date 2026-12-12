@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -3805,6 +3806,27 @@ export const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.preview(input)),
         [WS_METHODS.pullRequestsChecks]: (input) =>
           withPullRequestViewer(input, pullRequests.checks(input)),
+        [WS_METHODS.pullRequestsCheckLogs]: (input) =>
+          withPullRequestViewer(
+            input,
+            pullRequests
+              .checkLogs({
+                ...input,
+                tailLines: input.tailLines ?? PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
+              })
+              .pipe(Effect.map((checks) => ({ checks }))),
+          ),
+        [WS_METHODS.pullRequestsRerunChecks]: (input) =>
+          withPullRequestViewer(input, pullRequests.rerunChecks(input)).pipe(
+            Effect.map((checks) => ({ checks })),
+            Effect.tap(() =>
+              resolvePullRequestSyncKey(input).pipe(
+                Effect.flatMap((key) =>
+                  key === null ? Effect.void : pullRequestSync.requestSync(key),
+                ),
+              ),
+            ),
+          ),
         [WS_METHODS.pullRequestsActivity]: (input) =>
           withPullRequestViewer(input, openedPullRequestRead(pullRequests.activity(input))),
         [WS_METHODS.pullRequestsReviewGuide]: (input) =>

@@ -23372,6 +23372,50 @@
     " no puede crear códigos de emparejamiento."
   ],
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
+  "510c717265cb216b": "No se pudieron copiar los registros de la comprobación",
+  "0dc5827ef171d2e3": "Registros de la comprobación",
+  "b8c4c73097de6dac": "Copiar",
+  "4f4c99a4f40d5593": "Volviendo a ejecutar…",
+  "43ffde1fd4cee801": "Volver a ejecutar",
+  "529136f8b103fba2": "Esta comprobación ya no está en la última ejecución.",
+  "b4e0c42e13dfb5d7": "Cargando registros de la comprobación…",
+  "924c1a4f08bfcde0": "No se devolvió ninguna salida de registro para esta comprobación.",
+  "3e7f1d824fa02dc3": "Los registros aún no están disponibles mientras este trabajo siga en ejecución. Abre la comprobación en el proveedor para seguir la salida en directo.",
+  "01cb498ba98e1db6": "Mostrando el final de la salida.",
+  "f94f44bd26367c5a": "Registros",
+  "2d70a2a0004e8d5b": "Volver a ejecutar fallidas",
+  "e010ab0f3c66ad7d": "Detalles",
+  "4e213f02577fa6db": "No se pudieron volver a ejecutar las comprobaciones",
+  "646b7c249c53cfd8": "No hay comprobaciones fallidas para volver a ejecutar",
+  "6fa529504b4e4233": ["Volviendo a ejecutar ", ["name"]],
+  "e1ff17909b279d9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Volviendo a ejecutar ", ["count"], " comprobación"],
+        "other": ["Volviendo a ejecutar ", ["count"], " comprobaciones"]
+      }
+    ]
+  ],
+  "2e996469c3231fcb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Se volvió a ejecutar ",
+          ["count"],
+          " comprobación; algunas no se pudieron volver a ejecutar"
+        ],
+        "other": [
+          "Se volvieron a ejecutar ",
+          ["count"],
+          " comprobaciones; algunas no se pudieron volver a ejecutar"
+        ]
+      }
+    ]
+  ],
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",

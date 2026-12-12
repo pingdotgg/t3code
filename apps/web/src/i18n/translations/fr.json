@@ -23479,6 +23479,42 @@
     " ne peut pas créer de codes d’appairage."
   ],
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
+  "510c717265cb216b": "Impossible de copier les journaux de vérification",
+  "0dc5827ef171d2e3": "Journaux de vérification",
+  "b8c4c73097de6dac": "Copier",
+  "4f4c99a4f40d5593": "Relance…",
+  "43ffde1fd4cee801": "Relancer",
+  "529136f8b103fba2": "Cette vérification ne figure plus dans la dernière exécution.",
+  "b4e0c42e13dfb5d7": "Chargement des journaux de vérification…",
+  "924c1a4f08bfcde0": "Aucune sortie de journal n'a été renvoyée pour cette vérification.",
+  "3e7f1d824fa02dc3": "Les journaux ne sont pas encore disponibles tant que cette tâche est en cours d'exécution. Ouvrez la vérification chez le fournisseur pour suivre la sortie en direct.",
+  "01cb498ba98e1db6": "Affichage de la fin de la sortie.",
+  "f94f44bd26367c5a": "Journaux",
+  "2d70a2a0004e8d5b": "Relancer les échecs",
+  "e010ab0f3c66ad7d": "Détails",
+  "4e213f02577fa6db": "Impossible de relancer les vérifications",
+  "646b7c249c53cfd8": "Aucune vérification en échec à relancer",
+  "6fa529504b4e4233": ["Relance de ", ["name"]],
+  "e1ff17909b279d9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Relance de ", ["count"], " vérification"],
+        "other": ["Relance de ", ["count"], " vérifications"]
+      }
+    ]
+  ],
+  "2e996469c3231fcb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vérification relancée ; certaines n'ont pas pu être relancées"],
+        "other": [["count"], " vérifications relancées ; certaines n'ont pas pu être relancées"]
+      }
+    ]
+  ],
   "fd57ce952a2aa416": "facultatif",
   "22061727f95c9104": "Script de contrôle",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",

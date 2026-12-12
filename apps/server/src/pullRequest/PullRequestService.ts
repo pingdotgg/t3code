@@ -93,6 +93,8 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
+  boundCheckLogsWireBytes,
+  CHECK_LOGS_MAX_WIRE_BYTES,
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderCheckLog,
@@ -295,11 +297,18 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestSummary | undefined, PullRequestError>;
     /** Tails of the failing checks' logs, or only the named check's. */
     readonly checkLogs: (
-      input: PullRequestRef & { readonly check?: string; readonly tailLines: number },
+      input: PullRequestRef & {
+        readonly check?: string | undefined;
+        readonly url?: string | undefined;
+        readonly tailLines: number;
+      },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, PullRequestError>;
     /** Re-runs the failing checks, or only the named check. */
     readonly rerunChecks: (
-      input: PullRequestRef & { readonly check?: string },
+      input: PullRequestRef & {
+        readonly check?: string | undefined;
+        readonly url?: string | undefined;
+      },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
     readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
     readonly comment: (input: PullRequestCommentInput) => Effect.Effect<void, PullRequestError>;
@@ -367,6 +376,7 @@ const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
 
 const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to ask for a review.";
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
+const RERUN_CHECKS_REFUSAL = "You need write access on this repository to re-run checks.";
 
 export interface SupportedProject {
   readonly cursorKey: string;
@@ -2218,7 +2228,15 @@ export const make = Effect.gen(function* () {
         ).pipe(
           Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
             provider: project.api.kind,
-            capabilities: project.api.capabilities,
+            capabilities: {
+              ...project.api.capabilities,
+              checkLogs:
+                project.api.capabilities.checkLogs !== false &&
+                project.api.getCheckLogs !== undefined,
+              rerunChecks:
+                project.api.capabilities.rerunChecks !== false &&
+                project.api.rerunChecks !== undefined,
+            },
             projectId: project.project.id,
             projectTitle: project.project.title,
             workspaceRoot: project.project.workspaceRoot,
@@ -4653,7 +4671,10 @@ export const make = Effect.gen(function* () {
       });
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
     project: SupportedProject,
-    input: PullRequestRef & { readonly check?: string },
+    input: PullRequestRef & {
+      readonly check?: string | undefined;
+      readonly url?: string | undefined;
+    },
     operation: string,
   ) {
     const ref = {
@@ -4668,14 +4689,24 @@ export const make = Effect.gen(function* () {
         : project.api.getChangeRequestChecks(ref)
     ).pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
-    const matches =
+    const targetUrl = input.url?.trim();
+    const byName =
       named === undefined
-        ? checks.filter((check) => check.status === "failure" || check.status === "cancelled")
+        ? targetUrl === undefined
+          ? checks.filter((check) => check.status === "failure" || check.status === "cancelled")
+          : checks
         : checks.filter((check) => check.name.toLowerCase() === named);
-    if (named !== undefined && matches.length === 0) {
+    const matches =
+      targetUrl === undefined ? byName : byName.filter((check) => check.url?.trim() === targetUrl);
+    if ((named !== undefined || targetUrl !== undefined) && matches.length === 0) {
       return yield* new PullRequestOperationError({
         operation,
-        detail: `No check is named ${input.check}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
+        detail:
+          named !== undefined && byName.length > 0 && targetUrl !== undefined
+            ? `No check named ${input.check} matches ${targetUrl}.`
+            : named !== undefined
+              ? `No check is named ${input.check}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`
+              : `No check matches ${targetUrl}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
     return matches.map(({ name, url, nativeId }) => ({
@@ -4699,11 +4730,8 @@ export const make = Effect.gen(function* () {
     }
     const checks = yield* selectChecks(project, input, "checkLogs");
     if (checks.length === 0) return [];
-    // Many failing checks would flood the agent's context; the rest stay a name away.
-    const [shown, rest] =
-      input.check === undefined
-        ? [checks.slice(0, DEFAULT_CHECK_LOGS), checks.slice(DEFAULT_CHECK_LOGS)]
-        : [checks, []];
+    // Cap matched checks even when `check` is given without `url` (e.g. duplicate matrix names).
+    const [shown, rest] = [checks.slice(0, DEFAULT_CHECK_LOGS), checks.slice(DEFAULT_CHECK_LOGS)];
     const logs = yield* read({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
@@ -4711,16 +4739,23 @@ export const make = Effect.gen(function* () {
       checks: shown,
       tailLines: input.tailLines,
     }).pipe(Effect.mapError(toPullRequestError("checkLogs")));
-    return [
-      ...logs,
-      ...rest.map(({ name, url }) => ({
-        name,
-        url,
-        log: null,
-        truncated: false,
-        detail: "Not read, to keep the reply short. Ask for this check by name.",
-      })),
-    ];
+    const unreadDetail =
+      input.check === undefined
+        ? "Not read, to keep the reply short. Ask for this check by name."
+        : "Not read, to keep the reply short. Specify the check url.";
+    return boundCheckLogsWireBytes(
+      [
+        ...logs,
+        ...rest.map(({ name, url }) => ({
+          name,
+          url,
+          log: null,
+          truncated: false,
+          detail: unreadDetail,
+        })),
+      ],
+      CHECK_LOGS_MAX_WIRE_BYTES,
+    );
   });
 
   const rerunChecks: PullRequestService["Service"]["rerunChecks"] = Effect.fn(
@@ -4732,6 +4767,13 @@ export const make = Effect.gen(function* () {
       return yield* new PullRequestOperationError({
         operation: "rerunChecks",
         detail: "This host cannot re-run checks.",
+      });
+    }
+    const permissions = yield* viewerPermissionsOf(project, input, "rerunChecks");
+    if (permissions.rerunChecks === false) {
+      return yield* new PullRequestOperationError({
+        operation: "rerunChecks",
+        detail: RERUN_CHECKS_REFUSAL,
       });
     }
     // A cached failed job may have been retried or superseded since it was displayed.

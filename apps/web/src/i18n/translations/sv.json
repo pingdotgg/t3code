@@ -23213,6 +23213,42 @@
     " kan inte skapa parkopplingskoder."
   ],
   "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "510c717265cb216b": "Kunde inte kopiera kontrolloggar",
+  "0dc5827ef171d2e3": "Kontrolloggar",
+  "b8c4c73097de6dac": "Kopiera",
+  "4f4c99a4f40d5593": "Kör om…",
+  "43ffde1fd4cee801": "Kör om",
+  "529136f8b103fba2": "Den här kontrollen ingår inte längre i den senaste körningen.",
+  "b4e0c42e13dfb5d7": "Läser in kontrolloggar…",
+  "924c1a4f08bfcde0": "Ingen loggutdata returnerades för den här kontrollen.",
+  "3e7f1d824fa02dc3": "Loggar är inte tillgängliga ännu medan det här jobbet fortfarande körs. Öppna kontrollen hos leverantören för att följa utdata i realtid.",
+  "01cb498ba98e1db6": "Visar slutet av utdata.",
+  "f94f44bd26367c5a": "Loggar",
+  "2d70a2a0004e8d5b": "Kör om misslyckade",
+  "e010ab0f3c66ad7d": "Detaljer",
+  "4e213f02577fa6db": "Kunde inte köra om kontroller",
+  "646b7c249c53cfd8": "Inga misslyckade kontroller att köra om",
+  "6fa529504b4e4233": ["Kör om ", ["name"]],
+  "e1ff17909b279d9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kör om ", ["count"], " kontroll"],
+        "other": ["Kör om ", ["count"], " kontroller"]
+      }
+    ]
+  ],
+  "2e996469c3231fcb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körde om ", ["count"], " kontroll; vissa kunde inte köras om"],
+        "other": ["Körde om ", ["count"], " kontroller; vissa kunde inte köras om"]
+      }
+    ]
+  ],
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
   "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",

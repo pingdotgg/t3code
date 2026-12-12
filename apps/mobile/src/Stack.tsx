@@ -37,6 +37,7 @@ import { PullRequestFilesSheet } from "./features/pull-requests/PullRequestFiles
 import { PullRequestReviewSheet } from "./features/pull-requests/PullRequestReviewSheet";
 import { PullRequestReviewersScreen } from "./features/pull-requests/PullRequestReviewersScreen";
 import { PullRequestLabelsScreen } from "./features/pull-requests/PullRequestLabelsScreen";
+import { PullRequestCheckLogsScreen } from "./features/pull-requests/PullRequestCheckLogsScreen";
 import { PullRequestEditScreen } from "./features/pull-requests/PullRequestEditScreen";
 import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen";
 import { IssueAssigneesScreen } from "./features/issues/IssueAssigneesScreen";
@@ -634,6 +635,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     PullRequestLabels: createNativeStackScreen({
       screen: PullRequestLabelsScreen,
       options: SEARCH_SHEET_ROUTE,
+    }),
+    PullRequestCheckLogs: createNativeStackScreen({
+      screen: PullRequestCheckLogsScreen,
+      options: sheetRoute({ detent: 0.75, duoMinimize: "never" }),
     }),
     PullRequestFilterSearch: createNativeStackScreen({
       screen: PullRequestFilterSearchScreen,

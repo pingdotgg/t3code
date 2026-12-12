@@ -6,6 +6,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
   type EnvironmentId,
+  type PullRequestCheck,
   type PullRequestComment,
   type PullRequestDetailView,
   type PullRequestRef,
@@ -17,10 +18,13 @@ import {
   ArrowDownUpIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ExternalLinkIcon,
   HammerIcon,
   ListFilterIcon,
   MessageSquarePlusIcon,
+  RotateCwIcon,
   TagIcon,
+  TerminalSquareIcon,
   UsersIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -112,6 +116,8 @@ import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 
+import { isFailingPullRequestCheck } from "@t3tools/client-runtime/pull-request-checks";
+import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 
@@ -447,17 +453,18 @@ export function PullRequestSection({
   children: ReactNode;
 }) {
   // A reveal opens at once: the opening animation would move what was just scrolled to.
-  const [open, setOpen] = useState<boolean | "revealed">(() =>
-    openKey === undefined ? defaultOpen : (openSections.get(openKey) ?? defaultOpen),
+  const [override, setOverride] = useState<boolean | "revealed" | null>(() =>
+    openKey === undefined ? null : (openSections.get(openKey) ?? null),
   );
   const [seenRevealCount, setSeenRevealCount] = useState(0);
   if (revealCount !== seenRevealCount) {
     setSeenRevealCount(revealCount);
     if (revealCount > seenRevealCount) {
       if (openKey !== undefined) openSections.set(openKey, true, 8 + openKey.length * 2);
-      setOpen("revealed");
+      setOverride("revealed");
     }
   }
+  const open = override ?? defaultOpen;
   const headingRef = useRef<HTMLDivElement>(null);
   const setOpenWithScrollAnchor = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -476,7 +483,7 @@ export function PullRequestSection({
       }
     }
     if (openKey !== undefined) openSections.set(openKey, nextOpen, 8 + openKey.length * 2);
-    setOpen(nextOpen);
+    setOverride(nextOpen);
   };
   return (
     <Collapsible
@@ -540,6 +547,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   fixCheckLabel: requestedFixCheckLabel,
   onFixFinding,
   onAddToChat,
+  canReadCheckLogs = false,
+  canRerunChecks = false,
+  rerunningCheckKey = null,
+  onViewCheckLogs,
+  onRerunChecks,
   onRefresh,
   onRefreshChecks = onRefresh,
 }: {
@@ -562,6 +574,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
+  canReadCheckLogs?: boolean;
+  canRerunChecks?: boolean;
+  rerunningCheckKey?: string | null;
+  onViewCheckLogs?: (check: PullRequestCheck) => void;
+  onRerunChecks?: (check: PullRequestCheck | null, key?: string) => void;
   onRefresh: () => void;
   onRefreshChecks?: () => void;
 }) {
@@ -679,6 +696,16 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     reportFailure: false,
   });
   const canUpdate = useAtomValue(pullRequestEnvironment.update.permissionAtom(environmentId));
+  const failingChecks = detail.checks.filter(isFailingPullRequestCheck);
+  const hasAttentionOrRunningChecks = detail.checks.some(
+    (check) =>
+      check.placeholder !== true &&
+      (check.status === "failure" ||
+        check.status === "cancelled" ||
+        check.status === "action-required" ||
+        check.status === "pending"),
+  );
+  const openOnHostText = openOnHostLabel(sourceControlClients.get(detail.provider), resolve);
   const canEditDescription = canUpdate && canEditPullRequestChangeRequest(detail);
   // The editor keeps the body it opened from, so a failed save cannot reset what was typed.
   const [bodyScope, setBodyScope] = useState<{
@@ -1172,8 +1199,21 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         openKey={`${viewKey}:checks`}
         title={gt({ context: "CI checks section" })`Checks`}
         name="checks"
-        defaultOpen={false}
+        defaultOpen={hasAttentionOrRunningChecks}
         revealCount={checksReveals}
+        actions={
+          canRerunChecks && onRerunChecks !== undefined && failingChecks.length > 0 ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={rerunningCheckKey !== null}
+              onClick={() => onRerunChecks(null, "__all__")}
+            >
+              <RotateCwIcon aria-hidden className="size-3" />
+              {rerunningCheckKey === "__all__" ? gt`Re-running…` : gt`Re-run failed`}
+            </Button>
+          ) : undefined
+        }
       >
         {checksStale ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -1189,51 +1229,98 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <T>No checks reported.</T>
           </p>
         ) : (
-          detail.checks.map(
-            (
-              check,
-              index,
-            ) => /* oxlint-disable react/no-array-index-key -- Check names and URLs can repeat; these status rows have no local state. */ {
-                const finding = { kind: "check", check } as const;
-                const failing = check.status === "failure" || check.status === "cancelled";
-                return (
-                  <div
-                    key={`${index}:${check.name}:${check.url ?? ""}`}
-                    className="group flex items-center gap-2 rounded-md pr-1 hover:bg-accent/60"
+          detail.checks.map((check, index) => {
+            const finding = { kind: "check", check } as const;
+            const failing = isFailingPullRequestCheck(check);
+            const canInspect =
+              canReadCheckLogs && onViewCheckLogs !== undefined && check.placeholder !== true;
+            const rowKey = `${index}:${check.name}:${check.url ?? ""}`;
+            const isRerunningRow = rerunningCheckKey === rowKey || rerunningCheckKey === "__all__";
+            return (
+              <div
+                key={rowKey}
+                className="group flex items-center gap-1 rounded-md pr-1 hover:bg-accent/60"
+              >
+                <button
+                  type="button"
+                  disabled={!canInspect && !check.url}
+                  onClick={() => {
+                    if (canInspect) {
+                      onViewCheckLogs(check);
+                    } else if (check.url) {
+                      openCheck(check.url);
+                    }
+                  }}
+                  className={cn(
+                    "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 [&>svg]:mt-0.5",
+                    canInspect || check.url ? "cursor-pointer" : "cursor-default",
+                  )}
+                >
+                  <PullRequestCheckStatusIcon status={check.status} />
+                  <span className="min-w-0 flex-1 wrap-anywhere">{check.name}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {pullRequestCheckStatusLabel(check, resolve)}
+                  </span>
+                </button>
+                {canInspect ? (
+                  <span
+                    className={cn(
+                      "shrink-0",
+                      !failing && "hidden group-hover:inline-flex group-focus-within:inline-flex",
+                    )}
                   >
-                    <button
-                      type="button"
-                      disabled={!check.url}
-                      onClick={() => check.url && openCheck(check.url)}
-                      className={cn(
-                        "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 [&>svg]:mt-0.5",
-                        check.url ? "cursor-pointer" : "cursor-default",
-                      )}
-                    >
-                      <PullRequestCheckStatusIcon status={check.status} />
-                      <span className="min-w-0 flex-1 wrap-anywhere">{check.name}</span>
-                      <span className="shrink-0 text-muted-foreground">
-                        {pullRequestCheckStatusLabel(check, resolve)}
-                      </span>
-                    </button>
-                    {onFixFinding && failing ? (
+                    <Button size="xs" variant="ghost" onClick={() => onViewCheckLogs(check)}>
+                      <TerminalSquareIcon aria-hidden className="size-3" />
+                      <T context="noun, CI check logs button">Logs</T>
+                    </Button>
+                  </span>
+                ) : null}
+                {canRerunChecks && onRerunChecks !== undefined && failing ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="shrink-0"
+                    disabled={rerunningCheckKey !== null}
+                    onClick={() => onRerunChecks(check, rowKey)}
+                  >
+                    <RotateCwIcon aria-hidden className="size-3" />
+                    {isRerunningRow
+                      ? gt`Re-running…`
+                      : gt({ context: "verb, re-run CI check" })`Re-run`}
+                  </Button>
+                ) : null}
+                {onFixFinding && failing ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="shrink-0"
+                    disabled={pendingFinding !== null && pendingFinding !== undefined}
+                    onClick={() => onFixFinding(finding)}
+                  >
+                    <HammerIcon className="size-3" />
+                    {pendingFinding === pullRequestFindingKey(finding)
+                      ? gt`Preparing...`
+                      : fixCheckLabel}
+                  </Button>
+                ) : null}
+                {check.url ? (
+                  <SharedTooltipTrigger
+                    render={
                       <Button
-                        size="xs"
-                        variant="ghost"
-                        className="shrink-0"
-                        disabled={pendingFinding !== null && pendingFinding !== undefined}
-                        onClick={() => onFixFinding(finding)}
-                      >
-                        <HammerIcon className="size-3" />
-                        {pendingFinding === pullRequestFindingKey(finding)
-                          ? gt`Preparing...`
-                          : fixCheckLabel}
-                      </Button>
-                    ) : null}
-                  </div>
-                );
-              } /* oxlint-enable react/no-array-index-key */,
-          )
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={gt({ context: "link to CI check details on host" })`Details`}
+                        onClick={() => check.url && openCheck(check.url)}
+                      />
+                    }
+                    label={openOnHostText}
+                  >
+                    <ExternalLinkIcon aria-hidden className="size-3" />
+                  </SharedTooltipTrigger>
+                ) : null}
+              </div>
+            );
+          })
         )}
       </PullRequestSection>
 

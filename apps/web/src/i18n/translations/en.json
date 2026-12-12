@@ -23072,6 +23072,42 @@
     " cannot create pairing codes."
   ],
   "906ff163a619191c": "Use a pairing code instead",
+  "510c717265cb216b": "Could not copy check logs",
+  "0dc5827ef171d2e3": "Check logs",
+  "b8c4c73097de6dac": "Copy",
+  "4f4c99a4f40d5593": "Re-running…",
+  "43ffde1fd4cee801": "Re-run",
+  "529136f8b103fba2": "This check is no longer in the latest run.",
+  "b4e0c42e13dfb5d7": "Loading check logs…",
+  "924c1a4f08bfcde0": "No log output was returned for this check.",
+  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "01cb498ba98e1db6": "Showing the end of the output.",
+  "f94f44bd26367c5a": "Logs",
+  "2d70a2a0004e8d5b": "Re-run failed",
+  "e010ab0f3c66ad7d": "Details",
+  "4e213f02577fa6db": "Could not re-run checks",
+  "646b7c249c53cfd8": "No failing checks to re-run",
+  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "e1ff17909b279d9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Re-running ", ["count"], " check"],
+        "other": ["Re-running ", ["count"], " checks"]
+      }
+    ]
+  ],
+  "2e996469c3231fcb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
+        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+      }
+    ]
+  ],
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate script",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",

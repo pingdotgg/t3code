@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { pullRequestCheckCapabilities } from "@t3tools/client-runtime/pull-request-checks";
 import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
@@ -31,8 +32,26 @@ export function usePullRequestPermissions(
   environmentId: EnvironmentId,
   pr: PullRequestDetail | null,
 ) {
-  const connected = usePullRequestConnected(environmentId);
+  const environment = useAtomValue(
+    forgeEnvironmentsAtom,
+    (environments) => environments.find((entry) => entry.environmentId === environmentId) ?? null,
+  );
+  const connected = environment?.connected === true;
+  const serverCapabilities =
+    environment === null
+      ? undefined
+      : {
+          pullRequestCheckLogs: environment.pullRequestCheckLogs,
+          pullRequestRerunChecks: environment.pullRequestRerunChecks,
+        };
   const canWrite = useAtomValue(pullRequests.runAction.permissionAtom(environmentId));
+  const canRerunChecksScope = useAtomValue(pullRequests.rerunChecks.permissionAtom(environmentId));
+  const { canReadCheckLogs, canRerunChecks } = pullRequestCheckCapabilities({
+    detail: pr,
+    serverCapabilities,
+    canRerunScope: canRerunChecksScope,
+    connected,
+  });
   const canComment = useAtomValue(pullRequests.comment.permissionAtom(environmentId));
   const canReview = useAtomValue(pullRequests.submitReview.permissionAtom(environmentId));
   const canReply = useAtomValue(pullRequests.replyToThread.permissionAtom(environmentId));
@@ -98,6 +117,8 @@ export function usePullRequestPermissions(
         pr?.state === "open" &&
         pr.capabilities.reviewers.request &&
         pr.viewerPermissions.requestReviewers,
+      canReadCheckLogs,
+      canRerunChecks,
       canUpdate,
       verdicts:
         connected && canReview && pr?.state === "open"
@@ -108,8 +129,10 @@ export function usePullRequestPermissions(
     }),
     [
       canComment,
+      canReadCheckLogs,
       canReply,
       canRequestReviewers,
+      canRerunChecks,
       canResolve,
       canReview,
       canSetLabels,

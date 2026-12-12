@@ -5,6 +5,10 @@ import {
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  resolveLivePullRequestCheck,
+  type PullRequestCheckIdentity,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
@@ -19,6 +23,7 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type PullRequestAction,
+  type PullRequestCheck,
   type PullRequestDetail,
   type PullRequestMergeMethod,
   type PullRequestListEntry,
@@ -130,6 +135,11 @@ import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { PullRequestCheckLogsSheet } from "./PullRequestCheckLogsSheet";
+import {
+  usePullRequestCheckCapabilities,
+  usePullRequestRerunChecks,
+} from "./usePullRequestRerunChecks";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
   buildAddSelectionToAgentHandoff,
@@ -1605,6 +1615,35 @@ export function PullRequestDetailPanel({
   const can = (action: PullRequestAction) =>
     detail?.capabilities.actions.includes(action) === true &&
     detail.viewerPermissions.actions.includes(action);
+  const [selectedCheckScope, setSelectedCheckScope] = useState<{
+    readonly pullRequestUrl: string;
+    readonly identity: PullRequestCheckIdentity;
+    readonly fallback: PullRequestCheck;
+  } | null>(null);
+  const { canReadCheckLogs, canRerunChecks } = usePullRequestCheckCapabilities(
+    environmentId,
+    detail,
+  );
+  const { rerunningKey: rerunningCheckKey, rerun: rerunChecks } = usePullRequestRerunChecks({
+    environmentId,
+    reference,
+  });
+  const openCheckLogs = (check: PullRequestCheck) => {
+    if (detail === null) return;
+    setSelectedCheckScope({
+      pullRequestUrl: detail.url,
+      identity: { name: check.name, url: check.url },
+      fallback: check,
+    });
+  };
+  const resolvedSelectedCheck =
+    detail !== null && selectedCheckScope?.pullRequestUrl === detail.url
+      ? resolveLivePullRequestCheck(
+          detail.checks,
+          selectedCheckScope.identity,
+          selectedCheckScope.fallback,
+        )
+      : null;
   const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
   const latestChecksState =
     sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
@@ -1738,6 +1777,10 @@ export function PullRequestDetailPanel({
   const startFixFindingStable = useStableCallback(startFixFinding);
   const addCommentToChatStable = useStableCallback(addCommentToChat);
   const refreshFromHostStable = useStableCallback(refreshFromHost);
+  const openCheckLogsStable = useStableCallback(openCheckLogs);
+  const rerunChecksStable = useStableCallback((check: PullRequestCheck | null, key?: string) => {
+    void rerunChecks(check, key);
+  });
 
   if (detailQuery.isPending && !detail) {
     return (
@@ -2225,6 +2268,7 @@ export function PullRequestDetailPanel({
                         stale={checksStale}
                         checksState={checksState}
                         threadRef={threadRef}
+                        onViewLogs={canReadCheckLogs ? openCheckLogs : undefined}
                       />
                     ) : (
                       <CircleDotIcon aria-hidden className="size-3.5" />
@@ -2412,6 +2456,11 @@ export function PullRequestDetailPanel({
                   fixCheckLabel={handoffLabels.fixCheck}
                   {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
                   {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
+                  canReadCheckLogs={canReadCheckLogs}
+                  canRerunChecks={canRerunChecks}
+                  rerunningCheckKey={rerunningCheckKey}
+                  {...(canReadCheckLogs ? { onViewCheckLogs: openCheckLogsStable } : {})}
+                  {...(canRerunChecks ? { onRerunChecks: rerunChecksStable } : {})}
                   onRefresh={refreshDetail}
                   onRefreshChecks={refreshFromHostStable}
                 />
@@ -2546,6 +2595,24 @@ export function PullRequestDetailPanel({
             openReviewRequest={openReviewRequest}
           />
         </div>
+      ) : null}
+      {detail && canReadCheckLogs ? (
+        <PullRequestCheckLogsSheet
+          open={resolvedSelectedCheck !== null}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setSelectedCheckScope(null);
+          }}
+          environmentId={environmentId}
+          reference={reference}
+          provider={detail.provider}
+          check={resolvedSelectedCheck?.check ?? null}
+          superseded={resolvedSelectedCheck?.kind === "superseded"}
+          threadRef={threadRef}
+          canRerun={canRerunChecks && resolvedSelectedCheck?.kind === "live"}
+          rerunning={rerunningCheckKey !== null}
+          onRerun={(check) => void rerunChecks(check)}
+          onRefreshChecks={() => void refreshFromHost()}
+        />
       ) : null}
     </div>
   );

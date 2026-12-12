@@ -3372,3 +3372,255 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "reads check logs strictly on demand without persisting or auto-refreshing, and refreshes checks after rerunChecks",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const persistedKeys: string[] = [];
+        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const checkLogCalls: unknown[] = [];
+        const rerunCalls: unknown[] = [];
+        let checksReads = 0;
+        const client = {
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(signals),
+          [WS_METHODS.pullRequestsChecks]: () =>
+            Effect.sync(() => {
+              checksReads += 1;
+              return {
+                state: "open" as const,
+                checks: [
+                  {
+                    name: "Test",
+                    status: checksReads > 1 ? ("pending" as const) : ("failure" as const),
+                    description: null,
+                    url: "https://github.com/acme/web/runs/1",
+                  },
+                ],
+              };
+            }),
+          [WS_METHODS.pullRequestsCheckLogs]: (input: unknown) =>
+            Effect.sync(() => {
+              checkLogCalls.push(input);
+              return {
+                checks: [
+                  {
+                    name: "Test",
+                    url: "https://github.com/acme/web/runs/1",
+                    log: "failing line\n",
+                    truncated: false,
+                    detail: null,
+                  },
+                ],
+              };
+            }),
+          [WS_METHODS.pullRequestsRerunChecks]: (input: unknown) =>
+            Effect.sync(() => {
+              rerunCalls.push(input);
+              return {
+                checks: [
+                  {
+                    name: "Test",
+                    rerun: true,
+                    detail: null,
+                  },
+                ],
+              };
+            }),
+        } as unknown as WsRpcProtocolClient;
+        const queryStore = {
+          load: () => Effect.succeed(Option.none<string>()),
+          save: (_environmentId: EnvironmentId, key: string) =>
+            Effect.sync(() => {
+              persistedKeys.push(key);
+            }),
+        };
+        const { atoms, registry } = yield* makeTestRuntime(
+          client,
+          undefined,
+          false,
+          {},
+          queryStore,
+        );
+        const ref = {
+          projectId: ProjectId.make("project-1"),
+          repository: "acme/web",
+          number: 7,
+        };
+        const checksAtom = atoms.checks({ environmentId: TARGET.environmentId, input: ref });
+        const logsAtom = atoms.checkLogs({
+          environmentId: TARGET.environmentId,
+          input: {
+            ...ref,
+            check: "Test",
+            url: "https://github.com/acme/web/runs/1",
+            tailLines: 200,
+          },
+        });
+        const unsubChecks = registry.mount(checksAtom);
+        const unsubLogs = registry.mount(logsAtom);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unsubChecks();
+            unsubLogs();
+          }),
+        );
+
+        const initialChecks = yield* Effect.promise(() => executeAtomQuery(registry, checksAtom));
+        const initialLogs = yield* Effect.promise(() => executeAtomQuery(registry, logsAtom));
+        expect(initialChecks._tag).toBe("Success");
+        expect(initialLogs._tag).toBe("Success");
+        expect(checkLogCalls).toHaveLength(1);
+        expect(persistedKeys.some((key) => key.includes("check-logs"))).toBe(false);
+
+        const publishRefresh = makeRefreshStreamDriver(
+          signals,
+          registry,
+          atoms.refreshes({ environmentId: TARGET.environmentId, input: {} }),
+        );
+        yield* publishRefresh(
+          {
+            revision: 1,
+            scope: { projectId: ref.projectId, reference: ref },
+            reason: "mutation",
+          },
+          1,
+          [checksAtom],
+        );
+        // Background PR refresh signals must not auto-poll checkLogs.
+        expect(checkLogCalls).toHaveLength(1);
+
+        const checksBeforeRerun = checksReads;
+        const rerunResult = yield* Effect.exit(
+          atoms.rerunChecks.run(registry, {
+            environmentId: TARGET.environmentId,
+            input: { ...ref, check: "Test", url: "https://github.com/acme/web/runs/1" },
+          }),
+        );
+        expect(rerunResult._tag).toBe("Success");
+        expect(rerunCalls).toHaveLength(1);
+        expect(checksReads).toBeGreaterThan(checksBeforeRerun);
+      }),
+    ),
+);
+
+it.effect.each([
+  { capability: false, expectedTarget: "origin" },
+  { capability: true, expectedTarget: "local" },
+] as const)(
+  "gates alternate-environment routing for check logs and reruns on server capability (supported: $capability)",
+  ({ capability, expectedTarget }) =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const clientFor = (local: boolean) => {
+        const name = local ? "local" : "origin";
+        return {
+          [WS_METHODS.serverGetConfig]: () =>
+            Effect.succeed({
+              environment: {
+                capabilities: {
+                  pullRequestCheckLogs: !local || capability,
+                  pullRequestRerunChecks: !local || capability,
+                },
+              },
+            }),
+          [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
+            Effect.succeed({
+              host: "github.com",
+              provider: "github",
+              viewer: "maria-rcks",
+              accountId: "123",
+            }),
+          [WS_METHODS.pullRequestsCheckLogs]: () =>
+            Effect.sync(() => {
+              calls.push(`${name}:logs`);
+              return { checks: [] };
+            }),
+          [WS_METHODS.pullRequestsRerunChecks]: () =>
+            Effect.sync(() => {
+              calls.push(`${name}:rerun`);
+              return { checks: [] };
+            }),
+          [WS_METHODS.pullRequestsInvalidate]: () => Effect.void,
+        } as unknown as WsRpcProtocolClient;
+      };
+      const { environmentRegistry, supervisor } = yield* makeTestRuntime(
+        clientFor(false),
+        clientFor(true),
+      );
+      const ref = {
+        projectId: ProjectId.make("project-1"),
+        host: "github.com",
+        repository: "acme/web",
+        number: 7,
+      };
+      const route = createPullRequestRouter();
+      yield* Effect.gen(function* () {
+        yield* route(WS_METHODS.pullRequestsCheckLogs, { ...ref, check: "Test" });
+        yield* route(WS_METHODS.pullRequestsRerunChecks, { ...ref, check: "Test" });
+      }).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+      );
+      expect(calls).toEqual([`${expectedTarget}:logs`, `${expectedTarget}:rerun`]);
+    }),
+);
+
+it.effect(
+  "invalidates origin readers when a routed check rerun fails after a partial restart",
+  () =>
+    Effect.gen(function* () {
+      let originInvalidations = 0;
+      const clientFor = (local: boolean) =>
+        ({
+          [WS_METHODS.serverGetConfig]: () =>
+            Effect.succeed({
+              environment: {
+                capabilities: { pullRequestRerunChecks: true },
+              },
+            }),
+          [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
+            Effect.succeed({
+              host: "github.com",
+              provider: "github",
+              viewer: "maria-rcks",
+              accountId: "123",
+            }),
+          [WS_METHODS.pullRequestsRerunChecks]: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "rerunChecks",
+                detail: "rate limited after first run restarted",
+              }),
+            ),
+          [WS_METHODS.pullRequestsInvalidate]: () =>
+            Effect.sync(() => {
+              if (!local) originInvalidations += 1;
+            }),
+        }) as unknown as WsRpcProtocolClient;
+      const { environmentRegistry, supervisor } = yield* makeTestRuntime(
+        clientFor(false),
+        clientFor(true),
+      );
+      const ref = {
+        projectId: ProjectId.make("project-1"),
+        host: "github.com",
+        repository: "acme/web",
+        number: 7,
+      };
+      const route = createPullRequestRouter();
+      const exit = yield* Effect.exit(
+        route(WS_METHODS.pullRequestsRerunChecks, { ...ref }).pipe(
+          Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+          Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+        ),
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(originInvalidations).toBeGreaterThan(0);
+    }),
+);

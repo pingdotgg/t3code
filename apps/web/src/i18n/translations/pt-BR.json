@@ -23380,6 +23380,48 @@
     " não pode criar códigos de pareamento."
   ],
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
+  "510c717265cb216b": "Não foi possível copiar os registros da verificação",
+  "0dc5827ef171d2e3": "Registros da verificação",
+  "b8c4c73097de6dac": "Copiar",
+  "4f4c99a4f40d5593": "Executando novamente…",
+  "43ffde1fd4cee801": "Executar novamente",
+  "529136f8b103fba2": "Esta verificação não faz mais parte da execução mais recente.",
+  "b4e0c42e13dfb5d7": "Carregando registros da verificação…",
+  "924c1a4f08bfcde0": "Nenhuma saída de registro foi retornada para esta verificação.",
+  "3e7f1d824fa02dc3": "Os registros ainda não estão disponíveis enquanto este trabalho ainda estiver em execução. Abra a verificação no provedor para acompanhar a saída ao vivo.",
+  "01cb498ba98e1db6": "Mostrando o final da saída.",
+  "f94f44bd26367c5a": "Registros",
+  "2d70a2a0004e8d5b": "Executar novamente as com falha",
+  "e010ab0f3c66ad7d": "Detalhes",
+  "4e213f02577fa6db": "Não foi possível executar novamente as verificações",
+  "646b7c249c53cfd8": "Nenhuma verificação com falha para executar novamente",
+  "6fa529504b4e4233": ["Executando ", ["name"], " novamente"],
+  "e1ff17909b279d9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Executando ", ["count"], " verificação novamente"],
+        "other": ["Executando ", ["count"], " verificações novamente"]
+      }
+    ]
+  ],
+  "2e996469c3231fcb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " verificação executada novamente; algumas não puderam ser executadas novamente"
+        ],
+        "other": [
+          ["count"],
+          " verificações executadas novamente; algumas não puderam ser executadas novamente"
+        ]
+      }
+    ]
+  ],
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",

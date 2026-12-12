@@ -23442,6 +23442,48 @@
     " kann keine Kopplungscodes erstellen."
   ],
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "510c717265cb216b": "Check-Protokolle konnten nicht kopiert werden",
+  "0dc5827ef171d2e3": "Check-Protokolle",
+  "b8c4c73097de6dac": "Kopieren",
+  "4f4c99a4f40d5593": "Wird erneut ausgeführt…",
+  "43ffde1fd4cee801": "Erneut ausführen",
+  "529136f8b103fba2": "Dieser Check ist im neuesten Lauf nicht mehr enthalten.",
+  "b4e0c42e13dfb5d7": "Check-Protokolle werden geladen…",
+  "924c1a4f08bfcde0": "Für diesen Check wurde keine Protokollausgabe zurückgegeben.",
+  "3e7f1d824fa02dc3": "Protokolle sind noch nicht verfügbar, solange dieser Job noch läuft. Öffne den Check beim Anbieter, um die Live-Ausgabe zu verfolgen.",
+  "01cb498ba98e1db6": "Das Ende der Ausgabe wird angezeigt.",
+  "f94f44bd26367c5a": "Protokolle",
+  "2d70a2a0004e8d5b": "Fehlgeschlagene erneut ausführen",
+  "e010ab0f3c66ad7d": "Details",
+  "4e213f02577fa6db": "Checks konnten nicht erneut ausgeführt werden",
+  "646b7c249c53cfd8": "Keine fehlgeschlagenen Checks zum erneuten Ausführen",
+  "6fa529504b4e4233": [["name"], " wird erneut ausgeführt"],
+  "e1ff17909b279d9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Check wird erneut ausgeführt"],
+        "other": [["count"], " Checks werden erneut ausgeführt"]
+      }
+    ]
+  ],
+  "2e996469c3231fcb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " Check erneut ausgeführt; einige konnten nicht erneut ausgeführt werden"
+        ],
+        "other": [
+          ["count"],
+          " Checks erneut ausgeführt; einige konnten nicht erneut ausgeführt werden"
+        ]
+      }
+    ]
+  ],
   "fd57ce952a2aa416": "optional",
   "22061727f95c9104": "Gate-Skript",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",

@@ -325,6 +325,10 @@ export const PullRequestCapabilities = Schema.Struct({
   checksAlwaysReport: Schema.optional(Schema.Boolean),
   /** The diff can read one file the paged diff withheld as too large (`PullRequestDiffInput.path`). */
   withheldFileDiff: Schema.optional(Schema.Boolean),
+  /** The host can fetch tailed check/job logs on demand (`pullRequests.checkLogs`). */
+  checkLogs: Schema.optional(Schema.Boolean),
+  /** The host can re-run failed or named checks (`pullRequests.rerunChecks`). */
+  rerunChecks: Schema.optional(Schema.Boolean),
 });
 export type PullRequestCapabilities = typeof PullRequestCapabilities.Type;
 
@@ -340,6 +344,7 @@ export const PullRequestViewerPermissions = Schema.Struct({
   labels: Schema.optional(Schema.Boolean),
   editChangeRequest: Schema.optional(Schema.Boolean),
   maintainerEdits: Schema.optional(Schema.Boolean),
+  rerunChecks: Schema.optional(Schema.Boolean),
 });
 export type PullRequestViewerPermissions = typeof PullRequestViewerPermissions.Type;
 
@@ -718,6 +723,56 @@ export const PullRequestChecks = Schema.Struct({
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
 });
 export type PullRequestChecks = typeof PullRequestChecks.Type;
+
+export const PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES = 200;
+const PULL_REQUEST_CHECK_LOG_MAX_TAIL_LINES = 2000;
+
+export const PullRequestCheckLogsInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  check: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+  /** Disambiguates checks that share a name on the same pull request. */
+  url: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2048))),
+  tailLines: Schema.optional(
+    Schema.Int.check(
+      Schema.isBetween({ minimum: 1, maximum: PULL_REQUEST_CHECK_LOG_MAX_TAIL_LINES }),
+    ),
+  ),
+});
+export type PullRequestCheckLogsInput = typeof PullRequestCheckLogsInput.Type;
+
+export const PullRequestCheckLog = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  url: Schema.NullOr(Schema.String),
+  log: Schema.NullOr(Schema.String),
+  truncated: Schema.Boolean,
+  detail: Schema.NullOr(Schema.String),
+});
+export type PullRequestCheckLog = typeof PullRequestCheckLog.Type;
+
+export const PullRequestCheckLogsResult = Schema.Struct({
+  checks: Schema.Array(PullRequestCheckLog),
+});
+export type PullRequestCheckLogsResult = typeof PullRequestCheckLogsResult.Type;
+
+export const PullRequestRerunChecksInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  check: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+  /** Disambiguates checks that share a name on the same pull request. */
+  url: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2048))),
+});
+export type PullRequestRerunChecksInput = typeof PullRequestRerunChecksInput.Type;
+
+export const PullRequestCheckRerun = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  rerun: Schema.Boolean,
+  detail: Schema.NullOr(Schema.String),
+});
+export type PullRequestCheckRerun = typeof PullRequestCheckRerun.Type;
+
+export const PullRequestRerunChecksResult = Schema.Struct({
+  checks: Schema.Array(PullRequestCheckRerun),
+});
+export type PullRequestRerunChecksResult = typeof PullRequestRerunChecksResult.Type;
 
 export const PullRequestActivity = Schema.Struct({
   author: Schema.optional(Schema.NullOr(PullRequestActor)),

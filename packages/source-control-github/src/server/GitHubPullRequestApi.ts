@@ -131,7 +131,9 @@ import {
   IMMEDIATELY_MERGEABLE,
 } from "./gitHubPullRequestJson.ts";
 import {
+  CHECK_LOGS_MAX_WIRE_BYTES,
   gitHubActionsJobId,
+  sliceHeadByJsonBytes,
   tailLogLines,
   type ProviderAcrossListCursor,
   type ProviderChangeRequestSummary,
@@ -3105,7 +3107,10 @@ export const make = Effect.gen(function* () {
             GitHubApiResponseError: () => Effect.succeed(fallback),
             SchemaError: () => Effect.succeed(fallback),
           }),
-          Effect.map((detail) => ({ ...check, log: null, truncated: false, detail })),
+          Effect.map((detail) => {
+            const bounded = sliceHeadByJsonBytes(detail, CHECK_LOGS_MAX_WIRE_BYTES - 1024);
+            return { ...check, log: null, truncated: bounded.truncated, detail: bounded.text };
+          }),
         );
       return yield* Effect.forEach(
         input.checks,

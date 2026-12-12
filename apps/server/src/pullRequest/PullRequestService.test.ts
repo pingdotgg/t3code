@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
@@ -20,7 +21,11 @@ import type {
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { ServerSettings } from "@t3tools/contracts";
 import * as ServerSettingsService from "../serverSettings.ts";
-import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
+import {
+  ProjectId,
+  PullRequestCheckLogsResult,
+  PullRequestOperationError,
+} from "@t3tools/contracts";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -32,7 +37,10 @@ import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import {
+  boundCheckLogsWireBytes,
+  CHECK_LOGS_MAX_WIRE_BYTES,
   PullRequestProviderError,
+  tailLogLines,
   type ProviderChangeRequest,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -40,6 +48,8 @@ import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
+
+const decodeCheckLogsResult = Schema.decodeUnknownSync(PullRequestCheckLogsResult);
 
 function project(input: {
   readonly id: string;
@@ -951,6 +961,297 @@ it.effect(
         ],
       );
       assert.include(many.at(-1)?.detail ?? "", "Ask for this check by name");
+    }),
+);
+
+it.effect(
+  "disambiguates duplicate check names by url for check logs and reruns, derives capabilities, and enforces rerun permission",
+  () =>
+    Effect.gen(function* () {
+      const logUrls: Array<Array<string | null>> = [];
+      const rerunUrls: Array<Array<string | null>> = [];
+      let canRerun: boolean | undefined = true;
+      const runA = "https://github.com/acme/web/runs/101";
+      const runB = "https://github.com/acme/web/runs/202";
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+          project({
+            id: "p2",
+            title: "gitlab",
+            workspaceRoot: "/b",
+            repository: "group/app",
+            provider: "gitlab",
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequest: () =>
+              Effect.succeed({
+                ...hostedChangeRequest("Body"),
+                viewerPermissions: {
+                  ...hostedChangeRequest("Body").viewerPermissions,
+                  ...(canRerun === undefined ? {} : { rerunChecks: canRerun }),
+                },
+              }),
+            getViewerPermissions: () =>
+              Effect.succeed({
+                ...hostedChangeRequest("Body").viewerPermissions,
+                ...(canRerun === undefined ? {} : { rerunChecks: canRerun }),
+              }),
+            getChangeRequestChecks: () =>
+              Effect.succeed({
+                state: "open" as const,
+                checks: [
+                  { name: "Test", status: "failure" as const, description: null, url: runA },
+                  { name: "Test", status: "failure" as const, description: null, url: runB },
+                ],
+              }),
+            getCheckLogs: (input) =>
+              Effect.sync(() => {
+                logUrls.push(input.checks.map((entry) => entry.url));
+                return input.checks.map((entry) => ({
+                  ...entry,
+                  log: `log:${entry.url}`,
+                  truncated: false,
+                  detail: null,
+                }));
+              }),
+            rerunChecks: (input) =>
+              Effect.sync(() => {
+                rerunUrls.push(input.checks.map((entry) => entry.url));
+                return input.checks.map((entry) => ({ ...entry, rerun: true, detail: null }));
+              }),
+          }),
+          // Provider declaring checkLogs/rerunChecks capabilities without implementing handlers.
+          {
+            ...fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+              getChangeRequest: () => Effect.succeed(hostedChangeRequest("GitLab body")),
+            }),
+            capabilities: {
+              ...fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {}).capabilities,
+              checkLogs: true,
+              rerunChecks: true,
+            },
+          },
+        ],
+      });
+      const ghRef = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const glRef = { projectId: "p2" as ProjectId, repository: "group/app", number: 1 };
+
+      const ghDetail = yield* service.detail(ghRef);
+      assert.strictEqual(ghDetail.capabilities.checkLogs, true);
+      assert.strictEqual(ghDetail.capabilities.rerunChecks, true);
+
+      const glDetail = yield* service.detail(glRef);
+      assert.strictEqual(glDetail.capabilities.checkLogs, false);
+      assert.strictEqual(glDetail.capabilities.rerunChecks, false);
+
+      const logs = yield* service.checkLogs({ ...ghRef, check: "Test", url: runB, tailLines: 50 });
+      assert.deepStrictEqual(logUrls, [[runB]]);
+      assert.strictEqual(logs[0]?.log, `log:${runB}`);
+
+      const mismatch = yield* Effect.flip(
+        service.checkLogs({
+          ...ghRef,
+          check: "Test",
+          url: "https://github.com/acme/web/runs/999",
+          tailLines: 50,
+        }),
+      );
+      assert.include(mismatch.message, "No check named Test matches");
+
+      yield* service.rerunChecks({ ...ghRef, check: "Test", url: runB });
+      assert.deepStrictEqual(rerunUrls, [[runB]]);
+
+      canRerun = false;
+      const refused = yield* Effect.flip(service.rerunChecks(ghRef));
+      assert.strictEqual(refused._tag, "PullRequestOperationError");
+      assert.include(refused.message, "write access");
+      assert.strictEqual(rerunUrls.length, 1);
+
+      // Hosts that do not report CI retry rights omit `rerunChecks`; the provider enforces it.
+      canRerun = undefined;
+      yield* service.rerunChecks({ ...ghRef, check: "Test", url: runB });
+      assert.strictEqual(rerunUrls.length, 2);
+    }),
+);
+
+it.effect(
+  "enforces the 32 KB serialized wire byte budget across Unicode, ANSI escapes, details, and multiple checks",
+  () =>
+    Effect.gen(function* () {
+      const askedCounts: number[] = [];
+      const ansiUnicodeLine = "\u001b[31m🔥失败\u001b[0m ";
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequestChecks: () =>
+              Effect.succeed({
+                state: "open" as const,
+                checks: [
+                  {
+                    name: "AnsiEmoji",
+                    status: "failure" as const,
+                    description: null,
+                    url: "https://github.com/acme/web/runs/1",
+                  },
+                  {
+                    name: "HugeDetail",
+                    status: "failure" as const,
+                    description: null,
+                    url: "https://github.com/acme/web/runs/2",
+                  },
+                  ...Array.from({ length: 8 }, (_, index) => ({
+                    name: "Matrix",
+                    status: "failure" as const,
+                    description: null,
+                    url: `https://github.com/acme/web/runs/${100 + index}`,
+                  })),
+                ],
+              }),
+            getCheckLogs: (input) =>
+              Effect.sync(() => {
+                askedCounts.push(input.checks.length);
+                return input.checks.map((entry) => {
+                  if (entry.name === "HugeDetail") {
+                    return {
+                      ...entry,
+                      log: null,
+                      truncated: false,
+                      detail: `Summary 🔥\n${"error: 日本語テスト ".repeat(3_500)}`,
+                    };
+                  }
+                  const tail = tailLogLines(ansiUnicodeLine.repeat(4_000), input.tailLines);
+                  return {
+                    ...entry,
+                    log: tail.log,
+                    truncated: tail.truncated,
+                    detail: null,
+                  };
+                });
+              }),
+          }),
+        ],
+      });
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const unpairedSurrogate =
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+      const ansiResult = yield* service.checkLogs({
+        ...reference,
+        check: "AnsiEmoji",
+        url: "https://github.com/acme/web/runs/1",
+        tailLines: 200,
+      });
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: ansiResult }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      assert.strictEqual(ansiResult[0]?.truncated, true);
+      assert.isFalse(unpairedSurrogate.test(ansiResult[0]?.log ?? ""));
+
+      const detailResult = yield* service.checkLogs({
+        ...reference,
+        check: "HugeDetail",
+        url: "https://github.com/acme/web/runs/2",
+        tailLines: 200,
+      });
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: detailResult }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      assert.strictEqual(detailResult[0]?.truncated, true);
+      assert.isTrue((detailResult[0]?.detail?.length ?? 0) > 0);
+      assert.isFalse(unpairedSurrogate.test(detailResult[0]?.detail ?? ""));
+
+      const matrixResult = yield* service.checkLogs({
+        ...reference,
+        check: "Matrix",
+        tailLines: 200,
+      });
+      assert.strictEqual(askedCounts.at(-1), 5);
+      assert.strictEqual(matrixResult.length, 8);
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: matrixResult }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      assert.isTrue(matrixResult.slice(0, 5).every((entry) => entry.truncated));
+      assert.isTrue(matrixResult.slice(5).every((entry) => entry.log === null));
+
+      // Unfiltered checkLogs with ~200 failing checks must not let unread stubs starve real logs.
+      const crowdedService = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequestChecks: () =>
+              Effect.succeed({
+                state: "open" as const,
+                checks: Array.from({ length: 200 }, (_, index) => ({
+                  name: `CI / shard-${index}`,
+                  status: "failure" as const,
+                  description: null,
+                  url: `https://github.com/acme/web/actions/runs/900/job/${1000 + index}`,
+                })),
+              }),
+            getCheckLogs: (input) =>
+              Effect.succeed(
+                input.checks.map((entry) => ({
+                  ...entry,
+                  log: `${entry.name}: ${"x".repeat(8_000)}`,
+                  truncated: false,
+                  detail: null,
+                })),
+              ),
+          }),
+        ],
+      });
+      const crowdedResult = yield* crowdedService.checkLogs({ ...reference, tailLines: 200 });
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: crowdedResult }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      const readLogs = crowdedResult.filter((entry) => entry.log !== null);
+      assert.strictEqual(readLogs.length, 5);
+      const totalLogBytes = readLogs.reduce(
+        (sum, entry) => sum + Buffer.byteLength(entry.log ?? "", "utf8"),
+        0,
+      );
+      assert.isAbove(totalLogBytes, 24_000);
+      assert.isTrue(readLogs.every((entry) => Buffer.byteLength(entry.log ?? "", "utf8") > 4_000));
+      assert.isBelow(crowdedResult.length, 200);
+
+      // Oversized whitespace-only or whitespace-prefixed check names still satisfy TrimmedNonEmptyString.
+      const whitespaceBounded = boundCheckLogsWireBytes([
+        { name: " ".repeat(40_000), url: null, log: null, truncated: false, detail: null },
+      ]);
+      assert.strictEqual(whitespaceBounded[0]?.name, "check");
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: whitespaceBounded }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      decodeCheckLogsResult({ checks: whitespaceBounded });
+
+      const paddedBounded = boundCheckLogsWireBytes([
+        {
+          name: `   ${"a".repeat(40_000)}`,
+          url: null,
+          log: null,
+          truncated: false,
+          detail: null,
+        },
+      ]);
+      assert.strictEqual(paddedBounded[0]?.name, paddedBounded[0]?.name.trim());
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: paddedBounded }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      decodeCheckLogsResult({ checks: paddedBounded });
     }),
 );
 

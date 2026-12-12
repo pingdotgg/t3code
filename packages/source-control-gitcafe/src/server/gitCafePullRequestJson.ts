@@ -416,6 +416,7 @@ export function toViewerPermissions(detail: GitCafePullDetail): PullRequestViewe
     requestReviewers: edit && detail.state === "open",
     labels: edit && detail.state === "open",
     editChangeRequest: edit,
+    rerunChecks: edit,
     // GitCafe's only branch update moves a whole stack.
     updateMethods: [],
   };

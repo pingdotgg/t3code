@@ -2016,6 +2016,33 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     preview,
     previewCard,
     checks,
+    // On-demand check log read only: never persisted to snapshots or auto-refreshed on background syncs.
+    checkLogs: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:pull-requests:check-logs",
+      tag: WS_METHODS.pullRequestsCheckLogs,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsCheckLogs, input),
+      staleTimeMs: 15_000,
+      idleTtlMs: 60_000,
+    }),
+    rerunChecks: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:rerun-checks",
+      tag: WS_METHODS.pullRequestsRerunChecks,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsRerunChecks, input),
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: Effect.fnUntraced(function* ({ environmentId, input }, registry, result) {
+        if (!result.checks.some((check) => check.rerun)) return;
+        const reference = pullRequestReference(input);
+        const query = checks({ environmentId, input: reference });
+        if (registry.getNodes().get(query)?.listeners.size) {
+          if (registry.get(query).waiting) registry.refresh(query);
+          yield* awaitAtomResult(registry, query, { refresh: true }).pipe(Effect.ignore);
+        }
+        for (const atom of loadedDetails(registry, { environmentId, input: reference })) {
+          registry.refresh(atom);
+        }
+      }),
+    }),
     activity,
     threadComments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:thread-comments",

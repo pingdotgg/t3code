@@ -1,4 +1,123 @@
-import type { PullRequestCheck, PullRequestChecks, PullRequestDetail } from "@t3tools/contracts";
+import type {
+  ExecutionEnvironmentCapabilities,
+  PullRequestCheck,
+  PullRequestCheckLog,
+  PullRequestChecks,
+  PullRequestDetail,
+} from "@t3tools/contracts";
+import { normalizeTerminalOutput } from "@t3tools/shared/terminalOutput";
+
+export function isFailingPullRequestCheck(
+  check: Pick<PullRequestCheck, "status" | "placeholder">,
+): boolean {
+  return check.placeholder !== true && (check.status === "failure" || check.status === "cancelled");
+}
+
+export interface PullRequestCheckCapabilitiesInput {
+  readonly detail: Pick<PullRequestDetail, "capabilities" | "state" | "viewerPermissions"> | null;
+  readonly serverCapabilities:
+    | Pick<ExecutionEnvironmentCapabilities, "pullRequestCheckLogs" | "pullRequestRerunChecks">
+    | undefined;
+  readonly canRerunScope: boolean;
+  readonly connected?: boolean;
+}
+
+export function pullRequestCheckCapabilities({
+  detail,
+  serverCapabilities,
+  canRerunScope,
+  connected = true,
+}: PullRequestCheckCapabilitiesInput): {
+  readonly canReadCheckLogs: boolean;
+  readonly canRerunChecks: boolean;
+} {
+  const canReadCheckLogs =
+    serverCapabilities?.pullRequestCheckLogs === true && detail?.capabilities.checkLogs === true;
+  const canRerunChecks =
+    connected &&
+    canRerunScope &&
+    serverCapabilities?.pullRequestRerunChecks === true &&
+    detail?.state === "open" &&
+    detail.capabilities.rerunChecks === true &&
+    detail.viewerPermissions.rerunChecks !== false;
+  return { canReadCheckLogs, canRerunChecks };
+}
+
+export interface PullRequestCheckIdentity {
+  readonly name: string;
+  readonly url: string | null;
+}
+
+export type ResolvedPullRequestCheck =
+  | { readonly kind: "live"; readonly check: PullRequestCheck }
+  | { readonly kind: "loading"; readonly check: PullRequestCheck }
+  | { readonly kind: "superseded"; readonly check: PullRequestCheck };
+
+function normalizePullRequestCheckUrl(url: string | null | undefined): string | null {
+  const trimmed = url?.trim() ?? "";
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Resolves an opened check from live PR checks by exact name and URL first, then unique check name
+ * so re-runs that mint a new job URL still track live status without mis-binding duplicate matrix
+ * jobs or checks that share a provider URL.
+ */
+export function resolveLivePullRequestCheck(
+  checks: ReadonlyArray<PullRequestCheck> | null,
+  identity: PullRequestCheckIdentity,
+  fallback: PullRequestCheck,
+): ResolvedPullRequestCheck {
+  if (checks === null) {
+    return { kind: "loading", check: fallback };
+  }
+  const targetUrl = normalizePullRequestCheckUrl(identity.url);
+  if (targetUrl !== null) {
+    const exactMatch = checks.find(
+      (candidate) =>
+        candidate.name === identity.name &&
+        normalizePullRequestCheckUrl(candidate.url) === targetUrl,
+    );
+    if (exactMatch !== undefined) {
+      return { kind: "live", check: exactMatch };
+    }
+  } else {
+    const exactUrlLessMatches = checks.filter(
+      (candidate) =>
+        candidate.name === identity.name && normalizePullRequestCheckUrl(candidate.url) === null,
+    );
+    if (exactUrlLessMatches.length === 1) {
+      return { kind: "live", check: exactUrlLessMatches[0]! };
+    }
+  }
+  const nameMatches = checks.filter((candidate) => candidate.name === identity.name);
+  if (nameMatches.length === 1) {
+    return { kind: "live", check: nameMatches[0]! };
+  }
+  return { kind: "superseded", check: fallback };
+}
+
+/** Matches the log entry for an opened check by exact name and nullable URL. */
+export function selectPullRequestCheckLogEntry(
+  entries: ReadonlyArray<PullRequestCheckLog> | null | undefined,
+  check: PullRequestCheckIdentity | null,
+): PullRequestCheckLog | null {
+  if (entries === null || entries === undefined || check === null) return null;
+  const targetUrl = normalizePullRequestCheckUrl(check.url);
+  return (
+    entries.find(
+      (item) => item.name === check.name && normalizePullRequestCheckUrl(item.url) === targetUrl,
+    ) ?? null
+  );
+}
+
+// A recorded log keeps every line, so screen clears and cursor homes are not replayed.
+const SCREEN_RESET = /(?:\u001b\[|\u009b)(?:[123]J|1?(?:;1?)?H)/gu;
+
+/** Check log text for display: terminal controls applied, earlier output kept. */
+export function pullRequestCheckLogText(log: string): string {
+  return normalizeTerminalOutput(log.replace(SCREEN_RESET, "")).text;
+}
 
 export function resolvePullRequestDetailChecks(
   detail: PullRequestDetail | null,

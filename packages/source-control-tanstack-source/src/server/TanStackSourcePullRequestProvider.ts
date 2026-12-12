@@ -50,6 +50,8 @@ const CAPABILITIES: PullRequestCapabilities = {
   // Source lists no collaborators to pick from; reviewers are requested by username.
   reviewers: { request: true, listCandidates: false },
   edit: { changeRequest: true, comment: true },
+  checkLogs: true,
+  rerunChecks: true,
 };
 
 const PAGE_LIMIT = 5;

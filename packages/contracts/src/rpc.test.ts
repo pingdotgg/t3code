@@ -3,6 +3,8 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
+import { AuthSourceControlWriteScope } from "./auth.ts";
+import { CLIENT_GUARDED_RPC_SCOPES } from "./clientRpcPermissions.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
@@ -78,5 +80,13 @@ describe("WebSocket RPC contracts", () => {
 
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
+  });
+
+  it("registers pull request check logs and guards rerun checks with source-control write scope", () => {
+    expect(WsRpcGroup.requests.has(WS_METHODS.pullRequestsCheckLogs)).toBe(true);
+    expect(WsRpcGroup.requests.has(WS_METHODS.pullRequestsRerunChecks)).toBe(true);
+    expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pullRequestsRerunChecks]).toBe(
+      AuthSourceControlWriteScope,
+    );
   });
 });

@@ -48,6 +48,7 @@ import {
   canPerformPullRequestAction,
   CHECK_PRIORITY,
   checkStatus,
+  isFailingCheck,
   MERGE_METHOD_LABELS,
   mergeMethodKind,
   mergeUnavailableReason,
@@ -276,13 +277,59 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
 
 function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const m = useMessages();
-  const { expanded, toggleExpanded, action } = useOverview();
+  const { expanded, toggleExpanded, action, permissions, params } = useOverview();
   const { pr } = props;
   const open = expanded.has("checks");
   const checks = pullRequestChecksSummary(pr.checks, m);
   const definition = sourceControlClients.get(pr.provider);
   const shown = pr.checks.filter((check) => check.placeholder !== true);
+  const hasFailingChecks = shown.some(isFailingCheck);
+  const [rerunningFailed, setRerunningFailed] = useState(false);
+  const rerunningFailedRef = useRef(false);
+
+  const rerunFailed = async () => {
+    if (rerunningFailedRef.current) return;
+    rerunningFailedRef.current = true;
+    setRerunningFailed(true);
+    const target = pullRequestTarget(params);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      pullRequests.rerunChecks,
+      { ...target, input: target.input },
+      { reportFailure: false },
+    ).finally(() => {
+      rerunningFailedRef.current = false;
+      setRerunningFailed(false);
+    });
+    const failure = commandError(result);
+    if (failure !== null) {
+      showAlert(mNow(msg("Couldn't re-run checks")), failure);
+      return;
+    }
+    if (result._tag !== "Success") return;
+    const outcomes = result.value.checks;
+    if (outcomes.length === 0) {
+      showAlert(
+        mNow(msg("No failing checks to re-run")),
+        mNow(msg("No matching failing checks were found to re-run.")),
+      );
+      return;
+    }
+    const failures = outcomes.filter((entry) => !entry.rerun);
+    const rerunCount = outcomes.length - failures.length;
+    if (failures.length > 0) {
+      showAlert(
+        rerunCount > 0
+          ? mNow(msg("Some checks could not be re-run"))
+          : mNow(msg("Couldn't re-run checks")),
+        failures
+          .map((entry) => (entry.detail ? `${entry.name}: ${entry.detail}` : entry.name))
+          .join("\n"),
+      );
+    }
+  };
   return (
     <View>
       <CardRow
@@ -295,6 +342,18 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
       />
       {open ? (
         <View>
+          {permissions.canRerunChecks && hasFailingChecks ? (
+            <CardRow
+              indent
+              title={
+                rerunningFailed
+                  ? m(msg("Re-running failed checks…"))
+                  : m(msg("Re-run failed checks"))
+              }
+              icon="arrow.clockwise"
+              {...(rerunningFailed ? {} : { onPress: () => void rerunFailed() })}
+            />
+          ) : null}
           {action.available("approve-workflows") ? (
             <CardRow
               indent
@@ -328,7 +387,20 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
                   tint={toneColor(theme, status.tone)}
                   value={status.label}
                   {...(check.description ? { detail: check.description } : {})}
-                  {...(url ? { onPress: () => openUrl(url) } : {})}
+                  {...(permissions.canReadCheckLogs
+                    ? {
+                        onPress: () =>
+                          navigation.push("PullRequestCheckLogs", {
+                            ...params,
+                            checkName: check.name,
+                            checkStatus: check.status,
+                            ...(check.description ? { checkDescription: check.description } : {}),
+                            ...(url ? { checkUrl: url } : {}),
+                          }),
+                      }
+                    : url
+                      ? { onPress: () => openUrl(url) }
+                      : {})}
                 />
               );
             })}

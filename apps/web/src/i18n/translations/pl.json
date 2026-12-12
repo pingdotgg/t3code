@@ -25016,6 +25016,62 @@
     " nie może tworzyć kodów parowania."
   ],
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
+  "510c717265cb216b": "Nie udało się skopiować dzienników kontroli",
+  "0dc5827ef171d2e3": "Dzienniki kontroli",
+  "b8c4c73097de6dac": "Kopiuj",
+  "4f4c99a4f40d5593": "Ponowne uruchamianie…",
+  "43ffde1fd4cee801": "Uruchom ponownie",
+  "529136f8b103fba2": "Ta kontrola nie występuje już w najnowszym uruchomieniu.",
+  "b4e0c42e13dfb5d7": "Ładowanie dzienników kontroli…",
+  "924c1a4f08bfcde0": "Dla tej kontroli nie zwrócono żadnych dzienników.",
+  "3e7f1d824fa02dc3": "Dzienniki nie są jeszcze dostępne, ponieważ to zadanie wciąż trwa. Otwórz kontrolę u dostawcy, aby śledzić bieżące wyjście.",
+  "01cb498ba98e1db6": "Wyświetlanie końca wyjścia.",
+  "f94f44bd26367c5a": "Dzienniki",
+  "2d70a2a0004e8d5b": "Uruchom ponownie nieudane",
+  "e010ab0f3c66ad7d": "Szczegóły",
+  "4e213f02577fa6db": "Nie udało się ponownie uruchomić kontroli",
+  "646b7c249c53cfd8": "Brak nieudanych kontroli do ponownego uruchomienia",
+  "6fa529504b4e4233": ["Ponowne uruchamianie ", ["name"]],
+  "e1ff17909b279d9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ponowne uruchamianie ", ["count"], " kontroli"],
+        "few": ["Ponowne uruchamianie ", ["count"], " kontroli"],
+        "many": ["Ponowne uruchamianie ", ["count"], " kontroli"],
+        "other": ["Ponowne uruchamianie ", ["count"], " kontroli"]
+      }
+    ]
+  ],
+  "2e996469c3231fcb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Uruchomiono ponownie ",
+          ["count"],
+          " kontrolę; części nie udało się uruchomić ponownie"
+        ],
+        "few": [
+          "Uruchomiono ponownie ",
+          ["count"],
+          " kontrole; części nie udało się uruchomić ponownie"
+        ],
+        "many": [
+          "Uruchomiono ponownie ",
+          ["count"],
+          " kontroli; części nie udało się uruchomić ponownie"
+        ],
+        "other": [
+          "Uruchomiono ponownie ",
+          ["count"],
+          " kontroli; części nie udało się uruchomić ponownie"
+        ]
+      }
+    ]
+  ],
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
