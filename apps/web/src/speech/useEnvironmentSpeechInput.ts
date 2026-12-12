@@ -131,8 +131,8 @@ type HookInput = {
 };
 
 /**
- * Microphone audio leaves this device only for the environment the person chose, and the
- * recording is abandoned the moment that choice changes or its connection drops. Apple Speech
+ * Dictation audio leaves this device only for the environment the person chose, and dictation
+ * stops the moment that choice changes or its connection drops. Apple Speech
  * ("device") and `localDefaultEnvironmentId`, the environment on this same machine, keep audio
  * on the device; the latter becomes a grant only on a mic press.
  */
@@ -191,7 +191,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const onDevice = destination.onDevice === true;
   const grantId = destination.grantId;
   const cloudProvider = destination.cloudProvider;
-  const cloudModel = destination.cloudModel;
   const draftCapabilities = useEnvironment(input.environmentId)?.serverConfig?.environment
     .capabilities;
   const originatingConnection = Option.getOrNull(usePreparedConnection(input.environmentId));
@@ -226,13 +225,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     setSetup(INITIAL_SETUP);
   }
 
-  const session = useRetainedVoiceInputSession({
-    prepared,
-    grantId,
-    onDevice,
-    cloudProvider,
-    cloudModel,
-  });
+  const session = useRetainedVoiceInputSession(destination);
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
   const activity = useVoiceInputSessionActivity(
@@ -332,7 +325,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
-    else if (session?.ownerKey === input.ownerKey) session.cancel();
+    else if (session?.ownerKey === input.ownerKey && session.getSnapshot().audioMode !== "record")
+      session.cancel();
   }, [input.ownerKey, input.disabled, session]);
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
@@ -620,7 +614,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             (status?.prepared === prepared && status.value?.supported !== false)));
   const { inline: inlineSetup, ...setupState } = setup;
   const microphoneAvailable =
-    (grantId !== null || destination.offerFirstRunSetup === true) &&
     !busyElsewhere &&
     typeof navigator !== "undefined" &&
     Boolean(navigator.mediaDevices?.getUserMedia) &&
@@ -643,13 +636,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           const response = await fetch(uri, { signal });
           const pcm = new Float32Array(await response.arrayBuffer());
           const live = mountedRef.current && latestRef.current.input.ownerKey === target.ownerKey;
-          if (
-            !pcm.length ||
-            signal.aborted ||
-            !target.readDraft() ||
-            (live && latestRef.current.input.disabled)
-          )
-            return false;
+          if (!pcm.length || signal.aborted || !target.readDraft()) return false;
           return onRecorded(
             new File([speechWav(pcm)], "recording.wav", { type: "audio/wav" }),
             live,

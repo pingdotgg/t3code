@@ -408,8 +408,12 @@ export class VoiceInputSession {
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
+    const wasRecordingClip = this.snapshot.audioMode === "record";
     this.snapshot = snapshot;
     for (const listener of this.listeners) listener();
+    if (wasRecordingClip !== (snapshot.audioMode === "record")) {
+      for (const listener of registryListeners) listener();
+    }
   }
 
   private publishActivity(activity: VoiceInputSessionActivity): void {
@@ -461,6 +465,13 @@ function findSession(key: SessionKey): VoiceInputSession | null {
   return null;
 }
 
+function localRecording(): VoiceInputSession | null {
+  for (const session of sessions.keys()) {
+    if (session.getSnapshot().audioMode === "record") return session;
+  }
+  return null;
+}
+
 /** Every holder of a destination shares one session; the last release disposes it. */
 function retainVoiceInputSession(key: SessionKey): () => void {
   const session = findSession(key) ?? new VoiceInputSession(key);
@@ -490,21 +501,29 @@ function subscribeRegistry(listener: () => void): () => void {
 export function useRetainedVoiceInputSession(input: {
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
+  readonly offerFirstRunSetup?: boolean | undefined;
   readonly onDevice?: boolean | undefined;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   readonly cloudModel?: CloudSpeechModelId | undefined;
 }): VoiceInputSession | null {
-  const { cloudProvider, cloudModel } = input;
-  const prepared = input.onDevice ? null : input.prepared;
-  const grantId = input.onDevice || prepared ? input.grantId : null;
+  const enabled = input.grantId !== null || input.offerFirstRunSetup === true;
+  const destination = {
+    prepared: input.onDevice ? null : input.prepared,
+    grantId: input.onDevice || input.prepared ? input.grantId : null,
+    cloudProvider: input.cloudProvider,
+    cloudModel: input.cloudModel,
+  };
+  // A local take owns the mic until it finishes, even if the transcription host reconnects.
+  const session = useSyncExternalStore(subscribeRegistry, () =>
+    enabled ? (localRecording() ?? findSession(destination)) : null,
+  );
+  const { prepared, grantId, cloudProvider, cloudModel } = session?.key ?? destination;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
-    if (typeof navigator === "undefined") return;
+    if (!enabled || typeof navigator === "undefined") return;
     return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [prepared, grantId, cloudProvider, cloudModel]);
-  return useSyncExternalStore(subscribeRegistry, () =>
-    findSession({ prepared, grantId, cloudProvider, cloudModel }),
-  );
+  }, [enabled, prepared, grantId, cloudProvider, cloudModel]);
+  return session;
 }
 
 const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
