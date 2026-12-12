@@ -43,6 +43,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -708,29 +709,31 @@ export function WorkflowInbox({
     if (!allRuns) advance(question.key, picksAtAnswer);
   };
 
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+  const onReasonSubmitKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
-    const area = focusAreaOf(event.target);
-    if (event.metaKey || event.ctrlKey || event.altKey) {
-      // The reason field's own way to send the choice it is armed with.
-      if (
-        event.key === "Enter" &&
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.target === reasonInput.current &&
-        selected !== null &&
-        ask !== null &&
-        armed?.key === ask.key
-      ) {
-        const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
-        if (choice !== undefined) {
-          event.preventDefault();
-          void submit(selected, choice);
-        }
+    // The reason field's own way to send the choice it is armed with.
+    if (
+      event.key === "Enter" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.target === reasonInput.current &&
+      selected !== null &&
+      ask !== null &&
+      armed?.key === ask.key
+    ) {
+      const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
+      if (choice !== undefined) {
+        event.preventDefault();
+        void submit(selected, choice);
       }
-      return;
     }
+  });
+
+  const onKeyDown = useEffectEvent((event: KeyboardEvent, consumed: boolean) => {
+    if (consumed || event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const area = focusAreaOf(event.target);
     // A dialog keeps its keys. Not "any dialog on the page": the pull request view keeps a
     // non-modal composer popup mounted, and modals hold focus, so the target says enough.
     if (
@@ -898,11 +901,16 @@ export function WorkflowInbox({
     const later = (event: FocusEvent) => {
       if (event.relatedTarget === null) queueMicrotask(onFocusMoved);
     };
-    document.addEventListener("keydown", onKeyDown);
+    const unregisterShortcuts = registerCommands(
+      {},
+      { observe: (event, consumed) => onKeyDown(event, consumed) },
+    );
+    document.addEventListener("keydown", onReasonSubmitKeyDown);
     document.addEventListener("focusin", onFocusMoved);
     document.addEventListener("focusout", later);
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
+      unregisterShortcuts();
+      document.removeEventListener("keydown", onReasonSubmitKeyDown);
       document.removeEventListener("focusin", onFocusMoved);
       document.removeEventListener("focusout", later);
     };

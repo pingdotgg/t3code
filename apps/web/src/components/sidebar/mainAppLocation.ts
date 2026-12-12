@@ -14,6 +14,10 @@ export function isAppModalPage(pathname: string) {
   );
 }
 
+export function isWorkflowsPathname(pathname: string) {
+  return pathname === "/workflows" || pathname === "/workflows/";
+}
+
 export function isSidebarUtilityPage(pathname: string) {
   return (
     pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
@@ -97,6 +101,11 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   return () => {
     unsubscribeLoad();
     unsubscribeResolved();
+    mainAppHref = null;
+    appModalReturnHref = null;
+    appModalReturnHistoryIndex = null;
+    appModalReturnThreadTarget = null;
+    appModalEntryKeys = [];
   };
 }
 
@@ -105,9 +114,13 @@ export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
 }
 
+export function getMainAppHref() {
+  return mainAppHref ?? "/";
+}
+
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
-  return () => navigate({ href: mainAppHref ?? "/" });
+  return () => navigate({ href: getMainAppHref() });
 }
 
 /** Leaves Settings or Usage for the page that opened it. */
