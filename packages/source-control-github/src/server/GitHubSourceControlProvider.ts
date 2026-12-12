@@ -1181,9 +1181,9 @@ export const make = Effect.gen(function* () {
     },
     listChangeRequests: Effect.fn("GitHubSourceControlProvider.listChangeRequests")(
       function (input) {
-        return (
-          input.state === "open" ? Effect.succeed(true) : SourceControlRateLimit.Interactive
-        ).pipe(
+        // Background branch sweeps look up open PRs for every thread, so only a user's own
+        // action may spend the reserve. Draining it locks the account's GraphQL for everyone.
+        return SourceControlRateLimit.Interactive.pipe(
           Effect.flatMap((allowReserve) =>
             listByHead({
               cwd: input.cwd,
