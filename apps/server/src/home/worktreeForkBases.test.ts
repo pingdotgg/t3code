@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - real git plays the host, and the build script runs under real sh.
+// oxlint-disable effecttsgo/node-builtin-import -- real git plays the host, and the build script runs under real sh.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

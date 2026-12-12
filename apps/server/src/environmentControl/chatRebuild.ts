@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off cryptoRandomUUID:off cryptoRandomUUIDInEffect:off - a rebuild runs on the Promise side of the host and mints one-off command ids.
+// oxlint-disable effecttsgo/crypto-random-uuid, effecttsgo/crypto-random-uuid-in-effect -- a rebuild runs on the Promise side of the host and mints one-off command ids.
 /**
  * Rebuilds a cloud chat on a fresh box from its last backup when its own box cannot be started.
  * The old box is never touched; it stays paused for its provider to recover.

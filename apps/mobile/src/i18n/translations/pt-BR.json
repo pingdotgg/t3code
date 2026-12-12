@@ -1034,15 +1034,15 @@
   "15dd6ee655517763": "Não foi possível retomar a leitura.",
   "15e5138588b1ae1d": [
     {
-      "t": "Text",
-      "i": 1,
       "c": [
         {
           "i": 2,
           "v": "v"
         },
         "%"
-      ]
+      ],
+      "i": 1,
+      "t": "Text"
     },
     " ",
     "restante"
@@ -1199,6 +1199,23 @@
   "19457e00ddb1a4bb": "solicitou alterações",
   "19525502f7f9d83d": "Causa",
   "195408eb265c7db4": "Fechar arquivos",
+  "1957ad8996a70911": [
+    "Na fila (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "pronta para mesclar",
+        "other": "aguardando verificações",
+        "queued": "aguardando",
+        "unmergeable": "não é possível mesclar"
+      }
+    ],
+    ")"
+  ],
   "195f45e34fcbb18e": "Só ícone",
   "1968340fef77df87": "Resolvida",
   "19706e06b349f9c3": "As etapas anteriores não são mostradas.",
@@ -2110,9 +2127,9 @@
   "28494052dfb4647a": [
     "Toque em ",
     {
-      "t": "Text",
+      "c": "+",
       "i": 1,
-      "c": "+"
+      "t": "Text"
     },
     " para adicionar um."
   ],
@@ -2803,6 +2820,7 @@
   "3554fbab5a8480ce": "Aprovação necessária",
   "355c1fda8a1cc178": "Não foi possível enfileirar a tarefa",
   "355f11d151598dc4": "Obter os recursos de orquestração",
+  "356b52cd742988fa": "compactação em segundo plano",
   "356ec2ce33231586": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Cada mensagem enviada por ele aguarda sua ação.",
   "357ace21164fa023": ["Usar ", ["provider"]],
   "357e12a1c75e47a0": ["Gravando ", ["time"]],
@@ -3573,6 +3591,7 @@
     ]
   ],
   "41b67c1c5549c994": ["Atualize e reinicie o ", ["product"], " nesta máquina."],
+  "41c31c6ea26aba37": "Organizar",
   "41cad1acff9b5f6e": ["Pesquise ou use ", ["example"]],
   "41d68be383b90306": "Merge indisponível",
   "41eefa9664feb838": "Fazer uma pergunta paralela",
@@ -4796,15 +4815,15 @@
   "5b811fe10c8da6b8": "Ainda não disponível",
   "5b846858b8f65524": [
     {
-      "t": "Text",
-      "i": 1,
       "c": [
         {
           "i": 2,
           "v": "v"
         },
         "%"
-      ]
+      ],
+      "i": 1,
+      "t": "Text"
     },
     " ",
     "usado"
@@ -5396,6 +5415,7 @@
   "674a06a6b0479a5a": "Alternar barra lateral",
   "6753deea17e91bf5": "Uso compartilhado do ChatGPT",
   "675a7f43fe2f3eea": "Renomear",
+  "675ace56292fd9f2": "Filtrar por projeto",
   "67a361bd7daa857e": "branch",
   "67addbaea3b64653": ["Remover o checkout \"", ["label"], "\"?"],
   "67b15904fced4288": [
@@ -6826,6 +6846,11 @@
       }
     ]
   ],
+  "7f077a6f7a5a8548": [
+    "Prepara o contexto enquanto o agente trabalha com ",
+    ["providers"],
+    ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+  ],
   "7f1fbbeca06af652": [["host"], " não está vinculado à sua conta do T3 Connect"],
   "7f209eb6bb209579": "Rotas",
   "7f259835c8818a22": "Digite uma URL",
@@ -8056,17 +8081,17 @@
   "926484cbb3c88023": "Esta issue está fora do escopo de todos os projetos, então aqui ela é somente leitura.",
   "928d3424675dfce4": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " aprovou",
       "i": 3,
-      "c": " aprovou"
+      "t": "Text"
     }
   ],
   "9291d0f6e8eeb956": "Biblioteca de Fotos",
@@ -8281,7 +8306,6 @@
       }
     ]
   ],
-  "95777969dc4e701b": "Mostrar threads de todos os projetos",
   "95893f3af79e8bf9": ["Modelo do ", ["provider"], " indisponível"],
   "958ec4f90d68fdc9": "A ação de controle de versão falhou.",
   "95954cda3130bded": "Envie o feedback da aprovação sem anexos nem contexto adicional.",
@@ -8502,8 +8526,6 @@
       "v": "v"
     },
     {
-      "t": "Text",
-      "i": 2,
       "c": [
         " ",
         "de ",
@@ -8511,7 +8533,9 @@
           "i": 3,
           "v": "v"
         }
-      ]
+      ],
+      "i": 2,
+      "t": "Text"
     }
   ],
   "98c8a37e64c214c8": "Esta conexão não pode clonar projetos.",
@@ -8627,12 +8651,12 @@
     },
     " ",
     {
-      "t": "Text",
-      "i": 2,
       "c": {
         "i": 3,
         "v": "v"
-      }
+      },
+      "i": 2,
+      "t": "Text"
     },
     " ",
     "(",
@@ -9359,6 +9383,7 @@
   "a5f0bcfda41e0b8c": "Retomar leitura",
   "a5f1381358ff85c4": "Pouca memória",
   "a5f8407d3022c4c2": "Código",
+  "a5f87c8cf33a6fcb": "Nenhum microfone encontrado.",
   "a603eec21fd47433": "Ajustar à tela",
   "a61622d82b10ffb3": "remoto",
   "a6376c1c3cd384eb": "Abrir anexo",
@@ -9504,6 +9529,7 @@
   "a8d56811af708de0": "Copiar caminho relativo",
   "a8d5b7e60b3d2e75": "Notas desta parada",
   "a8d5b9d8311f2ff6": "O arquivo compactado expandido excede o limite de tamanho ou de taxa de compressão da pré-visualização.",
+  "a8edc9a3b31cf829": "Remover da fila?",
   "a8ee96b0bd7d584c": "Um momento.",
   "a8f24103897e078c": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
   "a8fc51f0b2663813": "Thread adiada",
@@ -10638,6 +10664,7 @@
   ],
   "bfb9a8421ee70d25": ["Escolher ambiente, ", ["label"], ", conectado"],
   "bfe15d7f26aa7012": "Listar os branches do workspace",
+  "bfe8496c33b2169d": "Compactação em segundo plano",
   "bfea440b9c1f4c9d": "Salvar alterações",
   "bfea4e1c08096661": "Salvando vídeo…",
   "bff148052d4f9ff3": ["Em ", ["label"], " via ", ["via"]],
@@ -10697,20 +10724,18 @@
   "c10c63f28bc019af": "Não foi possível restaurar as mensagens da fila.",
   "c13537d20c3ff6a9": ["Mostrar detalhes da conexão de ", ["title"]],
   "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
     "d": {
       "b": {
         "one": {
-          "t": "C2",
-          "i": 2,
           "c": [
             {
               "i": 3,
               "v": "v"
             },
             " pergunta"
-          ]
+          ],
+          "i": 2,
+          "t": "C2"
         },
         "other": [
           {
@@ -10721,7 +10746,9 @@
         ]
       },
       "t": "p"
-    }
+    },
+    "i": 1,
+    "t": "Plural"
   },
   "c147bd28217fd690": "Servidor",
   "c14ef1651db95d7f": "Abrir thread",
@@ -11006,7 +11033,6 @@
   "c6839141901ad51e": "Navegação",
   "c68cec0232ee1b47": "Layout",
   "c68e969fff89a16e": "Esta solicitação de máquina já foi tratada.",
-  "c690eb4cecfe1ee0": "Mostrar threads de todos os ambientes",
   "c692c133fd042255": "Desconectar",
   "c697fb7652f28276": "Nenhuma issue ou solicitação de alteração correspondente",
   "c6a62a801b7b9054": "Fazer push no branch padrão?",
@@ -11067,6 +11093,7 @@
   ],
   "c85fea5acd874ee4": "Keep",
   "c86301c5839b837a": "Continue one thread",
+  "c868b348e6b2f4b0": "Remover da fila",
   "c86bded629290a45": [
     [
       "count",
@@ -11337,6 +11364,7 @@
   "cdae9f90f1045877": "O microfone do carro",
   "cdaf8495788f5c45": "Ação do Git em andamento.",
   "cdb305d7c5065a39": "Thread",
+  "cdba86ce40c29852": "Transferir",
   "cdc0f1dd80a50702": "Não resolvida",
   "cddc988a3dec56bf": "Usa o commit mais recente do branch remoto rastreado pelo branch base, mesmo que o nome seja diferente. Caso contrário, usa o branch de mesmo nome no origin. Usa seu branch local se esse branch remoto não existir.",
   "ce1b5bbd4fb7b003": "Revisões",
@@ -11733,7 +11761,6 @@
   "d43bc620c41b02e2": ["Modelo local · ", ["size"]],
   "d4471bc42477dbff": "Pesquisou na web",
   "d45c9b60b0f0ab3d": "Não foi possível ativar o ditado na nuvem",
-  "d45dc451f6f567a2": "Organizar",
   "d468c34ed4d4c170": ["perguntou ", ["time"]],
   "d475e4e108c9d838": [
     "Trabalhar ",
@@ -11817,21 +11844,21 @@
   "d5e292bd317ce0f5": ["O T3 Code em ", ["host"], " enviou uma resposta inesperada"],
   "d5fc26bc0e251a53": "Nada em execução em segundo plano.",
   "d600a23042aca16a": {
-    "t": "Select",
-    "i": 1,
     "d": {
       "b": {
-        "singular": "Uma aba aberta",
         "other": [
           {
             "i": 2,
             "v": "v"
           },
           " abas abertas"
-        ]
+        ],
+        "singular": "Uma aba aberta"
       },
       "t": "s"
-    }
+    },
+    "i": 1,
+    "t": "Select"
   },
   "d614e1263207ab30": [
     [
@@ -12007,17 +12034,17 @@
   "d8c2d73904ed6464": "Começou a escrever guias de revisão",
   "d8c589a7b99420a2": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " comentou",
       "i": 3,
-      "c": " comentou"
+      "t": "Text"
     }
   ],
   "d8d33036a2394ac1": "Os pull requests dos projetos dos ambientes selecionados aparecem aqui.",
@@ -12360,21 +12387,21 @@
   "de1ce76602af2a2d": "Outra conta",
   "de336a36ed3702e1": "Vale para o editor de mensagens quando um teclado físico está conectado.",
   "de3efe0728808a78": {
-    "t": "Select",
-    "i": 1,
     "d": {
       "b": {
-        "singular": "Um dispositivo aberto",
         "other": [
           {
             "i": 2,
             "v": "v"
           },
           " dispositivos abertos"
-        ]
+        ],
+        "singular": "Um dispositivo aberto"
       },
       "t": "s"
-    }
+    },
+    "i": 1,
+    "t": "Select"
   },
   "de4527462589ccca": ["Nenhuma thread em ", ["project"]],
   "de47f523169f904e": "Escolha a fonte da citação",
@@ -12666,17 +12693,17 @@
   "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
   "e22ef57cbb035e7f": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " solicitou alterações",
       "i": 3,
-      "c": " solicitou alterações"
+      "t": "Text"
     }
   ],
   "e23b66ef9bf17fd7": "A fala no dispositivo está ocupada. Aguarde terminar e tente o ditado novamente.",
@@ -12963,17 +12990,17 @@
   "e81ec06986c421be": "Pesquisar rótulos…",
   "e8209ed8444d2a47": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " iniciou uma discussão",
       "i": 3,
-      "c": " iniciou uma discussão"
+      "t": "Text"
     }
   ],
   "e821adbeb7085e2f": "Depois",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/node-builtin-import -- Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open.
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

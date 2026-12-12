@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - warm base records live in the manager's private state directory.
+// oxlint-disable effecttsgo/node-builtin-import -- warm base records live in the manager's private state directory.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - this registry uses ISO timestamps at the server boundary.
+// oxlint-disable effecttsgo/global-date -- this registry uses ISO timestamps at the server boundary.
 import { EnvironmentProvisionInput } from "@t3tools/contracts";
 import { retentionExpired } from "./retention.ts";
 import * as Effect from "effect/Effect";

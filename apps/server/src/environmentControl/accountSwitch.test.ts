@@ -227,9 +227,10 @@ it.effect(
     Effect.gen(function* () {
       const leases = yield* registerBox;
       const lease = yield* Effect.promise(() => leases.findById("lease-1"));
-      const outcomes = yield* Effect.promise(async () =>
-        Promise.all(
-          (["queued", "running"] as const).map((status) =>
+      const outcomes = yield* Effect.forEach(
+        ["queued", "running"] as const,
+        (status) =>
+          Effect.promise(() =>
             switchLeaseAccount(
               lease!,
               threadId,
@@ -238,7 +239,7 @@ it.effect(
               now,
             ),
           ),
-        ),
+        { concurrency: 2 },
       );
 
       expect(outcomes).toEqual([

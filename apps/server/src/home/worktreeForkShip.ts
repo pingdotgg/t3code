@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - ship state is packed into scratch files on this host.
+// oxlint-disable effecttsgo/node-builtin-import -- ship state is packed into scratch files on this host.
 /**
  * How a worktree on this host becomes the same worktree inside a copy booted from a base image: the
  * commits bundle, tarball of differences from HEAD and list of deletions, the script that applies

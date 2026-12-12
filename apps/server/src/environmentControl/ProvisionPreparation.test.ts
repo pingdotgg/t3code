@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests exercise private immutable filesystem inputs.
+// oxlint-disable effecttsgo/node-builtin-import -- tests exercise private immutable filesystem inputs.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";

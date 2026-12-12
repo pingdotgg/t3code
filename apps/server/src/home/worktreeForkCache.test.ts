@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - archives and the cache's index are real files.
+// oxlint-disable effecttsgo/node-builtin-import -- archives and the cache's index are real files.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

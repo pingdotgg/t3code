@@ -238,7 +238,12 @@ export const listProvisionedEnvironments = Effect.fn("ProvisionDiscovery.list")(
       ...[...gone.values()].filter(({ environmentId }) => !live.has(environmentId)),
     ];
   },
-  Effect.mapError(
-    () => new EnvironmentControlError({ message: "Provisioned environments could not be listed." }),
-  ),
+  (effect) =>
+    effect.pipe(
+      Effect.tapError((cause) => Effect.logDebug("Could not list provisioned environments", cause)),
+      Effect.mapError(
+        () =>
+          new EnvironmentControlError({ message: "Provisioned environments could not be listed." }),
+      ),
+    ),
 );

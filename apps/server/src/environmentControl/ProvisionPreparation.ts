@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - immutable private inputs are captured at the filesystem and provider boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- immutable private inputs are captured at the filesystem and provider boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

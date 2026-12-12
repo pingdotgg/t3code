@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - base records and build archives are small files on this host.
+// oxlint-disable effecttsgo/node-builtin-import -- base records and build archives are small files on this host.
 /**
  * The images a repository's copies boot from: its default branch with prepare commands already run,
  * so a copy only applies the worktree's own changes. This host builds the first one on demand from a

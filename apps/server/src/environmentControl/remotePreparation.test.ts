@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalDate:off - these tests drive disposable Python, Git and HTTP processes, and broker tokens expire against the guest wall clock.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-date -- these tests drive disposable Python, Git and HTTP processes, and broker tokens expire against the guest wall clock.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

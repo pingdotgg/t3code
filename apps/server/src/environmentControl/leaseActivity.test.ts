@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - these tests serve a fake remote T3 over local HTTP.
+// oxlint-disable effecttsgo/node-builtin-import -- these tests serve a fake remote T3 over local HTTP.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import { assert, it as effectIt } from "@effect/vitest";

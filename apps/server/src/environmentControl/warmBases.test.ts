@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the store is exercised against a real private directory.
+// oxlint-disable effecttsgo/node-builtin-import -- the store is exercised against a real private directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

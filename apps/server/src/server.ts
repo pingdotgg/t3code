@@ -13,7 +13,7 @@ import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQ
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -278,6 +278,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
@@ -740,6 +741,10 @@ const layerThreadSettlementWorker = Layer.effectDiscard(
 
 const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
+).pipe(Layer.provide(ProjectionStoreV2.layer));
+
+const layerBackgroundCompactionWorker = Layer.effectDiscard(
+  BackgroundCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(
@@ -1458,24 +1463,30 @@ const layerMakeServer = Layer.unwrap(
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
     );
-    // Built last, so it closes first: restart intent is saved, and background work stopped,
-    // before routes, sockets, or tunnels close, any of which can wait on a remote peer.
+    // Closes before routes, sockets, or tunnels, any of which can wait on a remote peer, so
+    // restart intent is saved and background work stopped first.
     const layerShutdownFirst = Layer.effectDiscard(
       Effect.gen(function* () {
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         yield* Effect.addFinalizer(() => startup.shutdown);
       }),
     );
-    const layerServerApplication = layerShutdownFirst.pipe(
+    // Built last, so it closes first: unused compaction forks are discarded while shutdown has
+    // not yet closed the provider connections.
+    const layerServerApplication = layerBackgroundCompactionWorker.pipe(
       Layer.provideMerge(
-        Layer.mergeAll(
-          layerRoutes,
-          layerHttpListening,
-          layerDesktopReadySignal,
-          layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-          layerTailscaleServe,
-          layerCloudDesiredLinkReconcile,
-          HeapSnapshot.layer,
+        layerShutdownFirst.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              layerRoutes,
+              layerHttpListening,
+              layerDesktopReadySignal,
+              layerRuntimeState.pipe(Layer.provide(layerLauncher)),
+              layerTailscaleServe,
+              layerCloudDesiredLinkReconcile,
+              HeapSnapshot.layer,
+            ),
+          ),
         ),
       ),
     );

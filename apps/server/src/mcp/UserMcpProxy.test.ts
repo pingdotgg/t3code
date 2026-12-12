@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Loopback HTTP fixture servers bind ephemeral local ports for transport tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Loopback HTTP fixture servers bind ephemeral local ports for transport tests.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

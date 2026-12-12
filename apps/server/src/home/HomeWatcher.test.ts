@@ -169,10 +169,7 @@ it("reports a failed run, and a failure of the next run again", () => {
 it("wakes for a waiting thread only when it has a pending request", () => {
   const watches = [watch(hub, "a"), watch(hub, "b")];
   const pass = watcher(watches);
-  const waiting = (
-    a: "question" | "approval" | undefined,
-    b: "question" | "approval" | undefined = undefined,
-  ) =>
+  const waiting = (a: "question" | "approval" | undefined, b?: "question" | "approval") =>
     pass({
       home: settings(watches),
       reads: [

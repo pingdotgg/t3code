@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - these tests drive disposable Git repositories.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- these tests drive disposable Git repositories.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

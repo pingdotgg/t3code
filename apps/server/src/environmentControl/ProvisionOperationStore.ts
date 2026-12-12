@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the persistence boundary hashes canonical immutable requests.
+// oxlint-disable effecttsgo/node-builtin-import -- the persistence boundary hashes canonical immutable requests.
 import * as NodeCrypto from "node:crypto";
 import {
   DurableProvisionRequest,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - real git plays the host's worktree; logs and outputs are real files.
+// oxlint-disable effecttsgo/node-builtin-import -- real git plays the host's worktree; logs and outputs are real files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -815,7 +815,10 @@ it.effect(
         });
       const pruned = [fake.nextPrune(), e2bFake.nextPrune()];
       yield* TestClock.adjust("10 minutes");
-      expect(yield* Effect.promise(() => Promise.all(pruned))).toEqual([["im-base"], ["e2b-base"]]);
+      expect(yield* Effect.forEach(pruned, (result) => Effect.promise(() => result))).toEqual([
+        ["im-base"],
+        ["e2b-base"],
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );

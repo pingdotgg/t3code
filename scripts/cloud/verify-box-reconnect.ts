@@ -1,4 +1,4 @@
-// @effect-diagnostics effectFnOpportunity:off - the stores and gateway here are in-memory doubles.
+// oxlint-disable effecttsgo/effect-fn-opportunity -- the stores and gateway here are in-memory doubles.
 /**
  * Proves a cloud chat's box reconnects by itself after its manager pauses it, using the web client's
  * own connection stack in Node. Provisions a box, pauses it through the manager, then only watches.
@@ -633,7 +633,9 @@ const verify = Effect.fn("verifyBoxReconnect")(function* (options: Options) {
               ? Effect.succeed(item.value.projection.thread.title)
               : Effect.fail(new VerifyFailure({ message: `${what}: no snapshot of the thread` })),
           ),
-          Effect.retry(Schedule.spaced("5 seconds")),
+          Effect.retry(
+            Schedule.spaced("5 seconds").pipe(Schedule.upTo({ duration: CALL_TIMEOUT })),
+          ),
         ),
       what,
     );

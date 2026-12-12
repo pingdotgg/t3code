@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a fast-path CLI that loads nothing heavy.
+// oxlint-disable effecttsgo/node-builtin-import -- a fast-path CLI that loads nothing heavy.
 /**
  * `t3 fork-exec [flags] -- <command>` (USAGE) runs a command in a throwaway copy of this machine or
  * worktree (see home/ForkExec.ts). Exits: the command's own, 124 timed out, 70 copy lost, 75 none

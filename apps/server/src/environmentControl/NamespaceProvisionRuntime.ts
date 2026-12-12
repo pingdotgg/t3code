@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off cryptoRandomUUID:off globalFetch:off - this adapter owns private CLI files and subprocesses.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- this adapter owns private CLI files and subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

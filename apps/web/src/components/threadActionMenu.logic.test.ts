@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { ContextMenuItem } from "@t3tools/contracts";
+
 import { ICON_PATHS } from "../contextMenuFallback";
 import {
+  buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
   type ThreadActionMenuId,
   type ThreadActionMenuState,
@@ -12,7 +15,6 @@ const baseState: ThreadActionMenuState = {
   canOperate: true,
   machineGone: false,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -164,5 +166,37 @@ describe("buildThreadActionMenuItems", () => {
       expect(icon).toBeDefined();
       expect(ICON_PATHS).toHaveProperty([icon!]);
     }
+  });
+});
+
+describe("buildSidebarThreadMenuItems", () => {
+  it("keeps guest sharing, copying and triage open to read-only clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: true,
+      grouped: false,
+      branch: "main",
+      canShareWithGuest: true,
+      canContinueElsewhere: true,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
+      list.flatMap((item) => [
+        ...(item.disabled ? [item.id] : []),
+        ...disabled(item.children ?? []),
+      ]);
+    expect(disabled(items)).toEqual([
+      "pin",
+      "rename",
+      "regenerate-title",
+      "organize",
+      "group",
+      "move-workspace",
+      "continue-elsewhere",
+      "archive",
+      "delete",
+    ]);
   });
 });

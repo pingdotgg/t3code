@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { normalizeAnswerKeys } from "../../normalizeAnswerKeys.ts";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
@@ -357,17 +358,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               message: "Only Home can answer approval requests. Pass answers for a question.",
             });
           const answers = yield* required(input.answers, "answers");
-          const { threads, projection } = yield* readQuestion({
+          const { threads, projection, item } = yield* readQuestion({
             threadId: input.threadId,
             requestId,
           });
+          const questionIds = new Set(item.questions.map((question) => question.id));
           const result = yield* threads
             .dispatch({
               type: "runtime-request.respond",
               threadId: projection.thread.id,
               commandId: yield* newCommandId(),
               requestId,
-              answers,
+              answers: normalizeAnswerKeys(answers, questionIds),
+              createdBy: "agent",
+              creationSource: "mcp",
             })
             .pipe(Effect.mapError(dispatchFailure));
           return { sequence: result.sequence };

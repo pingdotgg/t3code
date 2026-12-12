@@ -2,10 +2,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
-  filterSearchableThreads,
-  threadTitleMatchesQuery,
-} from "@t3tools/client-runtime/state/thread-search";
-import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
@@ -20,9 +16,7 @@ import {
   type RuntimeMode,
   type ProviderInteractionMode,
   type ServerSettings,
-  type ThreadId,
 } from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -328,6 +322,16 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
   };
 }
 
+function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
+  return {
+    workspaceMode: strategy.type,
+    // Cloud boxes clone the branch even for a non-worktree strategy.
+    baseRef: strategy.type === "worktree" ? strategy.baseRef : (strategy.branch ?? ""),
+    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : true,
+    existingWorktreePath: strategy.type === "existing_worktree" ? strategy.worktreePath : "",
+  } satisfies Partial<DraftState>;
+}
+
 export function taskToDraft(task: ScheduledTask): DraftState {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
@@ -354,20 +358,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     savedThreadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
     loadBalance: task.loadBalance === true,
-    workspaceMode: task.workspaceStrategy.type,
-    // A cloud box clones a non-worktree strategy's branch, so that is the base branch to edit.
-    baseRef:
-      task.workspaceStrategy.type === "worktree"
-        ? task.workspaceStrategy.baseRef
-        : (task.workspaceStrategy.branch ?? ""),
-    startFromOrigin:
-      task.workspaceStrategy.type === "worktree"
-        ? (task.workspaceStrategy.startFromOrigin ?? false)
-        : true,
-    existingWorktreePath:
-      task.workspaceStrategy.type === "existing_worktree"
-        ? task.workspaceStrategy.worktreePath
-        : "",
+    ...workspaceDraft(task.workspaceStrategy),
     modelSelection: task.modelSelection,
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
@@ -396,18 +387,6 @@ export function taskToDraft(task: ScheduledTask): DraftState {
   };
 }
 
-export function moveDraftToThread(
-  draft: DraftState,
-  thread: { readonly id: ThreadId; readonly projectId: ProjectId },
-): DraftState {
-  return {
-    ...draft,
-    threadId: thread.id,
-    projectId: thread.projectId,
-    threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
-  };
-}
-
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: DraftState): DraftState {
   if (!draft.threadId) return draft;
@@ -420,30 +399,23 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
   };
 }
 
-export function changeDraftProject(draft: DraftState, projectId: string): DraftState {
+/** Back in the task's own project, its saved thread and workspace return; a read-only picker can't offer them. */
+export function changeDraftProject(
+  draft: DraftState,
+  projectId: string,
+  saved: Pick<ScheduledTask, "projectId" | "threadId" | "workspaceStrategy"> | null = null,
+): DraftState {
   if (projectId === draft.projectId) return draft;
+  if (saved && projectId === saved.projectId) {
+    const restored = {
+      ...draft,
+      ...workspaceDraft(saved.workspaceStrategy),
+      projectId,
+      threadId: saved.threadId ?? "",
+    };
+    return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
+  }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
-}
-
-/** Threads a task can move to. The current one is left out; the picker always shows it. */
-export function scheduledTaskDestinationThreads(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: string;
-    readonly currentThreadId: ThreadId | null;
-    readonly query: string;
-  },
-): ReadonlyArray<EnvironmentThreadShell> {
-  return filterSearchableThreads(threads)
-    .filter(
-      (thread) =>
-        thread.environmentId === target.environmentId &&
-        thread.projectId === target.projectId &&
-        thread.id !== target.currentThreadId &&
-        threadTitleMatchesQuery(thread.title, target.query),
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
 export function scheduledTaskDefaultModel(

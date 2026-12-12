@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests use isolated temporary configuration files.
+// oxlint-disable effecttsgo/node-builtin-import -- tests use isolated temporary configuration files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

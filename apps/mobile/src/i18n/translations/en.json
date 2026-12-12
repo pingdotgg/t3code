@@ -1013,15 +1013,15 @@
   "15dd6ee655517763": "Could not resume speech.",
   "15e5138588b1ae1d": [
     {
-      "t": "Text",
-      "i": 1,
       "c": [
         {
           "i": 2,
           "v": "v"
         },
         "%"
-      ]
+      ],
+      "i": 1,
+      "t": "Text"
     },
     " ",
     "left"
@@ -1174,6 +1174,23 @@
   "19457e00ddb1a4bb": "requested changes",
   "19525502f7f9d83d": "Cause",
   "195408eb265c7db4": "Close files",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
   "195f45e34fcbb18e": "Icon only",
   "1968340fef77df87": "Resolved",
   "19706e06b349f9c3": "Earlier steps are not shown.",
@@ -2071,9 +2088,9 @@
   "28494052dfb4647a": [
     "Tap ",
     {
-      "t": "Text",
+      "c": "+",
       "i": 1,
-      "c": "+"
+      "t": "Text"
     },
     " to add one."
   ],
@@ -2763,6 +2780,7 @@
   "3554fbab5a8480ce": "Approval needed",
   "355c1fda8a1cc178": "Could not queue task",
   "355f11d151598dc4": "Get orchestration capabilities",
+  "356b52cd742988fa": "background compaction",
   "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "357ace21164fa023": ["Use ", ["provider"]],
   "357e12a1c75e47a0": ["Recording ", ["time"]],
@@ -3521,6 +3539,7 @@
     ]
   ],
   "41b67c1c5549c994": ["Update and restart ", ["product"], " on this machine."],
+  "41c31c6ea26aba37": "Organize",
   "41cad1acff9b5f6e": ["Search, or ", ["example"]],
   "41d68be383b90306": "Merge unavailable",
   "41eefa9664feb838": "Ask a side question",
@@ -4735,15 +4754,15 @@
   "5b811fe10c8da6b8": "Not available yet",
   "5b846858b8f65524": [
     {
-      "t": "Text",
-      "i": 1,
       "c": [
         {
           "i": 2,
           "v": "v"
         },
         "%"
-      ]
+      ],
+      "i": 1,
+      "t": "Text"
     },
     " ",
     "used"
@@ -5336,6 +5355,7 @@
   "674a06a6b0479a5a": "Toggle sidebar",
   "6753deea17e91bf5": "ChatGPT shared usage",
   "675a7f43fe2f3eea": "Rename",
+  "675ace56292fd9f2": "Filter by project",
   "67a361bd7daa857e": "branch",
   "67addbaea3b64653": ["Remove checkout \"", ["label"], "\"?"],
   "67b15904fced4288": [
@@ -6746,6 +6766,11 @@
       }
     ]
   ],
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
   "7f1fbbeca06af652": [["host"], " is not linked to your T3 Connect account"],
   "7f209eb6bb209579": "Routes",
   "7f259835c8818a22": "Enter a URL",
@@ -7961,17 +7986,17 @@
   "926484cbb3c88023": "This issue is outside every project's own scope, so it is read-only here.",
   "928d3424675dfce4": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " approved",
       "i": 3,
-      "c": " approved"
+      "t": "Text"
     }
   ],
   "9291d0f6e8eeb956": "Photo Library",
@@ -8178,7 +8203,6 @@
       }
     ]
   ],
-  "95777969dc4e701b": "Show threads from every project",
   "95893f3af79e8bf9": [["provider"], " model unavailable"],
   "958ec4f90d68fdc9": "Source control action failed.",
   "95954cda3130bded": "Send approval feedback without attachments or added context.",
@@ -8399,8 +8423,6 @@
       "v": "v"
     },
     {
-      "t": "Text",
-      "i": 2,
       "c": [
         " ",
         "of ",
@@ -8408,7 +8430,9 @@
           "i": 3,
           "v": "v"
         }
-      ]
+      ],
+      "i": 2,
+      "t": "Text"
     }
   ],
   "98c8a37e64c214c8": "This connection cannot clone projects.",
@@ -8524,12 +8548,12 @@
     },
     " ",
     {
-      "t": "Text",
-      "i": 2,
       "c": {
         "i": 3,
         "v": "v"
-      }
+      },
+      "i": 2,
+      "t": "Text"
     },
     " ",
     "(",
@@ -9255,6 +9279,7 @@
   "a5f0bcfda41e0b8c": "Resume reading",
   "a5f1381358ff85c4": "Low on memory",
   "a5f8407d3022c4c2": "Code",
+  "a5f87c8cf33a6fcb": "No microphone found.",
   "a603eec21fd47433": "Fit to screen",
   "a61622d82b10ffb3": "remote",
   "a6376c1c3cd384eb": "Open attachment",
@@ -9399,6 +9424,7 @@
   "a8d56811af708de0": "Copy relative path",
   "a8d5b7e60b3d2e75": "Notes on this stop",
   "a8d5b9d8311f2ff6": "The expanded archive exceeds the preview size or compression ratio limit.",
+  "a8edc9a3b31cf829": "Remove from queue?",
   "a8ee96b0bd7d584c": "One moment.",
   "a8f24103897e078c": ["You can attach up to ", ["max"], " attachments per message."],
   "a8fc51f0b2663813": "Snoozed thread",
@@ -10493,6 +10519,7 @@
   "bfb70041503745f6": ["Filter ", ["number"], " needs a path under body, headers or query."],
   "bfb9a8421ee70d25": ["Choose environment, ", ["label"], ", Connected"],
   "bfe15d7f26aa7012": "List workspace branches",
+  "bfe8496c33b2169d": "Background compaction",
   "bfea440b9c1f4c9d": "Save changes",
   "bfea4e1c08096661": "Saving video…",
   "bff148052d4f9ff3": ["On ", ["label"], " via ", ["via"]],
@@ -10548,20 +10575,18 @@
   "c10c63f28bc019af": "Could not restore queued messages.",
   "c13537d20c3ff6a9": ["Show connection details for ", ["title"]],
   "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
     "d": {
       "b": {
         "one": {
-          "t": "C2",
-          "i": 2,
           "c": [
             {
               "i": 3,
               "v": "v"
             },
             " question"
-          ]
+          ],
+          "i": 2,
+          "t": "C2"
         },
         "other": [
           {
@@ -10572,7 +10597,9 @@
         ]
       },
       "t": "p"
-    }
+    },
+    "i": 1,
+    "t": "Plural"
   },
   "c147bd28217fd690": "Server",
   "c14ef1651db95d7f": "Open thread",
@@ -10850,7 +10877,6 @@
   "c6839141901ad51e": "Navigation",
   "c68cec0232ee1b47": "Layout",
   "c68e969fff89a16e": "This machine request was already handled.",
-  "c690eb4cecfe1ee0": "Show threads from every environment",
   "c692c133fd042255": "Disconnect",
   "c697fb7652f28276": "No matching issues or change requests",
   "c6a62a801b7b9054": "Push to default branch?",
@@ -10911,6 +10937,7 @@
   ],
   "c85fea5acd874ee4": "Keep",
   "c86301c5839b837a": "Continue one thread",
+  "c868b348e6b2f4b0": "Remove from queue",
   "c86bded629290a45": [
     [
       "count",
@@ -11181,6 +11208,7 @@
   "cdae9f90f1045877": "The car’s microphone",
   "cdaf8495788f5c45": "Git action in progress.",
   "cdb305d7c5065a39": "Thread",
+  "cdba86ce40c29852": "Hand off",
   "cdc0f1dd80a50702": "Unresolved",
   "cddc988a3dec56bf": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
   "ce1b5bbd4fb7b003": "Reviews",
@@ -11577,7 +11605,6 @@
   "d43bc620c41b02e2": ["Local model · ", ["size"]],
   "d4471bc42477dbff": "Searched the web",
   "d45c9b60b0f0ab3d": "Could not enable cloud dictation",
-  "d45dc451f6f567a2": "Arrange",
   "d468c34ed4d4c170": ["asked ", ["time"]],
   "d475e4e108c9d838": [
     "Work on ",
@@ -11661,21 +11688,21 @@
   "d5e292bd317ce0f5": ["T3 Code on ", ["host"], " sent an unexpected answer"],
   "d5fc26bc0e251a53": "Nothing running in the background.",
   "d600a23042aca16a": {
-    "t": "Select",
-    "i": 1,
     "d": {
       "b": {
-        "singular": "One tab open",
         "other": [
           {
             "i": 2,
             "v": "v"
           },
           " tabs open"
-        ]
+        ],
+        "singular": "One tab open"
       },
       "t": "s"
-    }
+    },
+    "i": 1,
+    "t": "Select"
   },
   "d614e1263207ab30": [
     [
@@ -11851,17 +11878,17 @@
   "d8c2d73904ed6464": "Started writing review guides",
   "d8c589a7b99420a2": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " commented",
       "i": 3,
-      "c": " commented"
+      "t": "Text"
     }
   ],
   "d8d33036a2394ac1": "Pull requests from the selected environments' projects appear here.",
@@ -12189,21 +12216,21 @@
   "de1ce76602af2a2d": "Another account",
   "de336a36ed3702e1": "Applies to the composer when a hardware keyboard is connected.",
   "de3efe0728808a78": {
-    "t": "Select",
-    "i": 1,
     "d": {
       "b": {
-        "singular": "One device open",
         "other": [
           {
             "i": 2,
             "v": "v"
           },
           " devices open"
-        ]
+        ],
+        "singular": "One device open"
       },
       "t": "s"
-    }
+    },
+    "i": 1,
+    "t": "Select"
   },
   "de4527462589ccca": ["No threads in ", ["project"]],
   "de47f523169f904e": "Choose quote source",
@@ -12495,17 +12522,17 @@
   "e2255e49d1938b75": "This server does not support file attachments.",
   "e22ef57cbb035e7f": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " requested changes",
       "i": 3,
-      "c": " requested changes"
+      "t": "Text"
     }
   ],
   "e23b66ef9bf17fd7": "On-device speech is busy. Wait for it to finish, then retry dictation.",
@@ -12777,17 +12804,17 @@
   "e81ec06986c421be": "Search labels…",
   "e8209ed8444d2a47": [
     {
-      "t": "Text",
-      "i": 1,
       "c": {
         "i": 2,
         "v": "v"
-      }
+      },
+      "i": 1,
+      "t": "Text"
     },
     {
-      "t": "Text",
+      "c": " started a discussion",
       "i": 3,
-      "c": " started a discussion"
+      "t": "Text"
     }
   ],
   "e821adbeb7085e2f": "Later",

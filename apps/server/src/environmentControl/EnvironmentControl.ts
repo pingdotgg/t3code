@@ -1,5 +1,5 @@
-// @effect-diagnostics globalDate:off globalTimers:off cryptoRandomUUID:off - provider control crosses a Promise boundary, a box is probed twice a few seconds apart, and a rebuild mints its own request id.
-// @effect-diagnostics nodeBuiltinImport:off - provider control resolves state in a Node filesystem boundary.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/crypto-random-uuid -- provider control crosses a Promise boundary, a box is probed twice a few seconds apart, and a rebuild mints its own request id.
+// oxlint-disable effecttsgo/node-builtin-import -- provider control resolves state in a Node filesystem boundary.
 import { isProvisionRetentionError } from "./retention.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -2705,6 +2705,7 @@ export const layer = Layer.effect(
       if (lease?.state === "active" && lease.remoteAccess)
         yield* Effect.promise(() => pullUsage(lease).catch(() => undefined));
       const operation = yield* provisioning.cancel(requestId).pipe(
+        Effect.tapError((cause) => Effect.logDebug("Could not reconcile cloud cleanup", cause)),
         Effect.mapError(
           () =>
             new EnvironmentControlError({
@@ -2742,13 +2743,12 @@ export const layer = Layer.effect(
         catch: () => new EnvironmentControlError({ message: "Cloud lease could not be loaded." }),
       });
       if (lease && keepsRemovedBox(lease)) {
-        const operation = yield* store
-          .get(requestId)
-          .pipe(
-            Effect.mapError(
-              () => new EnvironmentControlError({ message: "Cloud request could not be loaded." }),
-            ),
-          );
+        const operation = yield* store.get(requestId).pipe(
+          Effect.tapError((cause) => Effect.logDebug("Could not load the cloud request", cause)),
+          Effect.mapError(
+            () => new EnvironmentControlError({ message: "Cloud request could not be loaded." }),
+          ),
+        );
         if (operation.state.kind !== "ready" || boxMachine(operation.request) === "devbox")
           return yield* cancelProvision(requestId);
         const removed = yield* run<

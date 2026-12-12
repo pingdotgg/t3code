@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - a build script runs on the manager, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- a build script runs on the manager, outside any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no Unix socket server.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no Unix socket server.
 /**
  * ForkExec - runs one shell command in a throwaway copy of this machine or worktree, for any process
  * on it. `t3 fork-exec -- <command>` hands the command to this service over a Unix socket in T3 home.

@@ -39,6 +39,7 @@ import {
   threadManagementFailure,
   threadSettlement,
 } from "../mcp/OrchestratorMcpService.ts";
+import { normalizeAnswerKeys } from "../mcp/normalizeAnswerKeys.ts";
 import { resultFromThread } from "../mcp/ThreadMetadataMcpService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FleetService } from "./FleetServiceTag.ts";
@@ -525,7 +526,7 @@ const make = Effect.gen(function* () {
 
     "requests.respond": Effect.fn("FleetService.requests.respond")(function* (input, actor) {
       const threadId = yield* requireThreadId(input.threadId);
-      const { runtimeRequests } = yield* loadRequests(threadId);
+      const { runtimeRequests, turnItems } = yield* loadRequests(threadId);
       const request = runtimeRequests.find(
         (candidate) => candidate.id === input.requestId && candidate.status === "pending",
       );
@@ -546,12 +547,25 @@ const make = Effect.gen(function* () {
           isQuestion ? "A question needs answers." : "An approval needs a decision.",
         );
       }
+      const item = turnItems.find(
+        (candidate) =>
+          candidate.type === "user_input_request" && candidate.requestId === input.requestId,
+      );
+      const answers =
+        input.answers && item?.type === "user_input_request"
+          ? normalizeAnswerKeys(
+              input.answers,
+              new Set(item.questions.map((question) => question.id)),
+            )
+          : input.answers;
       return yield* dispatch({
         type: "runtime-request.respond",
+        createdBy: "agent",
+        creationSource: "mcp",
         commandId: yield* commandId(actor, "respond"),
         threadId,
         requestId: input.requestId,
-        ...(isQuestion ? { answers: input.answers } : { decision: input.decision }),
+        ...(isQuestion ? { answers } : { decision: input.decision }),
       });
     }),
   };

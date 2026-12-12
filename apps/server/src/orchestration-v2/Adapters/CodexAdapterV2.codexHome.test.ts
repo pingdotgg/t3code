@@ -81,7 +81,7 @@ describe("Codex instance home", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           McpProviderSessions.layer,
           Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => {} }),
           NodeServices.layer,

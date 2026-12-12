@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the shim runs under the real /bin/sh against fake t3 and bun.
+// oxlint-disable effecttsgo/node-builtin-import -- the shim runs under the real /bin/sh against fake t3 and bun.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";

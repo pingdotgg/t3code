@@ -165,12 +165,17 @@ const limitedWakeTurn = [
   },
 ] as unknown as ReadonlyArray<SDKMessage>;
 
+const layerIds = IdAllocator.layer.pipe(Layer.provideMerge(NodeCrypto.layer));
+const layerSettings = ServerSettings.layerTest({
+  promptSuggestionsEnabled: false,
+  responseStreamingMode: "turn",
+}).pipe(Layer.orDie);
+
 /** The orchestration runtime with the real Claude adapter behind a fake CLI. */
 const runtime = (
   cli: Ref.Ref<FakeCli | undefined>,
   cwd: string,
   options: {
-    readonly runContinuationWorker?: boolean;
     readonly otherAccounts?: ReadonlyArray<ProviderInstanceId>;
   } = {},
 ) =>
@@ -226,14 +231,9 @@ const runtime = (
           });
         }),
       ),
-    ).pipe(Layer.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer))),
-    {
-      ...(options.runContinuationWorker === undefined
-        ? {}
-        : { runContinuationWorker: options.runContinuationWorker }),
-      exposeStoresAndSettings: true,
-    },
-  );
+    ).pipe(Layer.provide(Layer.merge(layerIds, NodeServices.layer))),
+    { settingsLayer: layerSettings },
+  ).pipe(Layer.provideMerge(layerSettings));
 
 const claudeAccount = (account: ProviderInstanceId, usedPercent: number) =>
   ({
@@ -399,7 +399,7 @@ it.layer(NodeServices.layer)("Claude background work after a usage limit", (it) 
           );
         }).pipe(Effect.provide(runtime(cli, cwd)));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(Effect.provide(Layer.merge(layerIds, NodeServices.layer))),
   );
 
   it.effect("clears a background shell that ends after its turn hit the limit", () =>
@@ -423,9 +423,9 @@ it.layer(NodeServices.layer)("Claude background work after a usage limit", (it) 
             (yield* orchestrator.getThreadShell(threadId))?.pendingBackgroundTasks,
             [],
           );
-        }).pipe(Effect.provide(runtime(cli, cwd, { runContinuationWorker: true })));
+        }).pipe(Effect.provide(runtime(cli, cwd)));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(Effect.provide(Layer.merge(layerIds, NodeServices.layer))),
   );
 
   it.effect("Stop clears a shell list the thread kept after missing the shell's end", () =>
@@ -487,9 +487,9 @@ it.layer(NodeServices.layer)("Claude background work after a usage limit", (it) 
             (yield* orchestrator.getThreadShell(threadId))?.pendingBackgroundTasks,
             [],
           );
-        }).pipe(Effect.provide(runtime(cli, cwd, { runContinuationWorker: true })));
+        }).pipe(Effect.provide(runtime(cli, cwd)));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(Effect.provide(Layer.merge(layerIds, NodeServices.layer))),
   );
 
   it.effect("clears a background shell when switching accounts releases its session", () =>
@@ -518,7 +518,7 @@ it.layer(NodeServices.layer)("Claude background work after a usage limit", (it) 
           );
         }).pipe(Effect.provide(runtime(cli, cwd)));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(Effect.provide(Layer.merge(layerIds, NodeServices.layer))),
   );
 
   // A limited session can't run the turn that reports its background work done, so waiting for
@@ -581,7 +581,7 @@ it.layer(NodeServices.layer)("Claude background work after a usage limit", (it) 
           assert.isTrue(yield* Ref.get(closed));
         }).pipe(Effect.provide(runtime(cli, cwd, { otherAccounts: [roomy] })));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(Effect.provide(Layer.merge(layerIds, NodeServices.layer))),
   );
 
   it.effect("resumes at the reset after a wake turn the limit stopped", () =>
@@ -625,8 +625,8 @@ it.layer(NodeServices.layer)("Claude background work after a usage limit", (it) 
           yield* sweep();
           yield* worker.drain();
           assert.include(yield* sent, continuationPrompt);
-        }).pipe(Effect.provide(runtime(cli, cwd, { runContinuationWorker: true })));
+        }).pipe(Effect.provide(runtime(cli, cwd)));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(Effect.provide(Layer.merge(layerIds, NodeServices.layer))),
   );
 });

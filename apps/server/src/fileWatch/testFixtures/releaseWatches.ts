@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off - a child process reads its fixture paths from its environment.
+// oxlint-disable effecttsgo/node-builtin-import -- a child process reads its fixture paths from its environment.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

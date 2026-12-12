@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId, type OrchestrationV2ShellSnapshot } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
@@ -52,6 +52,8 @@ describe("v2 thread shell lists with lifecycle overlays", () => {
       catalogValueAtom,
       connectionPhaseAtom: () => Atom.make("connected" as const),
       snapshotAtom: withThreadLifecycleOverlays(snapshotAtom, overlays),
+      shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
+      threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
       hiddenThreadTagsAtom: () => Atom.make(null),
       threadGroupsEnabledAtom: () => Atom.make(false),
     });

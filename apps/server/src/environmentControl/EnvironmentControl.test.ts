@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - these tests use a temporary filesystem boundary.
-// @effect-diagnostics globalDate:off - these tests use fixed registry timestamps.
+// oxlint-disable effecttsgo/global-date -- these tests use fixed registry timestamps.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 import { createEnvironmentControl } from "./EnvironmentControl.ts";

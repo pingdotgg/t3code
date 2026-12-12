@@ -1,5 +1,5 @@
-// @effect-diagnostics globalFetch:off globalDate:off globalTimers:off - Promise SDK adapters perform provider resolution and private remote HTTP, and bound their calls by wall-clock deadlines.
-// @effect-diagnostics nodeBuiltinImport:off - SDK transfers read immutable local artifacts at the provider boundary.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-date, effecttsgo/global-timers -- Promise SDK adapters perform provider resolution and private remote HTTP, and bound their calls by wall-clock deadlines.
+// oxlint-disable effecttsgo/node-builtin-import -- SDK transfers read immutable local artifacts at the provider boundary.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";

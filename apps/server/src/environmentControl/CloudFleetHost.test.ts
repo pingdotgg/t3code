@@ -971,14 +971,14 @@ it.effect("lets a chat in any mode cancel its own fork batch, and no other chat'
 it.effect("reads a chat's mode from its box when the host holds no card for it yet", () =>
   Effect.gen(function* () {
     const jobs = [{ command: "pnpm test" }];
-    const outcomes = [];
-    for (const live of [
-      { runtimeMode: "full-access", interactionMode: "default" },
-      { runtimeMode: "full-access", interactionMode: "plan" },
-      "unreachable" as const,
-    ]) {
-      outcomes.push(
-        yield* withBoxes(
+    const outcomes = yield* Effect.forEach(
+      [
+        { runtimeMode: "full-access", interactionMode: "default" },
+        { runtimeMode: "full-access", interactionMode: "plan" },
+        "unreachable" as const,
+      ] as const,
+      (live) =>
+        withBoxes(
           ({ relay, liveChats, forked }) =>
             Effect.gen(function* () {
               liveChats.set(origin(1), live);
@@ -996,8 +996,7 @@ it.effect("reads a chat's mode from its box when the host holds no card for it y
             }),
           null,
         ),
-      );
-    }
+    );
     expect(outcomes).toEqual([
       { allowed: true, forked: 1, kept: "default" },
       { allowed: false, forked: 0, kept: "plan" },

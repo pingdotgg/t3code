@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a plain planner for a deploy script, outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- a plain planner for a deploy script, outside Effect.
 /**
  * Decides which of the operator's provider accounts travel to a provisioning manager, and what it
  * needs on disk so `resolveProvisioningProviderProfile` resolves each to the credential the laptop

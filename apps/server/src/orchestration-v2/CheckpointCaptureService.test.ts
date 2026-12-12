@@ -51,12 +51,9 @@ const gitSubcommand = (args: ReadonlyArray<string>) => {
 
 const layerProjectionStoreTest = Layer.mergeAll(
   ThreadCommandExecutor.layer,
-  ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layer),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
-  ),
+  ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
   SqlitePersistence.layerMemory,
-);
+).pipe(Layer.provideMerge(NodeCrypto.layer));
 
 const layerNoTrackedFolders = Layer.merge(
   NodeServices.layer,
@@ -326,7 +323,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                     Layer.provide(
                       Layer.mergeAll(
                         IdAllocator.layer,
-                        NodeCrypto.layer,
                         layerNoTrackedFolders,
                         Layer.mock(CheckpointStore.CheckpointStore)({
                           listAuthoredPaths: () => Effect.succeed(null),
@@ -841,7 +837,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                 Layer.provide(
                   Layer.mergeAll(
                     IdAllocator.layer,
-                    NodeCrypto.layer,
                     layerNoTrackedFolders,
                     Layer.mock(CheckpointStore.CheckpointStore)({
                       isGitRepository: () => Effect.succeed(true),
@@ -1313,7 +1308,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               Layer.provide(
                 Layer.mergeAll(
                   IdAllocator.layer,
-                  NodeCrypto.layer,
                   layerNoTrackedFolders,
                   Layer.mock(CheckpointStore.CheckpointStore)({
                     isGitRepository: gitUnavailable,
@@ -1394,7 +1388,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const commits = yield* Ref.make(0);
       const labels = new Map<string, string>([[repositoryRootScopeId, "root"]]);
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-      const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+      const layerNode = NodeServices.layer;
       let gitCommands: Array<ReadonlyArray<string>> = [];
       const layerVcsProcess = Layer.effect(
         VcsProcess.VcsProcess,

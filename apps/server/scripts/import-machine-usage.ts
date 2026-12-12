@@ -50,6 +50,7 @@ import * as Sqlite from "../src/persistence/Sqlite.ts";
 import * as UsageService from "../src/usage/UsageService.ts";
 
 class ImportFailure extends Schema.TaggedError<ImportFailure>()("ImportFailure", {
+  cause: Schema.optional(Schema.Defect()),
   message: Schema.String,
 }) {}
 
@@ -311,8 +312,9 @@ const command = Command.make(
         .readFileString(path.join(t3Home, "userdata", "environment-id"))
         .pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new ImportFailure({
+                cause,
                 message: `no environment id under ${t3Home}; the host keys this machine's usage by it`,
               }),
           ),

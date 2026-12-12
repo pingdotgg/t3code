@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes this host's files and the archives packed from them.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes this host's files and the archives packed from them.
 /**
  * The key an upload is cached under: the sha256 of what a copy unpacks, read two ways that must
  * agree. `contentKey` reads the host's files; `archiveKey` reads the archive tar packed. A file that

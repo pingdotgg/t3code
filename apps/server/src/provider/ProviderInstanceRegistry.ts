@@ -803,6 +803,19 @@ export const makeProviderInstanceRegistry = Effect.fn(
   return { registry, mutator };
 });
 
+export const layerEmpty: Layer.Layer<ProviderInstanceRegistry> = Layer.effect(
+  ProviderInstanceRegistry,
+  Effect.map(PubSub.unbounded<void>(), (changes) =>
+    ProviderInstanceRegistry.of({
+      getInstance: Effect.fn("ProviderInstanceRegistry.getInstance")(() => Effect.undefined),
+      listInstances: Effect.succeed([]),
+      listUnavailable: Effect.succeed([]),
+      streamChanges: Stream.fromPubSub(changes),
+      subscribeChanges: PubSub.subscribe(changes),
+    }),
+  ),
+);
+
 export const layer = <R>(input: {
   readonly drivers: ReadonlyArray<AnyProviderDriver<R>>;
   readonly configMap: ProviderInstanceConfigMap;

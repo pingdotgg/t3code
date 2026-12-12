@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixtures write files and read raw stat data directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixtures write files and read raw stat data directly.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

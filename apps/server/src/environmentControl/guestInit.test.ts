@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the entrypoint and guest helper run as real local processes.
+// oxlint-disable effecttsgo/node-builtin-import -- the entrypoint and guest helper run as real local processes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

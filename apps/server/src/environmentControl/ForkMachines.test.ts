@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test runs a copy's job script on a real directory tree.
+// oxlint-disable effecttsgo/node-builtin-import -- the test runs a copy's job script on a real directory tree.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - checks and moves real files on this host.
+// oxlint-disable effecttsgo/node-builtin-import -- checks and moves real files on this host.
 /**
  * Which host paths `t3 fork-exec --input/--output` may name, and how outputs a copy packed come
  * back. A copy runs code nobody vetted, so what it sends back is checked in a scratch directory

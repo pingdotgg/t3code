@@ -179,8 +179,7 @@ export const routesOtherEnvironments = <P, A, E, R, R2>(
   declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
   routes: Effect.Effect<boolean, never, R2>,
 ): Declaration<(params: P) => Effect.Effect<A, E, R | R2>> =>
-  // The tool's dependencies supply what `routes` needs, as they do the handler's.
-  // @effect-diagnostics-next-line unsafeEffectTypeAssertion:off
+  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the tool's dependencies supply what `routes` needs, as they do the handler's.
   withOwnRouting(declaration, routes as OwnRouting);
 
 export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>

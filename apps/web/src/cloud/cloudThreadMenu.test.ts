@@ -8,7 +8,6 @@ import {
 const baseState: ThreadActionMenuState = {
   machineGone: false,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,

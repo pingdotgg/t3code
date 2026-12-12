@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - this test serves a box's shell over local HTTP and writes private manager config.
+// oxlint-disable effecttsgo/node-builtin-import -- this test serves a box's shell over local HTTP and writes private manager config.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";

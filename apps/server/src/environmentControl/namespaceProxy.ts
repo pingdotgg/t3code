@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - this local listener owns the Node HTTP boundary and fetches its private upstream.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- this local listener owns the Node HTTP boundary and fetches its private upstream.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";

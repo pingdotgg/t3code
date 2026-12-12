@@ -135,7 +135,7 @@ describe("a cloud chat's machine", () => {
   });
 
   it("says plainly that the provider could not start the machine, and when it last tried", () => {
-    // @effect-diagnostics-next-line globalDate:off - a fixed local time.
+    // oxlint-disable-next-line effecttsgo/global-date -- a fixed local time.
     const at = new Date(2026, 9, 6, 14, 5);
     const lastTried = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     const machine = (

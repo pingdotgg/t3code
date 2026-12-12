@@ -1,5 +1,5 @@
-// @effect-diagnostics globalDate:off - Modal deadlines and snapshot ages are wall-clock times at the SDK boundary.
-// @effect-diagnostics nodeBuiltinImport:off - the Promise box API backs off between Modal SDK retries outside Effect.
+// oxlint-disable effecttsgo/global-date -- Modal deadlines and snapshot ages are wall-clock times at the SDK boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- the Promise box API backs off between Modal SDK retries outside Effect.
 import * as NodeTimersPromises from "node:timers/promises";
 import {
   InternalFailure,

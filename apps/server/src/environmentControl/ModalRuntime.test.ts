@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalDate:off - a local stand-in serves each fake box's T3 port, and a backup's deadline is wall-clock time.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- a local stand-in serves each fake box's T3 port, and a backup's deadline is wall-clock time.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";

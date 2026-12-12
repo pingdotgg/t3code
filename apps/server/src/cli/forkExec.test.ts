@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - bash replays what the copy's shell would run, and a real socket plays the server.
+// oxlint-disable effecttsgo/node-builtin-import -- bash replays what the copy's shell would run, and a real socket plays the server.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";

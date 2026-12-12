@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Watches a folder that fixtures and fake tools write to.
+// oxlint-disable effecttsgo/node-builtin-import -- Watches a folder that fixtures and fake tools write to.
 import * as NodeFS from "node:fs";
 
 import * as Effect from "effect/Effect";

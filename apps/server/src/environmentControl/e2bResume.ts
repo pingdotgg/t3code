@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - this Promise helper backs off between E2B requests outside Effect.
+// oxlint-disable effecttsgo/global-timers -- this Promise helper backs off between E2B requests outside Effect.
 import { ProviderStartFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { SandboxError, ServiceBusyError } from "e2b";

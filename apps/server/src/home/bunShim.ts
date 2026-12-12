@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the shim is a file beside the `t3` command ForkExec links.
+// oxlint-disable effecttsgo/node-builtin-import -- the shim is a file beside the `t3` command ForkExec links.
 /**
  * A `bun` in `~/.local/bin`, beside `t3`, that sends a plain, large `bun test` from an agent to
  * `t3 fork-exec` on a host with worktree forks, and runs everything else with the real bun. A

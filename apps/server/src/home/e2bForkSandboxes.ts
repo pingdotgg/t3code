@@ -1,5 +1,5 @@
-// @effect-diagnostics globalDate:off - a snapshot's age is a wall-clock time at the SDK boundary.
-// @effect-diagnostics nodeBuiltinImport:off - downloads stream into a file on this host.
+// oxlint-disable effecttsgo/global-date -- a snapshot's age is a wall-clock time at the SDK boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- downloads stream into a file on this host.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeStream from "node:stream";

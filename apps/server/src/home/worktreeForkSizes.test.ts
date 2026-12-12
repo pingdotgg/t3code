@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the sizes file is a real file on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- the sizes file is a real file on disk.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

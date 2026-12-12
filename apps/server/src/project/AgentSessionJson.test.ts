@@ -18,7 +18,7 @@ describe("transcript JSON projection", () => {
     for (const text of [
       '{"a":1,"a":2,"b":"before","b":"after"}',
       '{"a":{"x":1},"a":{"y":2},"b":[],"c":{}}',
-      '{"a":[null,true,false,1,-2.3e4,"😀\\u0061\\\\\\\"",{},[],[1,2]]}',
+      '{"a":[null,true,false,1,-2.3e4,"😀\\u0061\\\\\\"",{},[],[1,2]]}',
       '{"a":"s","a":null,"b":null,"b":"s","c":0,"c":false}',
       '{"__proto__":{"polluted":true},"constructor":1,"__proto__":2}',
     ])
