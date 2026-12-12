@@ -1592,6 +1592,8 @@ it.effect("restores empty checkpoints without changing paths outside the workspa
       yield* runGit(root, ["config", "user.email", "test@test.com"]);
       yield* runGit(root, ["config", "user.name", "Test"]);
       if (nested) {
+        // Exercise the post-restore case check even on case-sensitive CI volumes.
+        yield* runGit(root, ["config", "core.ignoreCase", "true"]);
         yield* fileSystem.writeFileString(path.join(root, "outside.txt"), "original\n");
         yield* runGit(root, ["add", "."]);
       }
