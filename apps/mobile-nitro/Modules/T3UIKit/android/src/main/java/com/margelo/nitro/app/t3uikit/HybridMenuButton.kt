@@ -27,6 +27,9 @@ private constructor(
 
   override var opensOnLongPress: Boolean = false
 
+  private val opensMenuOnLongPress
+    get() = opensOnLongPress && items.isNotEmpty()
+
   private var onSelectListener: Callback<(id: String) -> Unit>? = null
   private var onPressListener: Callback<() -> Unit>? = null
 
@@ -70,6 +73,10 @@ private constructor(
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
           super.onInitializeAccessibilityNodeInfo(host, info)
           info.className = Button::class.java.name
+          if (!opensMenuOnLongPress) {
+            info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK)
+            info.isLongClickable = false
+          }
         }
       }
     view.setOnClickListener {
@@ -80,7 +87,7 @@ private constructor(
       }
     }
     view.setOnLongClickListener {
-      if (opensOnLongPress && items.isNotEmpty()) {
+      if (opensMenuOnLongPress) {
         showPopup()
         true
       } else {
