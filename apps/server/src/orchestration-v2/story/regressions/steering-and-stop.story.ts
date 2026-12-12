@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -112,6 +112,34 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.emit(Provider.turnCompleted(t1)),
 
         Story.runs(t1, ["completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#54519] a refused restart start leaves the unread steer pending, so it is queued again",
+    () => {
+      const t1 = Thread.ref("restart-refused-keeps-steer");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "update one")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "update one" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+
+        Story.when(Thread.restart(t1, "replacement")),
+        Story.turnInterrupts(t1),
+        Story.call(Provider.startTurn, { threadId: t1, text: /update one[\s\S]*replacement/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("Prompt refused", { refusedBeforePrompt: true }),
+        ),
+
+        Story.runs(t1, ["failed", "queued:held"]),
+        Story.projection(t1, ({ messages, runs }) => {
+          const queued = messages.find((message) => message.id === runs[1]?.userMessageId);
+          assert.equal(queued?.text, "update one");
+        }),
       );
     },
   );

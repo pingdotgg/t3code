@@ -2933,18 +2933,6 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
-      for (const item of unreadSteers) {
-        events.push({
-          id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
-          type: "turn-item.updated",
-          threadId: projection.thread.id,
-          runId: run.id,
-          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
-        });
-      }
       if (rewoundHandoff !== undefined) {
         const prior = yield* projectionStore.getTurnItem({
           threadId,
@@ -3024,6 +3012,32 @@ export const layer: Layer.Layer<
           ],
         });
       });
+      // Only an accepted start read the carried steers; a refused one leaves them pending for requeue.
+      const markCarriedSteersRead = Effect.gen(function* () {
+        if (unreadSteers.length === 0) return;
+        const readAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: yield* Effect.forEach(unreadSteers, (item) =>
+            Effect.map(
+              idAllocator.allocate.event({ threadId: projection.thread.id }),
+              (id): OrchestrationV2DomainEvent => ({
+                id,
+                type: "turn-item.updated",
+                threadId: projection.thread.id,
+                runId: run.id,
+                ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: readAt,
+                payload: { ...item, status: "completed", completedAt: readAt, updatedAt: readAt },
+              }),
+            ),
+          ),
+        });
+      }).pipe(
+        Effect.catchCause(() =>
+          Effect.logWarning("Failed to record restart-carried steers as read", { runId: run.id }),
+        ),
+      );
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
@@ -3279,6 +3293,7 @@ export const layer: Layer.Layer<
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
           yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
+          yield* markCarriedSteersRead;
           return recoveredThread;
         },
         Effect.mapError((cause) =>
@@ -3293,9 +3308,19 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
+      const pendingContextSession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      const deliverySession =
+        unreadSteers.length === 0
+          ? pendingContextSession
+          : {
+              ...pendingContextSession,
+              startTurn: (turnInput: Parameters<typeof session.startTurn>[0]) =>
+                pendingContextSession
+                  .startTurn(turnInput)
+                  .pipe(Effect.tap(() => markCarriedSteersRead)),
+            };
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
