@@ -32,6 +32,36 @@ export const EDITS = [
     from: "    withUniwindConfig(config, {",
     to: '    withUniwindConfig(require("../../fork/mobile/metro.cjs").withFork(config), {',
   },
+  // The stock theme's accent is the glass I's ice, as the web's (fork/rebrand.ts, ACCENT): focus, the primary action, its
+  // text, a switch that's on and an update's badge. Light, a steel ice that takes white text; dark, a pale ice that takes dark text. Other themes keep theirs.
+  ...[
+    ["      --color-focus: #1b4ed8;\n", "      --color-focus: #3b6987;\n"],
+    ["      --color-primary: #1b4ed8;\n", "      --color-primary: #3b6987;\n"],
+    ["      --color-primary-text: #1b4ed8;\n", "      --color-primary-text: #3b6987;\n"],
+    ["      --color-focus: #346bf1;\n", "      --color-focus: #99c5df;\n"],
+    [
+      "      --color-primary: #346bf1;\n      --color-prominent-action: #f5f5f5;\n      --color-prominent-action-foreground: #0a0a0a;\n      --color-primary-foreground: #ffffff;\n",
+      "      --color-primary: #99c5df;\n      --color-prominent-action: #f5f5f5;\n      --color-prominent-action-foreground: #0a0a0a;\n      --color-primary-foreground: #0e171e;\n",
+    ],
+    ["      --color-primary-text: #4b7cf3;\n", "      --color-primary-text: #99c5df;\n"],
+    // A switch that's on, and an update's badge, are the accent too, as the web's (both follow --primary there).
+    [
+      "      --color-switch-active-track: #1b4ed8;\n",
+      "      --color-switch-active-track: #3b6987;\n",
+    ],
+    [
+      "      --color-switch-active-track: #346bf1;\n",
+      "      --color-switch-active-track: #99c5df;\n",
+    ],
+    [
+      "      --color-update: #e0e6f7;\n      --color-update-foreground: #1b4ed8;\n",
+      "      --color-update: #e3edf4;\n      --color-update-foreground: #3b6987;\n",
+    ],
+    [
+      "      --color-update: #121b34;\n      --color-update-foreground: #51a2ff;\n",
+      "      --color-update: #13202a;\n      --color-update-foreground: #99c5df;\n",
+    ],
+  ].map(([from, to]) => ({ file: "apps/mobile/generated-uniwind-themes.css", from, to })),
   // expo-image asks for ExpoObserve wherever it is linked, and on Android it throws with no Expo project (the fork has
   // none), before the app is registered. Its JavaScript is a stand-in already (metro.cjs).
   {

@@ -15,17 +15,14 @@ import * as Ids from "../ids.ts";
 import { DISPLAY_NAME, PRODUCT } from "../ids.ts";
 import { findings, bundlesAt } from "./check-bundle.mjs";
 import { ICON_DIR, withFork as withForkConfig } from "./config.ts";
-import { MARK_SCALE } from "../brand/brand.mjs";
-import { DIR, ICONS, RECTS, decode, draw } from "./icons.mjs";
+import { MARK_PATH, MARK_SCALE, MARK_VIEWBOX } from "../brand/brand.mjs";
+import { DIR, ICONS, decode, draw } from "./icons.mjs";
 import { TRANSLATIONS, withoutT3 } from "./prepare.mjs";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../..");
-/** The outline of the I-beam every icon is drawn from (icons.mjs), and its box, as an SVG draws them. */
-const [[LEFT, TOP, RIGHT, CAP], [STEM_LEFT, , STEM_RIGHT, FOOT], [, , , BOTTOM]] = RECTS as Array<
-  Array<number>
->;
-const I_BEAM = `M${LEFT} ${TOP}H${RIGHT}V${CAP}H${STEM_RIGHT}V${FOOT}H${RIGHT}V${BOTTOM}H${LEFT}V${FOOT}H${STEM_LEFT}V${CAP}H${LEFT}Z`;
-const I_BEAM_BOX = `${LEFT} ${TOP} ${RIGHT! - LEFT!} ${BOTTOM! - TOP!}`;
+/** The I-beam's silhouette every brand mark draws (fork/brand/brand.mjs), and its box. */
+const I_BEAM = MARK_PATH;
+const I_BEAM_BOX = MARK_VIEWBOX;
 const COMPONENTS = NodePath.join(ROOT, "apps/mobile/src/components");
 const STUBS = NodePath.join(import.meta.dirname, "stubs");
 const require = NodeModule.createRequire(import.meta.url);

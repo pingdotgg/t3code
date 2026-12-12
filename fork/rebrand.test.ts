@@ -17,7 +17,14 @@ import {
   SCHEME,
   SERVER_PORT,
 } from "./ids.ts";
-import { isRebranded, isServerStatusFile, rebrand, rebrandPlugin, renamed } from "./rebrand.ts";
+import {
+  isRebranded,
+  isServerStatusFile,
+  rebrand,
+  rebrandPlugin,
+  renamed,
+  restyled,
+} from "./rebrand.ts";
 
 /** The repository's own sources under apps/ and packages/: git's list, or, in a copy with no git (a build folder), a walk. */
 function sources(root: string): ReadonlyArray<string> {
@@ -735,7 +742,7 @@ NodeTest.test("a bundle that still draws T3's mark fails the dist check; the I-b
   try {
     const drawn = (file: string) =>
       /<path\s+d="([^"]+)"/.exec(NodeFS.readFileSync(file, "utf8"))?.[1] ??
-      /const I_BEAM = "([^"]+)";/.exec(NodeFS.readFileSync(file, "utf8"))![1]!;
+      /const I_BEAM =\s*"([^"]+)";/.exec(NodeFS.readFileSync(file, "utf8"))![1]!;
     const t3 = check(
       drawn(NodePath.join(import.meta.dirname, "../apps/web/src/components/T3Wordmark.tsx")),
     );
@@ -1401,3 +1408,47 @@ NodeTest.test("every t3_* MCP tool and presentation entry rebrands to inv_*", ()
     );
   }
 });
+
+NodeTest.test(
+  "the stock palette's accent is the glass I's ice in what is built, and a theme a user picks keeps its own",
+  () => {
+    const file = NodePath.join(import.meta.dirname, "..", "apps/web/src/index.css");
+    const css = NodeFS.readFileSync(file, "utf8");
+    const out = restyled(css, file);
+    // Light: a steel ice that takes white text (5.9:1); dark: a pale ice that takes dark text (9.8:1).
+    NodeAssert.match(out, /^  --primary: oklch\(0\.5 0\.07 240\);$/m);
+    NodeAssert.match(
+      out,
+      /^    --primary: oklch\(0\.8 0\.06 235\);\n    --primary-foreground: oklch\(0\.2 0\.02 240\);$/m,
+    );
+    NodeAssert.doesNotMatch(out, /oklch\(0\.488 0\.217 264\)|oklch\(0\.571 0\.21 264\)/);
+    // With no theme picked (data-theme-id absent or empty, as the theme layer reads it) the brand mark takes the accent
+    // and selected text the focus colour, and nowhere else: a picked theme's mark keeps the text colour, its selection the
+    // browser's.
+    const stockOnly = [
+      ':root:not([data-theme-id]),\n:root[data-theme-id=""] {\n  --brand-mark: var(--primary);\n}\n',
+      ':root:not([data-theme-id]) ::selection,\n:root[data-theme-id=""] ::selection {\n',
+      "  background-color: color-mix(in oklab, var(--ring) 30%, transparent);\n}\n",
+    ].join("");
+    NodeAssert.ok(out.endsWith(stockOnly), "the stock palette's own block ends the stylesheet");
+    NodeAssert.equal(out.split("--brand-mark").length, 2, "--brand-mark is set in one place");
+    NodeAssert.equal(out.split("::selection").length, 3, "::selection only for the stock palette");
+    // The theme layer's mapping (a picked theme's colours) is upstream's, byte for byte.
+    const themed = (text: string) => text.slice(text.indexOf("html[data-theme-id]"));
+    NodeAssert.equal(themed(out.slice(0, out.length - stockOnly.length)), themed(css));
+    // The web's mark fills with it, failing over to the text colour, by an inline style: Tailwind scans apps/web, not
+    // fork/, so a class in the stand-in would never be generated and the mark would draw in SVG's default black.
+    const mark = NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "web/T3Wordmark.tsx"),
+      "utf8",
+    );
+    NodeAssert.match(mark, /style=\{\{ fill: "var\(--brand-mark, currentColor\)" \}\}/);
+    NodeAssert.doesNotMatch(mark, /className=/);
+    // Any other file is left alone; an index.css whose stock accent upstream changed stops the build.
+    NodeAssert.equal(restyled(css, "/x/apps/web/src/other.css"), css);
+    NodeAssert.throws(
+      () => restyled(css.replace("oklch(0.488 0.217 264)", "red"), file),
+      /stock palette/,
+    );
+  },
+);

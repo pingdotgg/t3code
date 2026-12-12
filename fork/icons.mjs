@@ -5,7 +5,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { RADIUS, drawIcon, png } from "./brand/brand.mjs";
+import { MARK_PATH, MARK_VIEWBOX, RADIUS, drawIcon, png } from "./brand/brand.mjs";
 import { DISPLAY_NAME } from "./ids.ts";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "..");
@@ -78,7 +78,7 @@ for (const [dir, stem, webStem] of [
 }
 write(
   "assets/prod/logo.svg",
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="14 14 72 72"><polygon points="22,14 78,14 78,30 59,30 59,70 78,70 78,86 22,86 22,70 41,70 41,30 22,30"/></svg>\n`,
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${MARK_VIEWBOX}"><path d="${MARK_PATH}"/></svg>\n`,
 );
 // The Mac's icon (Icon Composer's project, which macOS 26 draws), one for each channel: its glass I drawn afresh here,
 // as every other icon is, so the build's is the source's.

@@ -9,12 +9,6 @@ import { MARK_SCALE, RADIUS, decode, drawIcon, png } from "../brand/brand.mjs";
 
 export { decode, png };
 export const DIR = NodePath.join(import.meta.dirname, "icon");
-/** The I-beam's three parts in its 100-unit box, as the wordmark and the widget's SVG draw it (icon/widget.svg). */
-export const RECTS = [
-  [22, 14, 78, 30],
-  [41, 30, 59, 70],
-  [22, 70, 78, 86],
-];
 const WHITE = [255, 255, 255];
 /** Android's adaptive icon is 108 dp, of which a launcher shows the middle 72 (cut to its shape). */
 const ADAPTIVE = 72 / 108;

@@ -13,6 +13,14 @@ export const MARK_SCALE = 0.6;
 export const SILHOUETTE_MAX = 48;
 /** The silhouette's colour: a cool, light silver. */
 export const ICE = [233, 238, 245];
+/**
+ * The I-beam's silhouette as a vector, for the brand mark in the apps (the web's and the phone's wordmark, the widget): the
+ * glass I's outline (`loadMark`'s silhouette) traced and simplified to 3 source px, in the 100-unit box the I sits in, 72 tall.
+ */
+export const MARK_PATH =
+  "M23.3 14L76.7 14L77.8 14.5L78.1 15.4L78.1 31.8L77.8 32.5L74.3 35.1L60.8 35.1L59.5 35.5L58.7 36.2L58.7 60.6L58.8 64.5L59.3 65.1L60.1 65.5L74.3 65.6L77.9 67.8L78.2 75.4L78 85.3L76.8 86L63.1 86.1L23.2 86L22.2 85.5L21.9 84.9L21.9 68.3L22.2 67.6L25.7 65.6L39.6 65.5L41 64.8L41.3 63.8L41.2 36L39.3 35.1L25.7 35.1L22.1 32.5L21.9 15.3L22.5 14.3L23.2 14Z";
+/** MARK_PATH's box: x, y, width, height. */
+export const MARK_VIEWBOX = "21.5 13.5 57 73";
 /** The tile's corner radius, as a share of its side (Apple's squircle, near enough for the light and the masks). */
 export const RADIUS = 0.2237;
 
