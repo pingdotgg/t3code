@@ -101,8 +101,7 @@ function canUpload(attachment: DraftAttachment, config: UploadConfig): boolean {
   if (attachment.kind === "image") return true;
   return (
     capabilities.fileAttachments !== undefined &&
-    attachment.sizeBytes <=
-      clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
+    attachment.sizeBytes <= capabilities.fileAttachments.maxUploadBytes
   );
 }
 
@@ -259,6 +258,7 @@ const uploadRequestsAtom = Atom.make((get) =>
     const config = get(serverEnvironment.configValueAtom(environmentId));
     return attachments.map((attachment) => ({
       startable: connected && canUpload(attachment, config),
+      reconnecting: !connected || config === null,
       request: { environmentId, attachment },
     }));
   }),
@@ -275,12 +275,12 @@ function createRegistry() {
   });
   // An upload that is running or done stays held while its environment reconnects, so the
   // reconnect does not send it again.
-  const held = (entry: { readonly startable: boolean; readonly request: UploadRequest }) => {
+  const held = (entry: Atom.Type<typeof uploadRequestsAtom>[number]) => {
     if (entry.startable) return true;
     const status = uploads.status(
       uploadKey(entry.request.environmentId, entry.request.attachment.id),
     );
-    return status?.status === "uploading" || status?.status === "ready";
+    return status?.status === "ready" || (entry.reconnecting && status?.status === "uploading");
   };
   appAtomRegistry.subscribe(
     uploadRequestsAtom,
@@ -439,12 +439,15 @@ export async function uploadAttachmentsForSend(
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
   if (unsupported !== undefined) {
+    const limit = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
     return {
       _tag: "Failed",
       message:
         unsupported.kind === "image"
           ? mNow(msg("This server does not support image uploads."))
-          : mNow(msg("This server does not support file attachments.")),
+          : limit === undefined
+            ? mNow(msg("This server does not support file attachments."))
+            : fileAttachmentTooLargeMessage(unsupported.name, limit, mNow),
     };
   }
   return Effect.runPromise(
@@ -649,9 +652,7 @@ export async function pickDraftAttachments(input: {
     );
     return;
   }
-  const fileLimit = clampFileAttachmentUploadBytes(
-    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  );
+  const fileLimit = maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];

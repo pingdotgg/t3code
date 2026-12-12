@@ -2,6 +2,8 @@ import {
   EnvironmentId,
   ServerSelfUpdateError,
   ProviderInstanceId,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   UsageDay,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -61,6 +63,7 @@ import {
   matchesServerUpdateReadyEvent,
   nudgeReconnectDuringUpdateRestart,
   resolveServerConfigValue,
+  withRouteFileUploadLimit,
   resolveServerWelcomeState,
   resolveServerUpdateProgressResult,
   serverUpdateStateAtom,
@@ -740,6 +743,34 @@ describe("server state projection", () => {
         initial,
       ),
     ).toBe(live);
+  });
+
+  it("raises the file limit only for the current session on a direct route", () => {
+    const withOffer = (maxUploadBytes: number) =>
+      ({
+        ...CONFIG,
+        environment: { capabilities: { fileAttachments: { maxUploadBytes } } },
+      }) as unknown as ServerConfig;
+    const limit = (config: ServerConfig | null) =>
+      config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+    const offered = withOffer(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
+    const usual = withOffer(PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+    const loopback = { target: TARGET, httpBaseUrl: "http://127.0.0.1:3773/" };
+    const lan = { target: TARGET, httpBaseUrl: "http://192.168.1.10:3773/" };
+
+    expect(limit(withRouteFileUploadLimit(offered, offered, loopback))).toBe(
+      PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+    );
+    expect(limit(withRouteFileUploadLimit(offered, offered, lan))).toBe(
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    );
+    // A projection from an earlier direct socket cannot raise what the current session offers.
+    expect(limit(withRouteFileUploadLimit(offered, usual, loopback))).toBe(
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    );
+    expect(limit(withRouteFileUploadLimit(offered, null, loopback))).toBe(
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    );
   });
 
   it("merges fetched workspace snapshots only from servers that omit them", () => {

@@ -210,7 +210,7 @@ function useZipArchive(input: {
   const [loadAnyway, setLoadAnyway] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const { uri, isLocal, sizeBytes } = input;
-  const limit = isLocal || loadAnyway ? Infinity : ARCHIVE_MAX_BYTES;
+  const limit = loadAnyway ? Infinity : ARCHIVE_MAX_BYTES;
   // The parent mints a new refresh callback on every render; it must not reload the archive.
   const refresh = useEffectEvent(input.refresh);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load archive bytes and cancel the stream on cleanup.
@@ -223,11 +223,10 @@ function useZipArchive(input: {
     // oxlint-disable-next-line react/set-state-in-effect -- A new archive load resets its progress.
     setState({ status: "loading", receivedBytes: 0, timeLeft: null });
     void (async () => {
-      if (sizeBytes > limit) throw new ZipFailureError({ failure: { ...TOO_LARGE, sizeBytes } });
-      if (isLocal) {
-        const file = new File(uri);
-        return openArchive(await file.arrayBuffer(), abort.signal);
-      }
+      const file = isLocal ? new File(uri) : null;
+      const size = Math.max(sizeBytes, file?.size ?? 0);
+      if (size > limit) throw new ZipFailureError({ failure: { ...TOO_LARGE, sizeBytes: size } });
+      if (file) return openArchive(await file.arrayBuffer(), abort.signal);
       downloadUrl = (await refresh()) ?? uri;
       const response = await fetch(downloadUrl, { signal: abort.signal });
       const headerSize = filePreviewResponseSize(response);

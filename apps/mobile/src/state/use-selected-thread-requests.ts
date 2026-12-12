@@ -1,6 +1,7 @@
 import * as Dialog from "../components/ui/Dialog";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { useEnvironmentServerConfig } from "./entities";
 import {
   questionAttachmentDraftKey,
@@ -402,6 +403,7 @@ export function useSelectedThreadRequests() {
       string,
       import("@t3tools/contracts").UserInputAttachments[string]
     >();
+    const limit = questionServerConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
     for (const question of activePendingUserInput.questions) {
       const key = questionAttachmentDraftKey(
         selectedThreadShell.environmentId,
@@ -412,6 +414,10 @@ export function useSelectedThreadRequests() {
       if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) return;
       const attachments = appAtomRegistry.get(composerDraftsAtom)[key]?.attachments ?? [];
       if (attachments.length === 0) continue;
+      if (limit !== undefined) {
+        const large = attachments.find((file) => file.type === "file" && file.sizeBytes > limit);
+        if (large) return Dialog.alert(fileAttachmentTooLargeMessage(large.name, limit, m));
+      }
       if (
         attachments.some(
           (attachment) =>

@@ -63,7 +63,9 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
 } from "./runtime.ts";
-import type { ConnectionTarget } from "../connection/model.ts";
+import type { ConnectionTarget, PreparedConnection } from "../connection/model.ts";
+import { isDirectUploadConnection } from "../connection/routes.ts";
+import { directFileAttachmentUploadBytes } from "./attachments.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -1131,6 +1133,29 @@ export function resolveServerConfigValue(
 }
 
 /**
+ * Sets the file limit to what this client may upload over its current route. A projection can
+ * outlive its socket, so only the current session's config can offer more than the usual cap.
+ */
+export function withRouteFileUploadLimit(
+  config: ServerConfig,
+  initialConfig: ServerConfig | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): ServerConfig {
+  const { environment } = config;
+  const advertised = environment.capabilities.fileAttachments;
+  if (advertised === undefined) return config;
+  const offer = initialConfig?.environment.capabilities.fileAttachments;
+  const maxUploadBytes = directFileAttachmentUploadBytes(
+    offer?.maxUploadBytes ?? advertised.maxUploadBytes,
+    offer !== undefined && isDirectUploadConnection(connection, offer.tailscalePeer),
+  );
+  if (maxUploadBytes === advertised.maxUploadBytes) return config;
+  const fileAttachments = { ...advertised, maxUploadBytes };
+  const capabilities = { ...environment.capabilities, fileAttachments };
+  return { ...config, environment: { ...environment, capabilities } };
+}
+
+/**
  * The provider-wide fields a workspace snapshot builds on. A live session, a sign-out, a
  * /usage-limits change, or a server rescan that changed the skills shows up here, so a snapshot
  * fetched before it no longer applies.
@@ -1284,6 +1309,10 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly initialConfigValueAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
+    /** Mobile reads the upload limit from config. Web checks its route in the composer. */
+    readonly fileUploadConnectionAtom?: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<Option.Option<PreparedConnection>>;
     readonly omitKeybindings?: boolean;
     readonly keybindingsOverridesOnly?: boolean;
     readonly sparseSettings?: boolean;
@@ -1368,11 +1397,16 @@ export function createServerEnvironmentAtoms<R, E>(
         get(configProjection({ environmentId, input: {} })),
         () => null,
       );
-      const config = resolveServerConfigValue(
-        projection,
-        get(options.initialConfigValueAtom(environmentId)),
-      );
-      if (config === null) return null;
+      const initial = get(options.initialConfigValueAtom(environmentId));
+      const resolved = resolveServerConfigValue(projection, initial);
+      if (resolved === null) return null;
+      const config = options.fileUploadConnectionAtom
+        ? withRouteFileUploadLimit(
+            resolved,
+            initial,
+            Option.getOrNull(get(options.fileUploadConnectionAtom(environmentId))),
+          )
+        : resolved;
       const merged = withFetchedWorkspaceSnapshots(
         config,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
