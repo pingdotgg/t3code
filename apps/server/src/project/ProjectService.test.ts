@@ -1077,3 +1077,38 @@ it.effect(
       assert.equal(yield* service.topologyRevision, 3);
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
+
+it.effect("does not discover or expose repositories inside the No project scratch folder", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const sql = yield* SqlClient.SqlClient;
+    const scratchRoot = path.resolve(config.baseDir, "scratch");
+    const clonedRepo = path.join(scratchRoot, "2026-11-08-thread");
+    yield* fileSystem.makeDirectory(path.join(clonedRepo, ".git"), { recursive: true });
+
+    const service = yield* ProjectService.make;
+    const projectId = ProjectId.make("project:scratch");
+    const created = yield* service.create({
+      commandId: CommandId.make("command:scratch:create"),
+      projectId,
+      title: "No project",
+      workspaceRoot: scratchRoot,
+    });
+    assert.deepEqual(created.trackedFolders, []);
+
+    // Simulate a database upgraded from an older build that already persisted discovered folders.
+    const stale = JSON.stringify([
+      { path: clonedRepo, name: "2026-11-08-thread", discovered: true },
+    ]);
+    yield* sql`
+      UPDATE projection_projects
+      SET tracked_folders_json = ${stale}
+      WHERE project_id = ${projectId}
+    `;
+    const shells = yield* service.listShells();
+    const scratchShell = shells.find((shell) => shell.id === projectId);
+    assert.deepEqual(scratchShell?.trackedFolders, []);
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);

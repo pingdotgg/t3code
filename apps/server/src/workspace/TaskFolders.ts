@@ -468,6 +468,7 @@ const make = Effect.gen(function* () {
     projectFolders(project).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(ServerConfig.ServerConfig, config),
     );
   // The repository that pins a submodule owns its checkout: Git, a hook or a setup script puts it
   // in that repository's worktree, so it never gets one of its own here.

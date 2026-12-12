@@ -20,11 +20,18 @@ import * as WorkspaceFolders from "./WorkspaceFolders.ts";
 
 const projectId = ProjectId.make("project:workspace-folders");
 
-const layerFor = (project?: {
-  readonly workspaceRoot: string;
-  readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-}) =>
-  WorkspaceFolders.layer.pipe(
+const layerFor = (
+  project?: {
+    readonly workspaceRoot: string;
+    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
+  },
+  baseDir?: string,
+) => {
+  const serverConfigLayer = ServerConfig.layerTest(
+    process.cwd(),
+    baseDir ?? { prefix: "t3-workspace-folders-" },
+  );
+  return WorkspaceFolders.layer.pipe(
     Layer.provide(
       Layer.mock(ProjectStore.ProjectStoreV2)({
         get: () =>
@@ -52,11 +59,13 @@ const layerFor = (project?: {
     Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-folders-" })),
+        Layer.provideMerge(serverConfigLayer),
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
+    Layer.provide(serverConfigLayer),
   );
+};
 
 /** A real repository at `folder`, with one commit unless `unborn`. */
 const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = false) {
@@ -338,13 +347,41 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           NodeChildProcess.execFileSync("mkfifo", [path.join(workspaceRoot, name)]);
         }
 
-        const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
+        const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-folders-" }),
+          ),
+        );
 
         assert.deepEqual(
           found.map((folder) => folder.path),
           [path.join(workspaceRoot, "api")],
         );
       }),
+  );
+
+  it.effect("does not discover repositories inside the server's No project scratch folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const baseDir = path.join(tmp, "t3-home");
+      const scratchRoot = path.join(baseDir, "scratch");
+      const scratchTarget = path.join(tmp, "scratch-target");
+      yield* fileSystem.makeDirectory(path.join(scratchTarget, "2026-11-08-thread", ".git"), {
+        recursive: true,
+      });
+      yield* fileSystem.makeDirectory(baseDir, { recursive: true });
+      yield* fileSystem.symlink(scratchTarget, scratchRoot);
+
+      for (const workspaceRoot of [scratchRoot, scratchTarget]) {
+        yield* Effect.gen(function* () {
+          const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+          const { folders } = yield* workspaceFolders.list({ projectId });
+          assert.deepEqual(folders, []);
+        }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders: [] }, baseDir)));
+      }
+    }),
   );
 
   it.effect("leaves out the git dependencies Mix clones into deps/ without a t3.json", () =>
@@ -359,7 +396,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
       }
 
-      const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
+      const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
+        Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-folders-" })),
+      );
 
       assert.deepEqual(
         found.map((folder) => folder.path),

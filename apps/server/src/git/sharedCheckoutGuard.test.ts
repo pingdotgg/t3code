@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -85,7 +86,9 @@ describe("assertCheckoutIdle", () => {
     readonly taskFolder?: { readonly root: string; readonly projectPath: string };
   }) =>
     Layer.mergeAll(
-      NodeServices.layer,
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-shared-checkout-guard-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
       Layer.mock(GitWorkflowService.GitWorkflowService)({
         repositoryRoot: (cwd) =>
           Effect.succeed(

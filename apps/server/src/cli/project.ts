@@ -406,6 +406,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
     | FileSystem.FileSystem
     | HttpClient.HttpClient
     | Path.Path
+    | ServerConfig.ServerConfig
     | WorkspacePaths.WorkspacePaths
   >,
 ) {
