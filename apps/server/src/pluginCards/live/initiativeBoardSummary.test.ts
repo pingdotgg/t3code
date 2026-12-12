@@ -129,6 +129,10 @@ const inputs = (overrides: Partial<InitiativeBoardInputs> = {}): InitiativeBoard
   ceilingUsd: null,
   records: new Map(),
   openDecisions: [],
+  parts: [],
+  seats: [],
+  costKeys: new Map(),
+  complete: false,
   ...overrides,
 });
 
@@ -229,6 +233,67 @@ describe("waves", () => {
     expect(board.currentWave).toBe(0);
     expect(board.waves).toEqual([]);
     expect(board.parts).toEqual({ settled: 0, total: 0 });
+    expect(board.agents).toEqual({ running: [], soFar: { runs: 0, byModel: [], complete: false } });
+  });
+});
+
+describe("agents", () => {
+  it("reports a running reviewer and driver, and counts five distinct runs by model", () => {
+    const reviewer = executor({
+      id: "review-1",
+      kind: "review-thread",
+      engine: "codex",
+      model: "gpt-6.2-sol",
+      started: "2026-11-21T10:00:00Z",
+      alive: true,
+    });
+    const board = buildInitiativeBoard(
+      inputs({
+        parts: [
+          live({ children: [reviewer] }),
+          live({ runId: "r-2", children: [{ ...reviewer, state: "done" }] }),
+          live({
+            part: "part-b",
+            children: [executor({ state: "done", engine: "codex", model: "" })],
+          }),
+        ],
+        costKeys: new Map([
+          ["part-a", ["review-thread:review-1|1|1795255200", "fixer:fix-1|1|1795255200"]],
+        ]),
+        seats: [{ role: "driver", model: "sonnet", incarnations: 2, open: true }],
+        complete: true,
+      }),
+    );
+
+    expect(board.agents).toEqual({
+      running: [
+        { engine: "claude", model: "sonnet", role: "driver", part: null },
+        { engine: "codex", model: "gpt-6.2-sol", role: "reviewer", part: "part-a" },
+      ],
+      soFar: {
+        runs: 5,
+        byModel: [
+          {
+            engine: "codex",
+            model: "gpt-6.2-sol",
+            runs: 1,
+            roles: [{ role: "reviewer", runs: 1 }],
+          },
+          { engine: "claude", model: "sonnet", runs: 1, roles: [{ role: "driver", runs: 1 }] },
+          { engine: "codex", model: null, runs: 1, roles: [{ role: "executor", runs: 1 }] },
+          {
+            engine: null,
+            model: null,
+            runs: 2,
+            roles: [
+              { role: "driver", runs: 1 },
+              { role: "fixer", runs: 1 },
+            ],
+          },
+        ],
+        complete: true,
+      },
+    });
   });
 });
 

@@ -116,6 +116,9 @@ interface Fixture {
   /** `dp initiative show` stdout per slug; a missing slug exits 1. */
   readonly shows: Map<string, string>;
   readonly dpCalls: Array<string>;
+  /** `dp wave live --json` stdout per worktree; a missing one exits 1. */
+  readonly waveLives: Map<string, string>;
+  readonly waveCalls: Array<string>;
   readonly pidThreads: Map<number, ThreadId>;
   /** Chats working in a directory, which on its own proves nothing. */
   readonly dirThreads: Map<string, ReadonlyArray<ThreadId>>;
@@ -139,6 +142,8 @@ const withSource = <A, E, R>(
       procRoot: path.join(root, "proc"),
       shows: new Map(),
       dpCalls: [],
+      waveLives: new Map(),
+      waveCalls: [],
       pidThreads: new Map(),
       dirThreads: new Map(),
     };
@@ -154,6 +159,13 @@ const withSource = <A, E, R>(
 
     const runner: ProcessRunner.ProcessRunner["Service"] = {
       run: (input) => {
+        if (input.args[0] === "wave") {
+          const cwd = input.cwd ?? "";
+          assert.deepStrictEqual(input.args, ["wave", "live", "--dir", cwd, "--json"]);
+          fixture.waveCalls.push(cwd);
+          const live = fixture.waveLives.get(cwd);
+          return Effect.succeed(processOutput(live ?? "", live === undefined ? 1 : 0));
+        }
         const slug = input.args[2] ?? "";
         assert.deepStrictEqual(input.args, ["initiative", "show", slug, "--json"]);
         fixture.dpCalls.push(slug);
@@ -239,6 +251,70 @@ const markAlive = (fixture: Fixture, pid: number) =>
     const path = yield* Path.Path;
     yield* fs.makeDirectory(path.join(fixture.procRoot, String(pid)));
   });
+
+const waveChild = (id: string, overrides: Record<string, unknown> = {}) => ({
+  id,
+  kind: "phase-executor",
+  phase: id,
+  attempt: 1,
+  state: "running",
+  costUsd: null,
+  stale: false,
+  disposition: "",
+  engine: "codex",
+  model: "gpt-6.2",
+  sessionId: `session-${id}`,
+  started: "2026-11-21T11:00:00Z",
+  alive: true,
+  ...overrides,
+});
+
+const waveLivePart = (
+  part: string,
+  initiative: string,
+  children: ReadonlyArray<Record<string, unknown>>,
+) => ({
+  runId: `run-${part}`,
+  runStartedAt: "2026-11-21T11:00:00Z",
+  alive: true,
+  part,
+  wave: 1,
+  dir: `/work/${part}`,
+  initiative,
+  complete: false,
+  children,
+  gate: null,
+  phases: [],
+});
+
+const waveLiveOutput = (...parts: ReadonlyArray<ReturnType<typeof waveLivePart>>) =>
+  JSON.stringify({ schema: "mc/1", parts });
+
+/** A part worktree whose `.claude/work` holds a wave-run file, so dp is worth asking about it. */
+const makeWorktree = (fixture: Fixture, name: string, withWaveFile = true) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const worktree = path.join(fixture.root, "worktrees", name);
+    const work = path.join(worktree, ".claude", "work");
+    yield* fs.makeDirectory(work, { recursive: true });
+    if (withWaveFile) yield* fs.writeFileString(path.join(work, "wave-run-1.json"), "{}");
+    return worktree;
+  });
+
+const seatRecord = (state: string, roles: Record<string, unknown>, ceiling?: number) => ({
+  state,
+  roles,
+  ...(ceiling === undefined ? {} : { spend_ceiling_usd: ceiling }),
+});
+
+const liveEntry = (slug: string, worktrees: ReadonlyArray<string>, overrides = {}) =>
+  registryEntry(slug, { repos: [{ root: "/repo", worktrees }], ...overrides });
+
+const DRIVER_AND_SUPERVISOR = {
+  driver: { session_id: "driver-session", model: "opus", incarnation: 2 },
+  supervisor: { session_id: "supervisor-session", model: "sonnet", incarnation: 1 },
+};
 
 it.layer(NodeServices.layer)("dispatch live source", (it) => {
   it.effect("reports open initiatives only, skipping an unreadable registry file", () =>
@@ -949,6 +1025,156 @@ it.layer(NodeServices.layer)("dispatch live source", (it) => {
         yield* TestClock.adjust("1 second");
         yield* TestClock.adjust("250 millis");
         yield* Fiber.join(signal);
+      }),
+    ),
+  );
+  it.effect("signals a change when an open initiative's pair record is rewritten", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        yield* writeRegistry(fixture, "alpha.json", liveEntry("alpha", []));
+        yield* writePairRecord(fixture, "alpha", seatRecord("running", DRIVER_AND_SUPERVISOR, 600));
+        fixture.shows.set("alpha", initiativeShow("alpha"));
+        yield* source.snapshot;
+        const signal = yield* Effect.forkChild(Stream.runHead(source.changes));
+        const realTime = (ms: number) => TestClock.withLive(Effect.sleep(ms));
+        yield* realTime(100);
+
+        yield* writePairRecord(fixture, "alpha", seatRecord("running", DRIVER_AND_SUPERVISOR, 900));
+        for (let attempt = 0; attempt < 50 && signal.pollUnsafe() === undefined; attempt += 1) {
+          yield* realTime(20);
+          yield* TestClock.adjust("250 millis");
+        }
+        yield* Fiber.join(signal);
+      }),
+    ),
+  );
+
+  it.effect("lists the running agents of a running initiative and keeps its running count", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        const live = yield* makeWorktree(fixture, "ui");
+        const quiet = yield* makeWorktree(fixture, "docs", false);
+        yield* writeRegistry(fixture, "alpha.json", liveEntry("alpha", [live, quiet]));
+        yield* writePairRecord(fixture, "alpha", seatRecord("running", DRIVER_AND_SUPERVISOR, 600));
+        fixture.shows.set("alpha", initiativeShow("alpha"));
+        fixture.waveLives.set(
+          live,
+          waveLiveOutput(
+            waveLivePart("ui", "alpha", [
+              waveChild("2"),
+              waveChild("1", { kind: "review-thread", engine: "claude", model: "opus" }),
+              waveChild("3", { state: "settled" }),
+              waveChild("4", { alive: false }),
+            ]),
+            waveLivePart("api", "beta", [waveChild("1")]),
+          ),
+        );
+
+        const [initiative] = (yield* source.snapshot).initiatives;
+        assert.deepStrictEqual(initiative?.agents, {
+          running: [
+            { engine: "claude", model: "opus", role: "driver", part: null },
+            { engine: "claude", model: "sonnet", role: "supervisor", part: null },
+            { engine: "claude", model: "opus", role: "reviewer", part: "ui" },
+            { engine: "codex", model: "gpt-6.2", role: "executor", part: "ui" },
+          ],
+          soFar: null,
+        });
+        assert.deepStrictEqual(fixture.waveCalls, [live]);
+        assert.strictEqual(initiative?.running, 2);
+        assert.strictEqual(initiative?.settled.total, 7);
+        assert.deepStrictEqual(initiative?.spend, { usd: 6, state: "estimated", ceilingUsd: 600 });
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "has no running work", overrides: { totalRunning: 0 } },
+    { name: "has a running count that has expired", overrides: { liveUntil: at(-1) } },
+    { name: "has no live entry", overrides: null },
+  ])("runs no dp wave command for an initiative that $name", ({ overrides }) =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        const live = yield* makeWorktree(fixture, "ui");
+        if (overrides === null) {
+          yield* writeLedger(fixture, "alpha", createdLine("alpha"));
+        } else {
+          yield* writeRegistry(fixture, "alpha.json", liveEntry("alpha", [live], overrides));
+        }
+        yield* writePairRecord(
+          fixture,
+          "alpha",
+          seatRecord("running", {
+            driver: { session_id: "driver-session", model: "opus", incarnation: 3 },
+            supervisor: { session_id: "", model: "sonnet", incarnation: 1 },
+          }),
+        );
+        fixture.shows.set("alpha", initiativeShow("alpha"));
+        fixture.waveLives.set(live, waveLiveOutput(waveLivePart("ui", "alpha", [waveChild("1")])));
+
+        const [initiative] = (yield* source.snapshot).initiatives;
+        assert.deepStrictEqual(initiative?.agents, {
+          running: [{ engine: "claude", model: "opus", role: "driver", part: null }],
+          soFar: null,
+        });
+        assert.deepStrictEqual(fixture.waveCalls, []);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "a closed pair", record: seatRecord("closed", DRIVER_AND_SUPERVISOR) },
+    { name: "no pair record", record: null },
+  ])("lists no seat for $name", ({ record }) =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        yield* writeRegistry(fixture, "alpha.json", registryEntry("alpha", { totalRunning: 0 }));
+        if (record !== null) yield* writePairRecord(fixture, "alpha", record);
+        fixture.shows.set("alpha", initiativeShow("alpha"));
+        const [initiative] = (yield* source.snapshot).initiatives;
+        assert.deepStrictEqual(initiative?.agents, { running: [], soFar: null });
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "sets one", record: seatRecord("running", {}, 600), ceilingUsd: 600 },
+    { name: "omits one", record: seatRecord("running", {}), ceilingUsd: null },
+    { name: "sets zero", record: seatRecord("running", {}, 0), ceilingUsd: null },
+    { name: "is missing", record: null, ceilingUsd: null },
+  ])("sends the spend ceiling when the pair record $name", ({ record, ceilingUsd }) =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        yield* writeRegistry(fixture, "alpha.json", registryEntry("alpha"));
+        if (record !== null) yield* writePairRecord(fixture, "alpha", record);
+        fixture.shows.set("alpha", initiativeShow("alpha"));
+        const [initiative] = (yield* source.snapshot).initiatives;
+        assert.deepStrictEqual(initiative?.spend, { usd: 6, state: "estimated", ceilingUsd });
+      }),
+    ),
+  );
+
+  it.effect("asks dp about a worktree again only after its wave-run files change", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const live = yield* makeWorktree(fixture, "ui");
+        yield* writeRegistry(fixture, "alpha.json", liveEntry("alpha", [live]));
+        fixture.shows.set("alpha", initiativeShow("alpha"));
+        fixture.waveLives.set(live, waveLiveOutput(waveLivePart("ui", "alpha", [waveChild("1")])));
+
+        const first = (yield* source.snapshot).initiatives[0]?.agents;
+        const second = (yield* source.snapshot).initiatives[0]?.agents;
+        assert.deepStrictEqual(fixture.waveCalls, [live]);
+        assert.deepStrictEqual(second, first);
+        assert.strictEqual(first?.running.length, 1);
+
+        fixture.waveLives.set(live, waveLiveOutput(waveLivePart("ui", "alpha", [])));
+        yield* fs.writeFileString(path.join(live, ".claude", "work", "wave-run-1.json"), "{ }\n");
+        const third = (yield* source.snapshot).initiatives[0]?.agents;
+        assert.deepStrictEqual(fixture.waveCalls, [live, live]);
+        assert.deepStrictEqual(third?.running, []);
       }),
     ),
   );

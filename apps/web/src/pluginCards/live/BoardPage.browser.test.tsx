@@ -4,6 +4,8 @@ import {
   EnvironmentId,
   PluginCardError,
   PluginCardId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ThreadId,
   type PluginBoardCard,
   type PluginBoardLane,
@@ -17,6 +19,7 @@ import {
   type PluginLiveInitiative,
   type PluginLiveState,
   type PluginRun,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import {
   createMemoryHistory,
@@ -64,6 +67,11 @@ const asOf = "2026-11-21T09:04:00Z";
 const mrUrl = "https://example.test/acme/app/-/merge_requests/12";
 const BoardEnvironments = createContext<ReadonlyArray<BoardEnvironmentLive>>([]);
 const ConnectedEnvironments = createContext<ReadonlyArray<EnvironmentId>>([]);
+const SummaryBoardView = createContext<InitiativeBoardView>({
+  status: "loading",
+  board: null,
+  needsYou: [],
+});
 
 function part(id: string, overrides: Partial<PluginInitiativePart> = {}): PluginInitiativePart {
   return {
@@ -410,34 +418,429 @@ it("shows the initiative's title once on its page, under a heading", async () =>
   expect(screen.getByText("Alpha", { exact: true }).elements()).toHaveLength(1);
 });
 
-it("shows thin metric bars, running parts and snapshot ages under the board headline", async () => {
-  const active = wave(1, "Payment retries", "active", [
-    part("part-a", { title: "Payment retries", status: "running" }),
-    part("part-b", { title: "Receipt history", status: "gating" }),
-    part("part-c", { title: "Account access", status: "queued" }),
-  ]);
-  await using screen = await render(
-    screenFor(board({ waves: [active], parts: { settled: 1, total: 4 } })),
+function setupSummaryPage() {
+  const stack = new DisposableStack();
+  stack.use(pinClock());
+  stack.use(
+    vi
+      .spyOn(environments, "useConnectedEnvironmentIds")
+      .mockImplementation(() => use(ConnectedEnvironments)),
   );
+  stack.use(
+    vi
+      .spyOn(liveAtoms, "useBoardEnvironments")
+      .mockReturnValue([readyEnvironment(secondEnvironmentId, [liveInitiative("alpha", "Alpha")])]),
+  );
+  stack.use(
+    vi.spyOn(liveAtoms, "useInitiativeBoard").mockImplementation(() => use(SummaryBoardView)),
+  );
+  const router = boardRouter("/board?environmentId=env-b&slug=alpha");
+  return {
+    ui: (view: InitiativeBoardView, connected = true) => (
+      <ConnectedEnvironments value={connected ? [secondEnvironmentId] : []}>
+        <SummaryBoardView value={view}>
+          <RouterProvider router={router} />
+        </SummaryBoardView>
+      </ConnectedEnvironments>
+    ),
+    [Symbol.dispose]: () => stack.dispose(),
+  };
+}
+
+it("puts one segment per part and the matching legend above Needs you and the existing waves", async () => {
+  using env = setupSummaryPage();
+  const waiting = decision({ part: "part-b" });
+  const view = board({
+    waves: [
+      wave(1, "Account access", "done", [part("part-a", { status: "merged" })], {
+        partsSettled: 1,
+      }),
+      wave(
+        2,
+        "Payment retries",
+        "active",
+        [
+          part("part-b", { wave: 2, status: "running" }),
+          part("part-c", { wave: 2, status: "mr-open" }),
+        ],
+        { partsSettled: 1 },
+      ),
+      wave(3, "Receipt history", "waiting", [part("part-d", { wave: 3 })]),
+      wave(4, "Release", "waiting", []),
+    ],
+    parts: { settled: 2, total: 4 },
+    spend: { usd: 84, state: "estimated", ceilingUsd: 600 },
+    needsYou: [waiting],
+  });
+  // This fixture supplies the board route.
+  await using screen = await render(env.ui({ ...view, needsYou: [waiting] }), { router: false });
   await expect
     .element(screen.getByRole("heading", { level: 2, name: "Waiting for the next wave to open." }))
     .toBeVisible();
-  expect(screen.getByText("Alpha", { exact: true }).elements()).toHaveLength(0);
   await expect
     .element(
-      screen.getByText("4 parts in 1 wave · started 5m ago · updated 1m ago", { exact: true }),
+      screen.getByText(
+        "Wave 2 of 4 · 1 of 4 merged · ~$84.00 of $600.00 · started 5m ago · updated 1m ago",
+        { exact: true },
+      ),
     )
     .toBeVisible();
-  const settled = screen.getByLabelText("Parts settled: 1 of 4").element();
-  const spend = screen.getByLabelText("Spend: $8.00 of $10.00").element();
-  expect(settled.querySelector('[style*="25%"]')).toBeVisible();
-  expect(spend.querySelector('[style*="80%"]')).toHaveClass("bg-warning");
+  const bar = screen.getByRole("img", {
+    name: "4 parts: 1 merged, 1 in review, 1 waiting on you, 1 not started",
+  });
+  await expect.element(bar).toBeVisible();
+  const segments = [...bar.element().children];
+  expect(segments).toHaveLength(4);
+  for (const [index, color] of [
+    "bg-success",
+    "bg-info/40",
+    "bg-warning",
+    "bg-muted-foreground/22",
+  ].entries()) {
+    expect(segments[index]).toHaveClass("h-1.5", color);
+  }
+  for (const [label, icon, tone] of [
+    ["1 merged", "circle-check", "text-success-foreground"],
+    ["1 in review", "git-pull-request-arrow", "text-info-foreground"],
+    ["1 waiting on you", "signpost", "text-warning-foreground"],
+    ["1 not started", "circle", "text-muted-foreground"],
+  ] as const) {
+    const legend = screen.getByText(label, { exact: true });
+    await expect.element(legend).toBeVisible();
+    expect(legend.element().querySelector(`svg.lucide-${icon}`)).toHaveClass(tone);
+  }
+  const needsYou = screen.getByRole("region", { name: "Needs you" }).element();
+  const activeWave = screen
+    .getByRole("button", {
+      name: "Payment retries Wave 2 of 4 · in progress 1 of 2 settled",
+    })
+    .element();
+  expect(bar.element().compareDocumentPosition(needsYou) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(needsYou.compareDocumentPosition(activeWave) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(activeWave).toHaveAttribute("aria-expanded", "true");
+});
+
+it("counts duplicate in-progress parts and gate-passed parts in their own buckets", async () => {
+  const view = board({
+    waves: [
+      wave(1, "Checkout", "active", [
+        part("part-a", { status: "gating" }),
+        part("part-b", { status: "gate-pass" }),
+        part("part-c", { status: "gate-fail" }),
+        part("part-d", { status: "running" }),
+      ]),
+    ],
+  });
+  await using screen = await render(screenFor(view));
+  const bar = screen.getByRole("img", { name: "4 parts: 1 in review, 3 in progress" });
+  await expect.element(bar).toBeVisible();
+  expect([...bar.element().children].map((element) => element.className)).toEqual([
+    expect.stringContaining("bg-info/40"),
+    expect.stringMatching(/\bbg-info$/),
+    expect.stringMatching(/\bbg-info$/),
+    expect.stringMatching(/\bbg-info$/),
+  ]);
+  expect(
+    screen
+      .getByText("3 in progress", { exact: true })
+      .element()
+      .querySelector("svg.lucide-circle-dashed"),
+  ).toHaveClass("text-info-foreground");
+});
+
+it.each([
+  {
+    spend: { usd: 0, state: "exact", ceilingUsd: null },
+    asOf: now,
+    expected: "0 of 0 merged · $0.00 · updated just now",
+  },
+  {
+    spend: { usd: 84, state: "unknown", ceilingUsd: 600 },
+    asOf: "invalid",
+    expected: "0 of 0 merged · Spend unknown",
+  },
+] as const)(
+  "omits absent wave and start metadata and handles $expected",
+  async ({ spend, asOf, expected }) => {
+    await using screen = await render(
+      screenFor(
+        board({ waves: [], parts: { settled: 0, total: 0 }, startedAt: null, spend, asOf }),
+      ),
+    );
+    await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("img", { name: /parts/ })).not.toBeInTheDocument();
+    await expect.element(screen.getByText("No parts yet")).toBeVisible();
+  },
+);
+
+it.each([
+  { usd: 79, tone: null },
+  { usd: 80, tone: "text-warning-foreground" },
+  { usd: 99, tone: "text-warning-foreground" },
+  { usd: 100, tone: "text-error-foreground" },
+] as const)("colours the header spend by how close $usd of 100 is", async ({ usd, tone }) => {
+  await using screen = await render(
+    screenFor(board({ spend: { usd, state: "exact", ceilingUsd: 100 } })),
+  );
+  const spend = screen.getByText(`$${usd}.00 of $100.00`, { exact: true });
+  await expect.element(spend).toBeVisible();
+  for (const name of ["text-warning-foreground", "text-error-foreground"]) {
+    if (name === tone) expect(spend.element()).toHaveClass(name);
+    else expect(spend.element()).not.toHaveClass(name);
+  }
+});
+
+function summaryProvider(driver: string, model: ServerProvider["models"][number]): ServerProvider {
+  return {
+    driver: ProviderDriverKind.make(driver),
+    instanceId: ProviderInstanceId.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: asOf,
+    models: [model],
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+it("groups running agents by catalog model and describes each seat and part on focus or hover", async () => {
+  using env = setupSummaryPage();
+  using _catalog = vi.spyOn(environments, "useEnvironmentProviders").mockReturnValue(
+    new Map([
+      [
+        secondEnvironmentId,
+        [
+          summaryProvider("claudeAgent", {
+            slug: "opus-stable",
+            aliases: ["claude-opus-5-5"],
+            name: "Claude Opus Current",
+            shortName: "Opus 5.5",
+            isCustom: false,
+            capabilities: null,
+          }),
+          summaryProvider("codex", {
+            slug: "gpt-6.2-sol",
+            name: "GPT-6.2 Sol",
+            shortName: "6.2 Sol",
+            isCustom: false,
+            capabilities: null,
+          }),
+        ],
+      ],
+    ]),
+  );
+  const view = board({
+    agents: {
+      soFar: null,
+      running: [
+        { engine: "claude", model: "claude-opus-5-5", role: "driver", part: null },
+        { engine: "claude", model: "claude-opus-5-5", role: "executor", part: "part-a" },
+        { engine: "codex", model: "gpt-6.2-sol", role: "supervisor", part: null },
+        { engine: "another", model: "other-model", role: "reviewer", part: "part-b" },
+      ],
+    },
+    waves: [
+      wave(2, "Checkout", "active", [
+        part("part-a", { title: "Checkout retries" }),
+        part("part-b", { title: "Receipt history" }),
+      ]),
+    ],
+  });
+  // This fixture supplies the board route.
+  await using screen = await render(env.ui(view), { router: false });
+  await expect.element(screen.getByText("Running now", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Opus 5.5", { exact: true })).toBeVisible();
+  const triggerFor = (name: string) =>
+    screen
+      .getByText(name, { exact: true })
+      .element()
+      .closest<HTMLElement>('[data-slot="tooltip-trigger"]')!;
+  const opus = triggerFor("Opus 5.5");
+  const sol = triggerFor("GPT-6.2 Sol");
+  const other = triggerFor("Other Model");
+  expect(opus.textContent).toMatch(/^Opus 5\.5\s*×2$/);
+  expect(sol.textContent).toBe("GPT-6.2 Sol");
+  expect(other.textContent).toBe("Other Model");
+  expect(opus.querySelector('svg[viewBox="0 0 256 257"]')).toHaveClass("size-3.5");
+  expect(sol.querySelector('svg[viewBox="100 100 411 411"]')).toHaveClass("size-3.5");
+  expect(other.querySelector("svg")).toBeNull();
+  expect(opus.parentElement?.parentElement?.textContent).toMatch(
+    /×2\s*·\s*GPT-6\.2 Sol\s*·\s*Other Model/,
+  );
+  (screen.getByRole("link", { name: "Board", exact: true }).element() as HTMLElement).focus();
+  await userEvent.tab();
+  expect(opus).toHaveFocus();
+  const tooltip = page.getByRole("tooltip");
+  await expect.element(tooltip.getByText("Driving the initiative", { exact: true })).toBeVisible();
   await expect
-    .element(screen.getByText("Payment retries and 1 more part", { exact: true }))
+    .element(tooltip.getByText("Executor on Checkout retries", { exact: true }))
+    .toBeVisible();
+  expect(opus).toHaveAccessibleDescription("Driving the initiative Executor on Checkout retries");
+  opus.blur();
+  await page.elementLocator(sol).hover();
+  await expect
+    .element(tooltip.getByText("Supervising the initiative", { exact: true }))
+    .toBeVisible();
+  await page.elementLocator(other).hover();
+  await expect
+    .element(tooltip.getByText("Reviewer on Receipt history", { exact: true }))
     .toBeVisible();
   await expect
-    .element(screen.getByLabelText("Running: Payment retries, Receipt history"))
+    .element(screen.getByRole("button", { name: /runs (so far|seen)/ }))
+    .not.toBeInTheDocument();
+});
+
+it.each([
+  { complete: true, label: "5 runs so far" },
+  { complete: false, label: "5 runs seen" },
+])("opens $label with scaled model bars and the count's coverage", async ({ complete, label }) => {
+  using env = setupSummaryPage();
+  const view = board({
+    agents: {
+      running: [],
+      soFar: {
+        runs: 5,
+        complete,
+        byModel: [
+          { engine: "codex", model: null, runs: 1, roles: [{ role: "judge", runs: 1 }] },
+          {
+            engine: "claude",
+            model: "claude-opus-5-5",
+            runs: 2,
+            roles: [
+              { role: "executor", runs: 1 },
+              { role: "fixer", runs: 1 },
+            ],
+          },
+          {
+            engine: "codex",
+            model: "gpt-6.2-sol",
+            runs: 2,
+            roles: [{ role: "reviewer", runs: 2 }],
+          },
+        ],
+      },
+    },
+  });
+  // This fixture supplies the board route.
+  await using screen = await render(env.ui(view), { router: false });
+  await screen.getByRole("button", { name: label, exact: true }).click();
+  const popup = page.getByRole("dialog", { name: "Agent runs so far" });
+  await expect.element(popup.getByText("5", { exact: true })).toBeVisible();
+  const rows = [...popup.element().querySelectorAll('[data-slot="tooltip-trigger"]')];
+  expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+    "Opus 5.5: 2 runs",
+    "GPT-6.2 Sol: 2 runs",
+    "Model not recorded: 1 run",
+  ]);
+  expect(rows.map((row) => row.querySelector("[style*=width]")?.getAttribute("style"))).toEqual([
+    expect.stringContaining("100%"),
+    expect.stringContaining("100%"),
+    expect.stringContaining("50%"),
+  ]);
+  await expect
+    .element(
+      popup.getByText(
+        "Counts every executor, reviewer, fixer and judge run, plus the driver and supervisor.",
+      ),
+    )
     .toBeVisible();
+  const removedNote = popup.getByText("Runs from removed worktrees aren't counted.");
+  if (complete) await expect.element(removedNote).not.toBeInTheDocument();
+  else await expect.element(removedNote).toBeVisible();
+  await popup.getByLabelText("Opus 5.5: 2 runs").hover();
+  await expect.element(page.getByText("executor 1 · fixer 1", { exact: true })).toBeVisible();
+});
+
+it("shows no running agents and opens zero runs without inventing tally rows", async () => {
+  await using screen = await render(
+    screenFor(board({ agents: { running: [], soFar: { runs: 0, complete: true, byModel: [] } } })),
+  );
+  await expect.element(screen.getByText("Nothing running now", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Running now", { exact: true })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "0 runs so far", exact: true }).click();
+  const popup = page.getByRole("dialog", { name: "Agent runs so far" });
+  await expect.element(popup.getByText("0", { exact: true })).toBeVisible();
+  expect(popup.element().querySelectorAll('[data-slot="tooltip-trigger"]')).toHaveLength(0);
+});
+
+it("keeps the parts summary when the board omits agent counts", async () => {
+  await using screen = await render(screenFor());
+  await expect
+    .element(screen.getByRole("img", { name: "3 parts: 1 merged, 1 in progress, 1 not started" }))
+    .toBeVisible();
+  await expect.element(screen.getByText(/Running now/i)).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: /runs (so far|seen)/ }))
+    .not.toBeInTheDocument();
+});
+
+it("shows the skeleton before a snapshot and the unavailable link when an initial read fails", async () => {
+  using env = setupSummaryPage();
+  // This fixture supplies the board route.
+  await using screen = await render(env.ui({ status: "loading", board: null, needsYou: [] }), {
+    router: false,
+  });
+  const bar = screen.getByRole("img", { name: /parts:/ });
+  const busy = () => screen.container.querySelector('[aria-busy="true"]');
+  await vi.waitFor(() => expect(busy()).toBeVisible());
+  expect(busy()?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3);
+  await expect.element(bar).not.toBeInTheDocument();
+  await screen.rerender(env.ui({ status: "unavailable", board: null, needsYou: [] }));
+  await expect.element(screen.getByText("Can't read this initiative right now")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "All initiatives" }))
+    .toHaveAttribute("href", "/board");
+  expect(busy()).toBeNull();
+  await expect.element(bar).not.toBeInTheDocument();
+  await screen.rerender(env.ui(board()));
+  await expect.element(bar).toHaveAccessibleName("3 parts: 1 merged, 1 in progress, 1 not started");
+});
+
+it("keeps the route's last summary during a disconnect and replaces it after a fresh update", async () => {
+  using env = setupSummaryPage();
+  const initial = board({ agents: { running: [], soFar: null } });
+  // This fixture supplies the board route.
+  await using screen = await render(env.ui({ status: "loading", board: null, needsYou: [] }), {
+    router: false,
+  });
+  const previous = screen.getByText(
+    "Wave 2 of 3 · 1 of 3 merged · $8.00 of $10.00 · started 5m ago · updated 1m ago",
+    { exact: true },
+  );
+  const paused = screen.getByText("Updates paused: showing the board as of 1m ago");
+  await expect.element(previous).not.toBeInTheDocument();
+  await screen.rerender(env.ui(initial));
+  await expect.element(previous).toBeVisible();
+  await screen.rerender(env.ui(initial, false));
+  await expect.element(previous).toBeVisible();
+  await expect.element(paused).toBeVisible();
+  await expect.element(screen.getByText("Nothing running now")).toBeVisible();
+  await screen.rerender(env.ui(initial));
+  await expect.element(paused).toBeVisible();
+  const fresh = board({
+    currentWave: 3,
+    asOf: now,
+    spend: { usd: 9, state: "exact", ceilingUsd: 10 },
+  });
+  await screen.rerender(env.ui(fresh));
+  await expect
+    .element(
+      screen.getByText(
+        "Wave 3 of 3 · 1 of 3 merged · $9.00 of $10.00 · started 5m ago · updated just now",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await expect.element(previous).not.toBeInTheDocument();
+  await expect.element(paused).not.toBeInTheDocument();
 });
 
 it.each([
@@ -531,9 +934,9 @@ it("shows the empty board under its slug heading when its title and waves are ab
   await expect.element(screen.getByRole("heading", { level: 1, name: "alpha" })).toBeVisible();
   expect(screen.getByText("alpha", { exact: true }).elements()).toHaveLength(1);
   await expect.element(screen.getByText("No parts yet")).toBeVisible();
-  await expect.element(screen.getByText(/^0 parts in 0 waves · updated /)).toBeVisible();
-  await expect.element(screen.getByText("Unknown", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Nothing", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText(/^0 of 0 merged · Spend unknown · updated /)).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Wave ");
+  expect(screen.container.textContent).not.toContain("Running now");
 });
 
 it("opens waves by state until the user toggles each wave independently", async () => {
@@ -1348,7 +1751,8 @@ it("words the headline from the decisions still unanswered, then falls back to t
     )
     .toBeVisible();
 
-  await group.getByRole("button", { name: "Keep receipts" }).click();
+  // The first answer's toast now covers this row's right edge, so a pointer click is intercepted.
+  await clickWithFakeTimers(group.getByRole("button", { name: "Keep receipts" }));
   await expect
     .element(screen.getByText("Waiting for the next wave to open.", { exact: true }))
     .toBeVisible();
@@ -1367,6 +1771,56 @@ it("turns answering off while the board is paused", async () => {
   await screen.rerender(env.ui([decision()]));
   await expect.element(group.getByRole("button", { name: "Keep checkout" })).toBeEnabled();
 });
+
+it("keeps a part waiting until its last decision is answered and restores it on undo", async () => {
+  using env = setup();
+  await using screen = await render(env.ui([decision(), { ...anotherDecision(), part: "part-a" }]));
+  using _timers = fakeTimers();
+  const waiting = screen.getByRole("img", { name: "2 parts: 1 waiting on you, 1 not started" });
+  const clear = screen.getByRole("img", { name: "2 parts: 2 not started" });
+  await expect.element(waiting).toBeVisible();
+  await clickWithFakeTimers(screen.getByRole("button", { name: "Keep checkout" }));
+  await expect.element(waiting).toBeVisible();
+  await clickWithFakeTimers(screen.getByRole("button", { name: "Keep receipts" }));
+  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(clear).toBeVisible();
+  await clickWithFakeTimers(page.getByRole("button", { name: "Undo" }).last());
+  await expect.element(waiting).toBeVisible();
+  await expect.element(clear).not.toBeInTheDocument();
+});
+
+it.each([
+  { refresh: "still open", resolved: false, label: "2 parts: 1 waiting on you, 1 not started" },
+  { refresh: "resolved", resolved: true, label: "2 parts: 2 not started" },
+])(
+  "shows waiting for an unconfirmed answer before the board refreshes as $refresh",
+  async ({ resolved, label }) => {
+    using env = setup();
+    const item = decision();
+    await using screen = await render(env.ui([item]));
+    using _timers = fakeTimers();
+    const waiting = screen.getByRole("img", { name: "2 parts: 1 waiting on you, 1 not started" });
+    await expect.element(waiting).toBeVisible();
+    await clickWithFakeTimers(screen.getByRole("button", { name: "Keep checkout" }));
+    await act(() => vi.advanceTimersByTime(6000));
+    await expect.element(screen.getByRole("img", { name: "2 parts: 2 not started" })).toBeVisible();
+    await screen.rerender(env.ui([item], now, true, { status: "unavailable" }));
+    await expect.element(waiting).toBeVisible();
+    await screen.rerender(env.ui(resolved ? [] : [item]));
+    await expect.element(screen.getByRole("img", { name: label })).toBeVisible();
+    const answer = screen.getByRole("button", { name: "Keep checkout" });
+    await expect.element(answer).not.toBeInTheDocument();
+    await act(() => env.calls[0]!.resolve(Effect.interrupt));
+    await expect.element(screen.getByRole("img", { name: label })).toBeVisible();
+    if (!resolved) {
+      await expect.element(answer).toBeVisible();
+      await clickWithFakeTimers(answer);
+      await expect
+        .element(screen.getByRole("img", { name: "2 parts: 2 not started" }))
+        .toBeVisible();
+    }
+  },
+);
 
 it.each([
   ["2026-11-21T09:04:00Z", "Checkout retries · Continues with Skip checkout in 2 minutes"],
@@ -1542,7 +1996,7 @@ it("settles two answers independently when their results arrive in reverse order
   const group = screen.getByRole("region", { name: "Needs you" });
 
   await group.getByRole("button", { name: "Keep checkout" }).click();
-  await group.getByRole("button", { name: "Keep receipts" }).click();
+  await clickWithFakeTimers(group.getByRole("button", { name: "Keep receipts" }));
   await act(() => vi.advanceTimersByTime(6000));
   expect(env.answer).toHaveBeenCalledTimes(2);
   expect(env.answer).toHaveBeenNthCalledWith(2, expect.anything(), {

@@ -12,7 +12,6 @@ import {
   type PluginInitiativeGate,
   type PluginInitiativeHeadline,
   type PluginInitiativeMergeRequest,
-  type PluginInitiativePart,
   type PluginInitiativePhase,
   type PluginInitiativeWave,
   type PluginLiveState,
@@ -138,6 +137,13 @@ export interface SpendView {
   readonly tone: "error" | "warning" | null;
 }
 
+/** Warns from 80% of the ceiling and errors from 100%; no ceiling to divide by means no tone. */
+export function spendTone(usd: number, ceilingUsd: number): SpendView["tone"] {
+  if (ceilingUsd <= 0) return null;
+  const ratio = usd / ceilingUsd;
+  return ratio >= 1 ? "error" : ratio >= 0.8 ? "warning" : null;
+}
+
 export function spendView(spend: PluginInitiativeBoard["spend"]): SpendView {
   const { state, ceilingUsd } = spend;
   const usd = state === "unknown" ? null : spend.usd;
@@ -152,12 +158,8 @@ export function spendView(spend: PluginInitiativeBoard["spend"]): SpendView {
     value,
     ceiling,
     fill: Math.min(100, ratio * 100),
-    tone: ratio >= 1 ? "error" : ratio >= 0.8 ? "warning" : null,
+    tone: spendTone(usd, ceilingUsd),
   };
-}
-
-export function settledFill({ settled, total }: PluginInitiativeBoard["parts"]): number | null {
-  return total === 0 ? null : (settled / total) * 100;
 }
 
 export function mergeRequestLabel({ number, ref }: PluginInitiativeMergeRequest): string {
@@ -177,12 +179,6 @@ export function previousWave(
   number: number,
 ): PluginInitiativeWave | null {
   return board.waves.find((wave) => wave.number === number - 1) ?? null;
-}
-
-export function runningParts(board: PluginInitiativeBoard): ReadonlyArray<PluginInitiativePart> {
-  return board.waves.flatMap(({ parts }) =>
-    parts.filter(({ status }) => status === "running" || status === "gating"),
-  );
 }
 
 const SETTLED_STATUSES: ReadonlySet<string> = new Set(["gate-pass", "mr-open", "merged"]);

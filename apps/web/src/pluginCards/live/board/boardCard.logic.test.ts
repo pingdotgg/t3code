@@ -1,5 +1,7 @@
 import {
   EnvironmentId,
+  ProviderDriverKind,
+  type PluginAgentRun,
   type PluginBoardCard,
   type PluginLiveInitiative,
   type PluginRun,
@@ -7,7 +9,9 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { AgentModelCatalog } from "../agentModels.logic";
 import {
+  boardCardAgentsLine,
   boardCardSpend,
   boardCardStatus,
   boardCardWaitsOnYou,
@@ -77,6 +81,7 @@ function card(overrides: Partial<BoardLaneCard> = {}): BoardLaneCard {
     run: null,
     waitingDecisions: 0,
     initiativeSpendUsd: null,
+    agentsRunning: [],
     checkout: null,
     repoRoots: [],
     ...overrides,
@@ -502,6 +507,55 @@ describe("boardCardSpend", () => {
     "%s",
     (_name, fields, expected) => {
       expect(boardCardSpend(card(fields))).toStrictEqual(expected);
+    },
+  );
+});
+
+describe("boardCardAgentsLine", () => {
+  const catalog: AgentModelCatalog = [
+    {
+      driverKind: ProviderDriverKind.make("claudeAgent"),
+      models: [
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", aliases: ["opus"] },
+        { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", aliases: ["sonnet"] },
+      ],
+    },
+    {
+      driverKind: ProviderDriverKind.make("codex"),
+      models: [{ slug: "gpt-6.2-sol", name: "GPT-6.2 Sol" }],
+    },
+  ];
+  const run = (
+    engine: string,
+    model: string | null,
+    role: PluginAgentRun["role"] = "executor",
+  ): PluginAgentRun => ({ engine, model, role, part: null });
+  const line = (agentsRunning: ReadonlyArray<PluginAgentRun>) =>
+    boardCardAgentsLine(card({ agentsRunning }), catalog);
+
+  it.each([
+    ["no agents", [], null],
+    ["one agent", [run("claude", "opus", "driver")], "1 agent · Opus"],
+    [
+      "four agents grouped by model, most first",
+      [
+        run("codex", "gpt-6.2-sol", "reviewer"),
+        run("claude", "claude-opus-5-5"),
+        run("claude", "claude-sonnet-5-5", "driver"),
+        run("claude", "claude-opus-5-5", "fixer"),
+      ],
+      "4 agents · Opus ×2, Sonnet, Sol",
+    ],
+    [
+      "two agents of different models keep a count of one each",
+      [run("claude", "sonnet"), run("claude", "opus")],
+      "2 agents · Opus, Sonnet",
+    ],
+    ["an agent with no recorded model", [run("claude", null)], "1 agent · Claude"],
+  ] satisfies Array<[string, ReadonlyArray<PluginAgentRun>, string | null]>)(
+    "%s",
+    (_name, agents, text) => {
+      expect(line(agents)).toBe(text);
     },
   );
 });

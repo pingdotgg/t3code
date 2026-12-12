@@ -26,6 +26,7 @@ import {
   summaryOf,
 } from "../sources/dispatchWaveSnapshot.ts";
 import { spendOf } from "./dispatchLiveSummary.ts";
+import { type AgentSeat, agentRunsSoFar, runningAgents } from "./initiativeAgents.ts";
 
 export interface PartRecords {
   readonly branch: string | null;
@@ -47,6 +48,10 @@ export interface InitiativeBoardInputs {
   readonly records: ReadonlyMap<string, PartRecords>;
   /** Already filtered to this initiative. */
   readonly openDecisions: ReadonlyArray<DispatchDecisionRecord>;
+  readonly parts: ReadonlyArray<DispatchLivePart>;
+  readonly seats: ReadonlyArray<AgentSeat>;
+  readonly costKeys: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly complete: boolean;
 }
 
 type LedgerPart = DispatchInitiativeState["parts"][number];
@@ -60,7 +65,7 @@ const LEDGER_STATUSES: ReadonlySet<string> = new Set<PluginInitiativePartStatus>
   "mr-open",
   "merged",
 ]);
-const UNSTARTED_STATUSES: ReadonlySet<string> = new Set(["planned", "briefed", "specced"]);
+export const UNSTARTED_STATUSES: ReadonlySet<string> = new Set(["planned", "briefed", "specced"]);
 const WAITING_STATUSES: ReadonlySet<string> = new Set([...UNSTARTED_STATUSES, "queued"]);
 const FAILED_CHECK_STATES: ReadonlySet<string> = new Set(["FAIL", "BLOCKED"]);
 const MAX_MR_REF = 120;
@@ -351,6 +356,7 @@ export function buildInitiativeBoard(
       ...(registry === null ? { usd: null, state: "unknown" as const } : spendOf(registry)),
       ceilingUsd: inputs.ceilingUsd,
     },
+    agents: { running: runningAgents(inputs), soFar: agentRunsSoFar(inputs) },
     currentWave: plan.current,
     waves,
     needsYou,

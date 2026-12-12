@@ -1,17 +1,16 @@
-import type { PluginInitiativeBoard, PluginInitiativeHeadline } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import type {
+  EnvironmentId,
+  PluginInitiativeBoard,
+  PluginInitiativeHeadline,
+} from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react";
 import { CloudOffIcon } from "lucide-react";
 
-import { UsageRow } from "~/components/chat/ThreadDetailsUsage";
 import { formatElapsedDurationLabel } from "~/timestampFormat";
 
-import {
-  headlineWithoutDecisions,
-  partTitle,
-  runningParts,
-  settledFill,
-  spendView,
-} from "./board.logic";
+import { useAgentModelCatalog } from "../agentModels.logic";
+import { headlineWithoutDecisions, partTitle, spendView } from "./board.logic";
+import { PartsBar, RunningNow, RunsSoFar } from "./InitiativeSummary";
 
 export interface OpenDecisions {
   readonly count: number;
@@ -78,109 +77,104 @@ function headlineText(
 }
 
 export function BoardHeader({
+  environmentId,
   board,
   decisions,
+  answered,
   now,
   paused,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly board: PluginInitiativeBoard;
   readonly decisions: OpenDecisions;
+  readonly answered: ReadonlySet<string>;
   readonly now: string;
   readonly paused: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const catalog = useAgentModelCatalog(environmentId);
   const nowMs = Date.parse(now);
   const started =
-    board.startedAt === null ? "" : formatElapsedDurationLabel(board.startedAt, nowMs);
-  const updated = formatElapsedDurationLabel(board.asOf, nowMs);
+    board.startedAt === null ? "" : formatElapsedDurationLabel(board.startedAt, nowMs, m);
+  const updated = formatElapsedDurationLabel(board.asOf, nowMs, m);
+  const justNow = gt("just now");
   const waveCount = board.waves.length;
-  const { settled, total } = board.parts;
+  const merged = board.waves.reduce(
+    (count, { parts }) => count + parts.filter(({ status }) => status === "merged").length,
+    0,
+  );
   const spend = spendView(board.spend);
-  const partsValue = gt("{settled} of {total}", { settled, total });
   const spendValue =
     spend.value === null
-      ? gt("Unknown")
+      ? gt("Spend unknown")
       : spend.ceiling === null
         ? spend.value
         : gt("{value} of {ceiling}", { value: spend.value, ceiling: spend.ceiling });
-  const spendState = {
-    exact: gt("Exact"),
-    estimated: gt("Estimated"),
-    incomplete: gt("Incomplete"),
-    unknown: gt("Unknown"),
-  }[board.spend.state];
-  const runningTitles = runningParts(board).map(({ title, id }) => title || id);
-  const [firstRunning] = runningTitles;
-  const runningValue =
-    firstRunning === undefined
-      ? gt("Nothing")
-      : runningTitles.length === 1
-        ? firstRunning
-        : gt("{title} and {count, plural, one {# more part} other {# more parts}}", {
-            title: firstRunning,
-            count: runningTitles.length - 1,
-          });
+  const beforeSpend = [
+    waveCount > 0
+      ? gt("Wave {current} of {total}", { current: board.currentWave, total: waveCount })
+      : null,
+    gt("{merged} of {total} merged", { merged, total: board.parts.total }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const afterSpend = [
+    started === ""
+      ? null
+      : started === justNow
+        ? gt("started just now")
+        : gt("started {age} ago", { age: started }),
+    updated === ""
+      ? null
+      : updated === justNow
+        ? gt("updated just now")
+        : gt("updated {age} ago", { age: updated }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const agents = board.agents;
 
   return (
-    <header className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1 px-2.5">
+    <header className="flex flex-col gap-3 px-2.5">
+      <div className="flex flex-col gap-1">
         <h2 className="text-sm leading-relaxed font-medium text-foreground">
           {headlineText(board, board.headline, decisions, gt)}
         </h2>
-        <p className="text-xs text-muted-foreground">
-          {gt(
-            "{parts, plural, one {# part} other {# parts}} in {waves, plural, one {# wave} other {# waves}}",
-            {
-              parts: total,
-              waves: waveCount,
-            },
-          )}
-          {started === ""
-            ? null
-            : started === "just now"
-              ? gt(" · started just now")
-              : gt(" · started {age} ago", { age: started })}
-          {updated === ""
-            ? null
-            : updated === "just now"
-              ? gt(" · updated just now")
-              : gt(" · updated {age} ago", { age: updated })}
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {beforeSpend} ·{" "}
+          <span
+            className={
+              spend.tone === "error"
+                ? "text-error-foreground"
+                : spend.tone === "warning"
+                  ? "text-warning-foreground"
+                  : undefined
+            }
+          >
+            {spendValue}
+          </span>
+          {afterSpend === "" ? null : ` · ${afterSpend}`}
         </p>
         {paused ? (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <CloudOffIcon aria-hidden className="size-3.5 shrink-0" />
-            {updated === "just now"
+            {updated === justNow
               ? gt("Updates paused: showing the board as of just now")
-              : gt("Updates paused: showing the board as of {age} ago", { age: updated })}
+              : updated === ""
+                ? gt("Updates paused: showing the last board")
+                : gt("Updates paused: showing the board as of {age} ago", { age: updated })}
           </p>
         ) : null}
       </div>
-      <div className="grid max-w-md grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        <UsageRow
-          label={gt("Parts settled")}
-          fill={settledFill(board.parts)}
-          tone={null}
-          value={partsValue}
-          tooltip={gt("{settled} of {total, plural, one {# part} other {# parts}} settled", {
-            settled,
-            total,
-          })}
-        />
-        <UsageRow
-          label={gt("Spend")}
-          fill={spend.fill}
-          tone={spend.tone}
-          value={spendValue}
-          tooltip={spendState}
-        />
-        <UsageRow
-          label={gt("Running")}
-          fill={null}
-          tone={null}
-          value={runningValue}
-          ariaValue={runningTitles.join(", ") || runningValue}
-          tooltip={runningTitles.join(", ") || runningValue}
-        />
+      <div className="flex max-w-2xl flex-col gap-2.5 empty:hidden">
+        <PartsBar board={board} answered={answered} paused={paused} />
+        {agents ? (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <RunningNow running={agents.running} waves={board.waves} catalog={catalog} />
+            {agents.soFar === null ? null : <RunsSoFar soFar={agents.soFar} catalog={catalog} />}
+          </div>
+        ) : null}
       </div>
     </header>
   );

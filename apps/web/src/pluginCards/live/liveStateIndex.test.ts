@@ -1,6 +1,7 @@
 import {
   ThreadId,
   type OrchestrationV2ThreadShell,
+  type PluginAgentRun,
   type PluginInitiativeBoard,
   type PluginInitiativeDecision,
   type PluginLiveChild,
@@ -254,11 +255,20 @@ it("cliSessionForThread finds the thread's terminal session, and none from an ol
   expect(cliSessionForThread(null, t("x"))).toBeNull();
 });
 
+const agentRun = (role: PluginAgentRun["role"], part: string | null = null): PluginAgentRun => ({
+  engine: "claude",
+  model: "opus",
+  role,
+  part,
+});
+
+const labelled = (metrics: ReturnType<typeof initiativeMetrics>, label: string) =>
+  metrics.find((metric) => metric.label === label)!;
+
 it("metrics for zero parts have no bars and the stated wording", () => {
   expect(initiativeMetrics(initiative())).toMatchObject([
     { label: "Wave 1 of 1", value: "None", fill: null, tone: null },
-    { label: "Runs settled", value: "None", fill: null, tone: null },
-    { label: "Running", value: "0", fill: null, tone: null },
+    { label: "Agents", value: "0 running", fill: null, tone: null },
     { label: "Decisions", value: "None", fill: null, tone: null },
     { label: "Spend", value: "Unknown", fill: null, tone: null },
   ]);
@@ -267,29 +277,131 @@ it("metrics for zero parts have no bars and the stated wording", () => {
 it("metrics omit the wave row for an initiative with no waves", () => {
   const unsplit = initiative({ wave: { current: 0, total: 0, partsSettled: 0, partsTotal: 0 } });
   expect(initiativeMetrics(unsplit).map((metric) => metric.label)).toStrictEqual([
-    "Runs settled",
-    "Running",
+    "Agents",
     "Decisions",
     "Spend",
   ]);
 });
 
-it("metrics show bar shares, running count and open decisions with a warning tone", () => {
+it("the wave row counts merged parts across every wave, not the current wave's settled parts", () => {
   const metrics = initiativeMetrics(
     initiative({
-      wave: { current: 2, total: 3, partsSettled: 1, partsTotal: 4 },
-      settled: { count: 6, total: 8 },
-      running: 2,
-      openDecisions: 3,
+      wave: { current: 2, total: 4, partsSettled: 1, partsTotal: 3 },
+      parts: [
+        { ...part("a", [], 1), status: "merged" },
+        { ...part("b", [], 1), status: "merged" },
+        { ...part("c", [], 2), status: "mr-open" },
+        { ...part("d", [], 2), status: "running" },
+        { ...part("e", [], 3), status: "planned" },
+        { ...part("f", [], 4), status: "queued" },
+        { ...part("g", [], 4), status: "gate-fail" },
+      ],
     }),
   );
-  expect(metrics).toMatchObject([
-    { label: "Wave 2 of 3", value: "1 of 4 parts", fill: 0.25 },
-    { label: "Runs settled", value: "6 of 8", fill: 0.75 },
-    { label: "Running", value: "2" },
-    { label: "Decisions", value: "3 open", tone: "warning" },
-    { label: "Spend" },
-  ]);
+  expect(labelled(metrics, "Wave 2 of 4")).toMatchObject({
+    value: "2 of 7 merged",
+    fill: 2 / 7,
+    tone: null,
+    tooltip: "2 merged · 1 in review · 2 in progress · 2 not started",
+  });
+});
+
+it("the wave tooltip names only the buckets that have parts", () => {
+  const metrics = initiativeMetrics(
+    initiative({
+      parts: [
+        { ...part("a", [], 1), status: "gate-pass" },
+        { ...part("b", [], 1), status: "gating" },
+      ],
+    }),
+  );
+  expect(labelled(metrics, "Wave 1 of 1").tooltip).toBe("1 in review · 1 in progress");
+  expect(labelled(metrics, "Wave 1 of 1").value).toBe("0 of 2 merged");
+  expect(labelled(metrics, "Wave 1 of 1").fill).toBe(0);
+});
+
+it("agents count the running list when the server sends one, and the running number otherwise", () => {
+  const withList = initiativeMetrics(
+    initiative({
+      running: 9,
+      agents: {
+        running: [agentRun("driver"), agentRun("executor", "p1"), agentRun("reviewer", "p1")],
+        soFar: null,
+      },
+    }),
+  );
+  expect(labelled(withList, "Agents")).toMatchObject({
+    value: "3 running",
+    fill: null,
+    tone: null,
+    agents: [agentRun("driver"), agentRun("executor", "p1"), agentRun("reviewer", "p1")],
+  });
+
+  const emptyList = initiativeMetrics(
+    initiative({ running: 2, agents: { running: [], soFar: null } }),
+  );
+  expect(labelled(emptyList, "Agents").value).toBe("0 running");
+
+  const noList = labelled(initiativeMetrics(initiative({ running: 2 })), "Agents");
+  expect(noList.value).toBe("2 running");
+  expect(noList.tooltip).toBe("Agents working right now");
+  expect(noList.agents).toBeUndefined();
+});
+
+it("the Runs settled and Running rows are gone", () => {
+  const labels = initiativeMetrics(initiative({ running: 2, settled: { count: 6, total: 8 } })).map(
+    ({ label }) => label,
+  );
+  expect(labels).not.toContain("Runs settled");
+  expect(labels).not.toContain("Running");
+});
+
+it("decisions keep their open count and warning tone", () => {
+  const metrics = initiativeMetrics(initiative({ openDecisions: 3 }));
+  expect(labelled(metrics, "Decisions")).toMatchObject({
+    value: "3 open",
+    tone: "warning",
+    tooltip: "Decisions waiting for an answer",
+  });
+});
+
+it.each([
+  ["under the ceiling", 84, 600, "estimated", "~$84.00 of $600.00", 0.14, null],
+  ["just under 80% of the ceiling", 79, 100, "exact", "$79.00 of $100.00", 0.79, null],
+  ["at 80% of the ceiling", 80, 100, "exact", "$80.00 of $100.00", 0.8, "warning"],
+  ["just under the ceiling", 99, 100, "exact", "$99.00 of $100.00", 0.99, "warning"],
+  ["at the ceiling", 600, 600, "exact", "$600.00 of $600.00", 1, "error"],
+  ["a cent over the ceiling", 600.01, 600, "exact", "$600.01 of $600.00", 1, "error"],
+  ["far over the ceiling", 750, 600, "estimated", "~$750.00 of $600.00", 1, "error"],
+  ["no spend yet", 0, 600, "exact", "$0.00 of $600.00", 0, null],
+  ["spend with no ceiling to divide by", 5, 0, "exact", "$5.00 of $0.00", null, null],
+] as const)("spend %s reads %s", (_name, usd, ceilingUsd, state, value, fill, tone) => {
+  expect(
+    labelled(initiativeMetrics(initiative({ spend: { usd, state, ceilingUsd } })), "Spend"),
+  ).toMatchObject({ value, fill, tone });
+});
+
+it("spend with a ceiling but no amount reads Unknown without a bar", () => {
+  expect(
+    labelled(
+      initiativeMetrics(initiative({ spend: { usd: null, state: "unknown", ceilingUsd: 600 } })),
+      "Spend",
+    ),
+  ).toMatchObject({ value: "Unknown", fill: null, tone: null, tooltip: "Unknown" });
+});
+
+it("spend without a ceiling keeps the plain amount, and a null ceiling is the same", () => {
+  for (const spend of [
+    { usd: 12.345, state: "estimated" },
+    { usd: 12.345, state: "estimated", ceilingUsd: null },
+  ] as const) {
+    expect(labelled(initiativeMetrics(initiative({ spend })), "Spend")).toMatchObject({
+      value: "~$12.35",
+      fill: null,
+      tone: null,
+      tooltip: "Estimated",
+    });
+  }
 });
 
 // The initiative block's copy passes through the resolver; counts and money stay as computed.
@@ -298,32 +410,29 @@ const marked = ((message, variables) => `⟦${m(message, variables)}⟧`) as Mes
 it("metrics take their copy from the resolver", () => {
   const busy = initiative({
     wave: { current: 2, total: 3, partsSettled: 1, partsTotal: 4 },
-    settled: { count: 6, total: 8 },
     running: 2,
     openDecisions: 3,
-    spend: { usd: 12.345, state: "estimated" },
+    parts: [
+      { ...part("a", [], 1), status: "merged" },
+      { ...part("b", [], 2), status: "running" },
+    ],
+    spend: { usd: 12.345, state: "estimated", ceilingUsd: 100 },
   });
   expect(initiativeMetrics(busy, marked)).toMatchObject([
     {
       label: "⟦Wave 2 of 3⟧",
-      value: "⟦1 of 4 parts⟧",
-      tooltip: "⟦Parts settled in wave 2 of 3⟧",
+      value: "⟦1 of 2 merged⟧",
+      tooltip: "⟦1 merged⟧ · ⟦1 in progress⟧",
     },
-    {
-      label: "⟦Runs settled⟧",
-      value: "⟦6 of 8⟧",
-      tooltip: "⟦Runs settled out of all runs started⟧",
-    },
-    { label: "⟦Running⟧", value: "2", tooltip: "⟦Runs working right now⟧" },
+    { label: "⟦Agents⟧", value: "⟦2 running⟧", tooltip: "⟦Agents working right now⟧" },
     { label: "⟦Decisions⟧", value: "⟦3 open⟧", tooltip: "⟦Decisions waiting for an answer⟧" },
-    { label: "⟦Spend⟧", value: "~$12.35", tooltip: "⟦Estimated⟧" },
+    { label: "⟦Spend⟧", value: "⟦~$12.35 of $100.00⟧", tooltip: "⟦Estimated⟧" },
   ]);
 
   const idle = initiative({ wave: { current: 1, total: 1, partsSettled: 0, partsTotal: 1 } });
   expect(initiativeMetrics(idle, marked).map(({ value, tooltip }) => [value, tooltip])).toEqual([
-    ["⟦0 of 1 part⟧", "⟦Parts settled in wave 1 of 1⟧"],
-    ["⟦None⟧", "⟦Runs settled out of all runs started⟧"],
-    ["0", "⟦Runs working right now⟧"],
+    ["⟦None⟧", "⟦None⟧"],
+    ["⟦0 running⟧", "⟦Agents working right now⟧"],
     ["⟦None⟧", "⟦Decisions waiting for an answer⟧"],
     ["⟦Unknown⟧", "⟦Unknown⟧"],
   ]);

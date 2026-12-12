@@ -29,7 +29,9 @@ import { cn } from "~/lib/utils";
 import { runsAtoms } from "~/rpc/runs";
 import { formatElapsedDurationLabel } from "~/timestampFormat";
 
+import { useAgentModelCatalog } from "../agentModels.logic";
 import {
+  boardCardAgentsLine,
   boardCardSpend,
   boardCardStatus,
   boardCardWaitsOnYou,
@@ -214,7 +216,10 @@ export function BoardCard({
   readonly onClose: (card: BoardLaneCard, kind: "done" | "dropped") => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const laneLabels = useBoardLaneLabels();
+  const catalog = useAgentModelCatalog(card.environmentId);
+  const agentsLine = boardCardAgentsLine(card, catalog, messages);
   const canMove =
     useAtomValue(runsAtoms.moveBoardInitiative.permissionAtom(card.environmentId)) === true;
   const canClose =
@@ -277,6 +282,15 @@ export function BoardCard({
           </>
         )}
       </span>
+      {agentsLine === null ? null : (
+        <span
+          // oxlint-disable-next-line t3code/no-native-title-tooltip -- a tooltip wrapper would break the single-height truncated line; the full text is the hover fallback
+          title={agentsLine}
+          className="mt-0.5 block min-w-0 truncate text-xs text-secondary-label tabular-nums"
+        >
+          {agentsLine}
+        </span>
+      )}
       {card.movedItselfFrom === null ? null : (
         <span className="mt-1.5 flex items-start gap-1 text-2xs text-muted-foreground">
           {gt("→ Moved itself from {lane}", { lane: laneLabels[card.movedItselfFrom] })}

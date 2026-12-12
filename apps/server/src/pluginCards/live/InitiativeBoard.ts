@@ -18,14 +18,17 @@ import { type DispatchInitiativeState, readInitiativeState } from "../dispatch/i
 import { DispatchLiveInitiative, dispatchInitiativesRoot } from "../dispatch/liveRegistry.ts";
 import {
   partWorktree,
+  readPairSummary,
   readSpecPhases,
-  readSpendCeiling,
   readWorktreeBranch,
 } from "../dispatch/partRecords.ts";
-import { DispatchLiveSnapshot, type DispatchLivePart } from "../sources/dispatchWaveSnapshot.ts";
-import { runLocalJson } from "../sources/shared/runLocal.ts";
 import { isInitiativeSlug } from "./dispatchLiveSummary.ts";
-import { buildInitiativeBoard, type PartRecords } from "./initiativeBoardSummary.ts";
+import {
+  buildInitiativeBoard,
+  type PartRecords,
+  UNSTARTED_STATUSES,
+} from "./initiativeBoardSummary.ts";
+import { makeWaveLiveReader } from "./waveLiveReader.ts";
 
 export class InitiativeBoard extends Context.Service<
   InitiativeBoard,
@@ -51,16 +54,10 @@ const PAIR_RECORD_FILE = "record.json";
 const CHANGE_QUIET_PERIOD = Duration.millis(250);
 // A run's process exiting touches no watched file, so liveness is re-read on a timer.
 const RECHECK_INTERVAL = Duration.seconds(30);
-const DP_TIMEOUT = Duration.seconds(15);
-const WAVE_LIVE_CONCURRENCY = 4;
-const STAMPED_WAVE_FILE = /^wave-run-.+\.json/;
 const WATCHED_WAVE_FILE = /^wave-run-\d+\.json(\.gate|\.alive)?$/;
 const ACTIVE_STATUSES: ReadonlySet<string> = new Set(["running", "gating"]);
 
 const decodeRegistry = Schema.decodeUnknownOption(Schema.fromJsonString(DispatchLiveInitiative));
-const decodeAliveMarker = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ pid: Schema.Number })),
-);
 
 const sourceFailed = new PluginCardError({ reason: "source-failed" });
 
@@ -71,12 +68,6 @@ interface CachedLedger {
   readonly size: number | null;
   readonly mtime: number | null;
   readonly state: DispatchInitiativeState;
-}
-
-interface CachedWaveLive {
-  /** `null` until `dp wave live` has succeeded for the worktree, so a failed read is retried. */
-  readonly stamp: string | null;
-  readonly parts: ReadonlyArray<DispatchLivePart>;
 }
 
 interface WatchedCheckouts {
@@ -112,34 +103,6 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
       ),
     );
 
-  const isPidAlive = Effect.fnUntraced(function* (marker: string, procPresent: boolean) {
-    const text = yield* fs.readFileString(marker).pipe(Effect.option);
-    const pid = Option.flatMap(text, decodeAliveMarker);
-    if (Option.isNone(pid)) return "?";
-    if (!procPresent) return "+";
-    const exists = yield* fs
-      .exists(path.join(options.procRoot, String(pid.value.pid)))
-      .pipe(Effect.orElseSucceed(() => true));
-    return exists ? "+" : "-";
-  });
-
-  const waveRunStamp = Effect.fn("InitiativeBoard.waveRunStamp")(function* (
-    worktree: string,
-    procPresent: boolean,
-  ) {
-    const work = path.join(worktree, ".claude", "work");
-    const names = yield* fs.readDirectory(work).pipe(Effect.orElseSucceed(() => []));
-    const rows: Array<string> = [];
-    for (const name of names.filter((entry) => STAMPED_WAVE_FILE.test(entry)).toSorted()) {
-      const file = path.join(work, name);
-      const info = yield* fs.stat(file).pipe(Effect.option);
-      if (Option.isNone(info) || info.value.type !== "File") continue;
-      const alive = name.endsWith(".alive") ? yield* isPidAlive(file, procPresent) : "";
-      rows.push(`${name}:${Number(info.value.size)}:${mtimeOf(info.value)}${alive}`);
-    }
-    return rows.join("\n");
-  });
-
   const openSubscription = Effect.fn("InitiativeBoard.subscribe")(function* (slug: string) {
     if (!isInitiativeSlug(slug)) return yield* sourceFailed;
     const initiativeDir = path.join(root, slug);
@@ -149,7 +112,7 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
 
     const registryPath = path.join(root, ".live", `${slug}.json`);
     let ledger: CachedLedger | null = null;
-    let waveLive: ReadonlyMap<string, CachedWaveLive> = new Map();
+    const waveLive = yield* makeWaveLiveReader({ procRoot: options.procRoot });
     const specPhases = new Map<string, SpecPhases>();
     let registryWarned = false;
     const watched = yield* SubscriptionRef.make<WatchedCheckouts>({
@@ -189,48 +152,6 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
       return state;
     });
 
-    const readWaveLive = Effect.fn("InitiativeBoard.readWaveLive")(function* (
-      worktrees: ReadonlyArray<string>,
-    ) {
-      const procPresent = yield* fs
-        .exists(options.procRoot)
-        .pipe(Effect.orElseSucceed(() => false));
-      const next = new Map<string, CachedWaveLive>();
-      yield* Effect.forEach(
-        worktrees,
-        Effect.fnUntraced(function* (worktree) {
-          const stamp = yield* waveRunStamp(worktree, procPresent);
-          const cached = waveLive.get(worktree);
-          if (cached !== undefined && cached.stamp === stamp) {
-            next.set(worktree, cached);
-            return;
-          }
-          if (stamp === "") {
-            next.set(worktree, { stamp, parts: [] });
-            return;
-          }
-          const snapshot = yield* runLocalJson(DispatchLiveSnapshot, {
-            command: "dp",
-            args: ["wave", "live", "--dir", worktree, "--json"],
-            cwd: worktree,
-            timeout: DP_TIMEOUT,
-          });
-          if (snapshot === null) {
-            yield* Effect.logWarning("dp wave live is unreadable for a part worktree", {
-              slug,
-              worktree,
-            });
-            next.set(worktree, cached ?? { stamp: null, parts: [] });
-            return;
-          }
-          next.set(worktree, { stamp, parts: snapshot.parts });
-        }),
-        { concurrency: WAVE_LIVE_CONCURRENCY, discard: true },
-      );
-      waveLive = next;
-      return next;
-    });
-
     const readSpec = Effect.fnUntraced(function* (worktree: string, partId: string) {
       const key = path.join(worktree, ".claude", "plans", `${partId}.md`);
       const cached = specPhases.get(key);
@@ -244,7 +165,7 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
       const registry = yield* readRegistry;
       const state = yield* readLedger;
       if (state === null) return null;
-      const ceilingUsd = yield* readSpendCeiling(root, slug);
+      const pair = yield* readPairSummary(root, slug);
 
       const located = yield* Effect.forEach(state.parts, (part) =>
         partWorktree({
@@ -258,12 +179,12 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
       const worktrees = [
         ...new Set(located.flatMap(({ worktree }) => (worktree === null ? [] : [worktree]))),
       ].toSorted();
-      const live = yield* readWaveLive(worktrees);
+      const live = yield* waveLive.read(worktrees);
 
       const records = new Map<string, PartRecords>();
       for (const { part, worktree } of located) {
         if (worktree === null) continue;
-        const entries = (live.get(worktree)?.parts ?? []).filter((entry) => entry.part === part.id);
+        const entries = (live.get(worktree) ?? []).filter((entry) => entry.part === part.id);
         records.set(part.id, {
           branch: yield* readWorktreeBranch(worktree),
           waveLive: entries,
@@ -282,13 +203,28 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
         .flat()
         .filter((record) => record.state === "open" && record.initiative === slug);
 
+      const registryParts = Object.entries(registry?.parts ?? {});
       const board = buildInitiativeBoard({
         slug,
         state,
         registry,
-        ceilingUsd,
+        ceilingUsd: pair?.ceilingUsd ?? null,
         records,
         openDecisions,
+        parts: [...records.values()]
+          .flatMap((record) => record.waveLive)
+          .filter((entry) => !entry.initiative || entry.initiative === slug),
+        seats:
+          pair?.seats.map((seat) => ({ ...seat, open: seat.open && seat.sessionId !== null })) ??
+          [],
+        costKeys: new Map(
+          registryParts.map(([part, record]) => [part, Object.keys(record.costByChild ?? {})]),
+        ),
+        complete:
+          registryParts.length > 0 &&
+          located.every(
+            ({ part, worktree }) => UNSTARTED_STATUSES.has(part.status) || worktree !== null,
+          ),
       });
       yield* SubscriptionRef.set(watched, {
         workDirs: worktrees.map((worktree) => path.join(worktree, ".claude", "work")),

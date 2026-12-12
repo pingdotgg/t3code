@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2ThreadShell,
+  PluginAgentRun,
   PluginInitiativeBoard,
   PluginInitiativeDecision,
   PluginLiveCliSession,
@@ -12,13 +13,18 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
+import { spendTone } from "./board/board.logic";
+import { PART_BUCKET_ORDER, partBucket, partBucketLabel } from "./initiativeProgress.logic";
+
 export interface InitiativeMetric {
   readonly label: string;
   readonly value: string;
   /** Share from 0 to 1 for a bar, or null for a plain value. */
   readonly fill: number | null;
-  readonly tone: "warning" | null;
+  readonly tone: "error" | "warning" | null;
   readonly tooltip: string;
+  /** Set only when the server sent the list; the section lists these in the row's tooltip. */
+  readonly agents?: ReadonlyArray<PluginAgentRun>;
 }
 
 export interface InitiativeNeedsYouItem extends PluginInitiativeDecision {
@@ -103,74 +109,69 @@ function spendMetric(
   resolve: MessageResolver,
 ): InitiativeMetric {
   const approximate = spend.state === "estimated" || spend.state === "incomplete";
+  const { usd, ceilingUsd = null } = spend;
+  const amount = usd === null ? null : `${approximate ? "~" : ""}$${usd.toFixed(2)}`;
+  const value =
+    amount === null
+      ? resolve(msg("Unknown", { $context: "a spend total with no value" }))
+      : ceilingUsd === null
+        ? amount
+        : resolve(
+            msg("{spent} of {ceiling}", { spent: amount, ceiling: `$${ceilingUsd.toFixed(2)}` }),
+          );
   return {
     label: resolve(msg("Spend", { $context: "noun, money spent on runs" })),
-    value:
-      spend.usd === null
-        ? resolve(msg("Unknown", { $context: "a spend total with no value" }))
-        : `${approximate ? "~" : ""}$${spend.usd.toFixed(2)}`,
-    fill: null,
-    tone: null,
+    value,
+    fill: usd !== null && ceilingUsd !== null ? share(usd, ceilingUsd) : null,
+    tone: usd !== null && ceilingUsd !== null ? spendTone(usd, ceilingUsd) : null,
     tooltip: resolve(SPEND_TOOLTIPS[spend.state]),
   };
 }
 
-type Wave = PluginLiveInitiative["wave"];
-
-const waveLabel = (wave: Wave, resolve: MessageResolver) =>
+const waveLabel = (wave: PluginLiveInitiative["wave"], resolve: MessageResolver) =>
   resolve(msg("Wave {current} of {total}", { current: wave.current, total: wave.total }));
 
 const noneValue = (resolve: MessageResolver) =>
   resolve(msg("None", { $context: "a metric with nothing to count" }));
 
-const wavePartsValue = (wave: Wave, resolve: MessageResolver) =>
-  wave.partsTotal > 0
-    ? resolve(
-        msg("{settled} of {total, plural, one {{total} part} other {{total} parts}}", {
-          settled: wave.partsSettled,
-          total: wave.partsTotal,
-        }),
-      )
-    : noneValue(resolve);
+function waveMetric(
+  { wave, parts }: PluginLiveInitiative,
+  resolve: MessageResolver,
+): ReadonlyArray<InitiativeMetric> {
+  if (wave.total === 0) return [];
+  const merged = parts.filter(({ status }) => status === "merged").length;
+  const buckets = PART_BUCKET_ORDER.flatMap((bucket) => {
+    const count = parts.filter(({ status }) => partBucket(status, false) === bucket).length;
+    return count > 0 ? [partBucketLabel(bucket, count, resolve)] : [];
+  });
+  return [
+    {
+      label: waveLabel(wave, resolve),
+      value:
+        parts.length > 0
+          ? resolve(msg("{merged} of {total} merged", { merged, total: parts.length }))
+          : noneValue(resolve),
+      fill: share(merged, parts.length),
+      tone: null,
+      tooltip: buckets.length > 0 ? buckets.join(" · ") : noneValue(resolve),
+    },
+  ];
+}
 
 export function initiativeMetrics(
   initiative: PluginLiveInitiative,
   resolve: MessageResolver = m,
 ): ReadonlyArray<InitiativeMetric> {
-  const { wave, settled, running, openDecisions, spend } = initiative;
+  const { running, openDecisions, spend, agents } = initiative;
   return [
-    ...(wave.total === 0
-      ? []
-      : [
-          {
-            label: waveLabel(wave, resolve),
-            value: wavePartsValue(wave, resolve),
-            fill: share(wave.partsSettled, wave.partsTotal),
-            tone: null,
-            tooltip: resolve(
-              msg("Parts settled in wave {current} of {total}", {
-                current: wave.current,
-                total: wave.total,
-              }),
-            ),
-          },
-        ]),
+    ...waveMetric(initiative, resolve),
     {
-      label: resolve(msg("Runs settled")),
-      value:
-        settled.total > 0
-          ? resolve(msg("{count} of {total}", { count: settled.count, total: settled.total }))
-          : noneValue(resolve),
-      fill: share(settled.count, settled.total),
-      tone: null,
-      tooltip: resolve(msg("Runs settled out of all runs started")),
-    },
-    {
-      label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
-      value: `${running}`,
+      label: resolve(msg("Agents", { $context: "noun, the models working on an initiative" })),
+      value: resolve(msg("{count} running", { count: agents?.running.length ?? running })),
       fill: null,
       tone: null,
-      tooltip: resolve(msg("Runs working right now")),
+      tooltip: resolve(msg("Agents working right now")),
+      ...(agents === undefined ? {} : { agents: agents.running }),
     },
     {
       label: resolve(msg("Decisions", { $context: "noun, choices agents ask for" })),
