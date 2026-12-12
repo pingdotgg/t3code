@@ -4583,7 +4583,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
             const size = path === null ? 0 : yield* nativeAudioBytes(path, extension);
             if (path === null || size === 0) {
-              if (recording) return yield* toProtocolError("Could not read voice recording.");
+              if (recording) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail: "Could not read voice recording",
+                  reason: "recording_unreadable",
+                });
+              }
               continue;
             }
             if (recording) {
@@ -4595,8 +4601,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
           // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
           if (audioBytes > 50 * 1024 * 1024) {
-            if (recordingBytes > 50 * 1024 * 1024)
-              return yield* toProtocolError("Voice recordings exceed the 50 MiB audio limit.");
+            if (recordingBytes > 50 * 1024 * 1024) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CODEX_PROVIDER,
+                detail: "Voice recordings exceed the 50 MiB audio limit",
+                reason: "recordings_too_large",
+              });
+            }
             return inputItems.filter(
               (item) => item.type !== "localAudio" || recordingPaths.has(item.path),
             );
