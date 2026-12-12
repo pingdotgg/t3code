@@ -5994,6 +5994,8 @@
   ],
   "ae26cde57e70ff51": [["source"], ": Keine Konten gemeldet."],
   "b8b564f4038a8c82": [["days"], " T. ", ["hours"], " Std."],
+  "67079f04d57a89a6": [["label"], " · Abgelaufen"],
+  "da662099688f1314": "Das nächste Guthaben zum Zurücksetzen ist abgelaufen. Aktualisiere die Limits.",
   "f721d8b0131c9d36": [["label"], " · noch ", ["count"], " · läuft ab in ", ["expires"]],
   "14ee7ef93475b6cf": [["label"], " · noch ", ["count"]],
   "f9caec72d5132aad": "Einlösen",

@@ -5939,6 +5939,8 @@
   ],
   "ae26cde57e70ff51": [["source"], ": nenhuma conta informada."],
   "b8b564f4038a8c82": [["days"], "d ", ["hours"], "h"],
+  "67079f04d57a89a6": [["label"], " · Expirado"],
+  "da662099688f1314": "O próximo crédito de redefinição expirou. Atualize os limites.",
   "f721d8b0131c9d36": [["label"], " · ", ["count"], " restantes · expira em ", ["expires"]],
   "14ee7ef93475b6cf": [["label"], " · ", ["count"], " restantes"],
   "f9caec72d5132aad": "Usar",

@@ -151,11 +151,25 @@ export function resetCreditChoices(
   compact = false,
   resolve: M = mFallback,
 ): ReadonlyArray<ResetCreditChoice> {
-  const expiresIn = (at: string | undefined) =>
-    at ? formatDuration(Date.parse(at) - now, resolve) : null;
+  // A count can cover multiple grants. Once the target expires, only a fresh
+  // snapshot can tell us which credit is usable next.
+  const expiredChoice = (key: string, label?: string): ResetCreditChoice => ({
+    key: `expired:${key}`,
+    summary: label
+      ? resolve(msg`${{ label }} · Expired`)
+      : resolve(msg("Next reset credit expired. Refresh limits.")),
+    availableCount: 0,
+    actionLabel: "",
+    confirmDescription: "",
+    input,
+  });
   if (credits.options && "instanceId" in input) {
     return credits.options.map((option) => {
-      const expires = expiresIn(option.expiresAt);
+      const remaining = option.expiresAt ? Date.parse(option.expiresAt) - now : null;
+      if (remaining !== null && remaining <= 0) {
+        return expiredChoice(option.creditId, option.label);
+      }
+      const expires = remaining === null ? null : formatDuration(remaining, resolve);
       const values = { label: option.label, count: option.availableCount };
       return {
         key: option.creditId,
@@ -174,7 +188,11 @@ export function resetCreditChoices(
     });
   }
   const count = credits.availableCount;
-  const expires = expiresIn(credits.nextExpiresAt);
+  const remaining = credits.nextExpiresAt ? Date.parse(credits.nextExpiresAt) - now : null;
+  if (count > 0 && remaining !== null && remaining <= 0) {
+    return [expiredChoice("next")];
+  }
+  const expires = remaining === null ? null : formatDuration(remaining, resolve);
   return [
     {
       key: "next",

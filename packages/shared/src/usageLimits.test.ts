@@ -24,6 +24,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1231,5 +1232,46 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("resetCreditChoices", () => {
+  const input = { instanceId: ProviderInstanceId.make("claude") };
+  const expiresAt = new Date(now).toISOString();
+
+  it("retires only the expired target, even when its count includes other grants", () => {
+    const full = {
+      creditId: "full",
+      label: "Full reset",
+      description: "Refills both limits.",
+      availableCount: 2,
+      expiresAt,
+    };
+    const credits = {
+      availableCount: 3,
+      options: [
+        full,
+        {
+          ...full,
+          creditId: "weekly",
+          label: "Weekly reset",
+          availableCount: 1,
+          expiresAt: new Date(now + 60_000).toISOString(),
+        },
+      ],
+    };
+    expect(resetCreditChoices(credits, input, now - 1)[0]?.availableCount).toBe(2);
+    const [expired, live] = resetCreditChoices(credits, input, now);
+    expect(expired).toMatchObject({ availableCount: 0, summary: "Full reset · Expired" });
+    expect(live).toMatchObject({ availableCount: 1, input: { ...input, creditId: "weekly" } });
+  });
+
+  it("does not offer a stale next credit or guess the remaining balance", () => {
+    const credits = { availableCount: 2, nextExpiresAt: expiresAt };
+    expect(resetCreditChoices(credits, input, now + 1, true)[0]).toMatchObject({
+      availableCount: 0,
+      summary: "Next reset credit expired. Refresh limits.",
+    });
+    expect(resetCreditChoices({ availableCount: 2 }, input, now)[0]?.availableCount).toBe(2);
   });
 });
