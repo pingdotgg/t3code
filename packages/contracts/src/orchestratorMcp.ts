@@ -562,6 +562,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   runCount: NonNegativeInt,
   itemCount: NonNegativeInt,
   pendingRequestCount: NonNegativeInt,
+  /** When different, only these requests block the active run. */
+  blockingRequestCount: Schema.optional(NonNegativeInt),
   pendingApproval: Schema.optional(PendingApproval),
   /** Live questions the active turn waits on; answer them with `t3_pending_request`. Absent when none. */
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
@@ -666,12 +668,6 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
-  whileRequest: Schema.optional(
-    Schema.NullOr(LinkedTaskRequest).annotate({
-      description:
-        "Also return when the run's request changes. Pass null to wait for a question or approval.",
-    }),
-  ),
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   runId: Schema.optional(RunId),

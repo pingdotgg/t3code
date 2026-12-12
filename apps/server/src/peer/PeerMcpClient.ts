@@ -46,6 +46,7 @@ export class PeerMcpClient extends Context.Service<
     readonly call: <S extends Schema.Decoder<unknown>>(input: {
       readonly environmentId: EnvironmentId;
       readonly tool: string;
+      readonly linkedTaskWait?: string;
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
@@ -289,6 +290,9 @@ const make = Effect.gen(function* () {
             ...limitHeader,
             ...senderHeader,
             ...labelHeader,
+            ...(input.linkedTaskWait === undefined
+              ? {}
+              : { [McpInvocationContext.TASK_WAIT_HEADER]: input.linkedTaskWait }),
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,
           },

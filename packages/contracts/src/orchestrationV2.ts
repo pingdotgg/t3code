@@ -1118,6 +1118,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   title: Schema.optional(Schema.String),
   /** Only the kind crosses into the parent timeline. Answers stay on the linked thread. */
   pendingRequest: Schema.optional(LinkedTaskRequest),
+  /** A restart or a delegated result can move the answer to a later run. */
+  answeringRunId: Schema.optional(RunId),
   /** The run there that carries the task; absent on tasks recorded before it was kept. */
   runId: Schema.optional(RunId),
   /**
@@ -1137,6 +1139,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * there may carry other tasks. Absent, the whole thread there is stopped.
    */
   stopScope: Schema.optional(Schema.Literal("run")),
+  /** Digest of the task_cancel request whose stop still needs delivery. */
+  cancelKey: Schema.optional(Schema.String),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -4417,6 +4421,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.start"),
     pendingRequest: Schema.optional(LinkedTaskRequest),
+    answeringRunId: Schema.optional(RunId),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,
@@ -4455,6 +4460,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
      * not confirm that the peer run ended and no other stop is pending.
      */
     stopScope: Schema.optional(Schema.Literal("run")),
+    cancelKey: Schema.optional(Schema.String),
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on

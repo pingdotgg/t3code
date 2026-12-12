@@ -120,7 +120,7 @@ interface BoxThread {
   readonly message: Ref.Ref<string | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
   /** What the thread there waits on a person for. */
-  readonly blockedOn: Ref.Ref<"question" | "approval" | null>;
+  readonly blockedOn: Ref.Ref<"question" | "approval" | "message" | null>;
   readonly reply: Ref.Ref<string | null>;
   readonly error: Ref.Ref<string | null>;
   readonly laterError: Ref.Ref<string | null>;
@@ -185,7 +185,7 @@ const makeBoxThread = Effect.gen(function* () {
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
     message: yield* Ref.make<string | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
-    blockedOn: yield* Ref.make<"question" | "approval" | null>(null),
+    blockedOn: yield* Ref.make<"question" | "approval" | "message" | null>(null),
     reply: yield* Ref.make<string | null>("Working…"),
     error: yield* Ref.make<string | null>(null),
     laterError: yield* Ref.make<string | null>(null),
@@ -331,8 +331,8 @@ const boxToolkitLayer = (thread: BoxThread) => {
                     id: "request:box",
                     createdAt: DateTime.makeUnsafe(0),
                     status: "pending",
-                    kind: blockedOn === "question" ? "user_input" : "command",
-                    responseCapability: { type: "live" },
+                    kind: blockedOn === "approval" ? "command" : "user_input",
+                    responseCapability: { type: blockedOn === "message" ? "message" : "live" },
                     providerTurnId: "provider-turn:box",
                   },
                 ]) as never,
@@ -1196,6 +1196,12 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       // A thread there that waits on a person needs an answer, not a wake, so a wait on its
       // task ends at once. What blocks it is named with the environment and thread it is
       // answered in. Approval metadata does not give the parent permission to approve.
+      yield* Ref.set(thread.blockedOn, "message");
+      const message = yield* a.call("task_status", { taskId: delegated.taskId });
+      expect(message.structuredContent).toMatchObject({
+        status: "running",
+        hasPendingQuestion: false,
+      });
       for (const blockedOn of ["question", "approval"] as const) {
         yield* Ref.set(thread.blockedOn, blockedOn);
         const blocked = yield* delegateToBox(a, "wait");
@@ -2956,7 +2962,7 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
           yield* seedParent(before);
           const task = yield* delegateToBox(before);
           yield* Ref.set(b.descriptor, descriptorOf("environment-elsewhere", "Elsewhere"));
-          yield* before.call("task_cancel", { taskId: task.taskId });
+          yield* before.call("task_cancel", { taskId: task.taskId, clientRequestId: "offline" });
           expect(yield* taskResult(before, task.taskId)).toMatchObject({ status: "cancelled" });
           return task;
         }),
@@ -2970,6 +2976,7 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       // Once the stop is recorded, nothing is owed there any more.
       yield* stoppedThere(after, delegated.taskId, null);
       expect(yield* after.projections.getOpenRemoteDelegatedTasks).toEqual([]);
+      yield* after.call("task_cancel", { taskId: delegated.taskId, clientRequestId: "offline" });
       expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
       // The result here is still the cancel's.
       expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });

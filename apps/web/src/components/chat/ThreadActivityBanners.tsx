@@ -75,6 +75,7 @@ function ChildInputButton(props: {
     child.linked?.parent ?? target,
     child.linked && { ...target, label: child.linked.label },
     child.title,
+    child.linked?.viaEnvironmentId,
   );
   return (
     <InlineButton

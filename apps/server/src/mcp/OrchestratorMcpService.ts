@@ -1176,14 +1176,26 @@ function threadDetail(
   nowMs: number,
   firstPage: boolean,
 ): OrchestratorMcpThreadDetail {
-  const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const activeRunId = detailActiveRunId(shell, projection);
-  const pendingApproval = projection.runtimeRequests.find(
-    (request) =>
-      request.status === "pending" &&
-      request.responseCapability.type === "live" &&
-      isApprovalRequestKind(request.kind),
+  const activeAttempt = projection.runs.find((run) => run.id === activeRunId)?.activeAttemptId;
+  const providerTurns = projection.providerTurns.filter(
+    (turn) => turn.runAttemptId === activeAttempt,
   );
+  const pendingQuestionRequestIds = liveQuestionRequestIds({
+    runtimeRequests: projection.runtimeRequests,
+    providerTurns,
+  });
+  const pending = projection.runtimeRequests.filter((request) => request.status === "pending");
+  const blocking = pending.filter(
+    (request) =>
+      request.responseCapability.type === "live" &&
+      request.kind !== "auth_refresh" &&
+      (request.providerTurnId === null ||
+        providerTurns.some(
+          (turn) => turn.id === request.providerTurnId && turn.status === "running",
+        )),
+  );
+  const pendingApproval = blocking.find((request) => isApprovalRequestKind(request.kind));
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
@@ -1228,9 +1240,8 @@ function threadDetail(
       : { delegatedFrom: projection.thread.delegatedFrom }),
     runCount,
     itemCount,
-    pendingRequestCount: projection.runtimeRequests.filter(
-      (request) => request.status === "pending",
-    ).length,
+    pendingRequestCount: pending.length,
+    ...(blocking.length === pending.length ? {} : { blockingRequestCount: blocking.length }),
     ...(pendingApproval && activeRunId !== null && isApprovalRequestKind(pendingApproval.kind)
       ? {
           pendingApproval: {
@@ -4202,7 +4213,7 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           timeoutMs,
-          ...(input.whileRequest === undefined ? {} : { whileRequest: input.whileRequest }),
+          ...(scope.linkedTaskWait === undefined ? {} : { whileProgress: scope.linkedTaskWait }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })

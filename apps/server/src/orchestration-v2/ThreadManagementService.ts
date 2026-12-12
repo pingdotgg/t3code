@@ -191,8 +191,12 @@ export interface ThreadManagementSendResult {
   readonly read?: boolean;
 }
 
+// A follower waits for a change, including another run asking the same kind of question.
+export const linkedTaskProgress = (runId: RunId, request?: LinkedTaskRequest | null) =>
+  `${request ?? "none"}:${encodeURIComponent(runId)}`;
+
 export interface ThreadManagementWaitInput {
-  readonly whileRequest?: LinkedTaskRequest | null;
+  readonly whileProgress?: string;
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly runId?: RunId;
@@ -1225,7 +1229,7 @@ const make = Effect.gen(function* () {
       return { run, pending, settled: isTerminalRunStatus(run.status) && !pending && !owesOutput };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
-    const delegatedWorkResult = Effect.gen(function* () {
+    const delegatedWork = Effect.gen(function* () {
       const all = yield* getProjectThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
@@ -1290,6 +1294,12 @@ const make = Effect.gen(function* () {
           pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
         })),
       };
+      return { records, dropped };
+    });
+    const delegatedWorkResult = Effect.fnUntraced(function* ({
+      records,
+      dropped,
+    }: Effect.Success<typeof delegatedWork>) {
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
@@ -1318,14 +1328,23 @@ const make = Effect.gen(function* () {
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const current = yield* outcome(runs);
-      if (input.whileRequest !== undefined && !isTerminalRunStatus(current.run.status)) {
+      // A named run removed before it started has no work; another run's reply is not its answer.
+      const waitForWork = current.settled && untilDelegatedWorkSettled;
+      if (waitForWork && input.runId !== undefined && neverStarted(current.run)) {
+        return { ...current, resultRun: current.run };
+      }
+      const work = waitForWork ? yield* delegatedWork : undefined;
+      if (input.whileProgress !== undefined) {
+        const run = work === undefined ? current.run : latestActiveRun(work.records);
         // Only the active run owns the thread's request. A queued sibling keeps waiting.
-        const shell = yield* orchestrator
-          .getThreadShell(input.threadId)
-          .pipe(Effect.mapError(loadError));
+        const shell =
+          run !== undefined && isActiveRun(run)
+            ? yield* orchestrator.getThreadShell(input.threadId).pipe(Effect.mapError(loadError))
+            : null;
         const request =
-          shell?.activeRunId === current.run.id ||
-          (shell?.activeRunId === null && current.run.status === "waiting")
+          run &&
+          shell &&
+          (shell.activeRunId === run.id || (shell.activeRunId === null && run.status === "waiting"))
             ? shell.pendingRuntimeRequest
             : null;
         const pendingRequest: LinkedTaskRequest | null =
@@ -1334,18 +1353,19 @@ const make = Effect.gen(function* () {
             : request.kind === "user_input"
               ? "user_input"
               : "approval";
-        if (pendingRequest !== input.whileRequest) {
-          return { ...current, settled: true, resultRun: undefined, pendingRequest };
+        const answering = run ?? current.run;
+        if (linkedTaskProgress(answering.id, pendingRequest) !== input.whileProgress) {
+          return {
+            ...current,
+            run: answering,
+            settled: true,
+            resultRun: undefined,
+            pendingRequest,
+          };
         }
       }
-      if (!current.settled || !untilDelegatedWorkSettled) {
-        return { ...current, resultRun: undefined };
-      }
-      // A named run removed before it started has no work; another run's reply is not its answer.
-      if (input.runId !== undefined && neverStarted(current.run)) {
-        return { ...current, resultRun: current.run };
-      }
-      const resultRun = yield* delegatedWorkResult;
+      if (work === undefined) return { ...current, resultRun: undefined };
+      const resultRun = yield* delegatedWorkResult(work);
       return { ...current, settled: resultRun !== undefined, resultRun };
     });
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
@@ -1366,7 +1386,7 @@ const make = Effect.gen(function* () {
           [
             "run.updated",
             "thread.deleted",
-            ...(input.whileRequest !== undefined ? (["runtime-request.updated"] as const) : []),
+            ...(input.whileProgress !== undefined ? (["runtime-request.updated"] as const) : []),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.

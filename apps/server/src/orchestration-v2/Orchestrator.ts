@@ -11849,7 +11849,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         candidate.origin === "app_owned" &&
         candidate.remoteChild !== undefined,
     );
-    if (task === undefined) {
+    if (task?.remoteChild === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -11858,16 +11858,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.stoppedThere === "stopped" &&
-      (command.stopCount ?? 0) !== (task.remoteChild?.stopCount ?? 0)
+      (command.stopCount ?? 0) !== (task.remoteChild.stopCount ?? 0)
     )
       return;
-    const { pendingRequest: _pendingRequest, ...child } = task.remoteChild!;
+    const { pendingRequest: _pendingRequest, cancelKey: _cancelKey, ...child } = task.remoteChild;
     const remoteChild =
       command.stoppedThere !== undefined
         ? { ...child, stoppedThere: true }
-        : command.stopScope === undefined
-          ? child
-          : { ...child, stopScope: command.stopScope };
+        : { ...child, stopScope: command.stopScope, cancelKey: command.cancelKey };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
@@ -11879,18 +11877,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // run ended. It gets a pending stop for the peer run alone, which its follower sends.
         if (
           command.stopScope === "run" &&
-          (task.status !== "failed" || task.remoteChild?.stoppedThere !== undefined)
+          (task.status !== "failed" || task.remoteChild.stoppedThere !== undefined)
         )
           return;
         // Any other Stop or cancel after the result adds a pending stop for the whole peer thread.
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild!);
+        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
       }
       const owesStop =
         task.status === "cancelled" ||
         task.status === "interrupted" ||
-        task.remoteChild?.stoppedThere === false;
+        task.remoteChild.stoppedThere === false;
       if (
-        task.remoteChild?.stoppedThere === true ||
+        task.remoteChild.stoppedThere === true ||
         (owesStop && command.stoppedThere !== "stopped")
       )
         return;
@@ -12024,7 +12022,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const status = command.pendingRequest === undefined ? "running" : "waiting";
-    const remoteChild = { ...task.remoteChild, pendingRequest: command.pendingRequest };
+    const remoteChild = {
+      ...task.remoteChild,
+      pendingRequest: command.pendingRequest,
+      answeringRunId: command.answeringRunId,
+    };
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     yield* emitEvent({
@@ -12114,10 +12116,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     // A pending stop added after the result covers whatever the peer thread runs now. Only a
     // run-only cancel limits it to the task's peer run.
-    const { stopScope: _stopScope, ...wholeThread } = remoteChild;
-    const runAlone =
-      command.type === "delegated_task.remote.complete" && command.stopScope !== undefined
-        ? { stopScope: command.stopScope }
+    const { stopScope: _stopScope, cancelKey: _cancelKey, ...wholeThread } = remoteChild;
+    const cancel =
+      command.type === "delegated_task.remote.complete"
+        ? { stopScope: command.stopScope, cancelKey: command.cancelKey }
         : {};
     yield* emit(
       events,
@@ -12133,7 +12135,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...task,
         remoteChild: {
           ...wholeThread,
-          ...runAlone,
+          ...cancel,
           stoppedThere: false,
           stopCount: (remoteChild.stopCount ?? 0) + 1,
         },

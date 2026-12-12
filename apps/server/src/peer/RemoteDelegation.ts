@@ -586,12 +586,14 @@ const make = Effect.gen(function* () {
       executedModel,
       disposeDelivery,
       stopScope,
+      cancelKey,
     }: {
       readonly stoppedThere?: "ran-out" | "stopped";
       readonly stopCount?: number | undefined;
       readonly executedModel?: string | undefined;
       readonly disposeDelivery?: true;
       readonly stopScope?: "run";
+      readonly cancelKey?: string;
     } = {},
   ) {
     const attempt = yield* random.uuidV4();
@@ -608,6 +610,7 @@ const make = Effect.gen(function* () {
         ...(executedModel === undefined ? {} : { executedModel }),
         ...(disposeDelivery === undefined ? {} : { disposeDelivery }),
         ...(stopScope === undefined ? {} : { stopScope }),
+        ...(cancelKey === undefined ? {} : { cancelKey }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -737,27 +740,6 @@ const make = Effect.gen(function* () {
       );
 
   /**
-   * Stops the task there: its run alone when `stopsRunAlone`, else its thread.
-   * A run whose status cannot be read fails the stop rather than stopping the whole thread.
-   */
-  const stopTaskThere = (
-    scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
-    key: string,
-    reason?: string,
-  ) => {
-    const runId = remote.runId;
-    if (runId === undefined) return stopThere(scope, remote, key, reason);
-    return stopsRunAlone(scope, remote, runId).pipe(
-      Effect.flatMap((runScoped) =>
-        runScoped
-          ? stopRunThere(scope, remote, runId, key, reason)
-          : stopThere(scope, remote, key, reason),
-      ),
-    );
-  };
-
-  /**
    * What one `task_cancel` did there, kept here as command receipts under the request itself:
    * `run` before a stop that names the task's run alone is sent, `stopped` once its stop
    * reached the thread. The same request reads them when it is sent again, also after a
@@ -783,6 +765,60 @@ const make = Effect.gen(function* () {
       ),
     };
   };
+
+  // A thread stop would also interrupt or hold a follow-up recorded while the peer was away.
+  const hasLiveSibling = (
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    remote: OrchestrationV2RemoteTaskChild,
+  ) =>
+    threads
+      .getThreadRecords(parentThreadId, ["subagents"], { omitSettledSubagents: true })
+      .pipe(
+        Effect.map(({ subagents }) =>
+          subagents.some(
+            (other) =>
+              other.id !== taskId &&
+              other.result === null &&
+              other.remoteChild?.environmentId === remote.environmentId &&
+              other.remoteChild.threadId === remote.threadId &&
+              other.remoteChild.runId !== remote.runId,
+          ),
+        ),
+      );
+
+  const stopTaskThere = Effect.fn("RemoteDelegation.stopTaskThere")(function* (
+    scope: ThreadScope,
+    taskId: NodeId,
+    remote: OrchestrationV2RemoteTaskChild,
+  ) {
+    const { cancelKey } = remote;
+    const runId = remote.answeringRunId ?? remote.runId;
+    const parentId = scope.thread.threadId;
+    const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
+    const key = cancelKey ?? (runId === undefined ? count : `${count}:${runId}`);
+    // A row Stop can be retried with a fresh command after a refusal. It never widens.
+    if (cancelKey === undefined && remote.stopScope === "run" && runId !== undefined) {
+      return yield* stopRunThere(scope, remote, runId);
+    }
+    const stopped = cancelKey === undefined ? undefined : cancelNote(parentId, key, "stopped");
+    if (stopped && (yield* stopped.kept)) return;
+    const run = cancelKey === undefined ? undefined : cancelNote(parentId, key, "run");
+    if (
+      runId !== undefined &&
+      (remote.stopScope === "run" ||
+        (run && (yield* run.kept)) ||
+        (yield* stopsRunAlone(scope, remote, runId)) ||
+        (run && (yield* hasLiveSibling(parentId, taskId, remote))))
+    ) {
+      if (run) yield* run.keep;
+      const ended = yield* stopRunThere(scope, remote, runId, key);
+      if (ended !== undefined) return;
+    } else {
+      yield* stopThere(scope, remote, key);
+    }
+    if (stopped) yield* stopped.keep;
+  });
 
   /**
    * The last reply `runId` gave on the task's thread there, which is its
@@ -978,23 +1014,18 @@ const make = Effect.gen(function* () {
         ((task.status === "cancelled" || task.status === "interrupted") &&
           remote.stoppedThere !== true)
       ) {
-        const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
-        // Named for its run too: a follow-up task shares the thread there and counts its own stops.
-        const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
-        // Stop on the task's own row ends its run alone; any other stop is the thread's.
-        yield* (
-          remote.stopScope === "run" && remote.runId !== undefined
-            ? stopRunThere(scope, remote, remote.runId)
-            : stopTaskThere(scope, remote, key)
-        ).pipe(
+        yield* stopTaskThere(scope, taskId, remote).pipe(
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
-          Effect.catchIf(isModeRefusal, (error) =>
-            Effect.logWarning("A linked environment refused to stop a delegated task", {
-              taskId,
-              reason: error.message,
-            }),
-          ),
+          Effect.catchTags({
+            OrchestratorMcpFailure: (error) =>
+              isModeRefusal(error)
+                ? Effect.logWarning("A linked environment refused to stop a delegated task", {
+                    taskId,
+                    reason: error.message,
+                  })
+                : Effect.fail(error),
+          }),
         );
         yield* complete(parentThreadId, taskId, terminalStatus(task.status), task.result, {
           stoppedThere: "stopped",
@@ -1024,18 +1055,28 @@ const make = Effect.gen(function* () {
       );
     const pending = task.status === "pending";
     const waited = yield* forwarding
-      .waitForThread(scope, remote.environmentId, {
-        threadId: remote.threadId,
-        ...(remote.runId === undefined
-          ? {}
-          : { runId: remote.runId, whileRequest: remote.pendingRequest ?? null }),
-        // Check a queued run again soon to see it start. Older peers wait only for completion.
-        timeoutMs: pending ? PENDING_WAIT_MS : FOLLOW_WAIT_MS,
-        // A thread there whose run ended may still be waiting on its own
-        // tasks to wake it for the answer, which a task here waits for too.
-        // An older peer ignores this and reports the run alone.
-        untilDelegatedWorkSettled: true,
-      })
+      .waitForThread(
+        remote.runId === undefined
+          ? scope
+          : {
+              ...scope,
+              linkedTaskWait: ThreadManagement.linkedTaskProgress(
+                remote.answeringRunId ?? remote.runId,
+                remote.pendingRequest,
+              ),
+            },
+        remote.environmentId,
+        {
+          threadId: remote.threadId,
+          ...(remote.runId === undefined ? {} : { runId: remote.runId }),
+          // Check a queued run again soon to see it start. Older peers wait only for completion.
+          timeoutMs: pending ? PENDING_WAIT_MS : FOLLOW_WAIT_MS,
+          // A thread there whose run ended may still be waiting on its own
+          // tasks to wake it for the answer, which a task here waits for too.
+          // An older peer ignores this and reports the run alone.
+          untilDelegatedWorkSettled: true,
+        },
+      )
       .pipe(Effect.raceFirst(endedHere));
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
@@ -1044,7 +1085,17 @@ const make = Effect.gen(function* () {
         waited.pendingRequest === undefined
           ? remote.pendingRequest
           : (waited.pendingRequest ?? undefined);
-      if ((pending && waited.status !== "queued") || pendingRequest !== remote.pendingRequest) {
+      const answeringRunId =
+        waited.pendingRequest === undefined
+          ? remote.answeringRunId
+          : waited.runId !== remote.runId
+            ? (waited.runId ?? undefined)
+            : undefined;
+      if (
+        (pending && waited.status !== "queued") ||
+        pendingRequest !== remote.pendingRequest ||
+        answeringRunId !== remote.answeringRunId
+      ) {
         yield* threads
           .dispatch({
             type: "delegated_task.remote.start",
@@ -1052,6 +1103,7 @@ const make = Effect.gen(function* () {
               `command:remote-task-progress:${taskId}:${yield* random.uuidV4()}`,
             ),
             ...(pendingRequest === undefined ? {} : { pendingRequest }),
+            ...(answeringRunId === undefined ? {} : { answeringRunId }),
             parentThreadId,
             taskId,
           })
@@ -1188,7 +1240,7 @@ const make = Effect.gen(function* () {
         });
       }
       const { reason } = input;
-      const runId = remote.runId;
+      const runId = remote.answeringRunId ?? remote.runId;
       const there = followScope(scope.thread, remote);
       // One request is one caller's key for one task: tasks that share a thread there are
       // cancelled apart. A later cancel stops what started there since; a retry of this one,
@@ -1253,18 +1305,8 @@ const make = Effect.gen(function* () {
         !reached && runId !== undefined && notes !== undefined && (yield* recorded(notes.run.kept));
       // A follow-up on the same linked thread has its own task. Even when this run is active
       // or already finished, a thread stop would also interrupt or hold that sibling.
-      if (!reached && !runAlone && runId !== undefined) {
-        const { subagents } = yield* recorded(
-          threads.getThreadRecords(task.threadId, ["subagents"], { omitSettledSubagents: true }),
-        );
-        runAlone = subagents.some(
-          (other) =>
-            other.id !== task.id &&
-            other.result === null &&
-            other.remoteChild?.environmentId === remote.environmentId &&
-            other.remoteChild.threadId === remote.threadId &&
-            other.remoteChild.runId !== runId,
-        );
+      if (task.result !== null && !reached && !runAlone && runId !== undefined) {
+        runAlone = yield* recorded(hasLiveSibling(task.threadId, task.id, remote));
         if (runAlone && notes !== undefined) yield* recorded(notes.run.keep);
       }
       // How the run had already ended there, when the stop named it alone and found nothing to
@@ -1342,14 +1384,15 @@ const make = Effect.gen(function* () {
                 Effect.gen(function* () {
                   if (!runAlone && runId !== undefined) {
                     if (
-                      yield* stopsRunAlone(there, remote, runId).pipe(
+                      (yield* stopsRunAlone(there, remote, runId).pipe(
                         // A task still pending here was last seen queued there behind other runs,
                         // so with no status read it still names its run alone.
                         Effect.catchIf(
                           () => task.status === "pending",
                           () => Effect.succeed(true),
                         ),
-                      )
+                      )) ||
+                      (yield* hasLiveSibling(task.threadId, task.id, remote))
                     ) {
                       // Kept before the stop is sent, so no repeat can find it sent and unkept.
                       if (notes !== undefined) yield* notes.run.keep;
@@ -1390,9 +1433,7 @@ const make = Effect.gen(function* () {
                 : `${cancelled} It could not be stopped in ${remote.label} and may still run there: ${unstopped}`,
               unstopped === undefined
                 ? { stoppedThere: "stopped", stopCount: remote.stopCount, disposeDelivery: true }
-                : runAlone
-                  ? { stopScope: "run" }
-                  : {},
+                : { cancelKey: key, ...(runAlone ? { stopScope: "run" } : {}) },
             ),
           );
           // The run there ended and was recorded before this cancel was: its result stands.
@@ -1428,7 +1469,7 @@ const make = Effect.gen(function* () {
       // A restart there cuts the task's run and continues it as a new one, which is then the
       // task's, as the wait there follows it. Runs list newest first, so the earliest
       // continuation is the last match; an older peer names none and the run stays the task's.
-      let runId = remote.runId;
+      let runId = remote.answeringRunId ?? remote.runId;
       for (let hops = 0; hops < read.recentRuns.length; hops++) {
         const next = read.recentRuns.findLast((run) => run.restartContinuationOfRunId === runId);
         if (next === undefined) break;
@@ -1440,7 +1481,9 @@ const make = Effect.gen(function* () {
       const blocks = read.thread.activeRunId === runId;
       return {
         status,
-        pendingRequestCount: blocks ? read.thread.pendingRequestCount : 0,
+        pendingRequestCount: blocks
+          ? (read.thread.blockingRequestCount ?? read.thread.pendingRequestCount)
+          : 0,
         pendingApproval:
           blocks && read.thread.pendingApproval?.runId === runId
             ? read.thread.pendingApproval

@@ -715,7 +715,7 @@ describe("v2 thread shell lists", () => {
   });
 
   it("lists a task a linked environment runs for a listed thread under that thread", () => {
-    const { registry, threads, snapshotAtom, catalogValueAtom } = makeHarness([
+    const { registry, threads, snapshotAtom, catalogValueAtom, connectionPhaseAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
     ]);
@@ -760,7 +760,7 @@ describe("v2 thread shell lists", () => {
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
 
     // With only the parent connected, open the exact linked thread through its parent.
-    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+    registry.set(connectionPhaseAtom(remoteEnvironmentId), "reconnecting");
     const linkedTaskRequests = [
       {
         environmentId: remoteEnvironmentId,
@@ -784,6 +784,8 @@ describe("v2 thread shell lists", () => {
       ...v2ShellSnapshot,
       threads: [{ ...task, pendingRuntimeRequest: approval }],
     });
+    expect(registry.get(inputs)[0]?.linked?.parent).toEqual(parentRef);
+    registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
     expect(registry.get(inputs)).toHaveLength(1);
     expect(registry.get(inputs)[0]?.linked).toBeUndefined();
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });

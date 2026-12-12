@@ -58,7 +58,7 @@ export function ChildThreadApprovals(props: { readonly threadRef: ScopedThreadRe
           if (child.linked) {
             navigation.push("LinkedThread", {
               ...target,
-              viaEnvironmentId: child.linked.parent.environmentId,
+              viaEnvironmentId: child.linked.viaEnvironmentId,
               label: child.linked.label,
             });
           } else navigation.push("Thread", { ...target, subtitle: "" });

@@ -995,7 +995,7 @@ function ThreadDetailBody(
           if (linked) {
             openLinkedRead(
               target,
-              { viaEnvironmentId: linked.parent.environmentId, label: linked.label },
+              { viaEnvironmentId: linked.viaEnvironmentId, label: linked.label },
               childInput.title,
             );
           } else openLinkedThread(target);

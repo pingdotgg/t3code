@@ -292,7 +292,11 @@ export type ChildThreadInput = Pick<
   "environmentId" | "id" | "title" | "hasPendingApprovals"
 > & {
   readonly lineage: Pick<EnvironmentThreadShell["lineage"], "sideChat">;
-  readonly linked?: { readonly parent: ScopedThreadRef; readonly label: string };
+  readonly linked?: {
+    readonly parent: ScopedThreadRef;
+    readonly viaEnvironmentId: EnvironmentId;
+    readonly label: string;
+  };
 };
 
 export function childThreadInputsTitle(
@@ -570,6 +574,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       }>
     >();
     for (const runsIn of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      if (get(input.connectionPhaseAtom(runsIn)) !== "connected") continue;
       for (const thread of get(environmentThreadsAtom(runsIn))) {
         const from = thread.delegatedFrom;
         if (from === undefined || from.environmentId === runsIn) continue;
@@ -760,6 +765,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         else children.set(threadKey(parent), [{ environmentId, thread }]);
       };
       for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+        const connected = get(input.connectionPhaseAtom(environmentId)) === "connected";
         for (const thread of get(environmentThreadsAtom(environmentId))) {
           if (thread.linkedTaskRequests !== undefined) {
             linked.set(
@@ -773,7 +779,7 @@ export function createEnvironmentThreadShellAtoms(input: {
             (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
           ) {
             addChild({ environmentId, threadId: parent }, environmentId, thread);
-          } else if (thread.delegatedFrom !== undefined) {
+          } else if (connected && thread.delegatedFrom !== undefined) {
             addChild(thread.delegatedFrom, environmentId, thread);
           }
         }
@@ -812,7 +818,11 @@ export function createEnvironmentThreadShellAtoms(input: {
             title: `${request.label} · ${request.title}`,
             lineage: {},
             hasPendingApprovals: request.kind === "approval",
-            linked: { parent: parseThreadKey(parent), label: request.label },
+            linked: {
+              parent: parseThreadKey(key),
+              viaEnvironmentId: parseThreadKey(parent).environmentId,
+              label: request.label,
+            },
           });
         }
       }

@@ -87,6 +87,9 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
  */
 export const LINK_LABEL_HEADER = "t3-link-label";
 
+/** The last run and request seen by a linked task's follower. Older peers ignore it and wait for completion. */
+export const TASK_WAIT_HEADER = "t3-task-wait";
+
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -155,6 +158,7 @@ export const withRuntimeModeCeiling = (
 
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
+  readonly linkedTaskWait?: string;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
   readonly issuedAt: number;
