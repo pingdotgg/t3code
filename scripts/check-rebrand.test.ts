@@ -380,10 +380,10 @@ describe("check-rebrand", () => {
   it("flags the upstream internal package scope", () => {
     const violations = findViolations(
       [
-        { file: "apps/web/src/example.ts", line: `import { Overview } from "@t2code/contracts";` },
+        { file: "apps/web/src/example.ts", line: `import { Overview } from "@t3tools/contracts";` },
         {
           file: "packages/shared/src/example.ts",
-          line: `import { hostProcess } from "@t2code/shared/hostProcess";`,
+          line: `import { hostProcess } from "@t3tools/shared/hostProcess";`,
         },
         { file: "apps/web/src/example.ts", line: `appId: "com.t3tools.t3code"` },
         { file: "apps/web/src/example.ts", line: `git@github.com:T3Tools/T3Code.git` },
