@@ -1,6 +1,8 @@
 import type { AnyRouter } from "@tanstack/react-router";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
+import { threadPopoutWindow } from "../threadPopoutStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
@@ -299,8 +301,12 @@ export function createWorkspaceFocusController(doc: Document) {
     const lost = event.target;
     if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
     const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
-    const areaName = workspaceArea(lost)?.dataset.workspaceArea;
+    const area = workspaceArea(lost);
+    const areaName = area?.dataset.workspaceArea;
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
+    // A side chat reuses the main chat's area names and control labels, so focus stays in its chat.
+    const pane = lost.closest("[data-side-chat-pane]");
+    const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
     const label = lost.getAttribute("aria-label");
     // Removal fires focusout while the row is still laid out, so its list and place are known.
     const list = scrollingAncestors(lost)[0];
@@ -316,6 +322,7 @@ export function createWorkspaceFocusController(doc: Document) {
         return;
       const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
         (element) =>
+          inSameChat(element) &&
           element.tagName === lost.tagName &&
           ((lost.id && element.id === lost.id) ||
             (label && element.getAttribute("aria-label") === label)) &&
@@ -338,9 +345,20 @@ export function createWorkspaceFocusController(doc: Document) {
                 undefined,
               )
           : undefined;
+      const paneArea = pane
+        ? (Array.from(pane.querySelectorAll<HTMLElement>(AREA_SELECTOR)).find(
+            (element) =>
+              element.dataset.workspaceArea === recoveryArea && isWorkspaceElementVisible(element),
+          ) ?? (area && pane.contains(area) && isWorkspaceElementVisible(area) ? area : undefined))
+        : undefined;
       if (remounted) remounted.focus({ preventScroll: true });
       else if (neighbour) neighbour.focus({ preventScroll: true });
-      else if (!recoveryArea || !focus(recoveryArea, true, undefined, true)) {
+      else if (
+        !recoveryArea ||
+        !(paneArea
+          ? focusArea(paneArea, true, true, true)
+          : focus(recoveryArea, true, undefined, true))
+      ) {
         if (dialog && isWorkspaceElementVisible(dialog)) dialog.focus({ preventScroll: true });
         // A dialog without a tabindex cannot take focus.
         if (doc.activeElement !== dialog) focus("content");
@@ -413,7 +431,10 @@ export function createWorkspaceFocusController(doc: Document) {
   };
 }
 
-let controller: ReturnType<typeof createWorkspaceFocusController> | undefined;
+// One for each window that shows a workspace: this page's, and each thread pop-out's. A caller
+// names its document; without one, the request is for this page.
+const controllers = new Map<Document, ReturnType<typeof createWorkspaceFocusController>>();
+const controllerOf = (doc: Document | undefined = globalThis.document) => controllers.get(doc);
 let focusRequestVersion = 0;
 export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
 
@@ -422,16 +443,19 @@ export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
  * focus into a panel the user opens, and focus into the Pull Requests page on entry.
  */
 export function startWorkspaceFocus(router: AnyRouter): () => void {
-  const active = createWorkspaceFocusController(document);
-  controller = active;
+  const stopController = startWorkspaceFocusIn(document);
   const stopPanels = useRightPanelStore.subscribe((state, previous) => {
     if (state.userActionRevisionByThreadKey === previous.userActionRevisionByThreadKey) return;
     for (const [threadKey, revision] of Object.entries(state.userActionRevisionByThreadKey)) {
       if (previous.userActionRevisionByThreadKey[threadKey] === revision) continue;
       const next = state.byThreadKey[threadKey];
       const before = previous.byThreadKey[threadKey];
-      if (next?.isOpen && (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId))
-        requestWorkspaceFocus({ area: "panel" });
+      if (next?.isOpen && (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId)) {
+        // The panel of a thread in its own window is in that window.
+        const threadRef = parseScopedThreadKey(threadKey);
+        const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
+        requestWorkspaceFocus({ area: "panel" }, view?.document);
+      }
     }
   });
   const stopRoute = router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
@@ -441,26 +465,35 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
   return () => {
     stopPanels();
     stopRoute();
+    stopController();
+  };
+}
+
+/** Starts area focus for one window's document, such as a thread pop-out's. Returns the stop. */
+export function startWorkspaceFocusIn(doc: Document): () => void {
+  const active = createWorkspaceFocusController(doc);
+  controllers.set(doc, active);
+  return () => {
     active.dispose();
-    if (controller === active) controller = undefined;
+    if (controllers.get(doc) === active) controllers.delete(doc);
   };
 }
 
 /** Moves to the next or previous visible area. `fromArea` overrides the focused area. */
-export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string): boolean {
-  return controller?.move(direction, fromArea) ?? false;
+export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string, doc?: Document): boolean {
+  return controllerOf(doc)?.move(direction, fromArea) ?? false;
 }
 
 /** Explicit user actions request focus after React has committed the destination. */
-export function requestWorkspaceFocus(target: WorkspaceFocusTarget) {
+export function requestWorkspaceFocus(target: WorkspaceFocusTarget, doc?: Document) {
   focusRequestVersion++;
-  controller?.request(target);
+  controllerOf(doc)?.request(target);
 }
 
-export function requestWorkspaceContentFocus() {
+export function requestWorkspaceContentFocus(doc?: Document) {
   // Resolve after the layout commits: closing a maximized panel makes the
   // composer available again, while hiding a sidebar may leave only the panel.
-  requestWorkspaceFocus({ area: "content" });
+  requestWorkspaceFocus({ area: "content" }, doc);
 }
 
 let pendingPaletteDirection: 1 | -1 | undefined;
@@ -473,6 +506,6 @@ export function restoreWorkspaceFocusFromPalette(): boolean {
   if (pendingPaletteDirection === undefined) return false;
   const direction = pendingPaletteDirection;
   pendingPaletteDirection = undefined;
-  window.requestAnimationFrame(() => controller?.move(direction, undefined, true));
+  window.requestAnimationFrame(() => controllerOf()?.move(direction, undefined, true));
   return true;
 }
