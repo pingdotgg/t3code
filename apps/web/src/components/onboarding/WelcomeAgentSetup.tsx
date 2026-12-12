@@ -580,10 +580,7 @@ export function SetupAgentRow({
         : gt({ context: "agent setup status" })`Up next`;
     const detail =
       state === "ready" ? (
-        <span className="inline-flex items-center gap-1.5">
-          <ReadyMark />
-          {provider.auth.label ? <span>· {provider.auth.label}</span> : null}
-        </span>
+        (provider.auth.label ?? null)
       ) : installing ? (
         <InstallProgressText install={install} />
       ) : phase === "done" ? (
@@ -599,7 +596,9 @@ export function SetupAgentRow({
         gt`Not set up`
       );
     const trailing =
-      state === "ready" || waiting ? null : phase === "done" ? (
+      state === "ready" ? (
+        <ReadyMark />
+      ) : waiting ? null : phase === "done" ? (
         settingsLink(
           provider.installed && provider.compatibilityAdvisory?.status === "broken"
             ? gt({ context: "verb, updates an agent CLI" })`Update`
