@@ -157,17 +157,14 @@ export function appendReviewCommentReferences(
     .join("\n\n");
 }
 
-/** Puts comments back in the thread's draft, ahead of any added since, up to what a message can carry. */
+/** Puts comments back in the thread's draft, ahead of any added since. None are dropped. */
 export function restoreReviewComments(
   ref: ScopedThreadRef,
   comments: ReadonlyArray<PendingReviewComment>,
 ): void {
   if (comments.length === 0) return;
   const atom = threadDraftFamily(queuedRunEditKey(ref));
-  appAtomRegistry.set(
-    atom,
-    [...comments, ...appAtomRegistry.get(atom)].slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
-  );
+  appAtomRegistry.set(atom, [...comments, ...appAtomRegistry.get(atom)]);
 }
 
 /**
@@ -176,9 +173,11 @@ export function restoreReviewComments(
  */
 export function takeReviewComments(ref: ScopedThreadRef, text: string) {
   const atom = threadDraftFamily(queuedRunEditKey(ref));
-  const comments = appAtomRegistry.get(atom);
-  if (comments.length === 0) return { text, context: undefined, restore: () => {} };
-  appAtomRegistry.set(atom, []);
+  const all = appAtomRegistry.get(atom);
+  if (all.length === 0) return { text, context: undefined, restore: () => {} };
+  // Comments put back from a queued edit can exceed one message; the rest wait for the next.
+  const comments = all.slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
+  appAtomRegistry.set(atom, all.slice(COMPOSER_CONTEXT_MAX_RECORDS));
   const context: OrchestrationMessageContext = {
     version: 1,
     records: comments.map((comment) => comment.record),

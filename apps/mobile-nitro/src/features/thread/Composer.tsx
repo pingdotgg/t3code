@@ -104,6 +104,7 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
+import { queuedRunEdits } from "../../state/queuedRunEdits.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
 import { environmentProjects, environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import {
@@ -514,19 +515,9 @@ const citationInserters = new Map<string, (citation: AssistantCitation) => void>
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-/**
- * Puts `text` in the thread's composer, if it is on screen. `records` are the context its chips
- * name; without them a chip reads "unavailable".
- */
-export function loadComposerDraft(
-  ref: ScopedThreadRef,
-  text: string,
-  records: ReadonlyArray<ComposerContextRecord> = [],
-): void {
-  const loader = draftLoaders.get(draftKeyOf(ref));
-  if (loader === undefined) return;
-  restoreComposerDraft(draftKeyOf(ref), "", records);
-  loader(text);
+/** Puts `text` in the thread's composer, if it is on screen. */
+export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
+  draftLoaders.get(draftKeyOf(ref))?.(text);
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
@@ -658,7 +649,12 @@ export function Composer(props: {
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
-      records: readComposerDraft(composerKey).records,
+      // An open queued edit's own chips resolve from its message, read from the store because
+      // the edit begins just before its text loads. The draft's records stay the user's.
+      records: [
+        ...readComposerDraft(composerKey).records,
+        ...(queuedRunEdits.get(composerKey)?.context?.records ?? []),
+      ],
       skillLabels,
       modelLabels,
       theme,

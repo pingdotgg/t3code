@@ -1,4 +1,5 @@
 import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   EnvironmentId,
@@ -44,7 +45,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 }));
 
 const { appAtomRegistry } = await import("./registry.ts");
-const { addReviewComment, pendingReviewCommentsAtom, removeReviewComment } =
+const { addReviewComment, pendingReviewCommentsAtom, removeReviewComment, takeReviewComments } =
   await import("./reviewComments.ts");
 const { beginQueuedRunEdit, endQueuedRunEdit, saveQueuedRunEdit } = await import("./threadRun.ts");
 
@@ -158,4 +159,20 @@ it("keeps a quote added while editing a queued message on that edit", async () =
   expect(saved.text).toBe(`Reworded\n\n${editComment!.reference}`);
   expect(saved.edit?.context?.records).toEqual([editComment!.record]);
   expect(pending()).toEqual([draftComment]);
+});
+
+it("sends at most one message's worth of comments and keeps the rest pending", () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("overflow") };
+  const pending = () => appAtomRegistry.get(pendingReviewCommentsAtom(ref));
+  for (let index = 0; index < COMPOSER_CONTEXT_MAX_RECORDS; index++) {
+    addReviewComment(ref, target, "");
+  }
+  const failedSend = takeReviewComments(ref, "");
+  addReviewComment(ref, target, "Added meanwhile");
+  failedSend.restore();
+  expect(pending()).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS + 1);
+
+  const sent = takeReviewComments(ref, "");
+  expect(sent.context?.records).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS);
+  expect(pending().map((comment) => comment.record.text)).toEqual(["Added meanwhile"]);
 });
