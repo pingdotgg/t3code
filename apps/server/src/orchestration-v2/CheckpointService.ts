@@ -422,20 +422,21 @@ export const layer: Layer.Layer<
     // Leave slots for interactive Git. If both writers are busy, a later turn can try again.
     const preparations = yield* FiberMap.make<string>();
     const writers = yield* Semaphore.make(2);
-    const recentlyPrepared = yield* Cache.make<string, void>({
+    // If even the long add fails, or hashing alone exceeds the deadline, repeating it
+    // just rewrites the same data. Only a real capture earns another attempt.
+    const preparationAttempts = yield* Cache.make<string, void>({
       capacity: 128,
-      timeToLive: "15 minutes",
       lookup: () => Effect.void,
     });
     const prepareObjects = Effect.fn("CheckpointService.prepareObjects")(function* (
       cwd: string,
       prepare: Effect.Effect<void, CheckpointStoreError>,
     ) {
-      if (yield* Cache.has(recentlyPrepared, cwd)) return;
+      if (yield* Cache.has(preparationAttempts, cwd)) return;
       yield* FiberMap.run(
         preparations,
         cwd,
-        Cache.set(recentlyPrepared, cwd, undefined).pipe(
+        Cache.set(preparationAttempts, cwd, undefined).pipe(
           Effect.andThen(prepare),
           // Also bound waits for process permits and publication after the five-minute add.
           Effect.timeout("6 minutes"),
@@ -469,10 +470,11 @@ export const layer: Layer.Layer<
         > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
         return yield* bounded.pipe(
           Effect.tap(() =>
-            Effect.andThen(
-              Cache.invalidate(captureTimeouts, input.cwd),
-              noteCapture(input.cwd, false),
-            ),
+            Effect.gen(function* () {
+              yield* Cache.invalidate(captureTimeouts, input.cwd);
+              yield* Cache.invalidate(preparationAttempts, input.cwd);
+              yield* noteCapture(input.cwd, false);
+            }),
           ),
           Effect.tapError((error) =>
             error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
@@ -646,6 +648,7 @@ export const layer: Layer.Layer<
                 checkpointRef,
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               });
+              yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }
           yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
