@@ -125,7 +125,7 @@ overrides:
   alchemy: "catalog:"
   expo-audio: 58.0.12
   expo-network: 58.0.5
-  "@clerk/expo-native-components": 1.0.0
+  "@clerk/expo-native-components": 1.1.1
   "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
@@ -259,7 +259,7 @@ patchedDependencies:
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
-  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch
+  "@clerk/expo-native-components@1.1.1": patches/@clerk__expo-native-components@1.1.1.patch
   "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
@@ -408,7 +408,7 @@ minimumReleaseAgeExclude:
   - "@clerk/backend@3.36.0"
   - "@clerk/clerk-js@6.50.1"
   - "@clerk/electron@0.1.25"
-  - "@clerk/expo-native-components@1.0.0"
+  - "@clerk/expo-native-components@1.1.1"
   - "@clerk/expo@4.18.1"
   - "@clerk/react@6.20.1"
   - "@clerk/shared@4.53.0"
