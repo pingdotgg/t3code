@@ -27,9 +27,11 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(
-            Layer.mock(SecretResolver.SecretResolver)({
+            Layer.succeed(SecretResolver.SecretResolver, {
               read,
               label: () => Effect.succeed("Work"),
+              readFailureHint: () => Effect.succeed("Check the service account token."),
+              refreshUnattended: () => Effect.succeedNone,
               invalidate: () =>
                 Effect.sync(() => {
                   cached = undefined;
@@ -95,11 +97,14 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
     expect(new Headers(upstream.mock.calls[2]?.[1]?.headers).get("authorization")).toBe(
       "Bearer resolved-fixture",
     );
-    resolved = undefined;
-    expect(yield* Effect.flip(transcribe())).toMatchObject({
-      provider,
-      reason: "unreadable-key",
-    });
+    for (const value of [undefined, "invalid key"]) {
+      resolved = value;
+      const error = yield* Effect.flip(transcribe());
+      expect(error).toMatchObject({ provider, reason: "unreadable-key" });
+      expect(error.message).toContain("Settings → Voice");
+      expect(error.message).toContain("No audio was sent");
+      expect(error.message).not.toMatch(/unlock|op:\/\/|invalid key/i);
+    }
     expect(upstream).toHaveBeenCalledTimes(3);
   }),
 );
@@ -140,7 +145,12 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(yield* Effect.flip(transcribe("acme/delisted"))).toMatchObject({
       provider: "openrouter",
     });
+    yield* service.setKey("openrouter", Redacted.make("invalid key"));
+    expect(yield* Effect.flip(transcribe("acme/transcribe-2"))).toMatchObject({
+      reason: "unreadable-key",
+    });
     expect(uploads()).toEqual([]);
+    yield* service.setKey("openrouter", Redacted.make("router-key"));
     expect(yield* transcribe("acme/transcribe-2")).toBe("hello");
     const [[url, init]] = uploads() as [[URL, RequestInit]];
     expect(new URL(String(upstream.mock.calls[0]![0])).searchParams.get("zdr")).toBe("true");

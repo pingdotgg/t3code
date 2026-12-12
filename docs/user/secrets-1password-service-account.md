@@ -31,7 +31,11 @@ This block sends the token over standard input and checks every character
 after saving it. To check the original length without displaying the token,
 copy it on the Mac and run `/usr/bin/pbpaste | /usr/bin/wc -c`. Compare the
 count with the length reported below. If the token is longer than 1,023
-characters, use Keychain Access instead, since Terminal can limit pasted lines.
+characters, Terminal can limit pasted lines. In that case, skip the block
+and use Keychain Access to add a password to the login keychain. Set the
+item name to `codeship-1password`, the account to `service-account` and the
+password to the token. macOS may ask to let `/usr/bin/security` read this
+item when you first check the reference.
 
 ```zsh
 (

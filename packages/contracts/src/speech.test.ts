@@ -1,12 +1,27 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "./speech.ts";
+import { CloudSpeechError, EnvironmentSpeechModel, EnvironmentSpeechStatus } from "./speech.ts";
 
 const decodeStatus = Schema.decodeUnknownSync(EnvironmentSpeechStatus);
 const encodeStatus = Schema.encodeSync(EnvironmentSpeechStatus);
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);
 const encodeModel = Schema.encodeSync(EnvironmentSpeechModel);
+const decodeCloudError = Schema.decodeUnknownSync(CloudSpeechError);
+
+it.each(["openai", "xai", "openrouter"])(
+  "gives recovery advice for an unreadable %s key without assuming a locked vault",
+  (provider) => {
+    const error = decodeCloudError({
+      _tag: "CloudSpeechError",
+      provider,
+      reason: "unreadable-key",
+    });
+    expect(error.message).toContain("Settings → Voice");
+    expect(error.message).toContain("No audio was sent");
+    expect(error.message).not.toMatch(/unlock/i);
+  },
+);
 
 const legacyStatus = {
   supported: true,
