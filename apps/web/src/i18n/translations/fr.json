@@ -13858,6 +13858,8 @@
   "c9ad21889a59a7f5": "Une partie de ce diff n’a pas été affichée",
   "8a52f98a7c002b34": "Les commentaires de ligne portent sur l’ensemble de la modification",
   "e92e5e418cebaf3e": "Options du diff",
+  "c4e6610982dd7794": "Masquer les fichiers vus",
+  "a66e08aae1c0df14": "Afficher les fichiers vus",
   "e6aa7d6cb8c10fb1": [
     "Chargement du diff de la ",
     [
@@ -13885,6 +13887,7 @@
     " ne modifie aucun fichier."
   ],
   "3d254f51c3c13c52": "Ce commit ne modifie aucun fichier.",
+  "257c6f423ce95a95": "Tous les fichiers sont masqués.",
   "dfe5565a158d0542": "Conversations absentes du diff actuel",
   "4133604b272aa20f": "Conversations absentes du diff chargé jusqu’ici",
   "bd862e2901e43c32": [

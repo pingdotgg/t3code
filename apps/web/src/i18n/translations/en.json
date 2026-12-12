@@ -13590,6 +13590,8 @@
   "c9ad21889a59a7f5": "Some of this diff was not shown",
   "8a52f98a7c002b34": "Line comments are written from the whole change",
   "e92e5e418cebaf3e": "Diff options",
+  "c4e6610982dd7794": "Hide viewed files",
+  "a66e08aae1c0df14": "Show viewed files",
   "e6aa7d6cb8c10fb1": [
     "Loading ",
     [
@@ -13617,6 +13619,7 @@
     " has no file changes."
   ],
   "3d254f51c3c13c52": "This commit has no file changes.",
+  "257c6f423ce95a95": "All files are hidden.",
   "dfe5565a158d0542": "Conversations not on the current diff",
   "4133604b272aa20f": "Conversations not on the diff loaded so far",
   "bd862e2901e43c32": [

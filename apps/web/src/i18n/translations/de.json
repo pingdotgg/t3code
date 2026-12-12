@@ -13918,6 +13918,8 @@
   "c9ad21889a59a7f5": "Ein Teil dieses Diffs wurde nicht angezeigt",
   "8a52f98a7c002b34": "Zeilenkommentare werden zur gesamten Änderung geschrieben",
   "e92e5e418cebaf3e": "Diff-Optionen",
+  "c4e6610982dd7794": "Angesehene Dateien ausblenden",
+  "a66e08aae1c0df14": "Angesehene Dateien anzeigen",
   "e6aa7d6cb8c10fb1": [
     [
       "term",
@@ -13941,6 +13943,7 @@
     ]
   ],
   "3d254f51c3c13c52": "Dieser Commit hat keine Dateiänderungen.",
+  "257c6f423ce95a95": "Alle Dateien sind ausgeblendet.",
   "dfe5565a158d0542": "Unterhaltungen, die nicht im aktuellen Diff liegen",
   "4133604b272aa20f": "Unterhaltungen, die nicht im bisher geladenen Diff liegen",
   "bd862e2901e43c32": [

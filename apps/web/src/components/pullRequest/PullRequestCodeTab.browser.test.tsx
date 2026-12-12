@@ -225,7 +225,6 @@ const detail: PullRequestDetailView = {
 };
 
 function setup({ paged }: { paged: boolean }) {
-  window.localStorage.removeItem("t3code.diffHideTestFiles");
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   mocks.paged = paged;
   mocks.shortPages = false;
@@ -237,6 +236,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
   mocks.viewedListeners.clear();
+  localStorage.clear();
   // The tab remembers folds and scroll per pull request for the session; each test starts fresh.
   const environmentId = EnvironmentId.make(expect.getState().currentTestName ?? "environment");
   return { environmentId, tab: tabIn(environmentId) };
@@ -249,13 +249,14 @@ const tabIn =
     revealRequest: { readonly path: string; readonly nonce: number } | null = null,
     revealUrl?: string,
     onRevealSettled?: (url: string) => void,
+    tabDetail: PullRequestDetailView = detail,
   ) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
       environmentId={environmentId}
-      reference={detail}
+      reference={tabDetail}
       detail={{
-        ...detail,
+        ...tabDetail,
         changedFiles: mocks.paged
           ? mocks.shortPages
             ? 4
@@ -263,7 +264,7 @@ const tabIn =
           : mocks.withLeadingSpaceFile
             ? 2
             : 1,
-        capabilities: { ...detail.capabilities, viewedFiles: "host" },
+        capabilities: { ...tabDetail.capabilities, viewedFiles: "host" },
       }}
       selectedCommitOid={null}
       onSelectedCommitChange={() => {}}
@@ -364,6 +365,80 @@ it("scrolls to a file asked for as the tab opens", async () => {
   await using screen = await render(tab(0, { path: "early-39.ts", nonce: 1 }), { container });
 
   await expectFileHeaderShown(screen, container, "early-39.ts");
+});
+
+it("hides viewed files and shows them again", async () => {
+  const { tab } = setup({ paged: true });
+  mocks.viewedPaths = new Set(["early-0.ts"]);
+  await using screen = await render(tab(0), { container: pagedContainer() });
+  await expect.element(screen.getByText("early-0.ts", { exact: true }).first()).toBeVisible();
+  const hideViewed = screen.getByRole("button", { name: "Hide viewed files" });
+
+  await hideViewed.click();
+
+  await expect.element(screen.getByText("early-0.ts", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("early-2.ts", { exact: true }).first()).toBeVisible();
+  await hideViewed.click();
+  await expect.element(screen.getByText("early-0.ts", { exact: true }).first()).toBeVisible();
+});
+
+it("keeps the Hide viewed files toggle while its saved filter is on and nothing is viewed", async () => {
+  const { tab } = setup({ paged: true });
+  mocks.viewedPaths = new Set();
+  localStorage.setItem("t3code.pullRequestHideViewedFiles", "true");
+  await using screen = await render(tab(0), { container: pagedContainer() });
+  await screen.getByRole("button", { name: "Hide viewed files" }).click();
+
+  await vi.waitFor(() =>
+    expect(localStorage.getItem("t3code.pullRequestHideViewedFiles")).toBe("false"),
+  );
+});
+
+it("marks a Shift-clicked range viewed after the first file of it was hidden", async () => {
+  const { tab } = setup({ paged: true });
+  mocks.viewedPaths = new Set(["early-0.ts"]);
+  const container = document.createElement("div");
+  container.className = "h-[500px] w-[400px]";
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Hide viewed files" }).click();
+  await expect.element(screen.getByText("early-10.ts", { exact: true }).first()).toBeVisible();
+
+  await screen.getByRole("checkbox", { name: "Viewed" }).first().click();
+  await expect.element(screen.getByText("early-10.ts", { exact: true })).not.toBeInTheDocument();
+  await screen
+    .getByRole("checkbox", { name: "Viewed" })
+    .nth(1)
+    .click({ modifiers: ["Shift"] });
+
+  await expect.element(screen.getByText("early-11.ts", { exact: true })).not.toBeInTheDocument();
+});
+
+it("keeps conversations reachable when every file is hidden", async () => {
+  const { tab } = setup({ paged: false });
+  mocks.viewedPaths = new Set(["a.ts"]);
+  const threadDetail: PullRequestDetailView = {
+    ...detail,
+    reviewThreads: [
+      {
+        id: "thread",
+        path: "a.ts",
+        line: 1,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: [],
+      },
+    ],
+  };
+  const container = document.createElement("div");
+  container.className = "h-[500px] w-[400px]";
+  await using screen = await render(tab(0, null, undefined, undefined, threadDetail), {
+    container,
+  });
+  await screen.getByRole("button", { name: "Hide viewed files" }).click();
+  await expect.element(screen.getByText("All files are hidden.")).toBeVisible();
+
+  await expect.element(screen.getByText("Conversations not on the current diff")).toBeVisible();
 });
 
 // regression: #42199 an agent's push re-keyed every file and dropped the comment being typed
