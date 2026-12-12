@@ -364,6 +364,13 @@ function threadComments(
   };
 }
 
+function hiddenReplies(ids: ReadonlyArray<string>, endCursor: string, totalCount: number) {
+  const page = threadComments(ids, endCursor, totalCount);
+  return { ...page, nodes: page.nodes.map((node) => ({ ...node, isMinimized: true })) };
+}
+
+const listInput = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+
 function thread(id: string, ...commentIds: ReadonlyArray<string>) {
   return {
     id,
@@ -3085,6 +3092,113 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
       assert.isTrue(conversation.truncated);
       assert.isFalse(conversation.reviewThreadsTruncated);
+    }),
+  );
+
+  it.effect("reads past an all-hidden first page of review thread replies", () =>
+    Effect.gen(function* () {
+      const ids = Array.from({ length: 10 }, (_, index) => `hidden${index}`);
+      const first = { ...thread("T1"), comments: hiddenReplies(ids, "reply-cursor", 11) };
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(reviewThreadsPage([first], null))));
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(threadCommentsPage(["visible comment"], null, 11))),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const conversation = yield* cli.listReviewThreadComments(listInput);
+
+      expect(conversation.reviewThreads).toHaveLength(1);
+      expect(varsAt(1)).toMatchObject({ threadId: "T1", after: "reply-cursor" });
+      expect(conversation.reviewThreads[0]).toMatchObject({ id: "T1", commentCount: 1 });
+      expect(conversation.comments.map((comment) => comment.body)).toEqual(["visible comment"]);
+      expect(conversation.reviewThreads[0]).not.toHaveProperty("nextCommentsCursor");
+      assert.isFalse(conversation.truncated);
+    }),
+  );
+
+  it.effect("says the thread list was cut short when hidden replies outlast the read", () =>
+    Effect.gen(function* () {
+      const total = 10 + 10 * 100 + 1;
+      const ids = (page: number, size: number) =>
+        Array.from({ length: size }, (_, n) => `h${page}-${n}`);
+      const first = { ...thread("T1"), comments: hiddenReplies(ids(0, 10), "c0", total) };
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(reviewThreadsPage([first], null))));
+      for (let page = 1; page <= 10; page++) {
+        const comments = hiddenReplies(ids(page, 100), `c${page}`, total);
+        const node = {
+          __typename: "PullRequestReviewThread",
+          pullRequest: { id: "PR_7" },
+          comments,
+        };
+        const data = {
+          viewer: { login: "viewer" },
+          repository: { pullRequest: { id: "PR_7" } },
+          node,
+        };
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson({ data }))));
+      }
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const conversation = yield* cli.listReviewThreadComments(listInput);
+
+      assert.strictEqual(mockedExecute.mock.calls.length, 11);
+      expect(conversation.reviewThreads).toEqual([]);
+      assert.isTrue(conversation.truncated);
+      assert.isTrue(conversation.reviewThreadsTruncated);
+    }),
+  );
+
+  it.effect("stops a hidden thread's reply read when GitHub repeats its cursor", () =>
+    Effect.gen(function* () {
+      const looping = { ...thread("T1"), comments: hiddenReplies(["h1"], "loop", 3) };
+      const later = { ...thread("T2"), comments: hiddenReplies(["h2"], "c2", 2) };
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(reviewThreadsPage([looping, later], null))),
+      );
+      const node = {
+        __typename: "PullRequestReviewThread",
+        pullRequest: { id: "PR_7" },
+        comments: hiddenReplies(["h1b"], "loop", 3),
+      };
+      const data = { viewer: { login: "viewer" }, repository: { pullRequest: { id: "PR_7" } } };
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(encodeJson({ data: { ...data, node } }))),
+      );
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(threadCommentsPage(["visible comment"], null, 2))),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const conversation = yield* cli.listReviewThreadComments(listInput);
+
+      assert.strictEqual(mockedExecute.mock.calls.length, 3);
+      expect(varsAt(2)).toMatchObject({ threadId: "T2", after: "c2" });
+      expect(conversation.reviewThreads.map((reviewThread) => reviewThread.id)).toEqual(["T2"]);
+      assert.isTrue(conversation.reviewThreadsTruncated);
+    }),
+  );
+
+  it.effect("keeps loaded threads when a hidden thread's reply read fails or loses scope", () =>
+    Effect.gen(function* () {
+      const hidden = { ...thread("T1"), comments: hiddenReplies(["h"], "reply-cursor", 2) };
+      const threads = reviewThreadsPage([thread("T0", "c0"), hidden], null);
+      const failure = new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "listReviewThreadComments",
+        status: 503,
+      });
+      const data = { viewer: { login: "viewer" }, repository: { pullRequest: { id: "PR_7" } } };
+      const lostThread = output(encodeJson({ data: { ...data, node: null } }));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      for (const reply of [Effect.fail(failure), Effect.succeed(lostThread)]) {
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(threads)));
+        mockedExecute.mockReturnValueOnce(reply);
+
+        const conversation = yield* cli.listReviewThreadComments(listInput);
+
+        expect(conversation.reviewThreads.map((reviewThread) => reviewThread.id)).toEqual(["T0"]);
+        assert.isTrue(conversation.reviewThreadsTruncated);
+      }
     }),
   );
 

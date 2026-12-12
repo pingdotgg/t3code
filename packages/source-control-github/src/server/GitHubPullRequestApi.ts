@@ -2505,7 +2505,7 @@ export const make = Effect.gen(function* () {
           (requestedReviewers) =>
             client.ReviewThreads({ owner, name, number: input.number, requestedReviewers }),
         ).pipe(graphql(target), Effect.map(toReviewThreadPage), Effect.flatMap(found(target)));
-        const entries: GitHubReviewThreadEntry[] = [...first.threads];
+        let entries: GitHubReviewThreadEntry[] = [...first.threads];
         const avatarsByLogin = new Map(first.avatarsByLogin);
         const botLogins = new Set(first.botLogins);
         const { reviewers, reactions, reactionsById, editedAtById, commits, viewer } = first;
@@ -2532,6 +2532,34 @@ export const make = Effect.gen(function* () {
           cursor = later.nextCursor;
           page += 1;
         }
+        let replyReads = 0;
+        const optional = (error: { readonly _tag: string }) => !error._tag.includes("RateLimit");
+        for (let [i, { thread, commentCount, nextCommentCursor: after }] of entries.entries()) {
+          let { id: threadId, comments } = thread;
+          const seen = new Set<string>();
+          while (
+            after !== null &&
+            !comments.length &&
+            !seen.has(after) &&
+            replyReads++ < REVIEW_THREAD_PAGES
+          ) {
+            seen.add(after);
+            const result = yield* client
+              .ReviewThreadComments({ owner, name, number: input.number, threadId, after })
+              .pipe(
+                graphql(target),
+                Effect.catchIf(optional, () => Effect.void),
+              );
+            const read = result && toReviewThreadCommentsPage(result);
+            if (!read?.belongsToPullRequest) break;
+            ({ comments, nextCursor: after } = read);
+            commentCount -= read.hiddenCount;
+          }
+          // Leaving out a thread with unread replies leaves the thread list incomplete.
+          if (!comments.length) cursor ??= after;
+          entries[i] = { thread: { ...thread, comments }, commentCount, nextCommentCursor: after };
+        }
+        entries = entries.filter((entry) => entry.thread.comments.length > 0);
 
         if (dismissalCursor !== null) {
           let after: string | null = dismissalCursor;
