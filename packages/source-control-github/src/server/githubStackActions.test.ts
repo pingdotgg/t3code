@@ -26,6 +26,7 @@ type Call = ReadonlyArray<string>;
 type Send = (call: Call, kind: "graphql" | "rest") => Effect.Effect<unknown>;
 
 let gitCalls: Array<ReadonlyArray<string>> = [];
+let conflictingRebaseOf: string | undefined;
 const fakeGit = Layer.mergeAll(
   TestSourceControlHost.layer({
     process: {
@@ -34,8 +35,9 @@ const fakeGit = Layer.mergeAll(
           gitCalls.push(input.args);
           const stdout =
             input.args[0] === "rev-parse" || input.args[0] === "merge-base" ? "new-sha\n" : "";
+          const conflicts = input.args[0] === "rebase" && input.args.at(-1) === conflictingRebaseOf;
           return {
-            exitCode: ChildProcessSpawner.ExitCode(0),
+            exitCode: ChildProcessSpawner.ExitCode(conflicts ? 1 : 0),
             stdout,
             stderr: "",
             stdoutTruncated: false,
@@ -256,5 +258,21 @@ it.effect("rebases the open layers bottom to top in a scratch clone, each onto t
         "new-sha:refs/heads/top",
       ],
     ]);
+  }),
+);
+
+it.effect("reports one rebased layer in the singular when the next layer conflicts", () =>
+  Effect.gen(function* () {
+    conflictingRebaseOf = "bbb";
+    const api = fake([stack, access]);
+    const error = yield* Effect.flip(
+      runGitHubStackAction(api.execute, { ...input, action: "update-branch" }).pipe(
+        Effect.ensuring(Effect.sync(() => (conflictingRebaseOf = undefined))),
+      ),
+    );
+    expect(error).toMatchObject({ _tag: "GitHubStackRebaseFailedError", number: 3, completed: 1 });
+    expect(error.message).toBe(
+      "PR #3 conflicts with the layer below it. 1 layer was rebased; resolve #3 with `gh stack rebase` and push.",
+    );
   }),
 );
