@@ -57,7 +57,11 @@ function fixture(
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
-    upstream?: (request: RequestBody) => { status: number; body: unknown };
+    upstream?: (request: RequestBody) => {
+      status: number;
+      body: unknown;
+      header?: Record<string, ReadonlyArray<string>> | null;
+    };
     cooldownStatus?: number;
     models?: (name: string) => Response;
   } = {},
@@ -116,7 +120,11 @@ function fixture(
       };
       return HttpClientResponse.fromWeb(
         request,
-        Response.json({ status_code: upstream.status, body: encodeJson(upstream.body) }),
+        Response.json({
+          status_code: upstream.status,
+          ...(upstream.header === undefined ? {} : { header: upstream.header }),
+          body: encodeJson(upstream.body),
+        }),
       );
     }),
   );
@@ -373,5 +381,116 @@ describe("CLIProxyAPI built-in management API", () => {
       });
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
     }),
+  );
+
+  it.effect(
+    "backs off rate-limited accounts on HTTP 429 using Retry-After or exponential cooldown without blocking healthy siblings",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-10T09:00:00.000Z"));
+        const hubAccounts = [
+          { id: "claude-a.json", auth_index: "ca", provider: "claude", email: "a@example.com" },
+          { id: "claude-b.json", auth_index: "cb", provider: "claude", email: "b@example.com" },
+          { id: "codex-c.json", auth_index: "cc", provider: "codex", email: "c@example.com" },
+        ];
+        let claudeAResponse: {
+          status: number;
+          body: unknown;
+          header?: Record<string, ReadonlyArray<string>> | null;
+        } = {
+          status: 429,
+          header: { "Retry-After": ["180"] },
+          body: { error: { type: "rate_limit_error" } },
+        };
+        let claudeBResponse: {
+          status: number;
+          body: unknown;
+          header?: Record<string, ReadonlyArray<string>> | null;
+        } = {
+          status: 200,
+          body: { five_hour: { utilization: 25, resets_at: null } },
+        };
+        const test = fixture({
+          accounts: hubAccounts,
+          upstream: (request) => {
+            if (request.auth_index === "ca" || request.auth_index === "ca-relogin") {
+              return claudeAResponse;
+            }
+            if (request.auth_index === "cb") return claudeBResponse;
+            // Optional Codex credits 429 must not put the account into cooldown when /usage succeeds.
+            return request.url?.endsWith("rate-limit-reset-credits")
+              ? { status: 429, header: { "Retry-After": ["600"] }, body: {} }
+              : { status: 200, body: { rate_limit: { primary_window: { used_percent: 15 } } } };
+          },
+        });
+        const callsFor = (authIndex: string) =>
+          test.requests.filter((request) => request.body?.auth_index === authIndex).length;
+
+        const api = yield* test.api;
+        const first = yield* api.readAccounts(config);
+        expect(first.accounts[0]?.usageLimits.unavailable).toEqual({
+          reason: "probeFailed",
+          message: "The provider refused the hub request (HTTP 429).",
+        });
+        expect(first.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(25);
+        expect(first.accounts[2]?.usageLimits.windows[0]?.usedPercent).toBe(15);
+        expect(callsFor("ca")).toBe(1);
+        expect(callsFor("cb")).toBe(1);
+
+        // Within the 180s Retry-After window, claude-a is skipped while healthy siblings still poll.
+        yield* TestClock.adjust("2 minutes");
+        const duringCooldown = yield* api.readAccounts(config);
+        expect(duringCooldown.accounts[0]?.usageLimits.unavailable?.reason).toBe("probeFailed");
+        expect(callsFor("ca")).toBe(1);
+        expect(callsFor("cb")).toBe(2);
+        expect(
+          test.requests.filter(
+            (request) => request.body?.auth_index === "cc" && request.body.url?.endsWith("/usage"),
+          ),
+        ).toHaveLength(2);
+
+        // Once Retry-After elapses, claude-a retries; a 2nd consecutive 429 without Retry-After backs off 20m.
+        // Meanwhile claude-b hits a 429 with an invalid non-HTTP date Retry-After and falls back to 10m.
+        claudeAResponse = { status: 429, header: null, body: {} };
+        claudeBResponse = {
+          status: 429,
+          header: { "Retry-After": ["2026-12-10T10:00:00.000Z"] },
+          body: {},
+        };
+        yield* TestClock.adjust("1 minute");
+        yield* api.readAccounts(config);
+        expect(callsFor("ca")).toBe(2);
+        expect(callsFor("cb")).toBe(3);
+
+        yield* TestClock.adjust("9 minutes");
+        yield* api.readAccounts(config);
+        expect(callsFor("ca")).toBe(2);
+        expect(callsFor("cb")).toBe(3);
+
+        // At +10m claude-b retries and recovers; claude-a is still in its 20m streak-2 cooldown.
+        claudeBResponse = {
+          status: 200,
+          body: { five_hour: { utilization: 30, resets_at: null } },
+        };
+        yield* TestClock.adjust("1 minute");
+        const bRecovered = yield* api.readAccounts(config);
+        expect(callsFor("ca")).toBe(2);
+        expect(callsFor("cb")).toBe(4);
+        expect(bRecovered.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(30);
+
+        // At +20m claude-a retries; rotating auth_index (re-login) also bypasses an active cooldown immediately.
+        yield* TestClock.adjust("10 minutes");
+        yield* api.readAccounts(config);
+        expect(callsFor("ca")).toBe(3);
+
+        claudeAResponse = {
+          status: 200,
+          body: { five_hour: { utilization: 40, resets_at: null } },
+        };
+        hubAccounts[0] = { ...hubAccounts[0]!, auth_index: "ca-relogin" };
+        const recovered = yield* api.readAccounts(config);
+        expect(recovered.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(40);
+        expect(callsFor("ca-relogin")).toBe(1);
+      }),
   );
 });

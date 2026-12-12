@@ -54,7 +54,108 @@ const AuthFiles = Schema.Struct({ files: Schema.Array(AuthFile) });
 const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
-const ApiResponse = Schema.Struct({ status_code: Schema.Number, body: Schema.String });
+const ApiResponse = Schema.Struct({
+  status_code: Schema.Number,
+  body: Schema.String,
+  // CLIProxyAPI encodes Go's http.Header (map[string][]string), which may be omitted or null.
+  header: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+});
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 10 * 60 * 1000;
+const MAX_DEFAULT_RATE_LIMIT_BACKOFF_MS = 30 * 60 * 1000;
+const MAX_RATE_LIMIT_COOLDOWN_MS = 60 * 60 * 1000;
+
+class HubRateLimitError extends Schema.TaggedError<
+  HubRateLimitError,
+  { readonly brand: unique symbol }
+>()("HubRateLimitError", {
+  detail: Schema.String,
+  retryAfterMillis: Schema.optionalKey(Schema.Number),
+}) {}
+
+const isHubRateLimitError = Schema.is(HubRateLimitError);
+
+function readRetryAfterHeader(
+  header: Readonly<Record<string, unknown>> | null | undefined,
+): string | undefined {
+  if (!header) return undefined;
+  for (const [key, value] of Object.entries(header)) {
+    if (key.toLowerCase() !== "retry-after") continue;
+    if (typeof value === "string") return value;
+    if (Array.isArray(value)) {
+      const first = value.find(
+        (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+      );
+      if (first !== undefined) return first;
+    }
+  }
+  return undefined;
+}
+
+// RFC 9110 §5.6.7 IMF-fixdate, e.g. "Thu, 10 Dec 2026 09:05:00 GMT".
+const HTTP_DATE_PATTERN =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d) GMT$/;
+const HTTP_DATE_MONTHS: Readonly<Record<string, number>> = {
+  Jan: 1,
+  Feb: 2,
+  Mar: 3,
+  Apr: 4,
+  May: 5,
+  Jun: 6,
+  Jul: 7,
+  Aug: 8,
+  Sep: 9,
+  Oct: 10,
+  Nov: 11,
+  Dec: 12,
+};
+
+function parseHttpDateMillis(value: string): number | undefined {
+  const match = HTTP_DATE_PATTERN.exec(value);
+  if (!match) return undefined;
+  const day = Number(match[1]);
+  const month = HTTP_DATE_MONTHS[match[2]!];
+  const year = Number(match[3]);
+  const parsed = DateTime.make(value);
+  if (Option.isNone(parsed)) return undefined;
+  const parts = DateTime.toPartsUtc(parsed.value);
+  if (parts.year !== year || parts.month !== month || parts.day !== day) return undefined;
+  return DateTime.toEpochMillis(parsed.value);
+}
+
+// Retry-After is either delay-seconds or an HTTP-date (RFC 9110 §10.2.3).
+function parseRetryAfterMillis(
+  header: Readonly<Record<string, unknown>> | null | undefined,
+  nowMillis: number,
+): number | undefined {
+  const raw = readRetryAfterHeader(header)?.trim();
+  if (!raw) return undefined;
+  let millis: number | undefined;
+  if (/^\d+$/.test(raw)) {
+    millis = Number(raw) * 1000;
+  } else {
+    const retryAt = parseHttpDateMillis(raw);
+    millis = retryAt === undefined ? undefined : retryAt - nowMillis;
+  }
+  if (millis === undefined || !Number.isFinite(millis) || millis <= 0) return undefined;
+  return Math.min(millis, MAX_RATE_LIMIT_COOLDOWN_MS);
+}
+
+function defaultRateLimitCooldownMillis(streak: number): number {
+  return Math.min(
+    DEFAULT_RATE_LIMIT_COOLDOWN_MS * 2 ** Math.min(streak - 1, 2),
+    MAX_DEFAULT_RATE_LIMIT_BACKOFF_MS,
+  );
+}
+
+function normalizeHubBaseUrl(rawUrl: string): string | null {
+  const base = URL.parse(rawUrl);
+  if (!base) return null;
+  // Users often paste the hub's web panel URL, which ends in management.html.
+  base.pathname = base.pathname.replace(/(\/management\.html)?\/?$/i, "/");
+  base.search = "";
+  base.hash = "";
+  return base.toString();
+}
 const CodexWindow = Schema.Struct({
   used_percent: Schema.Number,
   reset_at: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -262,7 +363,7 @@ type AuthFile = typeof AuthFile.Type;
 type HubCall = (
   url: string,
   data?: unknown,
-) => Effect.Effect<string, UsageLimitSourceError | Schema.SchemaError>;
+) => Effect.Effect<string, UsageLimitSourceError | HubRateLimitError | Schema.SchemaError>;
 type HubReading = Omit<UsageLimitSourceAccount, "id" | "driver">;
 interface HubProvider {
   readonly driver: ProviderDriverKind;
@@ -271,7 +372,7 @@ interface HubProvider {
     readonly account: AuthFile;
     readonly call: HubCall;
     readonly checkedAt: string;
-  }) => Effect.Effect<HubReading, UsageLimitSourceError | Schema.SchemaError>;
+  }) => Effect.Effect<HubReading, UsageLimitSourceError | HubRateLimitError | Schema.SchemaError>;
 }
 
 const listedIdentity = (account: AuthFile) => ({
@@ -432,19 +533,24 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
 export const makeCliproxyApi = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
+  const rateLimitCooldowns = new Map<
+    string,
+    { readonly untilMillis: number; readonly streak: number; readonly message: string }
+  >();
+  const cooldownKey = (hubBaseUrl: string, account: Pick<AuthFile, "id" | "auth_index">) =>
+    `${hubBaseUrl}\0${account.id}\0${account.auth_index}`;
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
     path: string,
     body?: unknown,
   ) {
+    const baseUrl = normalizeHubBaseUrl(hub.url);
+    if (baseUrl === null) {
+      return yield* new UsageLimitSourceError({ detail: "The hub URL is not valid." });
+    }
     const url = yield* Effect.try({
-      try: () => {
-        const base = new URL(hub.url);
-        // Users often paste the hub's web panel URL, which ends in management.html.
-        base.pathname = base.pathname.replace(/(\/management\.html)?\/?$/i, "/");
-        return new URL(`v0/management/${path}`, base).toString();
-      },
+      try: () => new URL(`v0/management/${path}`, baseUrl).toString(),
       catch: () => new UsageLimitSourceError({ detail: "The hub URL is not valid." }),
     });
     const request = (
@@ -499,32 +605,81 @@ export const makeCliproxyApi = Effect.gen(function* () {
     });
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
-      return yield* new UsageLimitSourceError({
-        detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
-      });
+      const detail = `The provider refused the hub request (HTTP ${response.status_code}).`;
+      if (response.status_code === 429) {
+        const nowMillis = DateTime.toEpochMillis(yield* DateTime.now);
+        const retryAfterMillis = parseRetryAfterMillis(response.header, nowMillis);
+        return yield* new HubRateLimitError({
+          detail,
+          ...(retryAfterMillis === undefined ? {} : { retryAfterMillis }),
+        });
+      }
+      return yield* new UsageLimitSourceError({ detail });
     }
     return response.body;
   });
 
   const readAccount = Effect.fn("CliproxyApi.readAccount")(function* (
     hub: CliproxyHub,
+    hubBaseUrl: string,
     account: AuthFile,
     provider: HubProvider,
   ) {
-    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const now = yield* DateTime.now;
+    const nowMillis = DateTime.toEpochMillis(now);
+    const checkedAt = DateTime.formatIso(now);
+    const key = cooldownKey(hubBaseUrl, account);
+    const activeCooldown = rateLimitCooldowns.get(key);
+    if (activeCooldown && nowMillis < activeCooldown.untilMillis) {
+      return {
+        id: account.id,
+        driver: provider.driver,
+        ...listedIdentity(account),
+        usageLimits: makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: activeCooldown.message,
+        }),
+      };
+    }
     const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          if (rateLimitCooldowns.get(key) === activeCooldown) rateLimitCooldowns.delete(key);
+        }),
+      ),
       Effect.catch((error) =>
-        Effect.succeed({
-          ...listedIdentity(account),
-          usageLimits: makeUnavailableUsageLimits({
-            checkedAt,
-            reason: "probeFailed",
-            // Source-error details are already credential-free (status codes only).
-            message: isUsageLimitSourceError(error)
-              ? error.detail
-              : "The hub could not read this account's usage.",
-          }),
+        Effect.gen(function* () {
+          if (isHubRateLimitError(error)) {
+            const failedAtMillis = DateTime.toEpochMillis(yield* DateTime.now);
+            const existing = rateLimitCooldowns.get(key);
+            const streak = (existing?.streak ?? 0) + 1;
+            const waitMillis = error.retryAfterMillis ?? defaultRateLimitCooldownMillis(streak);
+            const nextUntilMillis = failedAtMillis + waitMillis;
+            rateLimitCooldowns.set(key, {
+              untilMillis:
+                existing && existing.untilMillis > nextUntilMillis
+                  ? existing.untilMillis
+                  : nextUntilMillis,
+              streak,
+              message: error.detail,
+            });
+          } else if (rateLimitCooldowns.get(key) === activeCooldown) {
+            rateLimitCooldowns.delete(key);
+          }
+          return {
+            ...listedIdentity(account),
+            usageLimits: makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "probeFailed",
+              // Source-error details are already credential-free (status codes only).
+              message:
+                isUsageLimitSourceError(error) || isHubRateLimitError(error)
+                  ? error.detail
+                  : "The hub could not read this account's usage.",
+            }),
+          };
         }),
       ),
     );
@@ -547,10 +702,22 @@ export const makeCliproxyApi = Effect.gen(function* () {
           : new UsageLimitSourceError({ detail: "The hub could not list accounts." }),
       ),
     );
+    const hubBaseUrl = normalizeHubBaseUrl(hub.url) ?? hub.url;
     const readable = accounts.flatMap((account) => {
       const provider = HUB_PROVIDERS.get(account.provider);
       return provider && !account.disabled ? [{ account, provider }] : [];
     });
+    const nowMillis = DateTime.toEpochMillis(yield* DateTime.now);
+    const activeKeys = new Set(readable.map(({ account }) => cooldownKey(hubBaseUrl, account)));
+    const hubPrefix = `${hubBaseUrl}\0`;
+    for (const [key, entry] of rateLimitCooldowns) {
+      if (
+        (key.startsWith(hubPrefix) && !activeKeys.has(key)) ||
+        entry.untilMillis + MAX_RATE_LIMIT_COOLDOWN_MS <= nowMillis
+      ) {
+        rateLimitCooldowns.delete(key);
+      }
+    }
     const unreadProviders = [
       ...new Set(
         accounts.flatMap((account) =>
@@ -564,9 +731,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
     // short deadline; a slow lookup must not push a refresh past its budget.
     const [readings, models] = yield* Effect.all(
       [
-        Effect.forEach(readable, ({ account, provider }) => readAccount(hub, account, provider), {
-          concurrency: 16,
-        }),
+        Effect.forEach(
+          readable,
+          ({ account, provider }) => readAccount(hub, hubBaseUrl, account, provider),
+          { concurrency: 16 },
+        ),
         Effect.forEach(
           readable,
           ({ account }) =>
@@ -623,6 +792,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
         } as const
       )[response.code];
       if (outcome !== "reset" && outcome !== "alreadyRedeemed") return { outcome };
+      const hubBaseUrl = normalizeHubBaseUrl(hub.url);
+      if (hubBaseUrl !== null) rateLimitCooldowns.delete(cooldownKey(hubBaseUrl, account));
       const cleared = yield* management(hub, "reset-quota", {
         auth_index: account.auth_index,
       }).pipe(Effect.result);
@@ -640,9 +811,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
       Effect.mapError((error) =>
         isUsageLimitSourceError(error)
           ? error
-          : new UsageLimitSourceError({
-              detail: "The hub returned an unexpected reset-credit response.",
-            }),
+          : isHubRateLimitError(error)
+            ? new UsageLimitSourceError({ detail: error.detail })
+            : new UsageLimitSourceError({
+                detail: "The hub returned an unexpected reset-credit response.",
+              }),
       ),
     );
   });
