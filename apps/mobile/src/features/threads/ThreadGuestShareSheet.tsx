@@ -5,7 +5,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  GuestShareAccess,
+  ThreadGuestShare,
+  ThreadId,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import { useMemo, useState } from "react";
@@ -17,7 +22,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -67,11 +74,19 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     (status) => status === "deleted",
   );
   const threadLoadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
-  const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
+  // A full-access guest runs the agent, so the server also asks operate of whoever grants it.
+  const canGrantFull = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId, { threadId, access: "full" }),
+  );
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  const [chosenAccess, setAccess] = useState<GuestShareAccess>("view");
+  const access: GuestShareAccess = canGrantFull ? chosenAccess : "view";
+  const canCreate = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId, { threadId, access }),
+  );
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
@@ -88,7 +103,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       return;
     }
     setState({ status: "creating" });
-    const result = await createGuestShare({ environmentId, input: { threadId } });
+    const result = await createGuestShare({ environmentId, input: { threadId, access } });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
@@ -153,6 +168,14 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             <Text className="px-1 text-xs text-foreground-muted">
               <T>Send it to one person. It works once and expires in 24 hours.</T>
             </Text>
+            {createdLink.share.access === undefined ? (
+              <Text className="px-1 text-xs text-foreground-muted">
+                <T>
+                  This machine runs an older T3 Code, so each message the guest sends waits for your
+                  approval.
+                </T>
+              </Text>
+            ) : null}
           </View>
           <View className="flex-row gap-3">
             <View className="flex-1">
@@ -187,9 +210,42 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
               <T>
                 The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
+                reasoning. Only you can change who it is shared with or stop sharing.
               </T>
             </Text>
+          </View>
+          <View className="gap-2">
+            <SegmentedControl
+              options={[
+                {
+                  value: "view" as const,
+                  label: gt({ context: "guest link access level" })`Can view`,
+                },
+                ...(canGrantFull
+                  ? [
+                      {
+                        value: "full" as const,
+                        label: gt({ context: "guest link access level" })`Full access`,
+                      },
+                    ]
+                  : []),
+              ]}
+              selected={access}
+              onSelect={(value) => {
+                if (!creating) setAccess(value);
+              }}
+            />
+            <Text className="px-1 text-xs text-foreground-muted">
+              {access === "full"
+                ? gt`Sends messages to the agent, stops turns, and answers the agent's questions and approvals.`
+                : gt`Watches the thread live. They cannot send messages or act on it.`}
+            </Text>
+            {access === "full" ? (
+              <Notice
+                icon="exclamationmark.triangle"
+                message={gt`The guest runs the agent on the thread's machine with the thread's permission mode, as you would. Share full access only with someone you trust with that machine.`}
+              />
+            ) : null}
           </View>
           <View className="gap-1.5">
             {!threadLoaded ? (

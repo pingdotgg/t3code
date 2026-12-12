@@ -12577,7 +12577,6 @@
   "fc276e57fc0e5c99": "Could not share the link",
   "3e1fb0fa426dd629": "Copy it instead.",
   "c0a91279ab9b7a3e": "Send it to one person. It works once and expires in 24 hours.",
-  "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "11bb30071c8d00e4": "The link works once and expires in 24 hours.",
   "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "a87c05459518cd4a": "A message is still waiting to send from this device. Send or discard it first.",
@@ -13916,5 +13915,12 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remove from queue",
-  "a8edc9a3b31cf829": "Remove from queue?"
+  "a8edc9a3b31cf829": "Remove from queue?",
+  "7cabeda5bdf173f0": "Full access",
+  "e216f702052633c6": "Can view",
+  "e3f57126370cc9fe": "Sends messages to the agent, stops turns, and answers the agent's questions and approvals.",
+  "b49abdf3a27ec668": "Watches the thread live. They cannot send messages or act on it.",
+  "f34e197d74be0d3a": "The guest runs the agent on the thread's machine with the thread's permission mode, as you would. Share full access only with someone you trust with that machine.",
+  "db66114e7d349bd3": "This machine runs an older T3 Code, so each message the guest sends waits for your approval.",
+  "776cfc95597953df": "The guest sees the thread as you do, including command output and the agent's reasoning. Only you can change who it is shared with or stop sharing."
 }
