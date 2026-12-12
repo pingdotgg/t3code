@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import type { RelayClientInstallProgressStage } from "@t3tools/contracts";
 
 import {
+  cancelRelayClientInstall,
   completeRelayClientInstallDialogClose,
   readRelayClientInstallDialogState,
   respondToRelayClientInstallConfirmation,
@@ -53,8 +54,11 @@ export function RelayClientInstallDialog() {
     <Dialog
       open={state.status === "confirming" || state.status === "installing"}
       onOpenChange={(open) => {
-        if (!open && isConfirming) {
+        if (open) return;
+        if (isConfirming) {
           respondToRelayClientInstallConfirmation(false);
+        } else {
+          cancelRelayClientInstall();
         }
       }}
       onOpenChangeComplete={(open) => {
@@ -123,6 +127,16 @@ export function RelayClientInstallDialog() {
             <DialogAction onClick={() => respondToRelayClientInstallConfirmation(true)}>
               <T>Download and install</T>
             </DialogAction>
+          </DialogFooter>
+        ) : isInstalling ? (
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={view.stage === "activating"}
+              onClick={cancelRelayClientInstall}
+            >
+              <T>Cancel</T>
+            </Button>
           </DialogFooter>
         ) : null}
       </DialogPopup>
