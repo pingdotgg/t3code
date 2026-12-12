@@ -20759,8 +20759,16 @@
   "3945df5ce3096fc9": ["Se déconnecter de ", ["server"]],
   "ca1bdac0c5379462": ["Revérifier ", ["server"]],
   "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
-  "9b349b4fc15177a2": "1 serveur MCP requiert votre attention",
-  "0937dbede7cc5199": [["count"], " serveurs MCP requièrent votre attention"],
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serveur MCP requiert votre attention"],
+        "other": [["count"], " serveurs MCP requièrent votre attention"]
+      }
+    ]
+  ],
   "7acaee18e3a7470e": ["Connexion requise pour ", ["provider"]],
   "30a9a76e5bc07697": ["Échec du démarrage dans ", ["provider"]],
   "961326a902d7b9df": ["Retirer ", ["server"], " de T3 Code"],
@@ -20799,7 +20807,7 @@
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
   "ce3e67b64d87bb9c": "Déconnexion…",
-  "b8754f7527d78d38": "Les agents ne le reçoivent plus de T3 Code, et T3 Code s’y déconnecte.",
+  "1982fcdabf3508e7": "T3 Code vous déconnecte sauf si une autre configuration utilise cette connexion.",
   "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",
   "871c4d2ef9412bb1": "Serveurs issus des propres configurations de vos agents. En ajouter un le copie dans T3 Code sans modifier leurs fichiers.",
   "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
