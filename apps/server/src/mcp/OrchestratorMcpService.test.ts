@@ -1254,6 +1254,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(providers),
       refreshInstance: () => Effect.succeed(providers),
+      refreshWorkspaceSnapshot: () => Effect.succeed(providers),
     });
 
   const adapterRegistryLayer = (instanceIds: ReadonlyArray<ProviderInstanceId>) =>
@@ -2696,13 +2697,20 @@ describe("OrchestratorMcpService provider resolution", () => {
       Effect.gen(function* () {
         const altInstanceId = ProviderInstanceId.make("codex-alt");
         const agyInstanceId = ProviderInstanceId.make("agy");
+        const unlistedInstanceId = ProviderInstanceId.make("codex-unlisted");
         const driver = ProviderDriverKind.make("codex");
         const agyDriver = ProviderDriverKind.make("antigravity");
+        const unlistedDriver = ProviderDriverKind.make("opencode");
         const cwd = yield* checkpointWorkspace("mcp-create-retry");
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(
-          [codexInstanceId, altInstanceId, agyInstanceId].map((instanceId) => ({
+          [codexInstanceId, altInstanceId, agyInstanceId, unlistedInstanceId].map((instanceId) => ({
             instanceId,
-            driver: instanceId === agyInstanceId ? agyDriver : driver,
+            driver:
+              instanceId === agyInstanceId
+                ? agyDriver
+                : instanceId === unlistedInstanceId
+                  ? unlistedDriver
+                  : driver,
             getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
             openSession: () =>
@@ -2720,6 +2728,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             [codexInstanceId]: { driver: "codex", enabled: true },
             [altInstanceId]: { driver: "codex", enabled: true },
             [agyInstanceId]: { driver: "antigravity", enabled: true },
+            [unlistedInstanceId]: { driver: "opencode", enabled: true },
           },
           projectSettingsOverrides: {
             [projectId]: { providerInstances: { [codexInstanceId]: { enabled: parentEnabled } } },
@@ -2791,8 +2800,15 @@ describe("OrchestratorMcpService provider resolution", () => {
                     },
                   ],
                 },
+                {
+                  ...providerSnapshot({ instanceId: unlistedInstanceId, driver: unlistedDriver }),
+                  models: [],
+                },
               ]),
-              Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedNone,
+                workspaceScanDirectory: (scanCwd) => Effect.succeed(scanCwd),
+              }),
               Layer.mock(SecretRequests.SecretRequests)({}),
               Layer.mock(RemoteDelegation.RemoteDelegation)({}),
               Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -2988,6 +3004,17 @@ describe("OrchestratorMcpService provider resolution", () => {
               model: "gemini-4-neon",
               options: [{ id: "thought_level", value: "high" }],
             });
+            // A retry replays on the model the thread was created with, even where its instance lists none.
+            yield* settings.updateSettings({
+              defaultModelSelection: { instanceId: unlistedInstanceId, model: "gpt-5.5" },
+            });
+            const unlisted = {
+              threads: [{ prompt: "Start where nothing is listed." }],
+              clientRequestId: "unlisted-default",
+            };
+            const unlistedFirst = yield* service.createThreads(scope, unlisted);
+            assert.equal(unlistedFirst.threads[0]?.providerInstanceId, unlistedInstanceId);
+            assert.deepEqual(yield* service.createThreads(scope, unlisted), unlistedFirst);
             // So is one that would not resolve now, such as a saved effort its model dropped.
             yield* settings.updateSettings({
               defaultModelSelection: {

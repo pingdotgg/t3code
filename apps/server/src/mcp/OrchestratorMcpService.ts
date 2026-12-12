@@ -1912,6 +1912,8 @@ const make = Effect.gen(function* () {
     readonly skipAgentModeRefusal?: boolean;
     /** A saved default is a whole selection, so its options replace the caller's. */
     readonly exactOptions?: boolean;
+    /** A retry's committed model, used only when the catalog being resolved offers none. */
+    readonly fallbackModel?: string;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -1999,7 +2001,8 @@ const make = Effect.gen(function* () {
         : input.skipProjectEnablementFilter === true
           ? // A retry only replays its accepted command, so it resolves as before preferences.
             provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
+          : yield* instanceDefaultModel(provider)) ??
+      input.fallbackModel;
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
@@ -3686,6 +3689,9 @@ const make = Effect.gen(function* () {
                   skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                   skipAgentModeRefusal: isRetryOfAcceptedCreation,
                   exactOptions,
+                  ...(committedThread === null
+                    ? {}
+                    : { fallbackModel: committedThread.modelSelection.model }),
                 });
                 const runtimeMode = yield* resolveRuntimeMode(
                   parent.thread.runtimeMode,
