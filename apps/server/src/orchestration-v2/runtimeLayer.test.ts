@@ -6378,14 +6378,15 @@ describe("subagent lifecycle cascade", () => {
       assert.isTrue((yield* f.run("archive")).replayed);
       assert.equal((yield* f.cascade).status, "succeeded");
       assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
-      yield* Deferred.succeed(resume, undefined);
-      yield* Fiber.join(worker);
-      assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
-      assert.equal((yield* f.cascade).status, "succeeded");
       assert.equal(
         (yield* orchestrator.getThreadRecords(limited, [])).thread.runtimeMode,
         "full-access",
       );
+      yield* f.set(limited, limit);
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(worker);
+      assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
+      assert.equal((yield* f.cascade).status, "succeeded");
       assert.equal(
         (yield* orchestrator.getThreadRecords(app, [])).thread.interactionMode,
         "default",
