@@ -1237,7 +1237,7 @@ describe("sameUsageLimitCommandCoverage", () => {
 
 describe("resetCreditChoices", () => {
   const input = { instanceId: ProviderInstanceId.make("claude") };
-  const expiresAt = new Date(now).toISOString();
+  const expiresAt = "2026-09-03T12:00:00.000Z";
 
   it("retires only the expired target, even when its count includes other grants", () => {
     const full = {
@@ -1256,7 +1256,7 @@ describe("resetCreditChoices", () => {
           creditId: "weekly",
           label: "Weekly reset",
           availableCount: 1,
-          expiresAt: new Date(now + 60_000).toISOString(),
+          expiresAt: "2026-09-03T12:01:00.000Z",
         },
       ],
     };
