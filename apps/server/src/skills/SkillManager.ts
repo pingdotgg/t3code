@@ -502,7 +502,8 @@ const make = Effect.gen(function* () {
     if (isDelete) {
       if (input.file === undefined)
         return yield* invalid("Deleting a file requires an explicit `file` path.");
-      if (targetFile === "SKILL.md") return yield* invalid("SKILL.md cannot be deleted.");
+      if (targetFile.toLowerCase() === "skill.md")
+        return yield* invalid("SKILL.md cannot be deleted.");
       if (input.replaceAll !== undefined)
         return yield* invalid("`replaceAll` only applies to text replacement.");
     }
@@ -606,8 +607,14 @@ const make = Effect.gen(function* () {
               return yield* invalid(
                 `Skill text files are limited to ${SkillPackages.MAX_SKILL_TEXT_FILE_BYTES} bytes and cannot contain NUL bytes.`,
               );
+            let decodedText: string;
+            try {
+              decodedText = new TextDecoder("utf-8", { fatal: true }).decode(contents);
+            } catch {
+              return yield* invalid("Skill text files must be valid UTF-8.");
+            }
             // `String.replace` would expand `$&`/`$1` in the replacement; split/join is literal.
-            const parts = new TextDecoder().decode(contents).split(input.oldText!);
+            const parts = decodedText.split(input.oldText!);
             const matches = parts.length - 1;
             if (matches === 0)
               return yield* new SkillManagerError({
@@ -997,7 +1004,11 @@ const make = Effect.gen(function* () {
             before: "",
             after: file.path === requestedFile ? (selected?.text ?? "") : ranged ? "" : file.text,
           })),
-          truncated: selected ? selected.truncated : data.truncated,
+          truncated: selected
+            ? ranged
+              ? selected.truncated
+              : selected.truncated || data.truncated
+            : data.truncated,
         };
       }
       const skill = yield* get(input.id);

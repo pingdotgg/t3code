@@ -516,6 +516,18 @@ const make = Effect.gen(function* () {
       const line = lines[index]!;
       const lineBytes = encoder.encode(line).length;
       if (bytes + lineBytes > MAX_SKILL_TEXT_FILE_BYTES) {
+        if (bytes === 0) {
+          // A single line wider than the chunk limit still returns a valid UTF-8 prefix.
+          let endOffset = 0;
+          let chunkBytes = 0;
+          for (const char of line) {
+            const charBytes = encoder.encode(char).length;
+            if (chunkBytes + charBytes > MAX_SKILL_TEXT_FILE_BYTES) break;
+            chunkBytes += charBytes;
+            endOffset += char.length;
+          }
+          text = line.slice(0, endOffset);
+        }
         truncated = true;
         break;
       }

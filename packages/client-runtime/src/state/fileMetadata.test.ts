@@ -210,7 +210,7 @@ describe("file metadata", () => {
       ).toEqual([null, null, null]);
       expect(h.batches).toEqual([paths]);
 
-      yield* TestClock.adjust(60_000);
+      yield* TestClock.adjust(59_995);
       vi.advanceTimersByTime(60_000);
       expect(
         yield* Effect.forEach(paths, (path) => h.read(path), { concurrency: "unbounded" }),

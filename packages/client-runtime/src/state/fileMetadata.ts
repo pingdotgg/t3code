@@ -29,6 +29,7 @@ import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
 const METADATA_STALE_TIME_MS = 60_000;
 const METADATA_CACHE_LIMIT = 1024;
+const CLOCK_DRIFT_TOLERANCE_MS = 1_000;
 
 interface CachedMetadata {
   value: FilesystemEntryMetadata | null;
@@ -88,13 +89,14 @@ export function createFileMetadataAtoms<R, E>(
   const revision = (environmentId: EnvironmentId, path: string) =>
     revisions(pathKey(environmentId, path));
   const isEntryFresh = (entry: CachedMetadata, now: number, triggerTick?: object) => {
-    if (
-      entry.value === null &&
-      triggerTick !== undefined &&
-      entry.refreshTick !== undefined &&
-      entry.refreshTick !== triggerTick
-    ) {
-      return false;
+    if (entry.value === null && triggerTick !== undefined) {
+      if (entry.refreshTick !== undefined && entry.refreshTick !== triggerTick) {
+        return false;
+      }
+      // Initial mount misses carry no refreshTick yet; tolerate small timer-vs-wall-clock skew on tick 1.
+      if (entry.refreshTick === undefined) {
+        return entry.expires - CLOCK_DRIFT_TOLERANCE_MS > now;
+      }
     }
     return entry.expires > now;
   };
