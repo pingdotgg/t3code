@@ -616,7 +616,7 @@ export const make = Effect.gen(function* () {
       // A restart between two deliveries must not pause an already released queue.
       // The recovery projection can omit the last completion when a later send is queued.
       const draining = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
-        run.queueHeld === false && run.queueHoldOwner?.reason === "restart";
+        run.queueHeld === false && run.queueHoldOwner !== undefined;
       const keepDraining =
         restartHoldOfRunId === undefined &&
         retryableRuns.length === 0 &&

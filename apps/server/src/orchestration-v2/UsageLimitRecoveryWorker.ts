@@ -156,13 +156,15 @@ const makeSweep = Effect.gen(function* () {
       else if (at > nowMs) nextQueueReset = Math.min(nextQueueReset, at);
     }
     for (const threadId of dueQueues) {
-      yield* orchestrator
-        .resumeLimitHeldQueue(threadId)
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("orchestration-v2.limit-recovery.queue-failed", { threadId, cause }),
-          ),
-        );
+      yield* orchestrator.resumeLimitHeldQueue(threadId).pipe(
+        Effect.catchCause((cause) => {
+          acted = true;
+          return Effect.logWarning("orchestration-v2.limit-recovery.queue-failed", {
+            threadId,
+            cause,
+          });
+        }),
+      );
     }
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
