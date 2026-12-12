@@ -13434,6 +13434,47 @@
   "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
+  "e383e5fef833243b": "Byt namn på grupp",
+  "016a8894ec3445da": "Dela upp gruppen",
+  "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
+  "f5deed8066f7edd5": "Flytta till grupp",
+  "56b266bf0bdd0a1c": "Lägg till i grupp",
+  "f5abe37d221769d7": "Ny grupp…",
+  "78b96e6088c4cb45": "Ta bort från grupp",
+  "a65290b28738cfdc": "Det gick inte att uppdatera gruppen",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd kunde inte uppdateras"],
+        "other": [["count"], " trådar kunde inte uppdateras"]
+      }
+    ]
+  ],
+  "c2cb29128044e0d2": "Ny grupp",
+  "2cec26b48868bb17": "Skapa",
+  "24f4b84c739c460f": ["Dela upp ", ["name"], "?"],
+  "3399ff8d8652ca56": "Trådarna stannar i sina nuvarande listor.",
+  "4ae50f4e814f3569": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Tryck länge på en tråd för att lägga till den i en grupp, eller på en grupps rubrik för att byta namn på den eller dela upp den.",
+  "47cd1f3aafc890ef": [
+    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ],
+  "3e9a8eef15d24479": "Visar gruppens trådar.",
+  "5de57696f3ecc2e5": "Döljer gruppens trådar.",
+  "1055bdbfa8f7525f": "Trådar i en grupp listas tillsammans, även över projekt och datorer.",
+  "1d712cbfb1c36bc6": "Gruppnamn",
+  "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "d8869422c5aa73ba": "enkelt sidofält",
   "389e6062b31e2e28": "gruppera per projekt",
@@ -13981,47 +14022,5 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt",
-  "e383e5fef833243b": "Byt namn på grupp",
-  "016a8894ec3445da": "Dela upp gruppen",
-  "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
-  "f5deed8066f7edd5": "Flytta till grupp",
-  "56b266bf0bdd0a1c": "Lägg till i grupp",
-  "f5abe37d221769d7": "Ny grupp…",
-  "78b96e6088c4cb45": "Ta bort från grupp",
-  "a65290b28738cfdc": "Det gick inte att uppdatera gruppen",
-  "fd27cb192580730f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd kunde inte uppdateras"],
-        "other": [["count"], " trådar kunde inte uppdateras"]
-      }
-    ]
-  ],
-  "c2cb29128044e0d2": "Ny grupp",
-  "2cec26b48868bb17": "Skapa",
-  "d58b8c8420804946": "Byt namn",
-  "24f4b84c739c460f": ["Dela upp ", ["name"], "?"],
-  "3399ff8d8652ca56": "Trådarna stannar i sina nuvarande listor.",
-  "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
-  "4ae50f4e814f3569": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Tryck länge på en tråd för att lägga till den i en grupp, eller på en grupps rubrik för att byta namn på den eller dela upp den.",
-  "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
-  ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " tråd med pull request"],
-        "other": [["shown"], " trådar med pull request"]
-      }
-    ]
-  ],
-  "3e9a8eef15d24479": "Visar gruppens trådar.",
-  "5de57696f3ecc2e5": "Döljer gruppens trådar.",
-  "1055bdbfa8f7525f": "Trådar i en grupp listas tillsammans, även över projekt och datorer.",
-  "1d712cbfb1c36bc6": "Gruppnamn"
+  "eaf3beb8101eccd9": "Inget valt"
 }

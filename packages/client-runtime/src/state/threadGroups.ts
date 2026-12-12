@@ -227,9 +227,11 @@ export function toggleThreadGroupCollapse(
     : [...toggled, key].slice(-MAX_TOGGLED_THREAD_GROUPS);
 }
 
-/** One group per id among `threads`, by name. */
-export function listedThreadGroups(threads: readonly Grouped[]): ThreadGroup[] {
-  return [...threadGroups(threads).values()]
+type Listed = Grouped & { readonly archivedAt: string | null };
+
+/** One group per id among the unarchived `threads`, by name. */
+export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+  return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
     .map((members) => members[0]!.group!)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -241,8 +243,8 @@ export function listedThreadGroups(threads: readonly Grouped[]): ThreadGroup[] {
 export function createListedThreadGroupsCache() {
   let previous: ThreadGroup[] = [];
   let previousKey = "";
-  return (threads: readonly (Grouped & { readonly archivedAt: string | null })[]) => {
-    const groups = listedThreadGroups(threads.filter((thread) => thread.archivedAt === null));
+  return (threads: readonly Listed[]) => {
+    const groups = listedThreadGroups(threads);
     const key = groups.map((group) => `${group.id}\u0000${group.name}`).join("\n");
     if (key !== previousKey) {
       previous = groups;
@@ -252,14 +254,8 @@ export function createListedThreadGroupsCache() {
   };
 }
 
-/** Typing an existing name joins that group. Two groups with one name are hard to tell apart. */
-export function threadGroupNamed(groups: readonly ThreadGroup[], name: string) {
-  const folded = name.trim().toLowerCase();
-  return groups.find((group) => group.name.toLowerCase() === folded);
-}
-
 /** A rename or ungroup covers every member, including threads a filter hides. */
-export function threadGroupEditTargets<T extends Grouped & { readonly archivedAt: string | null }>(
+export function threadGroupEditTargets<T extends Listed>(
   threads: readonly T[],
   groupId: string,
 ): T[] {

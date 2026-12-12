@@ -5,7 +5,6 @@ import {
   listedThreadGroups,
   threadGroupEditTargets,
   threadGroupName,
-  threadGroupNamed,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -46,14 +45,6 @@ function canChange(threads: ReadonlyArray<Thread>): boolean {
   return false;
 }
 
-function failureText(cause: Cause.Cause<unknown>): string {
-  const error = Cause.squash(cause);
-  return (
-    (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
-    m(msg("Check the connection and try again."))
-  );
-}
-
 /**
  * Moves threads into or out of groups, each on its own machine. A thread that changed group
  * since it was read keeps its newer group.
@@ -75,6 +66,7 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
   const failures = results.flatMap((result) => (result._tag === "Failure" ? [result] : []));
   if (failures.length === 0) return;
   const count = failures.length;
+  const error = Cause.squash(failures[0]!.cause);
   Dialog.alert(
     count === results.length
       ? m(msg("Could not update group"))
@@ -87,7 +79,8 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
             },
           )}`,
         ),
-    failureText(failures[0]!.cause),
+    (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+      m(msg("Check the connection and try again.")),
   );
 }
 
@@ -116,8 +109,10 @@ export function addThreadToNewGroup(input: Thread) {
       const name = threadGroupName(value);
       if (name === null) return;
       const thread = liveThread(input);
-      const listed = listedThreadGroups(liveThreads().filter((row) => row.archivedAt === null));
-      const group = threadGroupNamed(listed, name) ?? { id: uuidv4(), name };
+      // Typing an existing name joins that group. Two groups with one name are hard to tell apart.
+      const group = listedThreadGroups(liveThreads()).find(
+        (listed) => listed.name.toLowerCase() === name.toLowerCase(),
+      ) ?? { id: uuidv4(), name };
       if (thread.group?.id === group.id) return;
       void setThreadGroups([{ thread, group }]);
     },
@@ -130,7 +125,7 @@ export function renameThreadGroup(group: ThreadGroup) {
   Dialog.prompt({
     title: m(msg("Rename group")),
     initialValue: group.name,
-    confirmText: m(msg({ context: "verb, confirms renaming a thread group" })`Rename`),
+    confirmText: m(msg({ context: "verb, confirms renaming a thread" })`Rename`),
     onConfirm: (value) => {
       const name = threadGroupName(value);
       if (name === null) return;
