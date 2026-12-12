@@ -545,6 +545,41 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(green.next, botDone, noRemarks).changes, []);
   });
 
+  it("waits for a successful check before announcing that CI passed", () => {
+    const skipped = check("deploy", "skipped");
+    const first = evaluatePullRequestWatch(watch(), detail({ checks: [skipped] }), noRemarks);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.passed, false);
+
+    const next = detail({ checks: [skipped, check("test", "success")] });
+    const result = evaluatePullRequestWatch(first.next, next, noRemarks);
+    assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+
+    const inert = detail({ checks: [skipped, check("docs", "neutral")] });
+    const held = evaluate(watch(), inert, noRemarks, 0);
+    assert.isTrue(held.next.checksPending);
+    const incomplete = detail({
+      checks: [
+        ...inert.checks,
+        { ...check("Workflow approval status", "pending"), placeholder: true },
+      ],
+    });
+    const blocked = evaluate(held.next, incomplete, noRemarks, 15 * 60_000);
+    assert.deepEqual(blocked.changes, []);
+    assert.equal(blocked.next.checksAwaitedSince, held.next.checksAwaitedSince);
+    const recovered = evaluate(blocked.next, inert, noRemarks, 16 * 60_000);
+    assert.deepEqual(recovered.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    assert.isNull(recovered.next.checksAwaitedSince);
+
+    const later = evaluate(held.next, inert, noRemarks, 15 * 60_000);
+    assert.deepEqual(later.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    assert.isFalse(later.next.checksPending);
+    const reread = evaluate(later.next, inert, noRemarks, 16 * 60_000);
+    assert.deepEqual(reread.changes, []);
+    assert.isFalse(reread.next.checksPending);
+    assert.deepEqual(evaluate(reread.next, inert, noRemarks, 31 * 60_000).changes, []);
+  });
+
   // regression: #30530 a failure told while other checks ran left the agent waiting for them forever
   it.each([true])(
     "wakes once when the other checks finish after one failed (required: %s)",
