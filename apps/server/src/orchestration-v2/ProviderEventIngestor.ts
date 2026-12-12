@@ -8,7 +8,6 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
-  type ModelSelection,
   OrchestrationV2ProviderTurn,
   ProviderInstanceId,
   ProviderSessionId,
@@ -428,50 +427,59 @@ export const layer: Layer.Layer<
       });
     });
 
-    /** Providers may reveal native subagent models late; lock full-row updates against concurrent thread commands. */
-    const syncSubagentThreadModel = Effect.fn("ProviderEventIngestor.syncSubagentThreadModel")(
-      function* (input: ProviderEventIngestInput, subagent: OrchestrationV2Subagent) {
-        const { childThreadId, model } = subagent;
-        if (
-          subagent.origin !== "provider_native" ||
-          childThreadId === null ||
-          (model === null && subagent.modelSelection === undefined)
-        ) {
-          return [];
-        }
-        const reportedSelection = ({ modelSelection }: { modelSelection: ModelSelection }) =>
-          subagent.modelSelection ??
-          (model === null || model === modelSelection.model
-            ? modelSelection
-            : { instanceId: modelSelection.instanceId, model });
-        const staleThread = projections.getThread(childThreadId).pipe(
-          Effect.map((thread) =>
-            modelSelectionsEqual(thread.modelSelection, reportedSelection(thread)) ? null : thread,
-          ),
-          Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
-        );
-        if ((yield* staleThread) === null) return [];
-        return yield* threadCommands.withLock(
-          childThreadId,
-          Effect.gen(function* () {
-            const thread = yield* staleThread;
-            if (thread === null) return [];
-            const now = yield* DateTime.now;
-            const event = yield* makeDomainEvent(input, {
-              type: "thread.model-selection-updated",
-              threadId: thread.id,
-              payload: {
-                ...thread,
-                modelSelection: reportedSelection(thread),
-                updatedAt: now,
-              },
-              occurredAt: now,
-            });
-            return yield* eventSink.write({ events: [event] }).pipe(retryLockTimeout);
-          }),
-        );
-      },
-    );
+    // A provider can fill in its initial metadata after the child exists. Lock against user edits.
+    const syncSubagentThreadMetadata = Effect.fn(
+      "ProviderEventIngestor.syncSubagentThreadMetadata",
+    )(function* (
+      input: ProviderEventIngestInput,
+      event: Extract<ProviderEventIngestInput["event"], { type: "subagent.updated" }>,
+    ) {
+      const { subagent, childTitle } = event;
+      const { childThreadId, model } = subagent;
+      if (
+        subagent.origin !== "provider_native" ||
+        childThreadId === null ||
+        (model === null && subagent.modelSelection === undefined && childTitle === undefined)
+      ) {
+        return [];
+      }
+      const staleThread = projections.getThread(childThreadId).pipe(
+        Effect.map((thread) => {
+          const modelSelection =
+            subagent.modelSelection ??
+            (model === null || model === thread.modelSelection.model
+              ? thread.modelSelection
+              : { instanceId: thread.modelSelection.instanceId, model });
+          const title =
+            childTitle !== undefined && !thread.titleRenamed && childTitle.from === thread.title
+              ? childTitle.to
+              : thread.title;
+          return title === thread.title &&
+            modelSelectionsEqual(thread.modelSelection, modelSelection)
+            ? null
+            : { thread, modelSelection, title };
+        }),
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+      );
+      if ((yield* staleThread) === null) return [];
+      return yield* threadCommands.withLock(
+        childThreadId,
+        Effect.gen(function* () {
+          const update = yield* staleThread;
+          if (update === null) return [];
+          const { thread, modelSelection, title } = update;
+          const now = yield* DateTime.now;
+          const event = yield* makeDomainEvent(input, {
+            type:
+              title === thread.title ? "thread.model-selection-updated" : "thread.metadata-updated",
+            threadId: thread.id,
+            payload: { ...thread, modelSelection, title, updatedAt: now },
+            occurredAt: now,
+          });
+          return yield* eventSink.write({ events: [event] }).pipe(retryLockTimeout);
+        }),
+      );
+    });
 
     /** A native child has no runs, so the run-start unsettle never reaches it when its parent resumes the task. */
     const unsettleResumedSubagentThread = Effect.fn(
@@ -1021,7 +1029,7 @@ export const layer: Layer.Layer<
                 storedEvents.length === 0 || input.event.type !== "subagent.updated"
                   ? Effect.succeed(storedEvents)
                   : Effect.all([
-                      syncSubagentThreadModel(input, input.event.subagent),
+                      syncSubagentThreadMetadata(input, input.event),
                       unsettleResumedSubagentThread(input, input.event.subagent),
                     ]).pipe(
                       Effect.map((written) => [...storedEvents, ...written.flat()]),

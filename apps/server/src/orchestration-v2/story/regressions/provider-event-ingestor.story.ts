@@ -399,13 +399,28 @@ describe("Regressions: Provider Event Ingestion", () => {
     return story(
       Story.runningTurn(parent, "review the design"),
       Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
-      Story.emit(Provider.nativeChild(parent, { child, status: "running", model: "gpt-6.1-sol" })),
-      Story.projection(child, (p) =>
-        assert.deepEqual(p.thread.modelSelection, { instanceId: codex, model: "gpt-6.1-sol" }),
-      ),
       Story.emit(
-        Provider.nativeChild(parent, { child, status: "completed", model: "gpt-6.1-sol" }),
+        Provider.nativeChild(parent, {
+          child,
+          status: "running",
+          model: "gpt-6.1-sol",
+          childTitle: { from: `native ${child}`, to: "Review the worker report." },
+        }),
       ),
+      Story.projection(child, (p) => {
+        assert.deepEqual(p.thread.modelSelection, { instanceId: codex, model: "gpt-6.1-sol" });
+        assert.equal(p.thread.title, "Review the worker report.");
+      }),
+      Story.when(Thread.updateMetadata(child, { title: "Manual name" })),
+      Story.emit(
+        Provider.nativeChild(parent, {
+          child,
+          status: "completed",
+          model: "gpt-6.1-sol",
+          childTitle: { from: "Manual name", to: "Review the worker report." },
+        }),
+      ),
+      Story.projection(child, (p) => assert.equal(p.thread.title, "Manual name")),
       Story.emit(Provider.turnCompleted(parent)),
     );
   });

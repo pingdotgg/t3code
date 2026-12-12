@@ -1709,7 +1709,7 @@ interface DeferredCodexRootTerminal {
 interface CodexSubagentThreadContext {
   parentContext: ActiveCodexTurnContext;
   readonly providerThread: OrchestrationV2ProviderThread;
-  readonly childThread: OrchestrationV2AppThread;
+  childThread: OrchestrationV2AppThread;
   readonly subagentNodeId: OrchestrationV2ExecutionNode["id"];
   readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
   readonly childThreadId: ThreadId;
@@ -3782,6 +3782,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly startedAt?: DateTime.Utc;
             readonly reopen?: boolean;
             readonly progress?: string;
+            readonly childTitle?: { readonly from: string; readonly to: string };
           }) {
             const now = yield* DateTime.now;
             const prior = input.reopen
@@ -3816,6 +3817,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "subagent.updated",
               driver: CODEX_PROVIDER,
               subagent: task,
+              ...(input.childTitle === undefined ? {} : { childTitle: input.childTitle }),
             });
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -4113,7 +4115,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 input.reasoningEffort,
               );
             }
-            if (registeredSubagents.has(input.nativeThreadId)) {
+            const registered = registeredSubagents.get(input.nativeThreadId);
+            if (registered !== undefined) {
+              if (registered.task.prompt.trim()) return;
+              const hasPrompt = input.prompt.trim().length > 0;
+              const title = hasPrompt ? input.title : (registered.task.title ?? input.title);
+              if (!hasPrompt && title === registered.task.title) return;
+
+              const from = registered.childThread.title;
+              const to = subagentThreadTitle({
+                parentTitle: input.context.projectionAppThread.title,
+                prompt: input.prompt,
+                title,
+                ordinal: input.ordinal,
+              });
+              registered.childThread = { ...registered.childThread, title: to };
+              registered.task = { ...registered.task, prompt: input.prompt, title };
+              yield* emitSubagentTaskUpdate({
+                subagent: registered,
+                status: registered.task.status,
+                ...(from === to ? {} : { childTitle: { from, to } }),
+              });
               return;
             }
 
@@ -4251,7 +4273,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
               appThread: childThread,
-              ...(input.resumed === true ? { createOnly: true } : {}),
+              // A fresh session cannot tell whether a saved title was its previous fallback.
+              createOnly: true,
             });
             yield* emitProviderEvent({
               type: "node.updated",
@@ -4446,13 +4469,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Array.from(registeredSubagents.values()).filter(
                   (subagent) => subagent.parentContext.rootNodeId === context.rootNodeId,
                 ).length + 1;
+              const label =
+                input.item.agentPath.split("/").at(-1)?.replace(/[_-]+/g, " ").trim() ?? "";
               yield* registerSubagentThread({
                 context,
                 nativeThreadId: input.item.agentThreadId,
                 nativeItemId: `${input.item.id}:${input.item.agentThreadId}`,
                 nativeToolCallId: input.item.id,
                 prompt: "",
-                title: input.item.agentPath,
+                title: label ? label.charAt(0).toUpperCase() + label.slice(1) : null,
                 model: null,
                 ordinal,
                 emitInitialPrompt: false,
