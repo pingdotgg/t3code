@@ -50,7 +50,9 @@ const readSnapshotFile = Effect.fn("wireMetrics.readSnapshotFile")(function* (fi
       ),
     );
   const parsed = yield* decodeUnknownJson(content).pipe(
-    Effect.mapError(() => new MetricsError({ message: `${filePath} is not valid JSON` })),
+    Effect.mapError(
+      (cause) => new MetricsError({ message: `${filePath} is not valid JSON`, cause }),
+    ),
   );
   const snapshot = normalizeWireSnapshot(parsed);
   if (snapshot === null) {
@@ -71,7 +73,8 @@ const runVitestSuite = Effect.fn("wireMetrics.runVitestSuite")(function* (input:
     .fromFileUrl(REPO_ROOT_URL)
     .pipe(
       Effect.mapError(
-        () => new MetricsError({ message: "failed to resolve repository root filesystem path" }),
+        (cause) =>
+          new MetricsError({ message: "failed to resolve repository root filesystem path", cause }),
       ),
     );
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -137,7 +140,11 @@ const runCommand = Command.make(
             const raw = yield* fs.readFileString(serverJsonPath);
             server = yield* decodeServerJson(raw).pipe(
               Effect.mapError(
-                () => new MetricsError({ message: "server wire benchmark wrote unexpected JSON" }),
+                (cause) =>
+                  new MetricsError({
+                    message: "server wire benchmark wrote unexpected JSON",
+                    cause,
+                  }),
               ),
             );
           }
@@ -157,7 +164,11 @@ const runCommand = Command.make(
             const raw = yield* fs.readFileString(clientJsonPath);
             client = yield* decodeClientJson(raw).pipe(
               Effect.mapError(
-                () => new MetricsError({ message: "client wire benchmark wrote unexpected JSON" }),
+                (cause) =>
+                  new MetricsError({
+                    message: "client wire benchmark wrote unexpected JSON",
+                    cause,
+                  }),
               ),
             );
           }
@@ -180,7 +191,8 @@ const runCommand = Command.make(
           yield* fs.makeDirectory(path.dirname(outPath), { recursive: true });
           const encoded = yield* encodeSnapshotJson(snapshot).pipe(
             Effect.mapError(
-              () => new MetricsError({ message: `failed to encode snapshot for ${outPath}` }),
+              (cause) =>
+                new MetricsError({ message: `failed to encode snapshot for ${outPath}`, cause }),
             ),
           );
           yield* fs.writeFileString(outPath, `${encoded}\n`);

@@ -512,17 +512,19 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\n",
+      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
       `${"Überall\n".repeat(150)}Über\n`,
     );
 
+    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
+    yield* fileSystem.writeFileString(path.join(cwd, "src", "notes.rs"), "café");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-    const search = (query: string, wholeWord = false) =>
+    const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
-        .searchContents({ query, limit: 10, caseSensitive: false, wholeWord, useRegex: false })
+        .searchContents({ query, limit: 10, caseSensitive, wholeWord, useRegex: false })
         .pipe(
           Effect.map((result) =>
             result.matches
@@ -537,6 +539,10 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     ];
     expect(yield* search("Über")).toEqual(ueber);
     expect(yield* search("ÜBER")).toEqual(ueber);
+    expect(yield* search("über")).toEqual(ueber);
+    expect(yield* search("café")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
+    expect(yield* search("uber")).toEqual([]);
+    expect(yield* search("über", false, true)).toEqual([]);
     // A lowered capital still finds the lowercase letter, final sigma included, as before.
     expect(yield* search("CAFÉ")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
     expect(yield* search("ΟΔΟΣ")).toEqual([["notes.md", 4, [{ start: 2, end: 6 }]]]);
@@ -545,6 +551,29 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ...ueber,
       ["words.md", 151, [{ start: 0, end: 4 }]],
     ]);
+    expect(yield* search("über", true)).toEqual([
+      ...ueber,
+      ["words.md", 151, [{ start: 0, end: 4 }]],
+    ]);
+    // A slash inside one word is text, not a path filter.
+    const school = [
+      ["notes.md", 5, [{ start: 0, end: 7 }]],
+      ["notes.md", 6, [{ start: 0, end: 7 }]],
+    ];
+    expect(yield* search("ÉCOLE/X")).toEqual(school);
+    expect(yield* search("école/x")).toEqual(school);
+    for (const query of ["src/ café", "café src/", "*.rs café"]) {
+      const result = yield* searchIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual([
+        ["src/notes.rs", 1],
+      ]);
+    }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 

@@ -212,7 +212,8 @@ function isExactQuery(query: string): boolean {
   return trimmed.length > 2 && DOUBLE_QUOTE.test(trimmed[0]!) && DOUBLE_QUOTE.test(trimmed.at(-1)!);
 }
 
-function foldWords(text: string): string {
+/** `text` folded like a query's words, with its quotes kept and whitespace collapsed. */
+export function foldWords(text: string): string {
   return foldInPlace(text.normalize("NFC"))
     .split(/\s+/)
     .filter((token) => token.length > 0)
@@ -1059,6 +1060,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
         const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
+          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent test per text, the first time a token needs it, like the folded text on the line above
           (decomposed ??= DROPPED_ACCENT.test(text)) ? accented : foldedToken,
           tokens.length === 1,
         );

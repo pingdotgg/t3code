@@ -18,7 +18,7 @@ const GIF_WIDTH = 800;
 
 export class ClipToolMissingError extends Schema.TaggedError<ClipToolMissingError>()(
   "ClipToolMissingError",
-  { tool: Schema.String },
+  { tool: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
     return `${this.tool} was not found on PATH. Install ffmpeg, which includes ffprobe, and retry.`;
@@ -111,7 +111,7 @@ const run = Effect.fn("whatsNewClip.run")(function* (tool: string, args: Readonl
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner
     .spawn(ChildProcess.make(tool, args, { stdin: "ignore" }))
-    .pipe(Effect.mapError(() => new ClipToolMissingError({ tool })));
+    .pipe(Effect.mapError((cause) => new ClipToolMissingError({ tool, cause })));
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       Stream.mkString(Stream.decodeText(child.stdout)),

@@ -1,3 +1,4 @@
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -86,11 +87,17 @@ const conflicts = (path: Path.Path, a: Reservation, b: Reservation) =>
   (a.kind === "restore" || b.kind === "restore") &&
   (contains(path, a.cwd, b.cwd) || contains(path, b.cwd, a.cwd));
 
-const reserve = (path: Path.Path, reservation: Reservation): Effect.Effect<void> =>
+const reserve = (
+  path: Path.Path,
+  reservation: Reservation,
+  tracker: Quiescence.QuiescenceTracker,
+): Effect.Effect<void> =>
   Effect.suspend(() => {
     for (const held of reservations) {
       if (conflicts(path, held, reservation)) {
-        return Deferred.await(reservationReleased).pipe(Effect.andThen(reserve(path, reservation)));
+        return tracker
+          .waiting(Deferred.await(reservationReleased))
+          .pipe(Effect.andThen(reserve(path, reservation, tracker)));
       }
     }
     reservations.add(reservation);
@@ -136,7 +143,8 @@ const withReservation =
     canonicalize(fileSystem, path, cwd).pipe(
       Effect.flatMap((canonical) => {
         const reservation: Reservation = { cwd: canonical, kind };
-        return reserve(path, reservation).pipe(
+        return Quiescence.Quiescence.pipe(
+          Effect.flatMap((tracker) => reserve(path, reservation, tracker)),
           Effect.andThen(effect),
           Effect.ensuring(release(reservation)),
         );

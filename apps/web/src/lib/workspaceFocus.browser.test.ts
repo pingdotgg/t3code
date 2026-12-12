@@ -122,6 +122,34 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(expected));
   });
 
+  it.each([
+    ["side chat prompt", "removed"],
+    ["side chat Send button", "disabled"],
+    ["main Send button", "disabled"],
+  ])("keeps recovery from a %s that is %s in its own chat", async (source, change) => {
+    using fixture = setup();
+    // The main chat comes first in DOM order; a side chat reuses its area names and labels.
+    const chat = (parent: HTMLElement) => {
+      const conversation = fixture.area("conversation", 1, parent);
+      const composer = fixture.area("composer", 2, parent);
+      const send = document.createElement("button");
+      send.setAttribute("aria-label", "Send message");
+      composer.element.append(send);
+      return { conversation, composer, send };
+    };
+    const main = chat(fixture.append("<div></div>"));
+    const pane = fixture.append("<div data-side-chat-pane></div>");
+    const side = chat(pane);
+    const own = source.startsWith("main") ? main : side;
+    const control = source.endsWith("prompt")
+      ? own.conversation.element.appendChild(document.createElement("button"))
+      : own.send;
+    control.focus();
+    if (change === "disabled") control.disabled = true;
+    else control.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button));
+  });
+
   it("falls back to the main content when the whole area disappears", async () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);

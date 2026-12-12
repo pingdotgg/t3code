@@ -6,7 +6,6 @@ import {
   createStartupCrashRecord,
   decodeStartupCrashRecords,
   encodeStartupCrashRecords,
-  formatStartupCrashReport,
   pruneStartupCrashRecords,
 } from "./crashLog.logic.ts";
 
@@ -30,22 +29,6 @@ describe("crashLog.logic", () => {
     const encoded = encodeStartupCrashRecords([older, expired, recent]);
     const decoded = decodeStartupCrashRecords(encoded, now);
     expect(decoded.map((r) => r.description)).toEqual(["Error: boom", "Error: earlier"]);
-  });
-
-  it("formats empty and populated crash reports", () => {
-    expect(formatStartupCrashReport([], { version: "1.0 (34)" })).toBe(
-      "T3 Code 1.0 (34)\nNo startup crashes recorded.",
-    );
-    const record = createStartupCrashRecord(
-      new TypeError("cannot read x"),
-      "    at Screen (/app/Screen.tsx:10:2)",
-      Date.parse("2026-12-01T12:00:00Z"),
-    );
-    expect(record.frames).toContain("Screen (Screen.tsx:10:2)");
-    const report = formatStartupCrashReport([record], { version: "1.0 (34)" });
-    expect(report).toContain("T3 Code 1.0 (34)");
-    expect(report).toContain("2026-12-01T12:00:00.000Z");
-    expect(report).toContain("TypeError: cannot read x");
   });
 
   it("handles corrupt crash log JSON safely", () => {

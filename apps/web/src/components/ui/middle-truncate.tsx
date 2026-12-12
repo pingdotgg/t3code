@@ -111,7 +111,7 @@ function measureSlack(head: HTMLElement) {
     if (widthTo(mid) <= width) fits = mid;
     else over = mid;
   }
-  if (/[\uD800-\uDBFF]/.test(text.data[fits - 1] ?? "")) fits -= 1;
+  fits = snapToGraphemeStart(text.data, fits);
   return Math.max(0, width - widthTo(fits)) / scale;
 }
 
@@ -167,17 +167,20 @@ export function splitForMiddleTruncate(
     }
     if (snapped > 0) cut = snapped;
   }
-  let boundary = chars.slice(0, cut).join("").length;
-  // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
-  if (/[^\x20-\x7E]/.test(value)) {
-    graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-    const segments = graphemes.segment(value);
-    boundary = segments.containing(boundary)!.index;
-    // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
-    while (boundary > 0 && /^\p{M}/u.test(value.slice(boundary, boundary + 2))) {
-      boundary = segments.containing(boundary - 1)!.index;
-    }
-    if (boundary === 0) return null;
-  }
+  const boundary = snapToGraphemeStart(value, chars.slice(0, cut).join("").length);
+  if (boundary === 0) return null;
   return { head: value.slice(0, boundary), tail: value.slice(boundary) };
+}
+
+function snapToGraphemeStart(text: string, index: number) {
+  // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
+  if (!/[^\x20-\x7E]/.test(text)) return index;
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const segments = graphemes.segment(text);
+  let boundary = segments.containing(index)!.index;
+  // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
+  while (boundary > 0 && /^\p{M}/u.test(text.slice(boundary, boundary + 2))) {
+    boundary = segments.containing(boundary - 1)!.index;
+  }
+  return boundary;
 }

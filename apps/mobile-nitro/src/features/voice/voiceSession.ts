@@ -134,6 +134,8 @@ export type VoiceInputSnapshot = {
   readonly focusedOwners: ReadonlySet<string>;
   /** A send tapped during dictation; `committed` once the transcript is in that owner's draft. */
   readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
+  /** The draft already held text when this recording began, so its meter must not cover it. */
+  readonly draftHadText: boolean;
 };
 
 const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
@@ -144,6 +146,7 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   levels: SILENT_LEVELS,
   focusedOwners: new Set(),
   pendingSend: null,
+  draftHadText: false,
 };
 
 function capturesAudio(phase: VoiceInputPhase): boolean {
@@ -200,6 +203,7 @@ class GlobalVoiceSession {
     this.target = target;
     this.setPendingSend(null);
     this.startText = target.readDraft()?.text ?? null;
+    this.publish({ ...this.snapshot, draftHadText: (this.startText?.trim().length ?? 0) > 0 });
     return controller.start();
   }
 
