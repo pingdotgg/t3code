@@ -451,6 +451,19 @@ const SHELF_COPY = {
     collapse: msg("Collapses the working threads."),
     expand: msg("Expands the working threads."),
   },
+  waiting: {
+    label: msg({ context: "thread list section" })`Waiting`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} waiting thread`,
+          other: part`${{ count }} waiting threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the waiting threads."),
+    expand: msg("Expands the waiting threads."),
+  },
   snoozed: {
     label: msg({ context: "thread list section" })`Snoozed`,
     count: ({ count }: { count: number }) =>
@@ -524,6 +537,12 @@ export const ThreadListV2WorkingShelfHeader = memo(function ThreadListV2WorkingS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="working" />;
+});
+
+export const ThreadListV2WaitingShelfHeader = memo(function ThreadListV2WaitingShelfHeader(
+  props: ThreadListV2ShelfHeaderProps,
+) {
+  return <ThreadListV2ShelfHeader {...props} kind="waiting" />;
 });
 
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(

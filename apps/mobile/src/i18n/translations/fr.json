@@ -1,5 +1,18 @@
 {
   "20bcb51b72f81d18": "Charger quand même",
+  "0668127573310264": "En attente",
+  "f060f97f8a45de7d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation en attente"],
+        "other": [["count"], " conversations en attente"]
+      }
+    ]
+  ],
+  "4d08aaf8bd897ff4": "Réduit les conversations en attente.",
+  "d5b7c7300bde3c23": "Développe les conversations en attente.",
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour être prévisualisé.",
   "1cddd78588e82fc5": "Discussions",
   "b6bcd5a674924f68": "Pull requests",

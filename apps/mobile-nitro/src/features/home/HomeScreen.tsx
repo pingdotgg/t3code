@@ -176,7 +176,7 @@ import {
 } from "./ThreadListRow.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type ShelfKind = "working" | "snoozed" | "settled";
+type ShelfKind = "working" | "waiting" | "snoozed" | "settled";
 
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "back",
@@ -232,6 +232,7 @@ type Rows = {
 
 const SHELF_PREFERENCE = {
   working: "threadListWorkingShelfExpanded",
+  waiting: "threadListWorkingShelfExpanded",
   snoozed: "threadListSnoozedShelfExpanded",
   settled: "threadListSettledShelfExpanded",
 } as const;
@@ -921,6 +922,8 @@ function ChatsContent() {
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+        waitingCount: layout.waitingCount,
+        waitingShelfHeaderIndex: layout.waitingShelfHeaderIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
         snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -1237,7 +1240,10 @@ function ChatsContent() {
   const [shelfGap, setShelfGap] = useState(0);
   const canFit =
     items.length * SHELF_MIN_HEIGHT < listHeight &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+    (layout.workingCount > 0 ||
+      layout.waitingCount > 0 ||
+      layout.snoozedCount > 0 ||
+      layout.settledCount > 0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
     [canFit, rows, listHeight, width],
@@ -1375,9 +1381,11 @@ function ChatsContent() {
         const kind: ShelfKind =
           entry.type === "v2-working-shelf"
             ? "working"
-            : entry.type === "v2-snoozed-shelf"
-              ? "snoozed"
-              : "settled";
+            : entry.type === "v2-waiting-shelf"
+              ? "waiting"
+              : entry.type === "v2-snoozed-shelf"
+                ? "snoozed"
+                : "settled";
         listRows.push({
           type: "shelf",
           key: entry.key,

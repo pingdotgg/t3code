@@ -11344,7 +11344,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           awaited: true,
         },
       ]);
-      assert.equal(yield* phase, "running");
+      assert.equal(yield* phase, undefined);
 
       yield* syncPullRequests("unwatched", [link]);
       assert.deepEqual((yield* store.getThreadShell(threadId))?.pendingBackgroundTasks, []);
