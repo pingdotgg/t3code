@@ -56,6 +56,8 @@ const badRequest = (error: { readonly message: string }) =>
   Effect.fail(new EnvironmentHttpBadRequestError({ message: error.message }));
 const unauthorized = (error: { readonly message: string }) =>
   Effect.fail(new EnvironmentHttpUnauthorizedError({ message: error.message }));
+const forbidden = (error: { readonly message: string }) =>
+  Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message }));
 const conflict = (error: { readonly message: string }) =>
   Effect.fail(new EnvironmentHttpConflictError({ message: error.message }));
 
@@ -65,11 +67,11 @@ const connectErrorCases = {
   CloudLinkNotLinkedError: badRequest,
   CloudLinkAccountMismatchError: conflict,
   CloudLinkAuthorizationMissingError: unauthorized,
+  CloudLinkManagedTunnelDisabledError: forbidden,
   CloudLinkProofRejectedError: unauthorized,
   CloudLinkProofReplayedError: conflict,
   CloudLinkTunnelSupersededError: conflict,
-  ManagedPolicyRefusedError: (error: ManagedLimits.ManagedPolicyRefusedError) =>
-    Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
+  ManagedPolicyRefusedError: forbidden,
   CloudLinkInternalError: (error: CloudLink.CloudLinkInternalError) =>
     internalServerError(error, error.cause),
   RelayRequestError: relayFailure,
