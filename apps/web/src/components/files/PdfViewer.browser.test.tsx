@@ -148,6 +148,38 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
   }
 });
 
+it("highlights the spans of overlapping matches", async () => {
+  const url = URL.createObjectURL(
+    testPdf([
+      {
+        box: "0 0 612 140",
+        rotate: 0,
+        text: "BT /F1 24 Tf 30 70 Td (b) Tj /F2 24 Tf (an) Tj /F1 24 Tf (an) Tj /F2 24 Tf (a) Tj ET",
+      },
+    ]),
+  );
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Overlap PDF" />, { container });
+    await expect.element(screen.getByText("1 / 1 page"), { timeout: 10_000 }).toBeVisible();
+    const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
+    const find = screen.getByRole("searchbox", { name: "Find in PDF" });
+    region.focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    await expect.element(find).toHaveFocus();
+    await find.fill("ana");
+    await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+    await vi.waitFor(() =>
+      expect(
+        Array.from(region.querySelectorAll(".pdf-find-match"), (span) => span.textContent),
+      ).toEqual(["an", "an", "a"]),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("offers to load a large remote PDF and reports an unavailable PDF separately", async () => {
   const url = "https://files.example.test/planning.pdf";
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(
