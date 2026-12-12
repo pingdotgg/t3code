@@ -4288,12 +4288,26 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       );
       if (!copied) continue;
       shell.showItemInFolder(target);
+      // The copy bypasses Chromium's own save, which is what tells the Dock's Downloads stack.
+      app.dock?.downloadFinished(target);
       return;
     }
   });
   const placeServerDownloads = (session: Electron.Session) => {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
+    // A download's request reaches no CDP domain, so the host hears of it here.
+    session.webRequest.onSendHeaders(({ id, webContents }) => {
+      if (webContents) browserHost.requestStarted(webContents, id);
+    });
+    const requestEnded = ({
+      id,
+      webContents,
+    }: Pick<Electron.OnCompletedListenerDetails, "id" | "webContents">) => {
+      if (webContents) browserHost.requestEnded(webContents, id);
+    };
+    session.webRequest.onCompleted(requestEnded);
+    session.webRequest.onErrorOccurred(requestEnded);
     session.on("will-download", (_event, item, source) => {
       browserHost.placeDownload(
         source,

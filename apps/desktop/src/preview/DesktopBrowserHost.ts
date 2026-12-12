@@ -33,6 +33,8 @@ const AGENT_INPUT_COMMAND =
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
+/** A page acts on what the agent started a moment after that ends, as when it saves a fetched export. */
+const AGENT_SETTLE_MS = 250;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 /** Page-level commands whose navigation a page can block with an unsaved-changes guard. */
@@ -150,6 +152,12 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
+  /**
+   * The input commands and guest requests that began under `agentInputAt` and are unfinished.
+   * A download they lead to starts only once they finish, so a press meanwhile does not claim it.
+   */
+  readonly agentWork: Set<unknown>;
+  agentWorkEndedAt: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -193,6 +201,8 @@ interface AttachedTab {
     sessionId: string,
   ) => void;
   readonly onNewDocument: () => void;
+  readonly onMouse: (event: Electron.Event, mouse: Electron.MouseInputEvent) => void;
+  readonly onKey: (event: Electron.Event, input: Electron.Input) => void;
   /**
    * The server's last command that leaves the page. Electron answers a page's unsaved-changes
    * guard before the server can, so a `blocked` one keeps the server's dialog open and is sent
@@ -224,6 +234,9 @@ export class DesktopBrowserHost extends Context.Service<
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
+    /** A request the guest sent, by the id Electron gives it until `requestEnded`. */
+    readonly requestStarted: (source: Electron.WebContents, id: number) => void;
+    readonly requestEnded: (source: Electron.WebContents, id: number) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
@@ -693,6 +706,18 @@ export const make = Effect.gen(function* () {
                 : paintUntilAnswered(tab, sendUnlessStale);
             return change === null ? run() : change.then(run);
           };
+          const plain = () =>
+            mayWaitOnFrame(tab.frameSessions, method, sessionId)
+              ? holdFocus(tab, owner, sessionId, forward)
+              : forward();
+          if (AGENT_INPUT_METHOD.test(method)) {
+            const work = {};
+            const done = () => endAgentWork(tab, work);
+            tab.agentWork.add(work);
+            const reply = plain();
+            reply.then(done, done);
+            return reply;
+          }
           return method === "Page.captureScreenshot"
             ? takeScreenshot(
                 tab,
@@ -733,9 +758,7 @@ export const make = Effect.gen(function* () {
                     throw cause;
                   },
                 )
-              : mayWaitOnFrame(tab.frameSessions, method, sessionId)
-                ? holdFocus(tab, owner, sessionId, forward)
-                : forward();
+              : plain();
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
@@ -783,6 +806,20 @@ export const make = Effect.gen(function* () {
     );
     tab.relay = relay;
     return relay;
+  };
+
+  const endAgentWork = (tab: AttachedTab, work: unknown) => {
+    if (tab.agentWork.delete(work)) tab.agentWorkEndedAt = performance.now();
+  };
+
+  /**
+   * A press at this window's guest makes what the page does next the person's, not the agent's.
+   * Electron reports injected presses here too, always while the command that sent them is pending.
+   */
+  const localPress = (tab: AttachedTab) => {
+    if (tab.agentWork.size > 0) return;
+    if (performance.now() - tab.agentWorkEndedAt < AGENT_SETTLE_MS) return;
+    tab.agentInputAt = Number.NEGATIVE_INFINITY;
   };
 
   // CDP supplies the path before this runs; otherwise Electron opens a Save dialog.
@@ -834,6 +871,8 @@ export const make = Effect.gen(function* () {
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
+    tab.debuggee.webContents.off("before-mouse-event", tab.onMouse);
+    tab.debuggee.webContents.off("before-input-event", tab.onKey);
     // Input routed to a frame would wait for a detach event the tab no longer hears.
     const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
     tab.frameDetachListeners.clear();
@@ -859,6 +898,8 @@ export const make = Effect.gen(function* () {
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
+      agentWork: new Set(),
+      agentWorkEndedAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -931,6 +972,12 @@ export const make = Effect.gen(function* () {
         dropFocusHolds(tab);
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
+      onMouse: (_event, mouse) => {
+        if (mouse.type === "mouseDown") localPress(tab);
+      },
+      onKey: (_event, input) => {
+        if (input.type === "keyDown") localPress(tab);
+      },
       stopWaiting: null,
     };
     tabs.set(id, tab);
@@ -938,6 +985,8 @@ export const make = Effect.gen(function* () {
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
+    debuggee.webContents.on("before-mouse-event", tab.onMouse);
+    debuggee.webContents.on("before-input-event", tab.onKey);
     const announce = () => {
       emit({ type: "attached", ...key });
       const shown = shownTabs.get(id);
@@ -1041,6 +1090,16 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
   };
 
+  const requestStarted = (source: Electron.WebContents, id: number) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    if (tab && performance.now() - tab.agentInputAt <= AGENT_INPUT_WINDOW_MS) tab.agentWork.add(id);
+  };
+
+  const requestEnded = (source: Electron.WebContents, id: number) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    if (tab) endAgentWork(tab, id);
+  };
+
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
@@ -1097,6 +1156,8 @@ export const make = Effect.gen(function* () {
     setCaptureDrawn,
     placeDownload,
     humanStartedDownload,
+    requestStarted,
+    requestEnded,
     agentLedPage,
   });
 });

@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+import { vi } from "vite-plus/test";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
@@ -81,10 +82,12 @@ const makeDebuggee = (
   const debuggee = Object.assign(emitter, {
     sendCommand: (
       method: string,
-      params?: { id?: number; enabled?: boolean },
+      params?: { id?: number; enabled?: boolean; type?: string },
       sessionId?: string,
-    ) =>
-      new Promise((resolve, reject) => {
+    ) => {
+      // Electron reports an injected press on the guest before the call that sends it returns.
+      if (method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") press();
+      return new Promise((resolve, reject) => {
         if (options.refuse?.(method, sessionId)) {
           reject(new Error("Refused"));
           return;
@@ -110,7 +113,8 @@ const makeDebuggee = (
         rejects.push(() => reject(new Error("Refused")));
         pending.push(() => resolve({ method }));
         sendWaiters.shift()?.();
-      }),
+      });
+    },
   });
   let destroyed = false;
   let nativeCaptures = 0;
@@ -131,11 +135,14 @@ const makeDebuggee = (
     isLoadingMainFrame: () => options.loading === true,
     isDestroyed: () => destroyed,
   });
+  const press = () => webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
   return {
     tab: {
       webContents: webContents as unknown as Electron.WebContents,
       debugger: debuggee as unknown as Electron.Debugger,
     },
+    /** A mouse press at the desktop window's guest. */
+    press,
     emit: (method: string, params: unknown) => emitter.emit("message", {}, method, params, ""),
     navigate: () => webContents.emit("did-navigate"),
     reloads: () => reloads,
@@ -998,12 +1005,18 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
+      const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
 
       yield* host.handleCommandLine(
         encodeJson({
           type: "cdp",
           ...key,
-          message: encodeJson({ id: 1, method: "DOM.getDocument", params: {} }),
+          message: encodeJson({
+            id: 1,
+            method: "DOM.getDocument",
+            params: {},
+            sessionId: "t3-preview-page",
+          }),
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
@@ -1015,10 +1028,30 @@ describe("DesktopBrowserHost", () => {
             id: 2,
             method: "Input.dispatchMouseEvent",
             params: { type: "mousePressed", x: 1, y: 1 },
+            sessionId: "t3-preview-page",
           }),
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+
+      // The agent's own press reaches the guest like a person's, and starts a request.
+      yield* settle;
+      expect(debuggee.methods).toEqual(["DOM.getDocument", "Input.dispatchMouseEvent"]);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      host.requestStarted(debuggee.tab.webContents, 7);
+      debuggee.release();
+      yield* settle;
+      // A download that request becomes is the agent's, whatever the person presses meanwhile.
+      debuggee.press();
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      host.requestEnded(debuggee.tab.webContents, 7);
+      debuggee.press();
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      // With the agent's work done, the person's press makes the next download theirs at once.
+      clock.mockReturnValue(1_250);
+      debuggee.press();
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+      clock.mockRestore();
     }),
   );
 
