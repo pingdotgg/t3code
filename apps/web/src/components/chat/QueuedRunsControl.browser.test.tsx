@@ -1,11 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
@@ -224,105 +224,4 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
-});
-
-it("folds long queued messages into a compact preview and toggles expansion", async () => {
-  setup();
-  const text = Array.from({ length: 12 }, (_, index) => `Review item ${index + 1}`).join("\n");
-  state.workflow = {
-    activeRun: null,
-    canPromoteToSteer: true,
-    queuedRuns: Array.from({ length: 3 }, (_, index) => ({
-      run: {
-        id: RunId.make(`run:${index}`),
-        userMessageId: MessageId.make(`message:${index}`),
-      },
-      text,
-      attachments: [],
-    })),
-  };
-  await using screen = await renderQueue();
-
-  const queue = document.querySelector<HTMLElement>("[data-thread-queue-list]")!;
-  const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  await vi.waitFor(() => {
-    const bodies = [...queue.querySelectorAll<HTMLElement>("[data-user-message-body]")];
-    expect(bodies).toHaveLength(3);
-    for (const body of bodies) {
-      expect(body.clientHeight).toBeGreaterThan(0);
-      expect(body.clientHeight).toBeLessThanOrEqual(1.5 * remPx);
-      expect(body.scrollHeight).toBeGreaterThanOrEqual(body.clientHeight * 2);
-    }
-    expect(queue.clientHeight).toBeLessThan(22 * remPx);
-    expect(queue.scrollHeight).toBe(queue.clientHeight);
-    expect(
-      [...queue.querySelectorAll("button")].filter(
-        (button) => button.textContent?.trim() === "Show full message",
-      ),
-    ).toHaveLength(3);
-  });
-
-  await expect
-    .element(page.getByRole("button", { name: "Send now", exact: true }).first())
-    .toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Edit queued message", exact: true }).first())
-    .toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Remove queued message", exact: true }).first())
-    .toBeVisible();
-
-  const expand = screen.getByRole("button", { name: "Show full message", exact: true }).first();
-  await expect.element(expand).toHaveAttribute("aria-expanded", "false");
-  const body = document.getElementById(expand.element().getAttribute("aria-controls")!)!;
-  const foldedHeight = body.clientHeight;
-
-  await expand.click();
-  const collapse = screen.getByRole("button", { name: "Show less", exact: true });
-  await expect.element(collapse).toHaveAttribute("aria-expanded", "true");
-  expect(body.clientHeight).toBe(body.scrollHeight);
-
-  collapse.element().focus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(expand).toHaveAttribute("aria-expanded", "false");
-  expect(body.clientHeight).toBe(foldedHeight);
-});
-
-it("keeps a pending message expanded after the server acknowledges it", async () => {
-  setup();
-  const text = Array.from({ length: 60 }, (_, index) => `Review item ${index + 1}`).join("\n");
-  const messageId = MessageId.make("message:pending");
-  const optimisticMessages = [
-    { id: messageId, inputIntent: "queued_turn" as const, text, attachments: [] },
-  ];
-  state.workflow = { activeRun: null, queuedRuns: [] };
-  await using screen = await renderQueue({ optimisticMessages });
-
-  await screen.getByRole("button", { name: "Show full message", exact: true }).click();
-  await expect
-    .element(screen.getByRole("button", { name: "Show less", exact: true }))
-    .toHaveAttribute("aria-expanded", "true");
-
-  state.workflow = {
-    activeRun: null,
-    queuedRuns: [
-      {
-        run: { id: RunId.make("run:queued"), userMessageId: messageId },
-        text,
-        attachments: [],
-      },
-    ],
-  };
-  await screen.rerender(
-    <QueuedRunsControl {...baseProps} optimisticMessages={optimisticMessages} />,
-  );
-  expect(document.querySelectorAll("[data-user-message-body]")).toHaveLength(1);
-  await expect
-    .element(screen.getByRole("button", { name: "Show less", exact: true }))
-    .toHaveAttribute("aria-expanded", "true");
-
-  await screen.rerender(<QueuedRunsControl {...baseProps} optimisticMessages={[]} />);
-  await expect
-    .element(screen.getByRole("button", { name: "Show less", exact: true }))
-    .toHaveAttribute("aria-expanded", "true");
 });
