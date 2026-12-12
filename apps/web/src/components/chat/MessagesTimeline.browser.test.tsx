@@ -1692,6 +1692,38 @@ describe("MessagesTimeline attachments", () => {
     );
   });
 
+  it("opens a file reference whose attachment also previews as an image", async () => {
+    const file = {
+      version: 1 as const,
+      kind: "file" as const,
+      contextId: ComposerContextId.make("file_photo"),
+      label: "photo.jfif",
+      attachmentId: "photo",
+      name: "photo.jfif",
+      mimeType: "application/octet-stream",
+      sizeBytes: 70,
+    };
+    const attachment = {
+      type: "file" as const,
+      id: "photo",
+      name: "photo.jfif",
+      mimeType: "application/octet-stream",
+      sizeBytes: 70,
+    };
+    const onFileOpen = vi.fn();
+    await using screen = await renderTimeline(
+      [
+        message(`Look at ${formatComposerContextReference(file)} please`, {
+          attachments: [attachment],
+          context: { version: 1, records: [file] },
+        }),
+      ],
+      { onFileOpen },
+    );
+    await click(screen.button(/^File attachment, photo\.jfif,/));
+    expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "photo" }));
+  });
+
   it("shows the quoted lines of a file comment on a .diff file", async () => {
     const comment = {
       version: 1 as const,
