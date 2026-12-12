@@ -719,7 +719,7 @@ export function summarizePullRequestChecks(
     );
   }
   if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);
-  return passed === checks.length
+  return passed > 0
     ? resolve(msg("All checks passed"))
     : resolve(msg`${{ passed }} of ${{ total: checks.length }} passing`);
 }

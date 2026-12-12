@@ -342,7 +342,6 @@ export function describePullRequestChecks(
   ).length;
   const pending = checks.filter((check) => check.status === "pending").length;
   const actionRequired = checks.filter((check) => check.status === "action-required").length;
-  const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
   if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
@@ -356,11 +355,7 @@ export function describePullRequestChecks(
         : resolve(msg`${{ failed }} of ${{ total }} failing`),
     );
   }
-  if (parts.length === 0) {
-    return passed === total
-      ? resolve(msg("All checks passed"))
-      : resolve(msg`${{ passed }} of ${{ total }} passing`);
-  }
+  if (parts.length === 0) return resolve(msg("All checks passed"));
   return parts.join(" · ");
 }
 

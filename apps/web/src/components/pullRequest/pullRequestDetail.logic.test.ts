@@ -24,6 +24,7 @@ import {
   buildAddSelectionToAgentHandoff,
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
+  describePullRequestChecks,
   buildFixFindingHandoff,
   buildFixFindingsHandoff,
   groupPullRequestTimelineConversations,
@@ -53,6 +54,7 @@ import {
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
+import { summarizePullRequestChecks } from "./pullRequestPresentation";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
@@ -908,6 +910,12 @@ describe("the compact row's single action slot", () => {
         openDetail({ checks: [check("failure"), check("pending")] }),
       ),
     ).toBe("fix");
+  });
+
+  it("summarizes settled checks with skipped and neutral results as passed", () => {
+    const checks = [check("success"), check("skipped"), check("neutral")];
+    expect(describePullRequestChecks(checks)).toBe("All checks passed");
+    expect(summarizePullRequestChecks(checks)).toBe("All checks passed");
   });
 });
 
