@@ -93,6 +93,7 @@ describe("connection routes", () => {
     });
     const direct = (httpBaseUrl: string) => isDirectUploadConnection(connection(LAN, httpBaseUrl));
     expect(direct("http://127.0.0.1:3773/")).toBe(true);
+    expect(direct("http://t3.localhost:3773/")).toBe(true);
     expect(direct("https://desk.tail1234.ts.net/")).toBe(true);
     expect(direct("http://100.101.102.103:3773/")).toBe(true);
     expect(direct("http://192.168.1.10:3773/")).toBe(false);
