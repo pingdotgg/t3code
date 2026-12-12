@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import {
   PIERRE_TREE_UNSAFE_CSS,
@@ -59,6 +60,7 @@ export function DiffFileTree({
   className,
 }: DiffFileTreeProps) {
   const gt = useGT();
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const { resolvedTheme } = useTheme();
   const paths = entries.map((entry) => entry.path);
   const presented = diffFileTreeModel(paths);
@@ -238,7 +240,7 @@ export function DiffFileTree({
         <span className="px-1 font-medium text-foreground">
           <T>Files</T>
         </span>
-        <span className="ml-auto tabular-nums">{entries.length}</span>
+        <span className="ml-auto tabular-nums">{countFormat.format(entries.length)}</span>
         {headerAccessory}
         {directoryPaths.length > 0 ? (
           <SharedTooltipTrigger
