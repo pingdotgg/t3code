@@ -139,7 +139,12 @@ const decodeElevenLabsVoices = Schema.decodeUnknownEffect(
 const decodeCodexLogin = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
-      auth_mode: Schema.Literal("chatgpt"),
+      auth_mode: Schema.optionalKey(Schema.NullOr(Schema.Literal("chatgpt"))),
+      OPENAI_API_KEY: Schema.optionalKey(Schema.Unknown),
+      personal_access_token: Schema.optionalKey(Schema.Unknown),
+      bedrock_api_key: Schema.optionalKey(Schema.Unknown),
+      bedrock_access_keys: Schema.optionalKey(Schema.Unknown),
+      agent_identity: Schema.optionalKey(Schema.Unknown),
       tokens: Schema.Struct({
         access_token: Schema.NonEmptyString,
         account_id: Schema.NonEmptyString,
@@ -367,7 +372,18 @@ export const layer = Layer.effect(
       const home = yield* Config.String("T3_CODEX_DICTATION_HOME").pipe(Config.withDefault(""));
       if (!path.isAbsolute(home)) return undefined;
       const file = yield* fs.readFileString(path.join(home, "auth.json"));
-      const { tokens } = yield* decodeCodexLogin(file);
+      const profile = yield* decodeCodexLogin(file);
+      // Older Codex profiles infer ChatGPT only in the absence of other credentials.
+      if (
+        profile.auth_mode == null &&
+        (profile.OPENAI_API_KEY != null ||
+          profile.personal_access_token != null ||
+          profile.bedrock_api_key != null ||
+          profile.bedrock_access_keys != null ||
+          profile.agent_identity != null)
+      )
+        return undefined;
+      const { tokens } = profile;
       return { token: Redacted.make(tokens.access_token), account: tokens.account_id };
     }).pipe(Effect.orElseSucceed(() => undefined));
     const configured = Effect.zipWith(
@@ -849,7 +865,10 @@ export const layer = Layer.effect(
               message: "Invalid PCM audio.",
             }),
         });
-        const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
+        const language =
+          provider === "codex"
+            ? "auto"
+            : effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
         if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });

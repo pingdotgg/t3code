@@ -1751,20 +1751,24 @@ export function VoiceSettingsPanel() {
                       : gt`This model uses one fixed language.`
             }
             control={
-              <SpeechLanguageSelect
-                automaticLabel={
-                  destination.device
-                    ? gt({ context: "automatic language detection" })`Auto`
-                    : undefined
-                }
-                model={
-                  destination.device
-                    ? { languages: appleSpeechLanguages, supportsLanguageDetection: true }
-                    : destination.cloudProvider
-                      ? cloudSpeechLanguages
-                      : model
-                }
-              />
+              destination.cloudProvider === "codex" ? (
+                <span className="text-sm text-muted-foreground">{gt`Auto-detect`}</span>
+              ) : (
+                <SpeechLanguageSelect
+                  automaticLabel={
+                    destination.device
+                      ? gt({ context: "automatic language detection" })`Auto`
+                      : undefined
+                  }
+                  model={
+                    destination.device
+                      ? { languages: appleSpeechLanguages, supportsLanguageDetection: true }
+                      : destination.cloudProvider
+                        ? cloudSpeechLanguages
+                        : model
+                  }
+                />
+              )
             }
           />
         )}

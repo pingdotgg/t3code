@@ -14,7 +14,15 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 To enable this option, set `T3_CODEX_DICTATION_HOME` in the T3 server process to the absolute path of a Codex directory with a ChatGPT login in `auth.json` (usually `$HOME/.codex`). Restart the server, then choose **Codex (ChatGPT)** under **Settings → Voice**. Anyone with dictation access to that environment can use the selected account for transcription. Only enable it on an environment you trust.
 
-When you stop recording, the server sends a WAV clip to ChatGPT’s internal transcription endpoint. It sends no vocabulary hints or project context. The transcript goes into your draft. The endpoint may change, and account limits may apply.
+On macOS, Finder and the Dock do not read your shell startup files. Quit the desktop app completely, then launch its executable from Terminal with the variable set. Adjust the app name if your build uses a different name.
+
+```sh
+T3_CODEX_DICTATION_HOME="$HOME/.codex" "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)"
+```
+
+Keep Terminal open while testing. Repeat this command for each launch. A regular Finder launch does not retain this setting.
+
+Codex detects the language automatically. Switching back to another provider restores your saved language preference. When you stop recording, the server sends a WAV clip to ChatGPT’s internal transcription endpoint. It sends no vocabulary hints or project context. The transcript goes into your draft. The endpoint may change, and account limits may apply.
 
 The server reads the current login for each clip. Codex manages sign-in and token refresh. If the login expires, sign in again through Codex. Keychain-only profiles and API keys are unsupported. To withdraw access for everyone, unset the variable and restart the server.
 

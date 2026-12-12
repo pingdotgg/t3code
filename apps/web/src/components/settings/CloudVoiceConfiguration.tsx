@@ -371,7 +371,9 @@ export function CloudVoiceConfiguration({
               <p>
                 {saved ? (
                   <T>Choose Off to stop sharing.</T>
-                ) : AsyncResult.isSuccess(presence) ? (
+                ) : AsyncResult.isSuccess(presence) && presence.value && saved === undefined ? (
+                  gt`Update the server to enable it.`
+                ) : saved === false ? (
                   <T>
                     Set T3_CODEX_DICTATION_HOME on the server to a Codex directory signed in with
                     ChatGPT.

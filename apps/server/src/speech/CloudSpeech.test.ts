@@ -331,13 +331,24 @@ it.effect("Codex uploads only the clip and stops using a signed-out profile", ()
     expect(new Headers(init?.headers).get("chatgpt-account-id")).toBe("test-account");
     if (!(init?.body instanceof FormData)) throw new Error("Expected a multipart upload");
     expect(Array.from(init.body.keys())).toEqual(["file"]);
-    yield* fs.writeFileString(
-      file,
-      JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "other" }),
-    );
+    const tokens = { access_token: "legacy", account_id: "legacy-account" };
+    yield* fs.writeFileString(file, JSON.stringify({ tokens, OPENAI_API_KEY: null }));
+    expect(yield* transcribe).toBe("hello");
+    expect(sentKey(upstream.mock.calls[1]?.[1])).toBe("legacy");
+    for (const other of [
+      { OPENAI_API_KEY: "other" },
+      { personal_access_token: "other" },
+      { bedrock_api_key: {} },
+      { bedrock_access_keys: {} },
+      { agent_identity: "other" },
+    ]) {
+      yield* fs.writeFileString(file, JSON.stringify({ tokens, ...other }));
+      expect(yield* Effect.flip(transcribe)).toMatchObject({ reason: "missing-key" });
+    }
+    yield* fs.writeFileString(file, JSON.stringify({ auth_mode: "apikey", tokens }));
     expect(yield* Effect.flip(transcribe)).toMatchObject({ reason: "missing-key" });
     yield* fs.remove(file);
     expect(yield* Effect.flip(transcribe)).toMatchObject({ reason: "missing-key" });
-    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(upstream).toHaveBeenCalledTimes(2);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
