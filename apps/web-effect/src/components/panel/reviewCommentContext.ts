@@ -17,6 +17,10 @@ import {
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
 import {
+  clampReviewCommentFenceLanguage,
+  clampReviewCommentSectionId,
+  clampReviewCommentShortString,
+  clampReviewCommentText,
   FILE_COMMENT_SECTION_TITLE,
   resolveReviewCommentSectionTitle,
 } from "@t3tools/shared/reviewCommentFormat";
@@ -473,16 +477,6 @@ export const reviewCommentContextReference = (comment: ReviewCommentContext) => 
   label: reviewCommentContextLabel(comment),
 });
 
-const TRUNCATION_MARKER = "\n… truncated …";
-
-function clampContextText(value: string, max: number): string {
-  if (value.length <= max) return value;
-  let end = Math.max(0, max - TRUNCATION_MARKER.length);
-  const last = value.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${value.slice(0, end)}${TRUNCATION_MARKER}`;
-}
-
 /** apps/web's reviewCommentContextRecord: what a sent message carries for the comment. */
 export const reviewCommentContextRecord = (
   comment: ReviewCommentContext,
@@ -491,15 +485,18 @@ export const reviewCommentContextRecord = (
   contextId: reviewCommentContextId(comment.id),
   kind: "review-comment",
   label: sanitizeComposerContextLabel(reviewCommentContextLabel(comment), "review-comment"),
-  sectionId: comment.sectionId,
-  sectionTitle: comment.sectionTitle,
-  filePath: comment.filePath,
+  // apps/web: each field fits the record's schema limits, so a long path cannot fail the send.
+  sectionId: clampReviewCommentSectionId(comment.sectionId),
+  sectionTitle: clampReviewCommentShortString(comment.sectionTitle),
+  filePath: clampReviewCommentShortString(comment.filePath),
   startIndex: comment.startIndex,
   endIndex: comment.endIndex,
-  rangeLabel: comment.rangeLabel,
-  text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
-  diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
-  ...(comment.fenceLanguage !== undefined ? { fenceLanguage: comment.fenceLanguage } : {}),
+  rangeLabel: clampReviewCommentShortString(comment.rangeLabel),
+  text: clampReviewCommentText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
+  diff: clampReviewCommentText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
+  ...(comment.fenceLanguage !== undefined
+    ? { fenceLanguage: clampReviewCommentFenceLanguage(comment.fenceLanguage) }
+    : {}),
   ...(comment.pullRequest !== undefined ? { pullRequest: comment.pullRequest } : {}),
 });
 
