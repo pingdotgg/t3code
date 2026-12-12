@@ -5,7 +5,7 @@ import type { MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useServerConfigs } from "~/state/entities";
+import { useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import { useLinkedIssueDetail } from "~/state/issues";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
@@ -24,6 +24,7 @@ import {
   PullRequestActorLabel,
 } from "../pullRequest/pullRequestPresentation";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
+import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function LinkedIssueRow({
@@ -52,6 +53,8 @@ function LinkedIssueRow({
     target: "_blank",
     rel: "noopener noreferrer",
     "aria-label": gt`Issue ${{ key: link.displayKey }}: ${{ title }}`,
+    onPointerEnter: preloadIssueDetailPanel,
+    onFocus: preloadIssueDetailPanel,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -227,4 +230,9 @@ export function ThreadDetailsIssueRows({
       />
     </>
   );
+}
+
+export function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const links = useQuietThreadShell(threadRef)?.issues ?? [];
+  return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
 }

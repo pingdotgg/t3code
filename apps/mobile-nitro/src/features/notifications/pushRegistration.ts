@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off - Live Activity reconciliation and token waits run outside Effect.
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -73,6 +72,10 @@ const registerLiveActivity = createRuntimeCommand(connectionAtomRuntime, {
   }) =>
     ManagedRelay.ManagedRelayClient.pipe(
       Effect.flatMap((client) => client.registerLiveActivity(input)),
+      Effect.as("registered" as const),
+      Effect.catchIf(ManagedRelay.isDeviceNotRegisteredError, () =>
+        Effect.succeed("missing-device" as const),
+      ),
     ),
 });
 
@@ -194,6 +197,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
         },
       };
   const signature = JSON.stringify(payload);
+  if (expected !== generation) return;
   if (signature === acceptedSignature) {
     setState({ status: "registered", withPushToken: Boolean(pushToken) });
     return;
@@ -228,20 +232,28 @@ async function registerLiveActivityTokenWithRelay(activityPushToken: string): Pr
   if (acceptedAt !== undefined && Date.now() - acceptedAt < ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS) {
     return true;
   }
-  const clerkToken = await current.readClerkToken().catch(() => null);
-  if (!clerkToken || session !== current) return false;
-  const result = await runAtomCommand(appAtomRegistry, registerLiveActivity, {
-    clerkToken,
-    payload: {
-      deviceId: loadOrCreateDeviceId(),
-      activityPushToken,
-    },
-  });
-  if (result._tag === "Success") {
-    registeredActivityPushTokens.set(activityPushToken, Date.now());
-    return true;
+  const expected = generation;
+  const payload = { deviceId: loadOrCreateDeviceId(), activityPushToken };
+  const register = async () => {
+    const clerkToken = await current.readClerkToken().catch(() => null);
+    if (!clerkToken || expected !== generation) return;
+    const result = await runAtomCommand(appAtomRegistry, registerLiveActivity, {
+      clerkToken,
+      payload,
+    });
+    if (expected === generation && result._tag === "Success") return result.value;
+  };
+  let status = await register();
+  if (status === "missing-device" && expected === generation) {
+    // The card can arrive before the first device registration, or after the relay pruned it.
+    acceptedSignature = null;
+    await refreshPushRegistration();
+    if (expected !== generation || acceptedSignature === null) return false;
+    status = await register();
   }
-  return false;
+  if (status !== "registered" || expected !== generation) return false;
+  registeredActivityPushTokens.set(activityPushToken, Date.now());
+  return true;
 }
 
 function ensureLiveActivityTokenListener(): void {

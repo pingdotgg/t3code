@@ -1,3 +1,4 @@
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -24,7 +25,10 @@ interface LabsEnvironment {
   readonly config: EnvironmentServerConfig;
 }
 
-type MachineBetaSetting = "linkedEnvironmentsEnabled" | "fastWorktreeCheckout";
+type MachineBetaSetting =
+  | "fastWorktreeCheckout"
+  | "threadGroupsEnabled"
+  | "backgroundCompactionEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -71,7 +75,9 @@ export function LabsScreen() {
   const m = useMessages();
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
-  const peerLinks = environments.filter((entry) => entry.config.environment.capabilities.peerLinks);
+  const threadGroups = environments.filter(
+    (entry) => entry.config.environment.capabilities.threadGroups,
+  );
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
   );
@@ -95,21 +101,21 @@ export function LabsScreen() {
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
         />
       </GroupedSection>
-      {peerLinks.length === 0 ? null : (
+      {threadGroups.length === 0 ? null : (
         <GroupedSection
-          key="links"
-          title={m(msg`Beta: ${{ feature: m(msg("Linked environments")) }}`)}
+          key="groups"
+          title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
           footer={m(
             msg(
-              "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
+              "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
             ),
           )}
         >
-          {peerLinks.map((entry) => (
+          {threadGroups.map((entry) => (
             <MachineBetaRow
               key={entry.environmentId}
               environment={entry}
-              setting="linkedEnvironmentsEnabled"
+              setting="threadGroupsEnabled"
             />
           ))}
         </GroupedSection>
@@ -133,6 +139,21 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="compaction"
+          title={m(msg`Beta: ${{ feature: m(msg("Background compaction")) }}`)}
+          footer={m(backgroundCompactionDescription)}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="backgroundCompactionEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}
@@ -149,7 +170,7 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {peerLinks.length + fastCheckout.length + feedback.length === 0 ? (
+      {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>
@@ -175,14 +196,7 @@ function MachineBetaRow(props: {
         : {})}
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={(value) =>
-        updateSettings(
-          environment.environmentId,
-          setting === "linkedEnvironmentsEnabled"
-            ? { linkedEnvironmentsEnabled: value }
-            : { fastWorktreeCheckout: value },
-        )
-      }
+      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
     />
   );
 }
