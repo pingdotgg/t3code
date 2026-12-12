@@ -104,7 +104,7 @@ export function filePreviewKind(
       /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|r|lua|ex|exs|erl|hs|clj|dart|diff|patch|srt|lock|properties|gradle|ps1|bat|cmd)$/.test(
         extension,
       ) ||
-      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|makefile|gemfile|rakefile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
+      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
         name.split(/[\\/]/).at(-1) ?? "",
       )
     )

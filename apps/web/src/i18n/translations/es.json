@@ -23425,5 +23425,11 @@
   "9bcd5d376f71671d": "Esta pestaña del navegador está en la ventana principal",
   "8d5cae422ef84b98": "Volver a la ventana principal para ver el navegador",
   "33f48a29f21532b7": "Hilo: abrir en ventana independiente",
-  "4d8fc9313e363b2d": "Abre un hilo en su propia ventana desde el menú de su título o con clic derecho."
+  "4d8fc9313e363b2d": "Abre un hilo en su propia ventana desde el menú de su título o con clic derecho.",
+  "00965e5fc25107db": ["Interrumpir (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Subir",
+  "020d18c320e5dd3f": "Bajar",
+  "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
+  "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]]
 }
