@@ -27,6 +27,18 @@ restarts never depend on npm cache eviction or a moving tag.
    release activation gates and accept work. A failed or timed-out trial stops and restores the
    snapshot before booting the old version.
 
+### Launch retries across upgrades
+
+Stop the old writer before the upgrade. After the new server accepts work, keep all retries on a
+server that understands launch receipts. An older server started directly can open the upgraded
+database even when service preflight blocks the downgrade. It can repeat a prompt once event cleanup
+removes the original run event. Pause retries and fix forward. Restoring the trial snapshot at this
+point would also discard work accepted since the upgrade.
+
+Use the same command ID for a retry. For launches accepted before the upgrade, remaining events may
+still prove the result. If the server reports that the result is unavailable, check the existing
+thread and its runs before sending again. A new command ID requests new work.
+
 ## Client acknowledgement
 
 An accepted update RPC is only pending. Clients correlate the launcher's update ID with the

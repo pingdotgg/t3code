@@ -1978,14 +1978,6 @@ it.effect("replays a server-allocated launch before and after event pruning", ()
       assert.equal(settled.projection.messages[0]?.id, first.projection.messages[0]?.id);
       assert.equal(settled.projection.runs[0]?.id, first.projection.runs[0]?.id);
       assert.equal(harness.runSetup.mock.calls.length, 1);
-
-      // An older server recorded the sequence but no outcome. The surviving
-      // thread.created alone cannot prove this launch was empty.
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE orchestration_command_receipts SET launch_run_id = NULL WHERE command_id = ${rest.commandId}`;
-      const unknown = yield* launches.launch(rest).pipe(Effect.flip);
-      assert.equal(unknown._tag, "ThreadLaunchError");
-      assert.lengthOf((yield* threads.getThreadProjection(first.threadId)).runs, 1);
     }).pipe(Effect.provide(harness.layer));
   }),
 );
@@ -2382,6 +2374,16 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       files.filter((name) => !name.startsWith("pending-")),
     );
     assert.equal((yield* claimedFiles).length, 1);
+
+    // An older server recorded no outcome. After cleanup a retry must leave
+    // the first message and its files alone and discard its own upload copy.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_command_receipts SET launch_run_id = NULL WHERE command_id = ${input.commandId}`;
+    yield* pruneLaunchEvents;
+    const unknown = yield* ThreadMessageIntake.launchThread(input).pipe(Effect.flip);
+    assert.deepInclude(unknown, { _tag: "ThreadLaunchRefusedError", reason: "unknown-result" });
+    assert.lengthOf((yield* threads.getThreadProjection(input.threadId)).runs, 1);
+    assert.lengthOf(yield* claimedFiles, 1);
 
     const duplicate = yield* ThreadMessageIntake.launchThread({
       ...input,

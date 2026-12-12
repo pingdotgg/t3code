@@ -3741,7 +3741,7 @@ const make = Effect.gen(function* () {
               if (initialMessage !== undefined && created.launchRunId === undefined) {
                 return yield* failure(
                   "orchestration_error",
-                  "The original launch result is unavailable. Check the thread before sending again.",
+                  ThreadLaunchService.launchResultUnavailableMessage,
                 );
               }
               if (initialMessage !== undefined && created.launchRunId === null) {

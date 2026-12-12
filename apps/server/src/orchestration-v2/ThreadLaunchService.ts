@@ -160,6 +160,24 @@ export interface ThreadLaunchResult {
   readonly sequence?: number;
 }
 
+export const launchResultUnavailableMessage =
+  "The original launch result is unavailable. Check the thread before sending again.";
+
+/** This attempt did not store a new message, so intake can release its attachment copies. */
+export class ThreadLaunchRefusedError extends Schema.TaggedError<ThreadLaunchRefusedError>()(
+  "ThreadLaunchRefusedError",
+  {
+    threadId: ThreadId,
+    reason: Schema.Literals(["invalid-draft", "unknown-result"]),
+  },
+) {
+  override get message(): string {
+    return this.reason === "invalid-draft"
+      ? "Only an empty active thread in the target project can change workspace during launch."
+      : launchResultUnavailableMessage;
+  }
+}
+
 export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
   "ThreadLaunchError",
   {
@@ -262,7 +280,9 @@ export class ThreadLaunchService extends Context.Service<
       input: ThreadLaunchInput,
     ) => Effect.Effect<
       ThreadLaunchResult,
-      ThreadLaunchError | ThreadManagement.ThreadManagementProviderInstanceDisabledError
+      | ThreadLaunchError
+      | ThreadLaunchRefusedError
+      | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
     /** Check a new worktree's base ref and branch name before creation for early errors; launch otherwise accepts and reports these failures inside the thread. */
     readonly checkWorktreeBase: (
@@ -465,11 +485,7 @@ const make = Effect.gen(function* () {
       ) {
         return;
       }
-      return yield* mapError(
-        input,
-        "update-thread",
-        threadId,
-      )("Only an empty active thread in the target project can change workspace during launch.");
+      return yield* new ThreadLaunchRefusedError({ threadId, reason: "invalid-draft" });
     }
   });
 
@@ -1725,11 +1741,14 @@ const make = Effect.gen(function* () {
         }
         runId = accepted.launchRunId ?? null;
         if (runId === null) {
+          if (accepted.replayed) {
+            return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-result" });
+          }
           return yield* mapError(
             input,
             "dispatch-message",
             threadId,
-          )("The original launch result is unavailable. Check the thread before sending again.");
+          )("Initial message was accepted without a durable run.");
         }
       }
 
