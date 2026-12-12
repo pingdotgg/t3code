@@ -2757,6 +2757,48 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("retries a model LiteLLM did not list once the rate table is an hour old", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-new-6")));
+      const listed = { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 };
+      let fetchCount = 0;
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-unlisted-retry",
+            home,
+            settings,
+            ratesResponse: () => {
+              fetchCount += 1;
+              return Effect.succeed(
+                Response.json(
+                  fetchCount === 1
+                    ? { "claude-fable-5": listed }
+                    : { "claude-fable-5": listed, "claude-new-6": listed },
+                ),
+              );
+            },
+          }),
+        ),
+      );
+
+      const first = yield* service.readSummary(WINDOW);
+      assert.strictEqual(first.buckets[0]?.unpricedRecords, 1);
+
+      yield* TestClock.adjust(Duration.minutes(5));
+      yield* service.readSummary(WINDOW);
+      assert.strictEqual(fetchCount, 1);
+
+      yield* TestClock.adjust(Duration.hours(1));
+      const retried = yield* service.readSummary(WINDOW);
+      assert.strictEqual(fetchCount, 2);
+      assert.strictEqual(retried.buckets[0]?.unpricedRecords, 0);
+      assert.closeTo(retried.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+    }),
+  );
+
   it.effect(
     "matches exact aggregation with pre-aggregated daily rollups across duplicates, aliases, overrides, filters, and malformed lines",
     () =>
