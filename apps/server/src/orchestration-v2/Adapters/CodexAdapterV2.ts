@@ -889,6 +889,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   readonly approvalPolicy: CodexSchema.V2TurnStartParams__AskForApproval;
   readonly approvalsReviewer: CodexSchema.V2TurnStartParams__ApprovalsReviewer;
   readonly sandboxPolicy: CodexSchema.V2TurnStartParams__SandboxPolicy;
+  readonly sandbox: CodexSchema.V2ThreadStartParams__SandboxMode;
 } {
   switch (runtimeMode) {
     case "approval-required":
@@ -898,6 +899,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
         sandboxPolicy: {
           type: "readOnly",
         },
+        sandbox: "read-only",
       };
     case "auto-accept-edits":
       return {
@@ -906,6 +908,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
         sandboxPolicy: {
           type: "workspaceWrite",
         },
+        sandbox: "workspace-write",
       };
     case "auto":
       return {
@@ -914,6 +917,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
         sandboxPolicy: {
           type: "workspaceWrite",
         },
+        sandbox: "workspace-write",
       };
     case "full-access":
       return {
@@ -931,6 +935,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
         sandboxPolicy: {
           type: "dangerFullAccess",
         },
+        sandbox: "danger-full-access",
       };
   }
 }
@@ -1887,9 +1892,15 @@ function codexThreadRuntimeParams(input: {
 }): {
   readonly cwd?: string;
   readonly model?: string;
+  readonly sandbox?: CodexSchema.V2ThreadStartParams__SandboxMode;
+  readonly approvalPolicy?: CodexSchema.V2TurnStartParams__AskForApproval;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const runtimeModeDefaults =
+    input.runtimePolicy === undefined
+      ? undefined
+      : codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1925,6 +1936,14 @@ function codexThreadRuntimeParams(input: {
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+    // Codex writes its permissions into the rollout at thread start, before history
+    // injected ahead of turn/start; explicit overrides still arrive on turn/start.
+    ...(runtimeModeDefaults === undefined || input.runtimePolicy?.sandboxPolicy !== undefined
+      ? {}
+      : { sandbox: runtimeModeDefaults.sandbox }),
+    ...(runtimeModeDefaults === undefined || input.runtimePolicy?.approvalPolicy !== undefined
+      ? {}
+      : { approvalPolicy: runtimeModeDefaults.approvalPolicy }),
     config: {
       ...CODEX_THREAD_CONFIG,
       ...(input.backgroundCompaction ? CODEX_BACKGROUND_COMPACTION_CONFIG : {}),

@@ -2777,6 +2777,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         {
           cwd: "/workspace",
           model: "gpt-5.4",
+          sandbox: "danger-full-access",
+          approvalPolicy: {
+            granular: {
+              mcp_elicitations: true,
+              request_permissions: false,
+              rules: false,
+              sandbox_approval: false,
+              skill_approval: false,
+            },
+          },
           threadSource: "user",
           config: {
             "tools.update_plan.enabled": true,
@@ -4741,6 +4751,53 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(compactingThreadStart.config?.["suppress_unstable_features_warning"], true);
       }).pipe(Effect.provide(layerAdapterTest)),
     ),
+  );
+
+  // regression: #46032 history injected before turn/start was framed by Codex's default sandbox
+  it.effect(
+    "starts a Full access thread with its sandbox and approval policy on thread/start",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const scenario = "codex-thread-start-runtime-mode";
+          const requests = new Map<string, unknown>();
+          yield* makeCodexReplayHarness(
+            makeCodexReplayTranscript({
+              scenario,
+              entries: codexReplayPreamble({
+                nativeThreadId: `native-${scenario}`,
+                nativeTurnId: `turn-${scenario}`,
+                prompt: "work",
+              }),
+            }),
+            undefined,
+            (method, params) => Effect.sync(() => requests.set(method, params)),
+          );
+          const threadStart = requests.get("thread/start") as {
+            readonly sandbox?: unknown;
+            readonly approvalPolicy?: unknown;
+          };
+          assert.equal(threadStart.sandbox, "danger-full-access");
+          assert.deepStrictEqual(threadStart.approvalPolicy, {
+            granular: {
+              mcp_elicitations: true,
+              request_permissions: false,
+              rules: false,
+              sandbox_approval: false,
+              skill_approval: false,
+            },
+          });
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
   );
 
   it.effect("resumes a provider thread without requesting or decoding its history", () =>
