@@ -221,6 +221,73 @@ describe("sidebar numbered jumps", () => {
   });
 });
 
+describe("boring sidebar drafts", () => {
+  it("lists an unsent draft inside its project folder, even one with no threads yet", async () => {
+    const initial = useComposerDraftStore.getState();
+    using stack = new DisposableStack();
+    stack.defer(() => useComposerDraftStore.setState(initial, true));
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const web = project("web");
+    const idle = project("idle");
+    vi.mocked(useProjects).mockReturnValue([web, idle]);
+    const thread = threadShell(web.id, 0);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    for (const [owner, name] of [
+      [web, "web-draft"],
+      [idle, "idle-draft"],
+    ] as const) {
+      const draftId = DraftId.make(name);
+      initial.setProjectDraftThreadId(scopeProjectRef(owner.environmentId, owner.id), draftId, {
+        threadId: ThreadId.make(`${name}-thread`),
+        createdAt: "2026-01-02T00:00:00.000Z",
+      });
+      initial.setPrompt(draftId, `Prompt for ${name}`);
+    }
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByTestId("sidebar-draft-row").nth(1)).toBeInTheDocument();
+    await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-sidebar-row]")];
+    const rowIds = rows.map((row) => row.dataset.sidebarRow!);
+    const folderIdOf = (title: string) =>
+      rowIds.find(
+        (id) =>
+          id.startsWith("folder:") &&
+          rows.find((row) => row.dataset.sidebarRow === id)!.textContent!.includes(title),
+      );
+    for (const [owner, name] of [
+      [web, "web-draft"],
+      [idle, "idle-draft"],
+    ] as const) {
+      const folderRowId = folderIdOf(owner.title);
+      expect(folderRowId, `${owner.title} has a folder`).toBeDefined();
+      // Drawn right under its folder header, and the tree names the folder as its parent.
+      expect(rowIds[rowIds.indexOf(folderRowId!) + 1]).toBe(`draft:${name}`);
+      const draftRow = rows.find((row) => row.dataset.sidebarRow === `draft:${name}`)!;
+      expect(draftRow.dataset.sidebarParent).toBe(folderRowId);
+    }
+  });
+});
+
 function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShell {
   return makeThreadFixture({
     environmentId: EnvironmentId.make("local"),

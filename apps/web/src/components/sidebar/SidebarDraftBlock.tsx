@@ -132,6 +132,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   isActive: boolean;
   jumpLabel: string | null;
   cardHeight: string;
+  navigationParent: string | undefined;
   onNavigate: (draftId: DraftId) => void;
   onDiscard: (draftId: DraftId) => void;
   onContextMenu: (
@@ -215,6 +216,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         role="button"
         tabIndex={0}
         data-sidebar-row={`draft:${draftId}`}
+        data-sidebar-parent={props.navigationParent}
         aria-label={accessibility.label}
         aria-current={accessibility.current}
         data-testid="sidebar-draft-row"
@@ -296,7 +298,8 @@ function listedDraftComposer(draftId: string | null): ComposerThreadDraftState |
 }
 
 /**
- * Unsent drafts listed above the threads, newest first. The open draft keeps the
+ * Unsent drafts listed above the threads (inside their project folder in the boring
+ * sidebar), newest first. The open draft keeps the
  * row it had on arrival (frozen content), so its row and jump number stay put.
  */
 export function useSidebarDrafts(
@@ -349,6 +352,8 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   routeDraftId: string | null;
   layout: SidebarRowLayout;
+  /** The boring sidebar folder these drafts sit in; folder drafts need no divider below. */
+  navigationParent?: string;
   onNavigateToDraft: (draftId: DraftId) => void;
   onDraftContextMenu: (
     draftId: DraftId,
@@ -394,17 +399,20 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
             cardHeight={cardHeight}
+            navigationParent={props.navigationParent}
             onNavigate={props.onNavigateToDraft}
             onDiscard={discardComposerDraft}
             onContextMenu={props.onDraftContextMenu}
           />
         );
       })}
-      <li
-        aria-hidden
-        data-testid="sidebar-draft-divider"
-        className="mx-2.5 my-1.5 h-px list-none bg-sidebar-border/60"
-      />
+      {props.navigationParent === undefined ? (
+        <li
+          aria-hidden
+          data-testid="sidebar-draft-divider"
+          className="mx-2.5 my-1.5 h-px list-none bg-sidebar-border/60"
+        />
+      ) : null}
     </>
   );
 });
