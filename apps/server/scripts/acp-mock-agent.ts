@@ -2,7 +2,9 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
 
@@ -20,6 +22,7 @@ const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
 const sessionListNextCursor = process.env.T3_ACP_SESSION_LIST_NEXT_CURSOR;
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
+let antigravityInitialThinking: string | undefined;
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
 const antigravityDefaultWithoutThoughtLevel =
   process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
@@ -185,6 +188,18 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
         currentValue: currentModelId,
         options: antigravityModels.map((model) => ({ value: model.modelId, name: model.name })),
       },
+      ...(antigravityInitialThinking === undefined
+        ? []
+        : [
+            {
+              configId: "reasoning",
+              name: "Thinking level",
+              category: "thought_level" as const,
+              type: "select" as const,
+              currentValue: currentReasoning,
+              options: ["medium", "high"].map((value) => ({ value, name: value })),
+            },
+          ]),
       {
         configId: "mode",
         name: "Mode",
@@ -483,6 +498,10 @@ function modelState(): AcpCompat.SessionModelState {
 }
 
 const program = Effect.gen(function* () {
+  antigravityInitialThinking = Option.getOrUndefined(
+    yield* Config.option(Config.String("T3_ACP_ANTIGRAVITY_INITIAL_THINKING")),
+  );
+  currentReasoning = antigravityInitialThinking ?? currentReasoning;
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
@@ -884,6 +903,7 @@ const program = Effect.gen(function* () {
       }
       if (request.configId === "model" && typeof request.value === "string") {
         currentModelId = request.value;
+        if (antigravityInitialThinking !== undefined) currentReasoning = "medium";
         if (antigravityProfile && antigravityThoughtLevel) {
           currentAntigravityThoughtLevel = request.value === "gemini-test-high" ? "medium" : "high";
         }

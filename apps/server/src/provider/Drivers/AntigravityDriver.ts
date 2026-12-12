@@ -69,6 +69,7 @@ import {
   antigravityModelOptions,
   antigravityServesT3Code,
   antigravitySessionMode,
+  antigravityThinkingConfig,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
@@ -925,7 +926,7 @@ export const AntigravityDriver: ProviderDriver<
       started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
       runtime: Pick<
         AcpSessionRuntime.AcpSessionRuntime["Service"],
-        "getEvents" | "drainEvents" | "setModel"
+        "getEvents" | "drainEvents" | "setModel" | "setConfigOption"
       >,
     ) {
       yield* provider.onSessionStarted(started);
@@ -944,6 +945,7 @@ export const AntigravityDriver: ProviderDriver<
       // Thinking levels differ per model and are reported only for the selected one.
       const configOptions = started.sessionSetupResult.configOptions ?? [];
       const current = configOptions.find((option) => option.id === "model")?.currentValue;
+      const thinking = antigravityThinkingConfig(configOptions);
       const otherModels = antigravityModelOptions(configOptions).filter(
         (model) => model.value !== current,
       );
@@ -951,7 +953,15 @@ export const AntigravityDriver: ProviderDriver<
         for (const model of otherModels) {
           yield* runtime.setModel(model.value).pipe(Effect.ignore);
         }
-        yield* runtime.setModel(current).pipe(Effect.ignore);
+        // Switching back can reset the starting model's thinking level.
+        yield* runtime.setModel(current).pipe(
+          Effect.andThen(() =>
+            thinking === undefined
+              ? Effect.void
+              : runtime.setConfigOption(thinking.id, thinking.currentValue),
+          ),
+          Effect.ignore,
+        );
       }
       yield* runtime.drainEvents;
     }, Effect.scoped);
