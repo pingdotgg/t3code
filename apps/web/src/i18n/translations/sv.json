@@ -10339,9 +10339,9 @@
       "v": "v"
     }
   ],
-  "247271111f0b1553": ["Logga in på ", ["server"]],
   "6a8ce5846e51d3bd": ["Stäng av ", ["server"], " för agenter i T3 Code"],
   "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
+  "247271111f0b1553": ["Logga in på ", ["server"]],
   "f43fa890850a3e27": "Avstängd",
   "34866ffe6c166212": "Stäng av",
   "7833bb766b06f6d4": "Fråga inte igen",
@@ -20281,6 +20281,16 @@
   "776b57ff6b80a04d": "Sök i inställningar",
   "9576ed9e37ba8a78": "Rensa sökningen i inställningar",
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server kräver åtgärd"],
+        "other": [["count"], " MCP-servrar kräver åtgärd"]
+      }
+    ]
+  ],
   "be82bbfef472ab44": "Inga inställningar hittades",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
   "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
@@ -21494,14 +21504,16 @@
   "c8d5543577ecec87": "Återställ instruktioner för trådtitlar till standard",
   "4a1a459e284d0d3e": "Håll titlarna till några ord. Börja med huvudämnet.",
   "c5f83d20a9dc96d6": "MCP-servrar gäller hela miljön. Välj Alla projekt för att ändra dem.",
-  "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
-  "7f29049c25857579": ["Utloggad från ", ["server"]],
+  "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
+  "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " togs bort"],
+  "961326a902d7b9df": ["Ta bort ", ["server"], " från T3 Code"],
+  "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
+  "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
+  "7f29049c25857579": ["Utloggad från ", ["server"]],
   "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
-  "4f9386d0bebc066a": ["Mer för ", ["server"]],
-  "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
   "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
   "ed16b7112186fcee": "Hittade i dina agenter",
   "ac0e43322ffe0fa7": "Visa servrar från",
@@ -21536,9 +21548,10 @@
   "1513719fec2eab1c": "Inloggad",
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
-  "ce3e67b64d87bb9c": "Loggar ut …",
-  "b8754f7527d78d38": "Agenterna slutar få den från T3 Code, och T3 Code loggar ut från den.",
+  "84f36e855a325b37": "Agenter i T3 Code slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
+  "1982fcdabf3508e7": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
   "e1c877654d08f0ac": "Agenterna slutar få den från T3 Code.",
+  "ce3e67b64d87bb9c": "Loggar ut …",
   "6e033e6754f40bdd": "Slå på",
   "871c4d2ef9412bb1": "Servrar från dina agenters egna konfigurationer. När du lägger till en kopieras den till T3 Code utan att ändra deras filer.",
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
