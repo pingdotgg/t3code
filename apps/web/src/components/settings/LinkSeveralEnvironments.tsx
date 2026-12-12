@@ -329,12 +329,12 @@ export function LinkSeveralEnvironmentsDialog({
                           <span className="min-w-0 flex-1">
                             <span className="block truncate font-medium">{machine.label}</span>
                             {outcome?.kind === "failed" && outcome.detail !== null ? (
-                              <span className="block text-xs text-destructive">
+                              <span className="block text-xs wrap-anywhere text-destructive">
                                 {outcome.detail}
                               </span>
                             ) : null}
                             {back?.kind === "failed" ? (
-                              <span className="block text-xs text-destructive">
+                              <span className="block text-xs wrap-anywhere text-destructive">
                                 {gt`Could not link back: ${{ reason: back.detail ?? linkBatchFailureLabel(back.failure, m) }}`}
                               </span>
                             ) : null}
