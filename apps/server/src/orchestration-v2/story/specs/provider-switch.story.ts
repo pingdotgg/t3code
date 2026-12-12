@@ -152,9 +152,13 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.when(Thread.send(t1, "run the test we discussed")),
         Story.call(claude.unloadThread, { threadId: t1 }),
         Story.succeed(claude.unloadThread),
-        Story.turnStarts(t1, /TEST_PLAN_ALPHA[\s\S]*run the test we discussed/, {
-          provider: codex,
-        }),
+        Story.turnStarts(
+          t1,
+          /^(?![\s\S]*PRIVATE_SCHEDULED_PROMPT)[\s\S]*TEST_PLAN_ALPHA[\s\S]*run the test we discussed/,
+          {
+            provider: codex,
+          },
+        ),
         Story.emit(Provider.turnCompleted(t1)),
       );
     },
