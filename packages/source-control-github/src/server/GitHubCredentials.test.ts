@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -13,6 +14,7 @@ import {
   VcsProcessSpawnError,
   SecretProviderId,
   SecretProviderKind,
+  VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -40,12 +42,21 @@ function harness(
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
-  runOverride?: SourceControlHost.SourceControlHost["Service"]["process"]["run"],
+  runOverride?: SourceControlHost.SourceControlHost["Service"]["process"]["run"] | true,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) => {
     calls.push(input.args);
-    if (runOverride !== undefined) return runOverride(input);
+    if (runOverride === true && input.args[0] === "auth")
+      return Effect.fail(
+        new VcsProcessTimeoutError({
+          operation: input.operation,
+          command: "gh",
+          cwd: "/",
+          timeoutMs: 10_000,
+        }),
+      );
+    if (typeof runOverride === "function") return runOverride(input);
     return Effect.sync(() => {
       if (input.args[0] === "config") {
         return {
@@ -258,6 +269,23 @@ describe("GitHubCredentials", () => {
       }).pipe(Effect.provide(layer));
     },
   );
+
+  it.effect("remembers a gh that timed out, so the next readers do not each wait on it", () => {
+    const { layer, calls } = harness({}, [], {}, "personal", true);
+    const tokenRuns = () => calls.filter((args) => args[0] === "auth").length;
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      for (let i = 0; i < 3; i++) {
+        const error = yield* Effect.flip(credentials.get("github.com"));
+        expect(error._tag).toBe("GitHubCliTimeoutError");
+      }
+      expect(tokenRuns()).toBe(1);
+
+      yield* TestClock.adjust("10 seconds");
+      yield* Effect.flip(credentials.get("github.com"));
+      expect(tokenRuns()).toBe(2);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("uses a token saved in Settings before GH_TOKEN and gh", () => {
     vi.stubEnv("GH_TOKEN", "env-token");

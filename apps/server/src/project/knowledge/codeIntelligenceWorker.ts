@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - this isolated worker runs outside the Effect runtime and uses synchronous Node APIs for bounded file hashing and SDK path handling.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- this isolated worker runs outside the Effect runtime and uses synchronous Node APIs for bounded file hashing and SDK path handling.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

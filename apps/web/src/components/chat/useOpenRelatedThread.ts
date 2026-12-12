@@ -1,3 +1,4 @@
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
@@ -24,6 +25,7 @@ export function useOpenRelatedThread(input: {
 }) {
   const { environmentId, routeThreadKey, currentRouteThreadKeyRef, panelRef, parentThreadId } =
     input;
+  const view = useOwnerWindow();
   const navigate = useNavigate();
   const router = useRouter();
   const openRelatedThreadGenerationRef = useRef(0);
@@ -69,7 +71,7 @@ export function useOpenRelatedThread(input: {
       });
       return;
     }
-    const routeRef = resolveThreadOpenRoute(threadRef, shell);
+    const routeRef = resolveThreadOpenRoute(threadRef, shell, view !== window);
     if (scopedThreadKey(routeRef) === routeThreadKey) return;
     void navigate({
       to: "/$environmentId/$threadId",

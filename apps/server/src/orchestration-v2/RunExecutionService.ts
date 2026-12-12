@@ -38,10 +38,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -628,6 +630,17 @@ export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionInge
   }
 }
 const isRunExecutionIngestError = Schema.is(RunExecutionIngestError);
+
+function hasUniqueViolation(cause: Cause.Cause<unknown>): boolean {
+  const seen = new Set<unknown>();
+  let value: unknown = Cause.squash(cause);
+  while (Predicate.isObject(value) && !seen.has(value)) {
+    seen.add(value);
+    if (SqlError.isSqlError(value) && value.reason._tag === "UniqueViolation") return true;
+    value = value.cause;
+  }
+  return false;
+}
 
 export const RunExecutionServiceV2Error = Schema.Union([
   RunExecutionStartError,
@@ -1879,9 +1892,14 @@ export const layer: Layer.Layer<
           const nativeChildTurn =
             event.type === "provider_turn.updated" &&
             event.providerTurn.providerThreadId !== input.providerThread.id;
-          if (event.type === "provider_turn.updated" && !nativeChildTurn) {
-            firstRootProviderTurnId ??= event.providerTurn.id;
-          }
+          // A root turn may report only its turn.terminal, which the ingestor turns into its update.
+          const rootProviderTurnId =
+            event.type === "turn.terminal"
+              ? event.providerTurnId
+              : event.type === "provider_turn.updated" && !nativeChildTurn
+                ? event.providerTurn.id
+                : undefined;
+          firstRootProviderTurnId ??= rootProviderTurnId;
           const storedEvents = yield* providerEventIngestor.ingestNormalized({
             analyticsContext: nativeChildTurn
               ? {
@@ -1892,8 +1910,8 @@ export const layer: Layer.Layer<
               : {
                   ...analyticsContext,
                   segment:
-                    event.type === "provider_turn.updated" &&
-                    event.providerTurn.id !== firstRootProviderTurnId
+                    rootProviderTurnId !== undefined &&
+                    rootProviderTurnId !== firstRootProviderTurnId
                       ? "continuation"
                       : input.attempt.reason,
                 },
@@ -2339,12 +2357,14 @@ export const layer: Layer.Layer<
                         return yield* Effect.fail(writeCause);
                       }),
                     ),
+                    // oxlint-disable-next-line t3code/no-unbounded-retry -- a failed run must reach its terminal write; forked in the service scope, so only shutdown ends it
                     Effect.retry({
                       schedule: Schedule.exponential("1 second").pipe(
                         Schedule.modifyDelay(({ duration }) =>
                           Effect.succeed(Duration.min(duration, Duration.seconds(30))),
                         ),
                       ),
+                      while: (failure) => !(Cause.isCause(failure) && hasUniqueViolation(failure)),
                     }),
                     // Startup may cancel the consumer and fail its own terminal
                     // write. Only service shutdown or the atomic gate ends recovery.

@@ -1,3 +1,4 @@
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import * as PstackPack from "../pstack/PstackPack.ts";
 import { claudeProvider, disabledLayer, makeFixture } from "../pstack/PstackPack.testkit.ts";
@@ -194,6 +195,7 @@ function startWithMissingWorktree(
   );
   const listLocalBranchNames = vi.fn(() => Effect.succeed(["feature/restore"]));
   const layer = ProviderTurnStart.layer.pipe(
+    Layer.provide(BackgroundCompactionService.layer),
     Layer.provide(disabledLayer),
     Layer.provide(
       Layer.mergeAll(
@@ -209,7 +211,7 @@ function startWithMissingWorktree(
         }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         FileSystem.layerNoop({
           exists: () => Effect.succeed(worktreeExists),
@@ -1516,6 +1518,7 @@ function makeLocalCommandHarness(input: {
   const markSetupPending = vi.fn(() => Effect.void);
   const setupDone = vi.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
   const layer = ProviderTurnStart.layer.pipe(
+    Layer.provide(BackgroundCompactionService.layer),
     Layer.provide(
       input.pstack ? Layer.succeed(PstackPack.PstackPack, input.pstack) : disabledLayer,
     ),
@@ -1603,7 +1606,7 @@ function makeLocalCommandHarness(input: {
               return [];
             }),
         }),
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
           allocate: ({ runOrdinal }) => Effect.succeed((runOrdinal ?? 0) * 100 - 1),
         }),
@@ -2881,10 +2884,10 @@ effectIt.effect.each([
     forks,
     transferStatus,
     handoffIds,
-    sourceBoundary = "native",
-    memoryFails = false,
-    forkFails = false,
-    commitFork = true,
+    sourceBoundary,
+    memoryFails,
+    forkFails,
+    commitFork,
     ...capability
   }) =>
     Effect.gen(function* () {

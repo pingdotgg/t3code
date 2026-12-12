@@ -175,6 +175,7 @@ import Migration0155 from "./Migrations/155_DropCommandReceiptSequenceIndex.ts";
 import Migration0156 from "./Migrations/156_StripStoredToolOutputImageBytes.ts";
 import Migration0157 from "./Migrations/157_RemoveGroupConversations.ts";
 import Migration0158 from "./Migrations/158_RefreshLinkLabelSearchText.ts";
+import Migration0159 from "./Migrations/159_ScheduledTaskGateScript.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -336,6 +337,7 @@ const migrationEntries = [
   [156, "StripStoredToolOutputImageBytes", Migration0156],
   [157, "RemoveGroupConversations", Migration0157],
   [158, "RefreshLinkLabelSearchText", Migration0158],
+  [159, "ScheduledTaskGateScript", Migration0159],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -421,6 +423,7 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   155,
   156,
   158,
+  159,
 ];
 
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(

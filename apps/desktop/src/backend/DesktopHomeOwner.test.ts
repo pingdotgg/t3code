@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fixture signs a challenge on the actual TCP listener the desktop verifies, and spawns a real process that holds the ownership lock.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture signs a challenge on the actual TCP listener the desktop verifies, and spawns a real process that holds the ownership lock.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";

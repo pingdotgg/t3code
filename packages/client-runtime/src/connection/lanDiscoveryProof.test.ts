@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Compare against Node HMAC independently.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Compare against Node HMAC independently.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
 import { verifyLanDiscoveryProof, verifyLoopbackDiscoveryProof } from "./lanDiscoveryProof.ts";

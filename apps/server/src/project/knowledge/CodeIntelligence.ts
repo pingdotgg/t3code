@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - this boundary owns the analysis process, its IPC, and the index generation directories.
+// oxlint-disable effecttsgo/node-builtin-import -- this boundary owns the analysis process, its IPC, and the index generation directories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

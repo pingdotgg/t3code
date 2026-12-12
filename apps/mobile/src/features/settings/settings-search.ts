@@ -235,6 +235,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`work log`,
     msg({ context: "settings search keyword" })`zen`,
     msg({ context: "settings search keyword" })`final answers only`,
+    msg({ context: "settings search keyword" })`background compaction`,
     msg({ context: "settings search keyword" })`agent feedback`,
   ],
   SettingsEnvironmentMaintenance: [

@@ -40,6 +40,13 @@ export const TranscriptRecord = Schema.Struct({
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
   message: Schema.optional(TranscriptMessage),
+  attachment: Schema.optional(
+    Schema.Struct({
+      type: Schema.optional(Schema.String),
+      prompt: TranscriptMessage.fields.content,
+      commandMode: Schema.optional(Schema.String),
+    }),
+  ),
   payload: Schema.optional(
     Schema.Struct({
       id: Schema.optional(Schema.String),
@@ -153,9 +160,20 @@ function claudeUserText(text: string): { readonly text: string; readonly titleTe
   );
 }
 
+export function claudeRole(record: DecodedTranscriptRecord): "user" | "assistant" | undefined {
+  if (record.type === "user" || record.type === "assistant") return record.type;
+  return record.type === "attachment" &&
+    record.attachment?.type === "queued_command" &&
+    record.attachment.commandMode === "prompt"
+    ? "user"
+    : undefined;
+}
+
 export function claudeVisibleText(record: DecodedTranscriptRecord) {
-  const text = extractText(record.message?.content);
-  return record.type === "user" ? claudeUserText(text) : { text, titleText: text };
+  const text = extractText(
+    record.type === "attachment" ? record.attachment?.prompt : record.message?.content,
+  );
+  return claudeRole(record) === "user" ? claudeUserText(text) : { text, titleText: text };
 }
 
 /** Saved titles can be the raw markup of a user turn, such as the command that opened the session. */

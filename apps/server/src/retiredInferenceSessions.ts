@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Cross-volume publication needs bounded streaming verification and the raw EXDEV code.
+// oxlint-disable effecttsgo/node-builtin-import -- Cross-volume publication needs bounded streaming verification and the raw EXDEV code.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

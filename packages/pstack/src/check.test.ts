@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Pack inspection is synchronous and independent of the server runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Pack inspection is synchronous and independent of the server runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

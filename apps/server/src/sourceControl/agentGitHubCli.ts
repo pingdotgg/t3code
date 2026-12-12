@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI process boundary forwards the real gh's stdio and lifetime.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI process boundary forwards the real gh's stdio and lifetime.
 import * as NodeChildProcess from "node:child_process";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";

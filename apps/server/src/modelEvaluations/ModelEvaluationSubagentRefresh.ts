@@ -76,6 +76,7 @@ export const followSettledSubagentRefreshes = Effect.fn("ModelEvaluationSubagent
       Effect.tapCause((cause) =>
         Effect.logWarning("settled subagent evaluation refresh stopped", { cause }),
       ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- The subscription stays active until the server scope closes.
       Effect.retry(subscriptionBackoff),
     );
   },

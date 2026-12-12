@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - command-line eval arguments, files, and input digests.
+// oxlint-disable effecttsgo/node-builtin-import -- command-line eval arguments, files, and input digests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

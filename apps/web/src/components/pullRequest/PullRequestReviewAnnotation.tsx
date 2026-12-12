@@ -23,6 +23,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { RelativeTime } from "~/components/RelativeTime";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
@@ -32,6 +33,7 @@ import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import {
   editPullRequestThreadComment,
   mergePullRequestThreadComments,
+  trimCommentBody,
   visibleBody,
 } from "./pullRequestDetail.logic";
 import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPresentation";
@@ -153,7 +155,12 @@ export function PendingReviewCommentCard({
           <Trash2Icon className="size-3.5" />
         </Button>
       </div>
-      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{comment.body}</p>
+      <p
+        className="mt-2 whitespace-pre-wrap leading-relaxed"
+        dir={markdownProseDirection(comment.body)}
+      >
+        {comment.body}
+      </p>
     </div>
   );
 }
@@ -321,7 +328,7 @@ export function ReviewThreadCard({
   };
 
   const send = async (text: string) => {
-    const trimmed = text.trim();
+    const trimmed = trimCommentBody(text);
     if (trimmed.length === 0 || pending || sendingRef.current) return;
     sendingRef.current = true;
     const result = await settlePromise(() => onReply(trimmed));

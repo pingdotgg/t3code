@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - readdir with file types avoids an lstat per child
+// oxlint-disable effecttsgo/node-builtin-import -- readdir with file types avoids an lstat per child
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 
@@ -62,6 +63,12 @@ export const WORKSPACE_INDEX_IDLE_TTL = "15 minutes";
 const CONTENT_SEARCH_TIME_BUDGET_MS = 250;
 const CONTENT_SEARCH_MAX_MATCHES_PER_FILE = 100;
 const GIT_GREP_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+// Git grep reads a whole file into memory before `-I` can tell that it is binary. fff's content
+// index leaves out files over this size, so git leaves them out too.
+const GIT_GREP_MAX_FILE_BYTES = 10 * 1024 * 1024;
+// Every oversized file is a pathspec on git's command line, which Windows caps at 32,767 characters.
+const GIT_GREP_MAX_EXCLUDE_CHARS = 16_000;
+const GIT_GREP_STAT_SLICE_MS = 4;
 // fff's lineContent cap; matches past it are reported without ranges.
 const CONTENT_LINE_MAX_LENGTH = 512;
 const SYMLINK_SCAN_CONCURRENCY = 16;
@@ -286,25 +293,40 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
     return { searchQuery: input.query, regexMode: input.useRegex };
   }
   if (input.useRegex) return { searchQuery: `(?i)${input.query}`, regexMode: true };
-  return hasNonAsciiCapital(input.query) && !/(?:^|\s)!|[*?{]/.test(input.query)
-    ? { searchQuery: foldAsciiAndCapitals(input.query), regexMode: true }
+  return foldsCase(input.query)
+    ? { searchQuery: foldCaseForLiteralSearch(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
 }
 
-// fff folds ASCII letters only, so a lowered `Ü` or `О` would miss the very text that was typed.
-// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself.
-const hasNonAsciiCapital = (query: string) =>
-  Array.from(query).some((letter) => letter > "\x7f" && letter.toLowerCase() !== letter);
+// fff's plain search only folds ASCII, so accented letters need an explicit pattern.
+// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself. A query that
+// lowercasing cannot break also leaves `src/` and `type:` words to fff; a slash inside one word is text.
+function foldsCase(query: string): boolean {
+  if (/(?:^|\s)!|[*?{]/.test(query)) return false;
+  const letters = Array.from(query).filter((letter) => letter > "\x7f");
+  if (letters.some((letter) => letter.toLowerCase() !== letter)) return true;
+  return (
+    letters.some((letter) => caseForms(letter).length > 1) &&
+    !/(?:^|\s)type:|\/$|\/.*\s|\s.*\//.test(query)
+  );
+}
 
-// ASCII letters fold as in plain search; any other capital finds itself or its lowercase form.
-// `Σ` also finds the final `ς`, which lowering the whole query used to produce at a word's end.
-function foldAsciiAndCapitals(query: string): string {
+function caseForms(letter: string): ReadonlyArray<string> {
+  const lower = letter.toLowerCase();
+  const upper = letter.toUpperCase();
+  if (upper === "Σ") return ["Σ", "σ", "ς"];
+  const forms = [letter];
+  if (lower !== letter) forms.push(lower);
+  // Don't turn a literal letter into a different word (for example, ß into SS).
+  if (upper !== letter && upper !== lower && upper.toLowerCase() === lower) forms.push(upper);
+  return forms;
+}
+
+function foldCaseForLiteralSearch(query: string): string {
   return Array.from(query, (letter) => {
     if (/[a-z]/i.test(letter)) return `[${letter.toLowerCase()}${letter.toUpperCase()}]`;
-    const lower = letter.toLowerCase();
-    if (lower === letter) return escapeRegExp(letter);
-    const forms = letter === "Σ" ? [letter, lower, "ς"] : [letter, lower];
-    return `(?:${forms.map(escapeRegExp).join("|")})`;
+    const forms = caseForms(letter);
+    return forms.length === 1 ? escapeRegExp(letter) : `(?:${forms.map(escapeRegExp).join("|")})`;
   }).join("");
 }
 
@@ -385,11 +407,11 @@ function buildWholeWordPrefilter(
     };
   }
   if (!BARE_WORD.test(input.query)) return undefined;
-  const { searchQuery } = buildContentSearchQuery(input);
+  const { searchQuery, regexMode } = buildContentSearchQuery(input);
   // As plain search does: fff folds ASCII letters only, and not at all while an uppercase
   // character is left in the lowercased query.
   const word =
-    input.caseSensitive || hasNonAsciiCapital(input.query) || /\p{Uppercase}/u.test(searchQuery)
+    input.caseSensitive || regexMode || /\p{Uppercase}/u.test(searchQuery)
       ? searchQuery
       : searchQuery.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
   const pattern = `${WORD_START}${word}${WORD_END}`;
@@ -947,6 +969,27 @@ const listGitIgnoredPaths = Effect.fn("WorkspaceSearchIndex.listGitIgnoredPaths"
     .map((entry) => toPosixPath(entry, hostIsWindows));
 });
 
+function isOversizedForGitGrep(absolutePath: string): boolean {
+  try {
+    const info = NodeFS.lstatSync(absolutePath, { throwIfNoEntry: false });
+    // Like git grep, which reads regular files only and does not follow links.
+    return info !== undefined && info.isFile() && info.size > GIT_GREP_MAX_FILE_BYTES;
+  } catch {
+    // Git cannot read a file it cannot stat either.
+    return false;
+  }
+}
+
+interface GitGrepPass {
+  readonly extraArgs: ReadonlyArray<string>;
+  readonly pathspecs: ReadonlyArray<string>;
+}
+
+interface GitGrepPasses {
+  readonly main: GitGrepPass;
+  readonly reincluded?: GitGrepPass;
+}
+
 function mixedItemPath(item: MixedItem): string {
   return item.item.relativePath;
 }
@@ -956,10 +999,11 @@ function isIgnoredPath(
   relativePath: string,
   hostIsWindows: boolean,
 ): boolean {
+  const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
+  // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
+  if (posixPath.split("/").includes(".git")) return true;
   if (ignoredPaths.size === 0) return false;
-  let candidate: string | undefined = trimDirectorySeparator(
-    toPosixPath(relativePath, hostIsWindows),
-  );
+  let candidate: string | undefined = posixPath;
   while (candidate) {
     if (ignoredPaths.has(candidate)) return true;
     candidate = parentPathOf(candidate);
@@ -1067,8 +1111,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     });
   };
 
-  // Like ripgrep and fff, a `.ignore` that re-includes a path overrules Git's ignore rules for it.
-  // Git grep's standard excludes skip such a path, so content searches grep it in a second pass.
   let reincludedPaths: ReadonlyArray<string> = [];
   const loadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.loadIgnoredPaths")(function* () {
     const decide = makeIgnoreFileDecider();
@@ -1146,6 +1188,85 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return !contentIndexPending;
   });
 
+  // The pathspecs that keep one git grep pass away from every file over the size cap. With
+  // `--untracked`, git grep reads each file from disk, tracked or not, so the files `ls-files`
+  // names with `listArgs` are measured on disk. None when they cannot be listed or the pathspecs
+  // would not fit on a command line: git would read an unmeasured file whole.
+  const listOversizedGitGrepExcludes = Effect.fn(
+    "WorkspaceSearchIndex.listOversizedGitGrepExcludes",
+  )(function* (listArgs: ReadonlyArray<string>) {
+    const relativePaths = new Set<string>();
+    // Paths are read as they stream, so no output cap bounds the number of files.
+    let pending: Uint8Array = new Uint8Array();
+    const listing = yield* vcsProcess
+      .run({
+        operation: "WorkspaceSearchIndex.gitGrepSizeScan",
+        command: "git",
+        args: ["-c", "core.fsmonitor=false", "ls-files", "--cached", "--others", "-z", ...listArgs],
+        cwd,
+        allowNonZeroExit: true,
+        timeoutMs: 30_000,
+        maxOutputBytes: 0,
+        outputMode: "truncate",
+        appendTruncationMarker: false,
+        onStdoutChunk: (chunk) => {
+          const buffer = Buffer.concat([pending, chunk]);
+          let start = 0;
+          for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
+            relativePaths.add(buffer.toString("utf8", start, end));
+            start = end + 1;
+          }
+          pending = buffer.subarray(start);
+        },
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(listing) || listing.value.exitCode !== 0) {
+      return Option.none<ReadonlyArray<string>>();
+    }
+
+    // Synchronous lstat is several times faster than queueing each call on the thread pool, and
+    // every warmup search pays for this scan; it runs in short slices so other work still gets in.
+    const oversized: Array<string> = [];
+    let sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
+    for (const relativePath of relativePaths) {
+      if (performance.now() > sliceEnd) {
+        yield* Effect.yieldNow;
+        sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
+      }
+      if (isOversizedForGitGrep(path.join(cwd, relativePath))) oversized.push(relativePath);
+    }
+
+    const excludes = oversized.map((relativePath) => `:(exclude,literal)${relativePath}`);
+    return excludes.join(" ").length > GIT_GREP_MAX_EXCLUDE_CHARS
+      ? Option.none<ReadonlyArray<string>>()
+      : Option.some<ReadonlyArray<string>>(excludes);
+  });
+
+  // Like ripgrep and fff, a `.ignore` re-include overrules Git's ignore rules, which git grep's
+  // standard excludes cannot express, so those paths are grepped in a second pass.
+  const planGitGrepPasses = Effect.fn("WorkspaceSearchIndex.planGitGrepPasses")(function* () {
+    const mainExcludes = yield* listOversizedGitGrepExcludes(["--exclude-standard"]);
+    if (Option.isNone(mainExcludes)) return Option.none<GitGrepPasses>();
+    const main: GitGrepPass = {
+      extraArgs: [],
+      pathspecs: mainExcludes.value.length > 0 ? [".", ...mainExcludes.value] : [],
+    };
+    const reincluded = reincludedPaths.map((relativePath) => `:(literal)${relativePath}`);
+    if (reincluded.length === 0) return Option.some<GitGrepPasses>({ main });
+    const reincludedExcludes = yield* listOversizedGitGrepExcludes(["--", ...reincluded]);
+    if (Option.isNone(reincludedExcludes)) return Option.none<GitGrepPasses>();
+    return Option.some<GitGrepPasses>({
+      main,
+      reincluded: {
+        extraArgs: ["--no-exclude-standard"],
+        pathspecs: [...reincluded, ...reincludedExcludes.value],
+      },
+    });
+  });
+
+  // Searches that arrive together share one scan; nothing is kept once it ends.
+  const sharedGitGrepPasses = yield* Effect.cachedWithTTL(planGitGrepPasses(), 0);
+
   const runGitGrep = Effect.fn("WorkspaceSearchIndex.runGitGrep")(function* (
     pattern: string,
     options: {
@@ -1155,8 +1276,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       readonly onlyMatching: boolean;
       readonly wholeWord: boolean;
     },
+    passes: GitGrepPasses,
   ) {
-    const grep = (extraArgs: ReadonlyArray<string>, pathspecs: ReadonlyArray<string>) =>
+    const grep = ({ extraArgs, pathspecs }: GitGrepPass) =>
       vcsProcess.run({
         operation: "WorkspaceSearchIndex.gitGrep",
         command: "git",
@@ -1169,6 +1291,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           "grep.column=false",
           "-c",
           "grep.fullName=false",
+          // Each worker thread holds one whole file in memory. Two threads search no faster than one.
+          "-c",
+          "grep.threads=4",
           "-c",
           "submodule.recurse=false",
           "grep",
@@ -1195,15 +1320,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         maxOutputBytes: GIT_GREP_MAX_OUTPUT_BYTES,
         outputMode: "truncate",
         appendTruncationMarker: false,
+        // Each git grep holds up to four files in memory, so the server runs four at a time.
+        concurrency: { key: "WorkspaceSearchIndex.gitGrep", limit: 4 },
       });
     return yield* Effect.gen(function* () {
-      const main = yield* grep([], []);
+      const main = yield* grep(passes.main);
       // A truncated first pass ends mid-record, so nothing can follow it.
-      if (reincludedPaths.length === 0 || main.exitCode > 1 || main.stdoutTruncated) return main;
-      const reincluded = yield* grep(
-        ["--no-exclude-standard"],
-        reincludedPaths.map((relativePath) => `:(literal)${relativePath}`),
-      );
+      if (!passes.reincluded || main.exitCode > 1 || main.stdoutTruncated) return main;
+      const reincluded = yield* grep(passes.reincluded);
       if (reincluded.exitCode > 1) return reincluded;
       return {
         ...main,
@@ -1235,6 +1359,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
+    // Sized once per search: the regex runs below read the same files.
+    const passes = yield* sharedGitGrepPasses;
+    if (Option.isNone(passes)) return Option.none();
     const options = {
       ignoreCase: !input.caseSensitive,
       maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE + 1,
@@ -1246,13 +1373,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
-    let result = yield* runGitGrep(input.query, { ...options, regexMode });
+    let result = yield* runGitGrep(input.query, { ...options, regexMode }, passes.value);
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
       regexFallbackError = result.value.stderr.trim().split("\n")[0] || "Invalid regex";
       regexMode = false;
-      result = yield* runGitGrep(input.query, { ...options, regexMode });
+      result = yield* runGitGrep(input.query, { ...options, regexMode }, passes.value);
     }
     if (Option.isNone(result) || result.value.exitCode > 1) return Option.none();
 
@@ -1261,7 +1388,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     let rangesTruncated = false;
     if (regexMode) {
       // Ranges come from git too: running the user's pattern in JS could backtrack without bound.
-      const ranges = yield* runGitGrep(input.query, { ...options, regexMode, onlyMatching: true });
+      const ranges = yield* runGitGrep(
+        input.query,
+        { ...options, regexMode, onlyMatching: true },
+        passes.value,
+      );
       // Without ranges, whole-word filtering would drop every hit and report no matches.
       if (Option.isNone(ranges) || ranges.value.exitCode > 1) return Option.none();
       rangesTruncated = ranges.value.stdoutTruncated;
@@ -1616,10 +1747,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     while (true) {
       const fetchSize = size;
       const result = yield* runSearch(query, fetchSize, operation, () => execute(fetchSize));
-      if (ignoredPaths.size === 0) return result;
       const items = result.items.filter(
         (item) => !isIgnoredPath(ignoredPaths, pathOf(item), hostIsWindows),
       );
+      if (ignoredPaths.size === 0 && items.length === result.items.length) return result;
       if (
         items.length >= pageSize ||
         result.items.length >= result.totalMatched ||

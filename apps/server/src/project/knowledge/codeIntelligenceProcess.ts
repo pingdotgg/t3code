@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - the analysis process only relays between IPC and its worker.
 import * as NodeWorkerThreads from "node:worker_threads";
 
 const WORKER_MEMORY_LIMIT_MB = 768;
@@ -38,6 +37,7 @@ export function hostCodeIntelligenceWorker(): void {
   worker.once("exit", (code) => {
     void delivered.then(() => process.exit(process.exitCode ?? code));
   });
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node worker threads have no window origin.
   process.on("message", (message: unknown) => worker.postMessage(message));
   // An analysis whose server went away has no one to answer.
   process.once("disconnect", () => process.exit(1));

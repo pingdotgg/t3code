@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ContextTransferId,
@@ -44,7 +45,10 @@ import {
   emptyProjection,
 } from "./ProjectionStore.ts";
 
-const layerTest = ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer));
+const layerTest = ContextHandoffService.layer.pipe(
+  Layer.provide(IdAllocator.layer),
+  Layer.provide(NodeCrypto.layer),
+);
 const decodeHistoricalMessage = Schema.decodeUnknownSync(OrchestrationV2HistoricalMessage);
 const encodeHandoff = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2ContextHandoffJson));
 const decodeHandoff = Schema.decodeUnknownEffect(

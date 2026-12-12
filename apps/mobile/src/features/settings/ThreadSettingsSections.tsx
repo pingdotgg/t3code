@@ -1,4 +1,5 @@
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import {
   type AgentFeedbackMode,
@@ -10,10 +11,6 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
-import { SettingsRow } from "./components/SettingsRow";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
 import { View } from "react-native";
@@ -39,9 +36,9 @@ import {
 } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
+  const m = useMessages();
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const boringSidebarEnabled =
@@ -56,16 +53,6 @@ export function SettingsLabsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection title={gt`Zack`}>
-          <SettingsRow
-            icon="slider.horizontal.3"
-            label={gt`Zack settings`}
-            value="Memory, summaries, skills, thread suggestions, evaluations"
-            onPress={() => navigation.navigate("SettingsZack")}
-          />
-        </SettingsSection>
-        <ToolCallVisibilitySection />
-        <LegacySettingsSection />
         <View className="gap-3">
           <SettingsSection title={gt`Sidebar`}>
             <SettingsSwitchRow
@@ -101,6 +88,12 @@ export function SettingsLabsRouteScreen() {
           capability="projectCode"
           setting="autoCodeIndexEnabled"
           description={gt`Index a project when you add it, and a worktree while an agent works in it. A worktree's index is removed when its thread settles. While this is off, a checkout only indexes when something asks it a code question.`}
+        />
+        <MachineBetaSection
+          title={gt`Background compaction`}
+          icon="arrow.down.right.and.arrow.up.left"
+          setting="backgroundCompactionEnabled"
+          description={m(backgroundCompactionDescription)}
         />
         <AgentFeedbackSection />
       </ScrollView>
@@ -297,7 +290,11 @@ export function NewThreadSettingsSection() {
   );
 }
 
-type MachineBetaSetting = "fastWorktreeCheckout" | "autoCodeIndexEnabled" | "threadGroupsEnabled";
+type MachineBetaSetting =
+  | "autoCodeIndexEnabled"
+  | "backgroundCompactionEnabled"
+  | "fastWorktreeCheckout"
+  | "threadGroupsEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -391,7 +388,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability: "fastWorktreeCheckout" | "projectCode" | "threadGroups";
+  readonly capability?: "fastWorktreeCheckout" | "projectCode" | "threadGroups";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {
@@ -400,7 +397,9 @@ function MachineBetaSection({
   const supported = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" &&
-      environment.serverConfig?.environment.capabilities[capability] === true,
+      environment.serverConfig != null &&
+      (capability === undefined ||
+        environment.serverConfig.environment.capabilities[capability] === true),
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -424,11 +423,7 @@ function MachineBetaSection({
                     subtitle: gt`Managed by ${{ organization: policy?.organization }}.`,
                   }
                 : {})}
-              value={
-                setting === "autoCodeIndexEnabled"
-                  ? environment.serverConfig?.settings[setting] !== false
-                  : environment.serverConfig?.settings[setting] === true
-              }
+              value={environment.serverConfig?.settings[setting] === true}
               disabled={managed || !writable.has(environment.environmentId)}
               onValueChange={(value) =>
                 void updateSettings({
@@ -443,76 +438,6 @@ function MachineBetaSection({
         })}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
-    </View>
-  );
-}
-
-const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
-  readonly value: ToolCallVisibility;
-  readonly label: string;
-}> = [
-  { value: "showAll", label: msg("Show all") },
-  { value: "hideSuccessful", label: msg("Hide successful") },
-  { value: "hideAll", label: msg("Hide all") },
-  { value: "zen", label: msg("Zen") },
-];
-
-function ToolCallVisibilitySection() {
-  const gt = useGT();
-  const m = useMessages();
-  const savePreferences = useAtomCommand(saveMobilePreferences);
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const selected = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.toolCallVisibility ?? "showAll")
-    : null;
-
-  return (
-    <View className="gap-3">
-      <SettingsSection title={gt`Beta: Tool calls in chat`}>
-        {TOOL_CALL_VISIBILITY_OPTIONS.map((option, index) => (
-          <ListChoiceRow
-            key={option.value}
-            label={m(option.label)}
-            selected={selected === option.value}
-            separated={index > 0}
-            disabled={selected === null}
-            onPress={() => savePreferences({ toolCallVisibility: option.value })}
-          />
-        ))}
-      </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted">
-        <T>
-          Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen
-          shows only final answers. Approvals, questions, and errors always show.
-        </T>
-      </Text>
-    </View>
-  );
-}
-
-function LegacySettingsSection() {
-  const gt = useGT();
-  const savePreferences = useAtomCommand(saveMobilePreferences);
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const planModeEnabled =
-    AsyncResult.isSuccess(preferences) && preferences.value.planModeEnabled === true;
-
-  return (
-    <View className="gap-3">
-      <SettingsSection title={gt`Legacy`}>
-        <SettingsSwitchRow
-          icon="hammer"
-          label={gt`Plan Mode`}
-          value={planModeEnabled}
-          onValueChange={(value) => savePreferences({ planModeEnabled: value })}
-        />
-      </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted">
-        <T>
-          Opt into retired interfaces kept for compatibility. Plan Mode restores the Build/Plan
-          control; otherwise every task runs in Build mode.
-        </T>
-      </Text>
     </View>
   );
 }

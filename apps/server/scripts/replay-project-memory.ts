@@ -16,7 +16,7 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import { messageProvenance } from "@t3tools/provider-core/server/messageProvenance";
-// @effect-diagnostics nodeBuiltinImport:off - realpath plus inode identity is how a case variant or a symlink is the same directory
+// oxlint-disable effecttsgo/node-builtin-import -- realpath plus inode identity is how a case variant or a symlink is the same directory
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -753,9 +753,9 @@ export const replayProjectMemory = Effect.fn("replay.projectMemory")(function* (
         })
         .pipe(Effect.provideService(Tracer.Tracer, tracer));
     }
-    const rows: ReplayRow[] = [];
-    for (const message of corpus.messages)
-      rows.push(yield* measureMessage(message, options.candidateLimit, options.scratchProject));
+    const rows = yield* Effect.forEach(corpus.messages, (message) =>
+      measureMessage(message, options.candidateLimit, options.scratchProject),
+    );
     return { loaded, rows };
   }).pipe(Effect.provide(knowledgeLayer(dbPath)));
   const summary = summarizeReplay(produced.rows, {

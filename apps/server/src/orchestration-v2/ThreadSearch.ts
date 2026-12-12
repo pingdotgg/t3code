@@ -12,6 +12,7 @@ import {
   OrchestrationV2ThreadOpens,
   OrchestrationV2MessageProvenance,
   ThreadLinkedPullRequest,
+  ThreadIssueLink,
   ThreadPullRequestLink,
   type OrchestrationSearchThreadsInput,
   type OrchestrationSearchThreadsResult,
@@ -623,6 +624,7 @@ const OlderSettledTitleRow = Schema.Struct({
   pullRequests: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadPullRequestLink))),
   linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   branchPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
+  issues: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadIssueLink))),
   opens: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
   createdBy: Schema.NullOr(Schema.String),
@@ -922,6 +924,7 @@ export const make = Effect.gen(function* () {
         json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
         json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
         json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+        json_extract(threads.payload_json, '$.issues') AS issues,
         json_extract(threads.payload_json, '$.opens') AS opens,
         json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
         json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
@@ -1157,6 +1160,7 @@ export const make = Effect.gen(function* () {
           branch: row.thread.branch,
           projectTitle: row.projectTitle,
           pullRequests: threadSearchPullRequests(row.thread),
+          ...(row.thread.issues ? { issues: row.thread.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
             latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
@@ -1231,6 +1235,7 @@ export const make = Effect.gen(function* () {
             linkedPullRequest: row.linkedPullRequest,
             branchPullRequest: row.branchPullRequest,
           }),
+          ...(row.issues ? { issues: row.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
           opens,

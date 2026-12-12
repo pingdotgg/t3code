@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - real subprocess regression for the agent-facing gh launcher.
+// oxlint-disable effecttsgo/node-builtin-import -- real subprocess regression for the agent-facing gh launcher.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";

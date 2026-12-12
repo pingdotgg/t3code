@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
@@ -225,7 +226,7 @@ it.effect.each([
                 return Effect.succeed({ committed: true, cancelledEffectCount: 1 } as never);
               },
             }),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
               runRecoveryOnce: Effect.succeed(false),
             }),
@@ -289,7 +290,7 @@ it.effect("lets a cut blocking delegate_task wake its parent like an async task"
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
             },
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
           Layer.mock(EffectOutbox.EffectOutboxV2)({
             reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
@@ -357,7 +358,7 @@ it.effect.each(["running", "waiting"])(
                 return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
               },
             }),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
             Layer.mock(EffectOutbox.EffectOutboxV2)({
               listByCommandId: () => Effect.succeed([]),
@@ -599,7 +600,7 @@ it.effect.each([
                     return { committed: true, cancelledEffectCount: 0 } as never;
                   }),
               }),
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
               Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
                 runRecoveryOnce: Effect.succeed(false),
               }),
@@ -694,7 +695,7 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
                 return { committed: true, cancelledEffectCount: 0 } as never;
               }),
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
             runRecoveryOnce: Effect.succeed(false),
           }),
@@ -791,7 +792,7 @@ it.effect.each([
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
             },
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
           Layer.mock(EffectOutbox.EffectOutboxV2)({
             get: (id) => {
@@ -1012,7 +1013,7 @@ it.effect("prepares later threads' continuations when one thread fails", () =>
                 return [];
               }),
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
           Layer.mock(EffectOutbox.EffectOutboxV2)({}),
         ),
@@ -1107,7 +1108,7 @@ it.effect("prepares independent continuations together and waits for durable wri
                 return [];
               }),
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
           Layer.mock(EffectOutbox.EffectOutboxV2)({}),
         ),

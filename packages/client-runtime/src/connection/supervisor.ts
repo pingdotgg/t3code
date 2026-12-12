@@ -355,6 +355,7 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly setDiscoveredRoutes: (routes: ReadonlyArray<ConnectionRoute>) => Effect.Effect<void>;
     /** Verifies the live session's HTTP origin and switches to a ready alternate route if it stopped answering. */
     readonly checkHttpOrigin?: Effect.Effect<void>;
+    readonly updateEntry?: (entry: ConnectionCatalogEntry) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/connection/supervisor/EnvironmentSupervisor") {}
 
@@ -1009,7 +1010,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
       Scope.provide(scope),
       Effect.map((established) => ({ ...established, scope })),
-      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
+      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its
@@ -1646,7 +1647,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
     yield* dropReplacement;
-    // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - the sleep is the retry delay (false), not a timeout around the signal loop
+    // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- the sleep is the retry delay (false), not a timeout around the signal loop
     return yield* Effect.raceFirst(
       Effect.sleep(delayMs).pipe(Effect.as(false)),
       Effect.gen(function* () {
@@ -1992,6 +1993,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.withSpan("EnvironmentSupervisor.checkHttpOrigin"),
   );
 
+  const updateEntry = (next: ConnectionCatalogEntry) => Ref.set(currentEntry, next);
+
   return EnvironmentSupervisor.of({
     target,
     state,
@@ -2003,5 +2006,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     retryNow,
     setDiscoveredRoutes,
     checkHttpOrigin,
+    updateEntry,
   });
 });

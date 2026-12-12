@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The decision log test reads the temporary log directly.
 import * as NodeHttp from "node:http";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";

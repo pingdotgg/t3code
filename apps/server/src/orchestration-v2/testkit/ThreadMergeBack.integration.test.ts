@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -452,7 +453,10 @@ describe("orchestration V2 merge-back provider replay", () => {
             firstForkRunId,
             secondForkRunId,
           };
-        }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+        }).pipe(
+          Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+          provideDeterministicTestRuntime,
+        );
         const firstSummary = forkDeltaSummary({
           sourceThreadId: materialized.firstForkThreadId,
           targetThreadId: materialized.sourceThreadId,
@@ -476,7 +480,7 @@ describe("orchestration V2 merge-back provider replay", () => {
                     sourceThreadId: materialized.firstForkThreadId,
                     forkUserText: THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
                     forkAssistantText: "first merge sibling stored",
-                  }).pipe(Effect.provide(IdAllocator.layer)),
+                  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)))),
                   FIRST_SIBLING_MERGE_USER_TEXT,
                 ),
           ],
@@ -490,7 +494,7 @@ describe("orchestration V2 merge-back provider replay", () => {
                     sourceThreadId: materialized.secondForkThreadId,
                     forkUserText: THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
                     forkAssistantText: "second merge sibling stored",
-                  }).pipe(Effect.provide(IdAllocator.layer)),
+                  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)))),
                   SECOND_SIBLING_MERGE_USER_TEXT,
                 ),
           ],

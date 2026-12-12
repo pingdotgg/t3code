@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - shared by the server and the analysis worker, which runs outside the Effect runtime; every call is a bounded synchronous filesystem step.
+// oxlint-disable effecttsgo/node-builtin-import -- shared by the server and the analysis worker, which runs outside the Effect runtime; every call is a bounded synchronous filesystem step.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem has no lstat or realpath.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no lstat or realpath.
 import * as NodeFSP from "node:fs/promises";
 import {
   CodexSettings,

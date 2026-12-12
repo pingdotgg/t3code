@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - resolves the server entry the smoke launches.
 import * as NodeURL from "node:url";
 
 import { assert, it } from "@effect/vitest";

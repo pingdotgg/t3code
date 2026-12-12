@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The session signature uses Node's HMAC implementation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The session signature uses Node's HMAC implementation.
 import * as NodeCrypto from "node:crypto";
 import { lanDiscoveryProofMessage } from "@t3tools/contracts";
 import * as NodeNet from "node:net";

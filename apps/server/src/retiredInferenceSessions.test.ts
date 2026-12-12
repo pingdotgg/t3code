@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise cross-volume publication without requiring another mounted filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise cross-volume publication without requiring another mounted filesystem.
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

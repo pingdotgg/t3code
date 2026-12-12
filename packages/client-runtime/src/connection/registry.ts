@@ -718,13 +718,14 @@ export const make = Effect.gen(function* () {
           }
           entry = entryWithLabel(next.entry, reported);
         }
-        const previousToken = yield* Effect.gen(function* () {
+        const readPreviousToken = Effect.gen(function* () {
           if (registration._tag !== "BearerConnectionRegistration") return undefined;
           const stored = yield* Effect.exit(credentials.get(registration.target.connectionId));
           if (Exit.isFailure(stored) || Option.isNone(stored.value)) return undefined;
           const credential = stored.value.value;
           return credential._tag === "BearerConnectionCredential" ? credential.token : undefined;
         });
+        const previousToken = yield* readPreviousToken;
         yield* registrations.register(
           registration,
           persistedRoutes(entry),
@@ -1094,6 +1095,7 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
+    yield* closeServiceScope(environmentId);
     yield* Effect.all(
       [
         cache.clear(environmentId).pipe(
@@ -1317,6 +1319,7 @@ export const make = Effect.gen(function* () {
         yield* registrations.setRoutes(input.environmentId, persistedRoutes(next));
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(input.environmentId);
         if (lease !== undefined) {
+          yield* lease.supervisor.updateEntry?.(next) ?? Effect.void;
           yield* SubscriptionRef.update(serviceScopes, (current) =>
             new Map(current).set(input.environmentId, { ...lease, entry: next }),
           );

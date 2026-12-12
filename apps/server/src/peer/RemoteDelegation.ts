@@ -281,6 +281,7 @@ const make = Effect.gen(function* () {
     const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
       Effect.mapError(
         () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- The MCP failure returned to the caller has no cause field.
           new OrchestratorMcpFailure({
             code: "thread_not_found",
             message: "The calling thread was not found.",
@@ -324,6 +325,7 @@ const make = Effect.gen(function* () {
       Effect.map(({ task }) => task),
       Effect.mapError(
         () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- The MCP failure returned to the caller has no cause field.
           new OrchestratorMcpFailure({
             code: "orchestration_error",
             message: "Unable to read the recorded delegated task.",
@@ -1117,6 +1119,7 @@ const make = Effect.gen(function* () {
         : yield* threads.getThreadRecords(caller.threadId, ["runs", "subagents"], filter).pipe(
             Effect.mapError(
               () =>
+                // oxlint-disable-next-line t3code/require-error-cause -- The MCP failure returned to the caller has no cause field.
                 new OrchestratorMcpFailure({
                   code: "orchestration_error",
                   message: "Unable to read the calling thread's delegated tasks.",

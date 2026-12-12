@@ -284,6 +284,7 @@ const make = Effect.gen(function* () {
       input.cursor === undefined
         ? undefined
         : yield* decodeCursor(input.cursor).pipe(
+            // oxlint-disable-next-line t3code/require-error-cause -- The cursor is client input and the wire error only reports the invalid cursor.
             Effect.mapError(() => new ExternalHistoryError({ reason: "invalid_cursor" })),
           );
     let cursor: typeof NativeCursor.Type = decoded ?? {

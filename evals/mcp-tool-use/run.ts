@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as HostProcess from "@t3tools/shared/HostProcess";
 /**
  * Replays small fake threads on a Claude or Codex model to check T3's MCP tool use. A trimmed
@@ -324,6 +324,12 @@ const McpToolUseWorld = Schema.StructWithRest(
     worktrees: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /** `git status --short` lines. */
     status: Schema.optional(Schema.String),
+    /**
+     * The thread's working directory, in place of the template's, which is a worktree named
+     * `t3code`. A model reads that name as T3 Code's own source, so a case that turns on whether
+     * the project is T3 Code names an ordinary directory here.
+     */
+    cwd: Schema.optional(Schema.String),
     /** Newest first. On a branch other than main, these are the commits main lacks. */
     commits: Schema.optional(
       Schema.Array(
@@ -960,6 +966,16 @@ const buildCodexBase = (
     codex: { ...template, input, reasoning: { ...template.reasoning, effort } },
   };
 };
+
+/** Moves a base to a case's `world.cwd`: the harness prompt, the shell and file pills follow. */
+const inWorldCwd = (base: Base, cwd: string | undefined): Base =>
+  cwd === undefined
+    ? base
+    : (JSON.parse(
+        JSON.stringify(base).replaceAll(base.environment.cwd, () =>
+          JSON.stringify(cwd).slice(1, -1),
+        ),
+      ) as Base);
 
 /** Replay prior calls in Codex's wire format, including Claude-shaped file operations. */
 const codexCall = (name: string, input: unknown) => {
@@ -2610,6 +2626,14 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       '`fields` values are saved as files. Leave out `value` and `delivery: "secretRef"`.',
     );
   }
+  // T3 refuses a theme without an id, and a call that sets nothing, before any mocked result.
+  if (
+    name === "t3_theme_set" &&
+    input.themeId === undefined &&
+    (input.theme !== undefined || input.appearance === undefined)
+  ) {
+    return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
+  }
   const mock = nextMock(sample, name, caseMock(testCase.setup.mocks, name, input), input);
   if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {
     if (testCase.setup.world?.browserAgentAccess === false)
@@ -3699,7 +3723,7 @@ const main = Effect.gen(function* () {
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", device, browser, forge, feedback] = key.split(":") as [
+    const [role, device, browser, forge, feedback] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
       string,
       string,
@@ -3717,7 +3741,8 @@ const main = Effect.gen(function* () {
       ),
     );
   }
-  const baseFor = (testCase: McpToolUseCase) => bases.get(baseKey(testCase)) ?? base;
+  const baseFor = (testCase: McpToolUseCase) =>
+    inWorldCwd(bases.get(baseKey(testCase)) ?? base, testCase.setup.world?.cwd);
   const effort = flags.effort ?? base.codex?.reasoning.effort ?? "high";
   if (flags["dry-run"]) {
     // One JSON line per case. Without --case this also checks that every case builds.
@@ -3738,7 +3763,8 @@ const main = Effect.gen(function* () {
   }
   const apiKey = morph
     ? ""
-    : yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
+    : // oxlint-disable-next-line t3code/prefer-redacted-config -- the runner strips this key from its own output through privateValues
+      yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
   const out = flags.out;
   if ((!apiKey && !codex && !morph) || out === undefined) {
     const message =

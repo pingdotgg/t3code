@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildCollapsedProposedPlanPreviewMarkdown,
   resolvePlanFollowUpSubmission,
+  buildProposedPlanMarkdownFilename,
 } from "./proposedPlan";
 
 describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
@@ -61,5 +62,28 @@ describe("resolvePlanFollowUpSubmission", () => {
       text: "PLEASE IMPLEMENT THIS PLAN:\n## Ship it\n\n- step 1",
       interactionMode: "default",
     });
+  });
+});
+
+describe("buildProposedPlanMarkdownFilename", () => {
+  it.each([
+    ["# Café Résumé Plan\n", "cafe-resume-plan.md"],
+    ["# 修复登录问题\n", "修复登录问题.md"],
+    ["# Исправить вход\n", "исправить-вход.md"],
+  ])("keeps the readable title of %j", (markdown, filename) => {
+    expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
+  });
+
+  it("keeps long English titles whole", () => {
+    const title =
+      "Improve login security and account recovery with accessible screens and clear validation messages for everyone";
+    expect(buildProposedPlanMarkdownFilename(`# ${title}\n`)).toBe(
+      `${title.toLowerCase().replaceAll(" ", "-")}.md`,
+    );
+  });
+
+  it("caps long titles by UTF-8 bytes without splitting a character", () => {
+    const filename = buildProposedPlanMarkdownFilename(`# ${"a".repeat(237)}𠮷b\n`);
+    expect(filename).toBe(`${"a".repeat(237)}.md`);
   });
 });

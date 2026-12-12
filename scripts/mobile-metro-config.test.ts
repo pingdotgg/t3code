@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests exercise the Node build configuration boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the Node build configuration boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";

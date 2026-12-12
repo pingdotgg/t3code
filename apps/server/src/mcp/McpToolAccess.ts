@@ -169,6 +169,7 @@ export const readsWithCapability = <P, A, E, R>(
 ) => {
   const check = McpInvocationContext.requireMcpCapability(access.capability).pipe(
     Effect.mapError(
+      // oxlint-disable-next-line t3code/require-error-cause -- The MCP failure returned to the caller has no cause field.
       () => new OrchestratorMcpFailure({ code: "capability_denied", message: access.denied }),
     ),
   );

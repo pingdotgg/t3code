@@ -11,8 +11,16 @@ export const T3_CODE_PROJECT_INTELLIGENCE_INSTRUCTIONS = `### Project intelligen
 - For compressed project history, use \`t3_conversation_summary_search\` with a few distinctive terms, then \`t3_conversation_summary_expand\` to verify original evidence. Search again with alternate terms when needed. A handoff summary is model-written, not proof; list or describe summaries when their thread or id is known. Expansion already returns original messages and tool output: stop when it answers the question. For missing text, follow its offsets or read the specific source \`itemId\`; do not reopen a whole activity page after recovering the needed evidence. If summaries are absent, use \`t3_thread_search\` with distinctive words or a quoted phrase, then read the cited message by its itemId. Report unavailable sources rather than quoting stale excerpts.
 - \`t3_knowledge_prepare_context\` previews selected facts or messages for attachment; it does not send them. These tools use the same \`environmentId\` routing as other T3 tools. Keep the project, thread, fact, summary, and message ids on their owning environment; omit \`environmentId\` for this machine.`;
 
+// In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
+// only Codex carries this line.
+const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
+`;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
+export const t3CodeOrchestrationSections = (
+  nativeSubagents = true,
+  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
+): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
 Ordinary coding tasks need no T3 tools.
@@ -31,7 +39,7 @@ Ordinary coding tasks need no T3 tools.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
 - Configure agent MCP servers with \`t3_mcp_server_update\`, never settings.json.
-- T3 tools may load late. Try the name once before you call it absent.`,
+${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once before you call it absent.`,
   T3_CODE_PROJECT_INTELLIGENCE_INSTRUCTIONS,
   `### Linked environments
 

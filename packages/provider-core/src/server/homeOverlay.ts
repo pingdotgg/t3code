@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem has no lstat or nonrecursive directory removal.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no lstat or nonrecursive directory removal.
 import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

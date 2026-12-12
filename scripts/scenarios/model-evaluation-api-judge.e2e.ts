@@ -1,5 +1,5 @@
 import { expect } from "e2e";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The fixture owns a disposable HTTP listener.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture owns a disposable HTTP listener.
 import * as NodeHttp from "node:http";
 
 import { test, WEB } from "./t3.ts";

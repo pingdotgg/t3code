@@ -3,7 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as Context from "effect/Context";
 import { HttpRouter, HttpServer } from "effect/http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The test independently checks the Node HMAC output.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The test independently checks the Node HMAC output.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -115,7 +115,7 @@ it.live("uses the accepted socket rather than the Host header for LAN proof", ()
     const [payload, signature] = token.split(".");
     const nonce = "ab".repeat(32);
     const response = yield* Effect.promise(() =>
-      // @effect-diagnostics-next-line globalFetchInEffect:off -- Exercise the real Node HTTP socket.
+      // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- Exercise the real Node HTTP socket.
       fetch(`http://127.0.0.1:${port}/api/lan-discovery/proof`, {
         method: "POST",
         headers: { "content-type": "application/json", host: "192.168.1.99:9999" },

@@ -1,3 +1,4 @@
+import { FetchHttpClient } from "effect/http";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
@@ -63,7 +64,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
-const layerPlatformTest = Layer.merge(
+const layerPlatformTest = Layer.mergeAll(
+  FetchHttpClient.layer,
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
   Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
     resolveLink: () => Effect.die("unused title link"),
@@ -209,6 +211,7 @@ const layerTest = Layer.mergeAll(
 const layerContinuationWorkerTest = ProviderContinuationService.layer.pipe(
   Layer.provide(Layer.merge(ProviderContinuationRequests.layer, IdAllocator.layer)),
   Layer.provideMerge(layerTest),
+  Layer.provide(NodeCrypto.layer),
 );
 
 const seedParentWithTerminalTask = (input: {

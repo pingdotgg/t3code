@@ -1,5 +1,5 @@
 // Relay JSON-RPC verbatim; schema decoding would reject foreign payloads.
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off
+// oxlint-disable effecttsgo/global-json-in-effect
 
 import {
   makeIncomingDecisionShadow,

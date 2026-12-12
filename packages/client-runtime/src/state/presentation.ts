@@ -392,12 +392,12 @@ export function createEnvironmentSummaryAtoms(input: {
       }
       // Retrying cannot fix a blocked connection, so it skips the grace period.
       if (connectionState === "error" || connectionState === "unsupported") return true;
-      // @effect-diagnostics-next-line globalDate:off - Atoms run outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-date -- Atoms run outside an Effect runtime.
       const now = Date.now();
       disconnectedSince ??= now;
       const remainingMs = disconnectedSince + OFFLINE_ENVIRONMENT_GRACE_MS - now;
       if (remainingMs <= 0) return true;
-      // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
       const handle = setTimeout(() => get.refreshSelf(), remainingMs);
       get.addFinalizer(() => clearTimeout(handle));
       return false;

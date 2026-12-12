@@ -1,4 +1,4 @@
-// @effect-diagnostics processEnvInEffect:off - the guard reads HOME and T3CODE_HOME, and this test points both at a temp directory
+// oxlint-disable effecttsgo/process-env-in-effect -- the guard reads HOME and T3CODE_HOME, and this test points both at a temp directory
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";

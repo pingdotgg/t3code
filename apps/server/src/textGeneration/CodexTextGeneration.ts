@@ -791,5 +791,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   return TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
     supportsInvestigation: true,
     supportsBlindEvaluation: true,
+    enforcesOutputSchema: true,
   });
 });

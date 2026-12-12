@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Native containment needs lstat, realpath, and atomic file replacement.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native containment needs lstat, realpath, and atomic file replacement.
 import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";

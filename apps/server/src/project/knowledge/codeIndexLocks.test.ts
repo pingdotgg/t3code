@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - isolated filesystem and SQLite fixtures exercise the cross-process lock protocol.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated filesystem and SQLite fixtures exercise the cross-process lock protocol.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

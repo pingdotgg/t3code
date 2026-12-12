@@ -21,6 +21,7 @@ import {
   liveMessagePurpose,
   messageProvenance,
 } from "@t3tools/provider-core/server/messageProvenance";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
   type ModelSelection,
@@ -46,16 +47,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
-const yieldToRuntime = Effect.yieldNow.pipe(
-  Effect.andThen(
-    Effect.promise(
-      () =>
-        new Promise<void>((resolve) => {
-          setImmediate(resolve);
-        }),
-    ),
-  ),
-);
+const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
@@ -245,6 +237,8 @@ export const layer: Layer.Layer<
       return { context, providerThread: interruptProviderThread, providerTurn, session };
     });
 
+    const quiescence = yield* Quiescence;
+
     const awaitSettled = Effect.fn("ProviderTurnControlService.awaitSettled")(function* (
       threadId: ThreadId,
       target: ProjectionStore.ProjectionProviderControlTarget,
@@ -259,14 +253,16 @@ export const layer: Layer.Layer<
         );
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       if (yield* isSettled) return;
-      yield* eventSink.stream({ threadId, afterSequence }).pipe(
-        Stream.filter(
-          ({ event }) =>
-            event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+      yield* quiescence.waiting(
+        eventSink.stream({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+          ),
+          Stream.mapEffect(() => isSettled),
+          Stream.takeUntil((settled) => settled),
+          Stream.runDrain,
         ),
-        Stream.mapEffect(() => isSettled),
-        Stream.takeUntil((settled) => settled),
-        Stream.runDrain,
       );
     });
 
@@ -365,7 +361,7 @@ export const layer: Layer.Layer<
               providerThreadId: input.providerThreadId,
               providerTurnId: input.providerTurnId,
               ...(runAttemptId === null ? {} : { attemptId: runAttemptId }),
-            }).pipe(Effect.timeoutOption("2 seconds"));
+            }).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT));
           }
         },
         (effect, input) =>
@@ -405,26 +401,12 @@ export const layer: Layer.Layer<
             providerTurnId: loaded.providerTurn.id,
           });
 
-          for (let remaining = 1_000; remaining > 0; remaining -= 1) {
-            const { providerTurn, attempt } = yield* projections.getProviderControlContext(
-              input.threadId,
-              {
-                providerThreadId: input.providerThreadId,
-                providerTurnId: input.providerTurnId,
-                attemptId: input.interruptedAttemptId,
-              },
-            );
-            if (
-              providerTurn !== undefined &&
-              providerTurn.status !== "running" &&
-              attempt !== undefined &&
-              attempt.status !== "running"
-            ) {
-              return;
-            }
-            // Yield through Node's event loop; detached ingestion cannot advance a deterministic Effect clock.
-            yield* yieldToRuntime;
-          }
+          const settled = yield* awaitSettled(input.threadId, {
+            providerThreadId: input.providerThreadId,
+            providerTurnId: input.providerTurnId,
+            attemptId: input.interruptedAttemptId,
+          }).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT));
+          if (Option.isSome(settled)) return;
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,
             operation: "restart",
@@ -618,32 +600,29 @@ export const layer: Layer.Layer<
             const tokenCap = yield* handoffTokenCapConfig.pipe(
               Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
             );
-            const nativeContextEstimate =
-              providerThread.contextUsage?.usedTokens === undefined
-                ? yield* Effect.gen(function* () {
-                    const history = yield* projections.getThreadRecords(input.threadId, [
-                      "runs",
-                      "attempts",
-                      "providerTurns",
-                      "contextHandoffs",
-                    ]);
-                    const knowledgeEstimate = yield* knowledge.nativeDeliveryEstimate({
-                      projectId: thread.projectId,
-                      threadId: input.threadId,
-                      providerInstanceId: run.providerInstanceId,
-                      providerThreadId: providerThread.id,
-                      nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? null,
-                    });
-                    return (
-                      knowledgeEstimate +
-                      nativeContextHistory(history, providerThread).estimate(
-                        (yield* projections.getTurnStartHistory(input.threadId)).filter(
-                          (item) => item.type !== "user_message" || item.messageId !== message.id,
-                        ),
-                      )
-                    );
-                  })
-                : 0;
+            let nativeContextEstimate = 0;
+            if (providerThread.contextUsage?.usedTokens === undefined) {
+              const history = yield* projections.getThreadRecords(input.threadId, [
+                "runs",
+                "attempts",
+                "providerTurns",
+                "contextHandoffs",
+              ]);
+              const knowledgeEstimate = yield* knowledge.nativeDeliveryEstimate({
+                projectId: thread.projectId,
+                threadId: input.threadId,
+                providerInstanceId: run.providerInstanceId,
+                providerThreadId: providerThread.id,
+                nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? null,
+              });
+              nativeContextEstimate =
+                knowledgeEstimate +
+                nativeContextHistory(history, providerThread).estimate(
+                  (yield* projections.getTurnStartHistory(input.threadId)).filter(
+                    (item) => item.type !== "user_message" || item.messageId !== message.id,
+                  ),
+                );
+            }
             const state = yield* knowledgeDelivery.readState;
             yield* knowledgeDelivery.checkBudget(
               handoffBudgetAssumptions({

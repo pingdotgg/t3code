@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the smoke speaks Node IPC, which effect/process does not expose.
+// oxlint-disable effecttsgo/node-builtin-import -- the smoke speaks Node IPC, which effect/process does not expose.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
