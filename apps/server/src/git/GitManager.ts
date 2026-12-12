@@ -3408,20 +3408,21 @@ export const make = Effect.gen(function* () {
     yield* gitCore
       .setBranchUpstream({ cwd, branch, remoteName, remoteBranch: branch })
       .pipe(Effect.ensuring(invalidateStatus(cwd)), afterPush);
-    const findOpen = provider
-      .listChangeRequests({ cwd, headSelector: branch, state: "open" })
-      .pipe(
+    const listOpen = provider.listChangeRequests({ cwd, headSelector: branch, state: "open" });
+    const findOpen = (base: string | undefined) =>
+      listOpen.pipe(
         Effect.map(
           (listed) =>
             listed.find(
               (pr) =>
                 pr.headRefName === branch &&
+                (base === undefined || pr.baseRefName === base) &&
                 pr.headRepositoryNameWithOwner?.toLowerCase() ===
                   companion.repository.toLowerCase(),
             ) ?? null,
         ),
       );
-    const existing = yield* findOpen.pipe(afterPush);
+    const existing = yield* findOpen(input.baseBranch).pipe(afterPush);
     if (existing) {
       return {
         status: "opened_existing" as const,
@@ -3458,7 +3459,7 @@ export const make = Effect.gen(function* () {
         afterPush,
       );
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpen.pipe(Effect.orElseSucceed(() => null));
+    const created = yield* findOpen(baseBranch).pipe(Effect.orElseSucceed(() => null));
     return {
       status: "created" as const,
       ...(created ? { url: created.url, number: created.number } : {}),

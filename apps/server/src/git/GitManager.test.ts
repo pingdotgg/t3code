@@ -4009,18 +4009,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 .toSorted(),
             ),
           );
-        const createPrivate = (manager: GitManager.GitManager["Service"]) =>
-          manager.createPullRequest({
-            cwd: repoDir,
-            projectId: ProjectId.make("project-1"),
-            title: "Fix",
-            body: "Body",
-            private: true,
-          });
+        const privatePr = {
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Fix",
+          body: "Body",
+          private: true,
+        };
 
         // A host without private pull requests refuses before anything is pushed.
         const unsupported = yield* makeManager({ providerScenario: { prListSequence: [[]] } });
-        const refused = yield* Effect.flip(createPrivate(unsupported.manager));
+        const refused = yield* Effect.flip(unsupported.manager.createPullRequest(privatePr));
         expect(refused.message).toContain("has no private pull requests");
         expect(yield* heads("origin")).toEqual(["refs/heads/main"]);
         expect(created(unsupported.providerCalls)).toEqual([]);
@@ -4034,13 +4033,29 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           headRefName: "sec/fix",
           headRepositoryNameWithOwner: privateRemote.repository,
         };
+        // The host lists the same head's older PR first, even after creating the requested one.
+        const intoRelease = {
+          ...open,
+          number: 11,
+          url: "https://source.tanstack.com/@pingdotgg/codething-mvp/pull/11",
+          baseRefName: "release",
+        };
+        const release = { ...privatePr, baseBranch: "release" };
+        const labeled: number[] = [];
         const supported = yield* makeManager({
-          providerScenario: { privateRemote, prListSequence: [[], [open]] },
+          providerScenario: { privateRemote, prListSequence: [[open], [open, intoRelease]] },
+          pullRequests: {
+            setLabels: ({ number }) => Effect.sync(() => void labeled.push(number)),
+          },
         });
-        expect(yield* createPrivate(supported.manager)).toMatchObject({
+        expect(
+          yield* supported.manager.createPullRequest({ ...release, labels: ["bug"] }),
+        ).toMatchObject({
           status: "created",
-          number: 9,
+          number: 11,
+          baseBranch: "release",
         });
+        expect(labeled).toEqual([11]);
         expect(yield* heads(companionDir)).toEqual(["refs/heads/sec/fix"]);
         expect(yield* heads("origin")).toEqual(["refs/heads/main"]);
         // The branch tracks the companion, which is how status finds its pull request.
@@ -4058,18 +4073,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           supported.providerCalls.flatMap((call) =>
             call.operation === "createChangeRequest" ? [call] : [],
           ),
-        ).toMatchObject([{ baseRefName: "main", headSelector: "sec/fix", private: true }]);
+        ).toMatchObject([{ baseRefName: "release", headSelector: "sec/fix", private: true }]);
 
         // Later commits follow the recorded push remote.
         NodeFS.writeFileSync(NodePath.join(repoDir, "late.txt"), "late\n");
         yield* runGit(repoDir, ["add", "late.txt"]);
         yield* runGit(repoDir, ["commit", "-m", "Late"]);
         const again = yield* makeManager({
-          providerScenario: { privateRemote, prListSequence: [[open]] },
+          providerScenario: { privateRemote, prListSequence: [[open, intoRelease]] },
         });
-        expect(yield* createPrivate(again.manager)).toMatchObject({
+        expect(yield* again.manager.createPullRequest(release)).toMatchObject({
           status: "opened_existing",
-          number: 9,
+          number: 11,
         });
         const localHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
         expect(
@@ -4083,13 +4098,20 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         NodeFS.writeFileSync(NodePath.join(repoDir, "two.txt"), "two\n");
         yield* runGit(repoDir, ["add", "two.txt"]);
         yield* runGit(repoDir, ["commit", "-m", "Two"]);
-        const two = { ...open, number: 10, headRefName: "sec/two" };
+        const two = {
+          ...intoRelease,
+          number: 10,
+          url: "https://source.tanstack.com/@pingdotgg/codething-mvp/pull/10",
+          headRefName: "sec/two",
+        };
         const warmed = yield* makeManager({
           providerScenario: { privateRemote, prListByHeadSelector: { "sec/two": [two] } },
         });
         const lookup = warmed.manager.branchPullRequest({ cwd: repoDir, branch: "sec/two" });
         expect(yield* lookup).toBeNull();
-        expect(yield* createPrivate(warmed.manager)).toMatchObject({ status: "opened_existing" });
+        expect(yield* warmed.manager.createPullRequest(privatePr)).toMatchObject({
+          status: "opened_existing",
+        });
         expect(yield* lookup).toMatchObject({ number: 10 });
         yield* runGit(repoDir, ["checkout", "sec/fix"]);
 
