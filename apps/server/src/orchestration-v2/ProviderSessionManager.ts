@@ -54,6 +54,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import * as ViewedImageSnapshot from "../assets/ViewedImageSnapshot.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -547,6 +548,7 @@ export const layerWithOptions = (
       >(new Map());
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const viewedImageSnapshot = yield* ViewedImageSnapshot.ViewedImageSnapshot;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const agentScope = yield* AgentScope;
@@ -3302,6 +3304,19 @@ export const layerWithOptions = (
               ),
               Effect.andThen(
                 Effect.gen(function* () {
+                  // Snapshot viewed images once before fanout so previews survive scratch file deletion.
+                  if (
+                    event.type === "turn_item.updated" &&
+                    event.turnItem.type === "dynamic_tool" &&
+                    event.turnItem.status === "completed" &&
+                    event.turnItem.viewedImagePath !== undefined &&
+                    (yield* Ref.get(entry.eventSubscribers)).size > 0
+                  ) {
+                    yield* viewedImageSnapshot.snapshot({
+                      threadId: event.turnItem.threadId,
+                      viewedImagePath: event.turnItem.viewedImagePath,
+                    });
+                  }
                   if (
                     event.type === "provider_thread.updated" &&
                     event.providerThread.status === "error"

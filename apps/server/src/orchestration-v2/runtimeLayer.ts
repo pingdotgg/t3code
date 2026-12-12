@@ -1,4 +1,5 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
+import * as ViewedImageSnapshot from "../assets/ViewedImageSnapshot.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -126,6 +127,10 @@ export const layerProjectService = ProjectService.layer.pipe(
   ),
 );
 
+const layerViewedImageSnapshot = ViewedImageSnapshot.layer.pipe(
+  Layer.provide(Layer.mergeAll(ProjectionStore.layer, ProjectStore.layer)),
+);
+
 const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -152,6 +157,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       layerProviderEventIngestorProvided,
       ProviderInstallationGate.layer,
       ThreadCommandExecutor.layer,
+      layerViewedImageSnapshot,
     ),
   ),
 );
@@ -353,6 +359,7 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerThreadTitleRegenerationProvided,
       layerThreadManagementProvided,
       layerProjectionMaintenanceProvided,
+      layerViewedImageSnapshot,
     ),
   ),
 );
