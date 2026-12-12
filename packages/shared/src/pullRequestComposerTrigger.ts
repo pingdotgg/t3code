@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { replaceTextRange } from "./composerTrigger.ts";
+import { foldSearchText } from "./path.ts";
 
 export type PullRequestComposerTrigger = {
   readonly query: string;
@@ -106,11 +107,7 @@ export function debouncedPullRequestCompletionSearch(
  * "ς" lowercases apart from "σ", so it is merged, and the dot lowercasing "İ" adds is dropped.
  */
 export function foldPullRequestCompletionSearch(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/(?<=i)\u0307/g, "")
-    .normalize("NFC")
-    .replace(/ς/g, "σ");
+  return foldSearchText(text).replace(/ς/g, "σ");
 }
 
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(

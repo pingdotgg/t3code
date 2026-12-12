@@ -107,7 +107,6 @@ export function pullRequestFilterChoices(input: {
 }): readonly string[] {
   const plain = input.query.trim().toLowerCase();
   const folded = foldPullRequestCompletionSearch(input.query.trim());
-  // Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
   const loaded = input.suggestions.filter(
     (value) =>
       value.toLowerCase().includes(plain) ||

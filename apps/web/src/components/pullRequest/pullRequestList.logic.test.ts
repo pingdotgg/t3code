@@ -23,6 +23,7 @@ import {
   mergePullRequestDiffStats,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
+  pullRequestLabelChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
   type EnvironmentPullRequestEntry,
@@ -576,5 +577,13 @@ describe("filter picker choices", () => {
       ["julius", 4],
       ["juliana", 0],
     ]);
+  });
+
+  it("matches loaded authors and labels typed without their accents", () => {
+    const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+    const labels = [{ name: "am\u00e9lioration", color: null, count: 1 }];
+
+    expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
+    expect(pullRequestLabelChoices(labels, [], "amelioration")).toEqual(labels);
   });
 });
