@@ -280,6 +280,13 @@ describe("document preview contents", () => {
                   output_type: "display_data",
                   data: { "image/jpg": JPEG.slice(0, -8), "text/plain": "<Truncated>" },
                 },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "image/jpeg": "A".repeat(4 * 1024 * 1024 + 4),
+                    "text/plain": "<Oversized>",
+                  },
+                },
               ],
             },
           ],
@@ -324,6 +331,7 @@ describe("document preview contents", () => {
               text: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
             },
             { kind: "text", text: "<Truncated>" },
+            { kind: "text", text: "<Oversized>" },
           ],
         },
       ],

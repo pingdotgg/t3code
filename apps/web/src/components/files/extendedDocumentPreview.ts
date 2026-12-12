@@ -752,10 +752,9 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
           ["image/jpg", "image/jpeg"],
         ] as const) {
           if (data[key]) {
-            // An oversized alias is skipped, not rejected: such notebooks opened before it was read.
-            const limit = 4 * 1024 * 1024;
-            const saved = notebookText(data[key], key === mime ? limit : Infinity);
-            const base64 = saved.length > limit ? "" : saved.replaceAll(/\s/g, "");
+            // An oversized image is skipped like one with too many pixels, leaving the other outputs.
+            const saved = notebookText(data[key], Infinity);
+            const base64 = saved.length > 4 * 1024 * 1024 ? "" : saved.replaceAll(/\s/g, "");
             if (base64 && base64ImageFits(base64)) {
               const text = `data:${mime};base64,${base64}`;
               if (key === mime) return { kind: "image" as const, text };
