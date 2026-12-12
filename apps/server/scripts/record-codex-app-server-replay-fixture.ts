@@ -1,5 +1,4 @@
 import * as NodeOS from "node:os";
-import * as NodeURL from "node:url";
 
 import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
@@ -26,7 +25,6 @@ import * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 
 import {
-  MCP_TOOL_APPROVAL_PROMPT,
   MESSAGE_STEERING_INITIAL_PROMPT,
   MESSAGE_STEERING_STEER_PROMPT,
   MULTI_TURN_FIRST_PROMPT,
@@ -79,7 +77,6 @@ const SCENARIO_NAMES = [
   "tool_call_read_only_on_request",
   "tool_call_workspace_never",
   "tool_call_restricted_granular",
-  "codex_full_access_mcp_tool_approval",
   "subagent",
   "subagent_continue",
   "subagent_v2",
@@ -425,43 +422,6 @@ function scenarios(): ReadonlyArray<ReplayScenario> {
               prompt: TOOL_CALL_WRITE_PROMPT,
             },
           ],
-        },
-      ],
-    },
-    {
-      name: "codex_full_access_mcp_tool_approval",
-      fileName: "codex_full_access_mcp_tool_approval.ndjson",
-      description:
-        "Full access turn that calls an MCP tool without annotations, with tool_call_mcp_elicitation off, so Codex asks through item/tool/requestUserInput.",
-      runs: [
-        {
-          name: "full-access-mcp-tool",
-          description:
-            "T3's Full access policy keeps MCP prompts interactive, so Codex sends its MCP tool approval question as item/tool/requestUserInput.",
-          prompt: MCP_TOOL_APPROVAL_PROMPT,
-          turnDefaults: {
-            approvalPolicy: {
-              granular: {
-                mcp_elicitations: true,
-                request_permissions: false,
-                rules: false,
-                sandbox_approval: false,
-                skill_approval: false,
-              },
-            },
-            sandboxPolicy: { type: "dangerFullAccess" },
-            // Match what the V2 adapter sends on turn/start, so the recording replays unchanged.
-            summary: "auto",
-            collaborationMode: { mode: "default", settings: { model: CODEX_REPLAY_DEFAULT_MODEL } },
-          },
-          threadConfig: {
-            // With this feature on (the default), the same approval arrives as an MCP elicitation.
-            "features.tool_call_mcp_elicitation": false,
-            "mcp_servers.replay_fixture_tools.command": NodeURL.fileURLToPath(
-              new URL("./replay-fixture-mcp-server.mjs", import.meta.url),
-            ),
-          },
-          steps: [{ type: "turn", label: "call-mcp-tool", prompt: MCP_TOOL_APPROVAL_PROMPT }],
         },
       ],
     },
