@@ -817,10 +817,11 @@ export const make = Effect.gen(function* () {
         if (parent?.worktreePath === worktreePath) return yield* dequeue;
       }
       // A project's settle scripts run in list order, each once the one before it has finished.
-      const commandsWritten: Array<Effect.Effect<boolean>> = [];
-      let settleIndex = 0;
+      // The queue records each command that reached a shell, so a restart resumes after it.
+      const firstIndex = pendingSettleScripts.nextIndex(threadId, settledAt);
+      let settleIndex = firstIndex;
       while (true) {
-        if (settleIndex > 0) {
+        if (settleIndex > firstIndex) {
           // An earlier script may have removed the worktree, or the thread re-engaged meanwhile.
           const current = yield* projections.getThread(threadId);
           if (
@@ -848,33 +849,39 @@ export const make = Effect.gen(function* () {
           observeCompletion: {},
         });
         settleActionRunAt.set(threadId, settledAtMs);
-        if (run.status === "started" && run.commandWritten)
-          commandsWritten.push(run.commandWritten);
         const last = run.status !== "started" || run.hasNextSettleScript !== true;
-        if (last) {
-          yield* Effect.all(commandsWritten).pipe(
-            // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
-            Effect.flatMap((written) =>
-              written.every(Boolean)
+        const nextIndex = settleIndex + 1;
+        let reached = false;
+        const written = yield* (
+          run.status === "started"
+            ? (run.commandWritten ?? Effect.succeed(true))
+            : Effect.succeed(true)
+        ).pipe(
+          // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
+          Effect.tap((written) => {
+            reached = written;
+            return written
+              ? last
                 ? // The scripts that ran are for the thread's current settlement, which may be newer.
                   pendingSettleScripts.settle(threadId, settledAt)
-                : Effect.sync(() => {
-                    if (settleActionRunAt.get(threadId) === settledAtMs) {
-                      settleActionRunAt.delete(threadId);
-                    }
-                  }),
-            ),
-            FiberSet.run(settleScriptRuns),
-          );
-        }
+                : pendingSettleScripts.advance(threadId, settledAt, nextIndex)
+              : Effect.sync(() => {
+                  if (settleActionRunAt.get(threadId) === settledAtMs) {
+                    settleActionRunAt.delete(threadId);
+                  }
+                });
+          }),
+          FiberSet.run(settleScriptRuns),
+        );
+        let finished = true;
         if (run.status === "started" && run.completion) {
           // Interrupting the completion closes the script's terminal, so only the wait is bounded:
           // a script that never finishes keeps running but stops holding back later ones.
           const completion = yield* run.completion.pipe(Effect.forkDetach);
-          const finished = yield* Fiber.await(completion).pipe(
-            Effect.timeoutOption(SETTLE_SCRIPT_SLOT_TIMEOUT),
+          finished = Option.isSome(
+            yield* Fiber.await(completion).pipe(Effect.timeoutOption(SETTLE_SCRIPT_SLOT_TIMEOUT)),
           );
-          if (Option.isNone(finished)) {
+          if (!finished) {
             yield* Effect.logWarning("settle script still running; starting the next one", {
               threadId,
               worktreePath,
@@ -883,7 +890,10 @@ export const make = Effect.gen(function* () {
           }
         }
         if (last) return;
-        settleIndex += 1;
+        // A command that never reached its shell keeps the rest queued behind it, in order.
+        if (finished) yield* Fiber.await(written);
+        if (!reached) return;
+        settleIndex = nextIndex;
       }
     },
     (effect, threadId, queuedAt) =>

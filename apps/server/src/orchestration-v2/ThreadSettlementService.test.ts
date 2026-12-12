@@ -1913,6 +1913,64 @@ describe("ThreadSettlementServiceV2 terminals", () => {
     }).pipe(Effect.provide(projectionStoreSql)),
   );
 
+  it.effect("resumes a settlement after a restart with the scripts that had not started", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const thread = appThread("two-step-teardown", "settled", "/worktrees/two-step");
+      yield* projections.apply({
+        type: "thread.created",
+        id: EventId.make(`create:${thread.id}`),
+        threadId: thread.id,
+        occurredAt: thread.createdAt,
+        payload: { ...thread, settledOverride: null, settledAt: null },
+      });
+      const options = {
+        snapshot: makeSnapshot([]),
+        existingWorktreePaths: ["/worktrees/two-step"],
+        projections,
+        onScriptRun: (input) =>
+          Effect.succeed({
+            status: "started",
+            scriptId: "teardown",
+            scriptName: "Teardown",
+            scriptCommand: "teardown",
+            terminalId: `teardown:${input.settleIndex}`,
+            cwd: input.worktreePath,
+            async: true,
+            commandWritten: Effect.succeed(true),
+            // The first script is still running when the server stops.
+            completion: (input.settleIndex === 0 ? Effect.never : Effect.void).pipe(
+              Effect.as({ exitCode: 0, durationMs: 0 }),
+            ),
+            ...(input.settleIndex === 0 ? { hasNextSettleScript: true } : {}),
+          } as const),
+      } satisfies HarnessOptions;
+      const beforeRestart = yield* makeHarness(options);
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, beforeRestart.activation, beforeRestart.snapshotReads);
+        const event = settledEvent(thread);
+        yield* projections.apply(event);
+        yield* beforeRestart.publishEvent(event);
+        assert.equal((yield* Queue.take(beforeRestart.scriptRuns)).settleIndex, 0);
+        yield* TestClock.adjust("0 seconds");
+        assert.equal(yield* Queue.size(beforeRestart.scriptRuns), 0);
+      }).pipe(Effect.provide(beforeRestart.layer), Effect.scoped);
+
+      const afterRestart = yield* makeHarness(options);
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, afterRestart.activation, afterRestart.snapshotReads);
+        yield* TestClock.adjust("0 seconds");
+        assert.deepEqual(
+          (yield* Queue.takeAll(afterRestart.scriptRuns)).map((run) => run.settleIndex),
+          [1],
+        );
+        assert.isFalse((yield* PendingSettleScripts.PendingSettleScripts).has(thread.id));
+      }).pipe(Effect.provide(afterRestart.layer));
+    }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
   it.effect("releases a settle script that fails to start", () =>
     Effect.gen(function* () {
       const failing = appThread("failing-start-thread", "settled", "/worktrees/failing");

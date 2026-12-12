@@ -2942,7 +2942,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     WHERE thread_id = ${event.threadId}
                       AND json_extract(payload_json, '$.settledAt') = ${settledAt}
                   )
-                  ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
+                  ON CONFLICT (thread_id) DO UPDATE
+                    SET settled_at = excluded.settled_at, next_index = 0
                 `;
               }
               yield* sql`

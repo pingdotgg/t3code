@@ -535,6 +535,8 @@ const cleanupFixture = (
         track: () => (effect) => effect,
         unstarted: [],
         enqueue: () => Effect.void,
+        nextIndex: () => 0,
+        advance: () => Effect.void,
         settle: () => Effect.void,
       }),
       Effect.provideService(ServerActivation, Deferred.await(activated)),

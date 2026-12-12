@@ -25,6 +25,10 @@ describe("PendingSettleScripts", () => {
       yield* pending.enqueue(resettled, older);
       yield* pending.enqueue(resettled, newer);
       yield* pending.settle(started, older);
+      yield* pending.advance(queued, older, 1);
+      // A settlement emitted again keeps its progress; a newer one starts over.
+      yield* pending.enqueue(queued, older);
+      yield* pending.advance(resettled, older, 2);
       // A run for the older settlement must not clear the newer one.
       yield* pending.settle(resettled, older);
 
@@ -41,6 +45,8 @@ describe("PendingSettleScripts", () => {
       );
       assert.isTrue(afterRestart.has(queued));
       assert.isFalse(afterRestart.has(started));
+      assert.strictEqual(afterRestart.nextIndex(queued, older), 1);
+      assert.strictEqual(afterRestart.nextIndex(resettled, newer), 0);
 
       // A run that ends without starting the script keeps the worktree until a run settles it.
       yield* afterRestart.track(queued)(Effect.void);
