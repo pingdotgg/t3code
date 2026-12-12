@@ -105,6 +105,11 @@ OUT="$HOME/slop3-release-out/$VERSION"
 rm -rf "$OUT"
 mkdir -p "$OUT/cli" "$OUT/desktop" "$OUT/ios" "$OUT/logs" "$CACHE"
 log "Releasing S3 Code $VERSION ($([ $DRY_RUN = 1 ] && echo 'dry run' || echo 'for real')) -> $OUT"
+PREVIOUS="$(curl -fsS "$FEED_URL/latest-mac.yml" | sed -n 's/^releaseCommit: //p' || true)"
+node scripts/release-local/changelog.ts --release "$VERSION" --previous "$PREVIOUS" --output "$OUT" | tee "$OUT/highlights.txt"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  sed 's/^/    /' "$OUT/highlights.txt" >> "$GITHUB_STEP_SUMMARY"
+fi
 
 # --- Signing material -----------------------------------------------------------------------
 P12_PASS="$(openssl rand -hex 16)"
@@ -210,6 +215,7 @@ ios_job() {
     T3CODE_MOBILE_APP_NAME="S3 Code" T3CODE_MOBILE_IOS_BUNDLE_ID=com.alexgodfrey.slop3 \
     T3CODE_MOBILE_APPLE_TEAM_ID="$TEAM_ID" T3CODE_MOBILE_EAS_OWNER=godfreyy T3CODE_MOBILE_EAS_SLUG=slop3 \
     T3CODE_MOBILE_EAS_PROJECT_ID=31314546-737b-4c5f-b389-7530b4c02aaa
+  if [ $DRY_RUN = 0 ]; then export T3CODE_MOBILE_DEFER_TESTFLIGHT=1; fi
   npx expo prebuild --clean --platform ios
   node "$HERE/sign-ios-project.mjs" ios/S3Code.xcodeproj/project.pbxproj "$OUT/ios/profiles.json" "$TEAM_ID"
   for plist in ios/*/Info.plist; do
@@ -242,8 +248,13 @@ EOF
     -exportOptionsPlist "$OUT/ios/ExportOptions.plist" -exportPath "$OUT/ios/export"
 
   if [ $DRY_RUN = 0 ]; then
+    local app_version archive_info="$OUT/ios/S3Code.xcarchive/Info.plist"
+    app_version="$(plutil -extract ApplicationProperties.CFBundleShortVersionString raw "$archive_info")" || return 1
+    [ "$(plutil -extract ApplicationProperties.CFBundleVersion raw "$archive_info")" = "$IOS_BUILD" ] || die "unexpected iOS build number"
     API_PRIVATE_KEYS_DIR="$SECRETS" xcrun altool --upload-app -t ios -f "$OUT"/ios/export/*.ipa \
-      --apiKey "$ASC_KEY_ID" --apiIssuer "$(cat "$SECRETS/asc-issuer-id")"
+      --apiKey "$ASC_KEY_ID" --apiIssuer "$(cat "$SECRETS/asc-issuer-id")" || return 1
+    cd "$WORKTREE" || return 1
+    node scripts/release-local/testflight.ts --app-version "$app_version" --build "$IOS_BUILD" --release "$VERSION"
   fi
 }
 
@@ -271,6 +282,8 @@ log "All builds done in $(( (SECONDS - START) / 60 ))m$(( (SECONDS - START) % 60
 
 (cd "$OUT/cli" && shasum -a 256 t3-* > SHA256SUMS && cat SHA256SUMS)
 
+[ -s "$OUT/desktop/latest-mac.yml" ] || die "missing macOS update manifest"
+cat "$OUT/notes.yml" >> "$OUT/desktop/latest-mac.yml"
 if [ $DRY_RUN = 1 ]; then
   log "Dry run: nothing published. Artifacts are in $OUT"
   exit 0
@@ -283,6 +296,7 @@ fi
 . "$SECRETS/r2env.sh"
 export AWS_RETRY_MODE=adaptive AWS_MAX_ATTEMPTS=10
 put() { aws s3 cp "$1" "$R2_BUCKET_PREFIX/$2" --endpoint-url "$R2_ENDPOINT" --only-show-errors "${@:3}"; }
+put "$OUT/changelog.txt" "v$VERSION/changelog.txt" --content-type 'text/plain; charset=utf-8'
 if [ $STAGE_ONLY = 1 ]; then
   log "Staging $VERSION artifacts to $FEED_URL"
   for f in "$OUT"/cli/t3-*; do put "$f" "v$VERSION/$(basename "$f")"; done
@@ -293,11 +307,12 @@ if [ $STAGE_ONLY = 1 ]; then
   [ "${#dmg_files[@]}" -eq 1 ] || die "expected one arm64 dmg in $OUT/desktop"
   mkdir -p "$PUBLISH_META_DIR"
   cp "$OUT/cli/SHA256SUMS" "$PUBLISH_META_DIR/SHA256SUMS.local"
+  cp "$OUT/notes.yml" "$OUT/changelog.txt" "$PUBLISH_META_DIR/"
   cp "$OUT/desktop/latest-mac.yml" "$PUBLISH_META_DIR/latest-mac.yml"
   printf '%s\n' "$(basename "${dmg_files[0]}")" > "$PUBLISH_META_DIR/desktop-dmg-name"
   log "Staged S3 Code $VERSION in $(( (SECONDS - START) / 60 ))m$(( (SECONDS - START) % 60 ))s"
   if [ $IOS = 1 ]; then
-    echo "  iOS: build $IOS_BUILD uploaded; TestFlight processes it in a few minutes"
+    echo "  iOS: build $IOS_BUILD processed with TestFlight notes"
   fi
   exit 0
 fi
@@ -311,6 +326,8 @@ put "$(ls "$OUT"/desktop/*-arm64.dmg)" slop3-latest-arm64.dmg
 released="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 # latest-linux.yml names the linux-x64 version, which this script does not build; leave it alone.
 printf "version: %s\nfiles: []\nreleaseDate: '%s'\n" "$VERSION" "$released" > "$OUT/latest-linux-arm64.yml"
+cat "$OUT/notes.yml" >> "$OUT/latest-linux-arm64.yml"
+put "$OUT/changelog.txt" changelog.txt --cache-control no-cache --content-type 'text/plain; charset=utf-8'
 put "$OUT/latest-linux-arm64.yml" latest-linux-arm64.yml --cache-control no-cache --content-type text/yaml
 put "$OUT/desktop/latest-mac.yml" latest-mac.yml --cache-control no-cache --content-type text/yaml
 
@@ -332,5 +349,5 @@ fi
 log "Released S3 Code $VERSION in $(( (SECONDS - START) / 60 ))m$(( (SECONDS - START) % 60 ))s"
 echo "  Desktop: $FEED_URL/slop3-latest-arm64.dmg"
 if [ $IOS = 1 ]; then
-  echo "  iOS: build $IOS_BUILD uploaded; TestFlight processes it in a few minutes"
+  echo "  iOS: build $IOS_BUILD processed with TestFlight notes"
 fi

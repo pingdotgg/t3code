@@ -6,7 +6,7 @@ the notarized desktop app, and the iOS app to TestFlight build in parallel on on
 Macs (`scripts/release-local/release.sh`), while the linux-x64 server archive builds in parallel
 on GitHub's `ubuntu-24.04` runner. Once both finish, `publish` combines `SHA256SUMS` and updates
 `latest-linux.yml`, `latest-linux-arm64.yml`, and `latest-mac.yml` in the same order as
-`release-slop3.yml`. A warm release takes about 6 minutes.
+`release-slop3.yml`. A warm build takes about 6 minutes, plus Apple processing for iOS releases.
 
 ## Releasing
 
@@ -19,6 +19,30 @@ the same `-s3.N`.
 Running `scripts/release-local/release.sh` directly from a Mac (outside the workflow) skips
 linux-x64 and leaves `latest-linux.yml` alone; use the workflow when x64 Linux servers or
 sandboxes need the release.
+
+## Changelogs and iOS notifications
+
+Both S3 release workflows publish [the latest changelog](https://downloads.bpafreereceipts.com/desktop/changelog.txt)
+and keep each release at `desktop/v<version>/changelog.txt`. The Mac and Linux update feeds carry
+highlights. The previous feed commit anchors the diff even if tagging failed, with the nearest
+`s3-v*` tag as a fallback. Preview the notes locally with
+`node scripts/release-local/changelog.ts --release preview --output "$(mktemp -d)"`.
+
+The fast build and Mobile slop3 iOS (including EAS submissions from Release slop3) wait for the
+exact build in App Store Connect. TestFlight's **What to Test** starts with mobile changes since the
+previous iOS build and links to the full comparison. Leave automatic distribution enabled. To avoid
+an email going out before the notes are saved, submitted builds provide the existing encryption
+answer through App Store Connect **after** reading the notes back, instead of in the app plist.
+
+If the notes step fails, the uploaded build may show **Missing Compliance**. From the exact checkout
+that built the app, with the release key configured, retry without rebuilding:
+
+```sh
+node scripts/release-local/testflight.ts --app-version <iOS-version> --build <build-number> --release <S3-version>
+```
+
+Omit `--release` for a standalone iOS build. The command refuses to edit a build that already has
+an answer. Apple controls email delivery; changing notes cannot resend an earlier notification.
 
 ## Adding a runner
 
