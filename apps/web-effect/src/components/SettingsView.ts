@@ -1060,7 +1060,7 @@ const SettingsNav = NavDef.make({
                               .attr("aria-selected", index === resultIndex ? "true" : "false")
                               .attr("tabindex", "-1")
                               .class(
-                                "flex h-auto min-h-10 w-full items-start gap-[var(--sidebar-control-gap)] overflow-hidden rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-left text-xs font-medium outline-hidden transition-[width,height,padding]",
+                                "flex h-auto min-h-10 w-full items-start gap-[var(--sidebar-control-gap)] overflow-hidden rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-left text-xs font-medium focus-visible:outline-hidden transition-[width,height,padding]",
                                 index === resultIndex
                                   ? `bg-sidebar-row-selected text-sidebar-foreground ${FORCED_COLORS_SELECTED}`
                                   : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
