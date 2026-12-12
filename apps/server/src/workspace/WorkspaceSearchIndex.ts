@@ -285,6 +285,22 @@ function codePointBefore(line: string, index: number): string | undefined {
   return codePointAt(line, previousIndex);
 }
 
+function isContentFilterWord(word: string): boolean {
+  const braces = /\{(.*)\}/s.exec(word)?.[1] ?? "";
+  return /^[*!]|\/|^type:/.test(word) || (braces.includes(",") && /[A-Za-z]/.test(braces));
+}
+
+function buildCaseInsensitiveRegexQuery(query: string): string {
+  const words = [...query.matchAll(/\S+/g)];
+  const firstSearchWord = words.findIndex(([word]) => !isContentFilterWord(word));
+  if (firstSearchWord === -1) return query;
+  if (firstSearchWord === 0) return `(?i)${query}`;
+  const previousWord = words[firstSearchWord - 1]!;
+  const searchWord = words[firstSearchWord]!;
+  const prefixEnd = previousWord.index! + previousWord[0].length;
+  return `${query.slice(0, prefixEnd)}${query.slice(prefixEnd, searchWord.index)}(?i)${query.slice(searchWord.index)}`;
+}
+
 function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">): {
   readonly searchQuery: string;
   readonly regexMode: boolean;
@@ -292,7 +308,9 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   if (input.caseSensitive) {
     return { searchQuery: input.query, regexMode: input.useRegex };
   }
-  if (input.useRegex) return { searchQuery: `(?i)${input.query}`, regexMode: true };
+  if (input.useRegex) {
+    return { searchQuery: buildCaseInsensitiveRegexQuery(input.query), regexMode: true };
+  }
   return foldsCase(input.query)
     ? { searchQuery: foldCaseForLiteralSearch(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
@@ -442,12 +460,8 @@ function buildWholeWordRegexPrefilter(searchQuery: string): string | undefined {
   // comment would take in the closing edge.
   if (/[\u0085\uFEFF]|\(\?[A-Za-z-]*x/.test(searchQuery)) return undefined;
   const words = searchQuery.trim().split(/\s+/);
-  const isFilterWord = (word: string) => {
-    const braces = /\{(.*)\}/s.exec(word)?.[1] ?? "";
-    return /^[*!]|\/|^type:/.test(word) || (braces.includes(",") && /[A-Za-z]/.test(braces));
-  };
   const last = words.at(-1)!;
-  if (isFilterWord(words[0]!) || isFilterWord(last)) return undefined;
+  if (isContentFilterWord(words[0]!) || isContentFilterWord(last)) return undefined;
   // The wrapped last word ends in the edge's braces, which would make a glob of `{2,`.
   if (words.length > 1 && /\{.*,/s.test(last)) return undefined;
   return String.raw`\x00{0}${REGEX_WORD_START}(?:${words.join(" ")})${REGEX_WORD_END}`;
