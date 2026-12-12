@@ -297,6 +297,12 @@ type MessageUpdate = {
   readonly _meta?: Meta;
 };
 
+/** Omitted or `null` means not reported; an unknown `type` still means work is running. */
+export type BackgroundWork =
+  | { readonly type: "terminal"; readonly terminalId: string }
+  | { readonly type: "tool_call"; readonly toolCallId: string }
+  | { readonly type: "subagent"; readonly sessionId: string }
+  | { readonly type: string };
 export type SessionUpdate =
   | (MessageChunkUpdate & { readonly sessionUpdate: "user_message_chunk" })
   | (MessageChunkUpdate & { readonly sessionUpdate: "agent_message_chunk" })
@@ -315,6 +321,7 @@ export type SessionUpdate =
   | {
       readonly sessionUpdate: "state_update";
       readonly state: "running";
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | {
@@ -323,11 +330,13 @@ export type SessionUpdate =
       readonly stopReason?: StopReason | null;
       readonly usage?: Usage | null;
       readonly error?: V2.Error | null;
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | {
       readonly sessionUpdate: "state_update";
       readonly state: "requires_action";
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | Extract<V2.SessionUpdate, { readonly sessionUpdate: "terminal_update" }>

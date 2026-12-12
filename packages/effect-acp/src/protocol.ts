@@ -168,6 +168,14 @@ interface AcpOutgoingWriterState {
   readonly terminalError?: AcpError.AcpError;
 }
 
+// ACP v2 beta.1 added the `background` snapshot to every state update; alpha.3 omits it.
+const BackgroundWork = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("terminal"), terminalId: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("tool_call"), toolCallId: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("subagent"), sessionId: Schema.String }),
+  Schema.Struct({ type: Schema.String }),
+]);
+const background = Schema.optionalKey(Schema.NullOr(Schema.Array(BackgroundWork)));
 const decodeSessionUpdate = Schema.decodeUnknownEffect(
   Schema.Union([
     // Claude ACP v2 reports prompt failures on idle; alpha.3 omits that field.
@@ -179,6 +187,16 @@ const decodeSessionUpdate = Schema.decodeUnknownEffect(
         stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
         usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
         error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
+        background,
+        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
+      }),
+    }),
+    Schema.Struct({
+      ...AcpSchema.UpdateSessionNotification.fields,
+      update: Schema.Struct({
+        sessionUpdate: Schema.Literal("state_update"),
+        state: Schema.Literals(["running", "requires_action"]),
+        background,
         _meta: AcpSchema.UpdateSessionNotification.fields._meta,
       }),
     }),

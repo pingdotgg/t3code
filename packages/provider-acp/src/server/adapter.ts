@@ -3509,6 +3509,70 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           return tasks;
         });
+        // ACP v2 `background` is the agent's complete snapshot of work outliving foreground work.
+        // Subagents stay with subagent tracking; unknown items count only as pending work.
+        const pendingBackgroundTasksFor = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          activeContext?: ActiveAcpTurn,
+        ): Effect.fn.Return<ReadonlyArray<OrchestrationV2PendingBackgroundTask>> {
+          const tasks = [...(yield* pendingDetachedAwaitedTasks(nativeThreadId, activeContext))];
+          if (!followsAgentWorkState || (yield* Ref.get(activeSessionId)) !== nativeThreadId) {
+            return tasks;
+          }
+          const seen = new Set(tasks.map((task) => task.taskId));
+          for (const item of agentWork?.background ?? []) {
+            if ("terminalId" in item) {
+              if (seen.has(item.terminalId)) continue;
+              seen.add(item.terminalId);
+              const command = agentTerminalsById
+                .get(sessionScopedId(nativeThreadId, item.terminalId))
+                ?.command?.trim();
+              tasks.push({
+                taskId: item.terminalId,
+                kind: "command",
+                ...(command ? { command, description: command } : {}),
+              });
+            } else if ("toolCallId" in item) {
+              if (seen.has(item.toolCallId)) continue;
+              seen.add(item.toolCallId);
+              const tool = activeContext?.tools.get(item.toolCallId);
+              const description = tool?.command?.trim() || tool?.title?.trim() || undefined;
+              tasks.push({
+                taskId: item.toolCallId,
+                kind: "background_task",
+                ...(description === undefined ? {} : { description }),
+              });
+            }
+          }
+          return tasks;
+        });
+        const refreshPendingBackgroundTasks = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(nativeThreadId);
+          if (previous === undefined) return;
+          const pendingBackgroundTasks = yield* pendingBackgroundTasksFor(nativeThreadId);
+          const previousTasks = previous.pendingBackgroundTasks ?? [];
+          if (
+            previousTasks.length === pendingBackgroundTasks.length &&
+            previousTasks.every(
+              (task, index) => task.taskId === pendingBackgroundTasks[index]?.taskId,
+            )
+          ) {
+            return;
+          }
+          const refreshed: OrchestrationV2ProviderThread = {
+            ...previous,
+            pendingBackgroundTasks,
+            updatedAt: yield* DateTime.now,
+          };
+          yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+            new Map(current).set(nativeThreadId, refreshed),
+          );
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver,
+            providerThread: refreshed,
+          });
+        });
         const endedDetachedBackgroundCommandLimit = 16;
         const detachedBackgroundCommandTurn = (taskId: string) =>
           Ref.get(detachedBackgroundCommands).pipe(Effect.map((turns) => turns.get(taskId)));
@@ -7511,27 +7575,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // When continuations are enabled, the wake turn's finalize clears the roster once
               // the agent reacts; clearing early can finalize a delegated child before its reply.
               if (active === null && !postSettleContinuationEnabled) {
-                const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(
-                  owner.nativeThreadId,
-                );
-                if (previous !== undefined) {
-                  const pendingBackgroundTasks = yield* pendingDetachedAwaitedTasks(
-                    owner.nativeThreadId,
-                  );
-                  const refreshed: OrchestrationV2ProviderThread = {
-                    ...previous,
-                    pendingBackgroundTasks,
-                    updatedAt: yield* DateTime.now,
-                  };
-                  yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-                    new Map(current).set(owner.nativeThreadId, refreshed),
-                  );
-                  yield* emitProviderEvent({
-                    type: "provider_thread.updated",
-                    driver,
-                    providerThread: refreshed,
-                  });
-                }
+                yield* refreshPendingBackgroundTasks(owner.nativeThreadId);
               }
             }
           }
@@ -8017,7 +8061,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !(yield* Ref.get(stoppedRunQuarantine)) &&
             notification.sessionId === (yield* Ref.get(activeSessionId))
           ) {
-            if (update.sessionUpdate === "state_update") agentWork = update;
+            if (update.sessionUpdate === "state_update") {
+              agentWork = update;
+              // With continuations, the wake turn's finalize refreshes the roster instead.
+              if ((context === null || context.finalized) && !postSettleContinuationEnabled) {
+                yield* refreshPendingBackgroundTasks(notification.sessionId);
+              }
+            }
             if (
               update.sessionUpdate === "user_message" ||
               update.sessionUpdate === "user_message_chunk"
@@ -11055,7 +11105,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.input.providerThread.goal != null || previousProviderThread?.goal != null;
           const pendingBackgroundTasks =
             settledStatus === "completed" && !directStopQuarantine
-              ? yield* pendingDetachedAwaitedTasks(context.nativeThreadId, context)
+              ? yield* pendingBackgroundTasksFor(context.nativeThreadId, context)
               : [];
           const hadPendingBackgroundTasks =
             (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
@@ -13009,6 +13059,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             followsAgentWorkState &&
             (agentWork?.state === "running" ||
               agentWork?.state === "requires_action" ||
+              (agentWork?.background?.length ?? 0) > 0 ||
               agentRequests.size > 0)
           )
             return true;
