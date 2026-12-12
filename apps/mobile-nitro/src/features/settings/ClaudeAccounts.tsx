@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -72,7 +73,12 @@ export function ClaudeAccount(props: {
   const m = useMessages();
   const theme = useTheme();
   const [editing, setEditing] = useState(false);
-  const { run, pending, error } = useProviderInstanceMutation(environment);
+  const { run, pending, error, setError } = useProviderInstanceMutation(environment);
+  const canRefresh = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(environment.environmentId),
+  );
+  const [rechecking, setRechecking] = useState(false);
+  const recheckingRef = useRef(false);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
@@ -91,6 +97,31 @@ export function ClaudeAccount(props: {
       environment.serverConfig.managedPolicy,
       `providerInstances.${provider.instanceId}`,
     );
+  async function recheck() {
+    if (!canRefresh || recheckingRef.current) return;
+    recheckingRef.current = true;
+    setRechecking(true);
+    setError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.refreshProviders,
+      {
+        environmentId: environment.environmentId,
+        input: { instanceId: provider.instanceId, fresh: true },
+      },
+      { reportFailure: false, reportDefect: false },
+    );
+    recheckingRef.current = false;
+    setRechecking(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : m(msg("The action could not be completed. Try again.")),
+      );
+    }
+  }
   const remove = async () => {
     const choice = await showAlert(
       m(msg`Remove ${{ account: name }}?`),
@@ -137,8 +168,17 @@ export function ClaudeAccount(props: {
           <EllipsisMenu
             pill
             accessibilityTitle={m(msg`${{ account: name }} options`)}
-            disabled={pending}
+            disabled={pending || rechecking}
             items={[
+              ...(canRefresh && provider.enabled && provider.installed
+                ? [
+                    {
+                      id: "recheck",
+                      title: m(msg("Recheck authentication")),
+                      systemImage: "arrow.clockwise",
+                    },
+                  ]
+                : []),
               { id: "edit", title: m(msg("Edit")), systemImage: "pencil" },
               ...(removable
                 ? [
@@ -152,13 +192,24 @@ export function ClaudeAccount(props: {
                 : []),
             ]}
             onSelect={(id) => {
-              if (pending) return;
-              if (id === "edit") setEditing(true);
+              if (pending || recheckingRef.current) return;
+              if (id === "recheck") void recheck();
+              else if (id === "edit") setEditing(true);
               else if (id === "remove") void remove();
             }}
           />
         )}
       </View>
+      {provider.enabled &&
+      provider.installed &&
+      provider.auth.status !== "authenticated" &&
+      provider.message ? (
+        <View layout={{ paddingHorizontal: 18, paddingBottom: 12 }}>
+          <Text fontSize={14} color={theme.secondary} iosRenderer="label">
+            {provider.message}
+          </Text>
+        </View>
+      ) : null}
       {editing ? (
         <ClaudeAccountForm
           environment={environment}

@@ -775,6 +775,7 @@ interface ProviderInstanceCardProps {
   readonly onUpdate: (nextInstance: ProviderInstanceConfig) => Promise<boolean>;
   readonly onDelete?: (() => void) | undefined;
   readonly headerAction?: ReactNode | undefined;
+  readonly statusAction?: ReactNode | undefined;
   readonly setup?: ReactNode;
   readonly runtime?: ReactNode;
   readonly hiddenModels: ReadonlyArray<string>;
@@ -849,6 +850,7 @@ export function ProviderInstanceCard({
   onUpdate,
   onDelete,
   headerAction,
+  statusAction,
   setup,
   runtime,
   hiddenModels,
@@ -1098,14 +1100,21 @@ export function ProviderInstanceCard({
       <span className={cn("size-1.5 shrink-0 rounded-full", statusStyle.dot)} aria-hidden />
     ) : null;
   const needsAttention = statusKey === "warning" || statusKey === "error";
-  const statusDiagnostic = hasCompatibilityWarning && needsAttention ? summary.detail : null;
+  const claudeAuthDetail =
+    instance.driver === "claudeAgent" && enabled && liveProvider?.installed && !isAuthenticated
+      ? summary.detail
+      : null;
+  const statusDiagnostic =
+    hasCompatibilityWarning && needsAttention && !claudeAuthDetail ? summary.detail : null;
   const inlineStatusDetail = hasCompatibilityWarning
     ? compatibility?.status === "broken"
       ? gt`Incompatible`
       : compatibility?.status === "unsupported"
         ? gt`Unsupported`
         : gt`Limited support`
-    : summary.detail;
+    : claudeAuthDetail
+      ? null
+      : summary.detail;
   const editorStatusNode =
     isAuthenticated && authEmail ? (
       <>
@@ -1435,7 +1444,13 @@ export function ProviderInstanceCard({
   return (
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
-        <SettingsRow title={gt`Status`} status={statusContent} />
+        <SettingsRow title={gt`Status`} status={statusContent} control={statusAction}>
+          {claudeAuthDetail ? (
+            <p className="my-2 max-w-prose text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+              {claudeAuthDetail}
+            </p>
+          ) : null}
+        </SettingsRow>
         <SettingsRow
           title={gt`Display name`}
           control={

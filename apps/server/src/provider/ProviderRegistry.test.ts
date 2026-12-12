@@ -3301,7 +3301,29 @@ it.layer(
       ),
     );
 
-    it.effect("reports a logged-out CLI as unauthenticated", () =>
+    it.effect.each([
+      {
+        cli: { loggedIn: false, authMethod: "none" },
+        message: "no sign-in on this host",
+      },
+      {
+        cli: {
+          loggedIn: true,
+          authMethod: "claude.ai",
+          loginExpiresAt: "1960-01-01T00:00:00.000Z",
+        },
+        message: "expired at 1960-01-01T00:00:00.000Z",
+      },
+      {
+        cli: {
+          loggedIn: true,
+          authMethod: "claude.ai",
+          loginExpiresAt: "2100-01-01T00:00:00.000Z",
+        },
+        message:
+          "The cause is unknown. Claude Code reports that the saved sign-in expires at 2100-01-01T00:00:00.000Z.",
+      },
+    ])("explains why Claude initialization sees no sign-in: $message", ({ cli, message }) =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
           defaultClaudeSettings,
@@ -3314,11 +3336,15 @@ it.layer(
         );
         assert.strictEqual(status.status, "error");
         assert.strictEqual(status.auth.status, "unauthenticated");
+        assert.include(status.message, message);
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
             if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            if (joined === "auth status --json") {
+              return { stdout: JSON.stringify(cli), stderr: "", code: cli.loggedIn ? 0 : 1 };
+            }
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
@@ -3439,6 +3465,7 @@ it.layer(
             layerMockSpawner((args) => {
               const joined = args.join(" ");
               if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              if (joined === "auth status --json") return { stdout: "", stderr: "", code: 2 };
               throw new Error(`Unexpected args: ${joined}`);
             }),
           ),

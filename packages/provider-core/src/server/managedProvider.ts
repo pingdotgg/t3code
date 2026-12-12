@@ -76,6 +76,10 @@ export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/Defe
   defaultValue: () => false,
 });
 
+export const FreshProviderCheck = Context.Reference<boolean>("t3/provider/FreshProviderCheck", {
+  defaultValue: () => false,
+});
+
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
   | {

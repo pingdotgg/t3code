@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -44,6 +45,7 @@ vi.mock(import("../../state/server"), async (original) => {
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
   const config = Atom.make(null);
+  const canRefresh = Atom.make(true);
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
   const commandLabels = {
@@ -64,6 +66,11 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       ...labelled,
+      refreshProviders: {
+        ...actual.serverEnvironment.refreshProviders,
+        label: "refresh",
+        permissionAtom: () => canRefresh,
+      },
       configValueAtom: (() => config) as never,
       providerAuthState: (() => providerAuth) as never,
       providersValueAtom: (() => providers) as never,
@@ -169,7 +176,12 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  deriveProviderInstanceEntries,
+  isProviderInstancePickerReady,
+} from "../../providerInstances";
 import { providerManualRefreshStampAtom } from "../../state/server";
+import { ToastProvider } from "../ui/toast";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -249,6 +261,55 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("reports a failed Claude recheck and offers Claude in the model picker after a retry", async () => {
+    await setup();
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const { versionAdvisory: _, ...base } = provider();
+    const signedIn: ServerProvider = {
+      ...base,
+      instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      version: "2.1.339",
+    };
+    await setProviders([
+      {
+        ...signedIn,
+        status: "error",
+        auth: { status: "unauthenticated" },
+        message: "Sign in to Claude Code on Mac-Fixture.",
+      },
+    ]);
+    const pickerReady = () => {
+      const [entry] = deriveProviderInstanceEntries(appAtomRegistry.get(state.providers));
+      return entry !== undefined && isProviderInstancePickerReady(entry);
+    };
+    state.refresh
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("The host disconnected."))))
+      .mockImplementationOnce(async () => {
+        await setProviders([signedIn]);
+        return AsyncResult.success(undefined);
+      });
+
+    await using _screen = await render(
+      <ToastProvider>{panel({ targetInstanceId: instanceId })}</ToastProvider>,
+    );
+    await expect.element(page.getByText("Sign in to Claude Code on Mac-Fixture.")).toBeVisible();
+    expect(pickerReady()).toBe(false);
+
+    const recheck = page.getByRole("button", { name: "Recheck authentication" });
+    await userEvent.click(recheck);
+    await expect.element(page.getByText("The host disconnected.")).toBeVisible();
+    expect(pickerReady()).toBe(false);
+
+    await userEvent.click(recheck);
+    expect(state.refresh).toHaveBeenCalledWith({
+      environmentId,
+      input: { instanceId, fresh: true },
+    });
+    await expect.element(page.getByText("Authenticated", { exact: true }).first()).toBeVisible();
+    expect(pickerReady()).toBe(true);
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);
