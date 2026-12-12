@@ -593,7 +593,9 @@ export function SourceControlSettingsPanel() {
             title={`${gt`Version Control`}${environmentSuffix}`}
             headerAction={scanButton}
           />
-          <SourceControlSectionSkeleton title={gt`Source control providers`} />
+          <SourceControlSectionSkeleton
+            title={`${gt`Source control providers`}${environmentSuffix}`}
+          />
         </>
       ) : hasDiscoveryItems ? (
         <>
@@ -612,11 +614,8 @@ export function SourceControlSettingsPanel() {
           {result.sourceControlProviders.length > 0 ? (
             <SettingsSection
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
-              title={
-                hasVersionControlSystems
-                  ? gt`Source control providers`
-                  : `${gt`Source control providers`}${environmentSuffix}`
-              }
+              // Its credential forms write to this one environment, so it names it too.
+              title={`${gt`Source control providers`}${environmentSuffix}`}
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
               {result.sourceControlProviders.map((item) => (
