@@ -23,7 +23,14 @@ import {
 
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
+import {
+  claudeResetClaim,
+  claudeResetClaimOutcome,
+  claudeResetCreditsToContract,
+  isSettledClaudeResetCreditFailure,
+} from "../provider/claudeResetCredits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
+import * as ResetCreditCoordinator from "../provider/resetCreditCoordinator.ts";
 import {
   clampPercent,
   makeUnavailableUsageLimits,
@@ -79,6 +86,7 @@ const ClaudeUsage = Schema.Struct({
   five_hour: Schema.optional(Schema.NullOr(ClaudeWindow)),
   seven_day: Schema.optional(Schema.NullOr(ClaudeWindow)),
   spend: Schema.optional(Schema.Unknown),
+  cedar_ember: Schema.optional(Schema.Unknown),
   extra_usage: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -123,6 +131,9 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeCreditList = Schema.decodeUnknownEffect(Schema.fromJsonString(CreditList));
 const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
+const decodeClaudeProfile = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ organization: Schema.Struct({ uuid: Schema.String }) })),
+);
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const GROK_USAGE_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 const GrokUsageResponse = Schema.Struct({
@@ -361,6 +372,14 @@ const CODEX_HUB: HubProvider = {
 };
 
 const GROK_CLI_VERSION = "1.0.77";
+const CLAUDE_HEADER = {
+  Authorization: "Bearer $TOKEN$",
+  "Content-Type": "application/json",
+  "anthropic-beta": "oauth-2025-04-20",
+  // Without a recent Claude Code user agent, the usage endpoint can answer 429 and withholds
+  // reset credits (ineligible_reason "surface" or "cli_version").
+  "User-Agent": "claude-cli/2.1.332 (external, cli)",
+};
 
 // Keyed by the auth-files `provider`; accounts of any other provider are skipped.
 const HUB_PROVIDERS = new Map<string, HubProvider>([
@@ -369,15 +388,10 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
     "claude",
     {
       driver: ProviderDriverKind.make("claudeAgent"),
-      header: () => ({
-        Authorization: "Bearer $TOKEN$",
-        "anthropic-beta": "oauth-2025-04-20",
-        // The OAuth usage endpoint can return 429 without a Claude Code user agent.
-        "User-Agent": "claude-code/2.1.273",
-      }),
+      header: () => CLAUDE_HEADER,
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
         const usage = yield* decodeClaudeUsage(
-          yield* call("https://api.anthropic.com/api/oauth/usage"),
+          yield* call("https://api.anthropic.com/api/oauth/usage?cedar_ember=1"),
         );
         const model_scoped = (usage.limits ?? []).flatMap((limit) =>
           limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
@@ -397,13 +411,15 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
           spend: usage.spend,
           extra_usage: usage.extra_usage ?? null,
         };
+        const limits = claudeUsageResponseToLimits({
+          checkedAt,
+          response: { rate_limits_available: true, rate_limits: rateLimits },
+        }).limits;
+        const resetCredits = claudeResetCreditsToContract(usage.cedar_ember, Date.parse(checkedAt));
         return {
           ...listedIdentity(account),
           plan: "Claude Subscription",
-          usageLimits: claudeUsageResponseToLimits({
-            checkedAt,
-            response: { rate_limits_available: true, rate_limits: rateLimits },
-          }).limits,
+          usageLimits: resetCredits ? { ...limits, resetCredits } : limits,
         };
       }),
     },
@@ -588,6 +604,59 @@ export const makeCliproxyApi = Effect.gen(function* () {
     };
   });
 
+  const redeemCodexCredit = Effect.fn("CliproxyApi.redeemCodexCredit")(function* (
+    hub: CliproxyHub,
+    account: AuthFile,
+    creditId: string,
+  ) {
+    const body = yield* apiCall(hub, account, CODEX_HUB.header(account), `${CREDIT_URL}/consume`, {
+      redeem_request_id: yield* creditRedeemRequestId(
+        account.id_token?.chatgpt_account_id ?? account.id,
+        creditId,
+      ).pipe(Effect.provideService(Digest.Digest, digest)),
+      credit_id: creditId,
+    });
+    const response = yield* decodeConsumeResponse(body);
+    return (
+      {
+        reset: "reset",
+        nothing_to_reset: "nothingToReset",
+        no_credit: "noCredit",
+        already_redeemed: "alreadyRedeemed",
+      } as const
+    )[response.code];
+  });
+
+  // A Claude grant can hold several resets, so its claim ID is kept per account and grant until
+  // Claude answers, as the native driver does, instead of derived from the grant.
+  const claudeClaims = yield* ResetCreditCoordinator.make;
+  const claimClaudeReset = Effect.fn("CliproxyApi.claimClaudeReset")(function* (
+    hub: CliproxyHub,
+    account: AuthFile,
+    grantId: string,
+  ) {
+    const call: HubCall = (url, data) => apiCall(hub, account, CLAUDE_HEADER, url, data);
+    const profile = yield* decodeClaudeProfile(
+      yield* call("https://api.anthropic.com/api/oauth/profile"),
+    );
+    return yield* claudeClaims
+      .redeem(
+        `${hub.url}\n${account.id}`,
+        (requestId) => {
+          const claim = claudeResetClaim(profile.organization.uuid, grantId, requestId);
+          return call(claim.url, claim.body).pipe(Effect.flatMap(claudeResetClaimOutcome));
+        },
+        isSettledClaudeResetCreditFailure,
+        grantId,
+      )
+      .pipe(
+        Effect.catchTags({
+          ClaudeResetCreditError: (error) =>
+            Effect.fail(new UsageLimitSourceError({ detail: error.message })),
+        }),
+      );
+  });
+
   const consume = Effect.fn("CliproxyApi.consume")(function* (
     hub: CliproxyHub,
     accountId: string,
@@ -595,33 +664,19 @@ export const makeCliproxyApi = Effect.gen(function* () {
   ): Effect.fn.Return<ProviderConsumeResetCreditResult, UsageLimitSourceError> {
     const operation = Effect.gen(function* () {
       const account = (yield* authFiles(hub)).find((account) => account.id === accountId);
-      if (!account || account.disabled || account.provider !== "codex") {
+      if (
+        !account ||
+        account.disabled ||
+        (account.provider !== "codex" && account.provider !== "claude")
+      ) {
         return yield* new UsageLimitSourceError({
-          detail: "The Codex hub account is missing or disabled.",
+          detail: "The hub account is missing or disabled.",
         });
       }
-      const body = yield* apiCall(
-        hub,
-        account,
-        CODEX_HUB.header(account),
-        `${CREDIT_URL}/consume`,
-        {
-          redeem_request_id: yield* creditRedeemRequestId(
-            account.id_token?.chatgpt_account_id ?? account.id,
-            creditId,
-          ).pipe(Effect.provideService(Digest.Digest, digest)),
-          credit_id: creditId,
-        },
-      );
-      const response = yield* decodeConsumeResponse(body);
-      const outcome = (
-        {
-          reset: "reset",
-          nothing_to_reset: "nothingToReset",
-          no_credit: "noCredit",
-          already_redeemed: "alreadyRedeemed",
-        } as const
-      )[response.code];
+      const outcome =
+        account.provider === "claude"
+          ? yield* claimClaudeReset(hub, account, creditId)
+          : yield* redeemCodexCredit(hub, account, creditId);
       if (outcome !== "reset" && outcome !== "alreadyRedeemed") return { outcome };
       const cleared = yield* management(hub, "reset-quota", {
         auth_index: account.auth_index,
