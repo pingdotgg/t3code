@@ -1356,6 +1356,27 @@ function claudeMcpToolForApps(
   };
 }
 
+const isClaudeBase64ImageBlock = Schema.is(
+  Schema.Struct({
+    type: Schema.Literal("image"),
+    source: Schema.Struct({
+      type: Schema.Literal("base64"),
+      media_type: Schema.String,
+      data: Schema.String,
+    }),
+  }),
+);
+
+/**
+ * Claude reports MCP images in the Messages API shape (`source.data`, `source.media_type`); MCP apps
+ * accept only MCP's `{ data, mimeType }` and drop any other image block, so a screenshot app sees none.
+ */
+function claudeMcpContentBlock(block: unknown): unknown {
+  return isClaudeBase64ImageBlock(block)
+    ? { type: "image", data: block.source.data, mimeType: block.source.media_type }
+    : block;
+}
+
 /** A model-turn MCP `tool_use_result` flattens text `content` to a string; app calls return MCP's raw `CallToolResult`. */
 function claudeMcpCallToolResult(
   value: unknown,
@@ -1367,7 +1388,7 @@ function claudeMcpCallToolResult(
       typeof content === "string"
         ? [{ type: "text", text: content }]
         : Array.isArray(content)
-          ? content
+          ? content.map(claudeMcpContentBlock)
           : [],
     ...(record?.structuredContent === undefined
       ? {}

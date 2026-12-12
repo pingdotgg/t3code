@@ -6054,7 +6054,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     overrides?: Partial<
       Pick<
         ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
-        "mcpServerStatus" | "readMcpResource" | "listPermissionRules"
+        "mcpServerStatus" | "readMcpResource" | "listPermissionRules" | "callMcpTool"
       >
     >,
     toolName = "mcp__probe_server__show_weather",
@@ -6202,6 +6202,54 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         arguments: {},
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("hands an MCP app Claude's images as MCP image blocks", () =>
+    Effect.gen(function* () {
+      const claudeContent = [
+        { type: "image", source: { type: "base64", media_type: "image/webp", data: "UklGRg==" } },
+        { type: "image", source: { type: "base64", data: "UklGRg==" } },
+        { type: "image", source: { type: "url", url: "https://example.test/shot.png" } },
+        { type: "image", data: "iVBORw==", mimeType: "image/png" },
+        { type: "text", text: '{"path":"/"}' },
+      ];
+      const appContent = [
+        { type: "image", data: "UklGRg==", mimeType: "image/webp" },
+        ...claudeContent.slice(1),
+      ];
+      const { harness, item } = yield* runClaudeMcpAppToolTurn(
+        MCP_APP_CAPABILITIES,
+        {
+          callMcpTool: () =>
+            Effect.succeed({ content: claudeContent, structuredContent: { path: "/" } }),
+        },
+        undefined,
+        { content: claudeContent, structuredContent: { path: "/" } },
+      );
+      const expected = { content: appContent, structuredContent: { path: "/" } };
+      assert.deepEqual((item.output as { readonly result?: unknown }).result, expected);
+
+      // Retry from the app calls the tool live, so its images need the same conversion.
+      const mcpApps = harness.runtime.mcpApps;
+      if (mcpApps === undefined) throw new Error("Claude runtime must expose MCP Apps.");
+      const result = yield* mcpApps.callTool({
+        providerThread: harness.providerThread,
+        server: "probe.server",
+        tool: "refresh_weather",
+        arguments: {},
+      });
+      assert.deepEqual(result, expected);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect.each([
