@@ -219,6 +219,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
+      command === "tab.close" ||
+      command === "tab.new" ||
+      command === "rightPanel.new" ||
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||

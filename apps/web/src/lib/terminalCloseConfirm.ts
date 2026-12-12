@@ -1,6 +1,7 @@
 import { msg, plural, part } from "gt-react";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
+import { readLocalApi } from "~/localApi";
 import { m } from "~/i18n/messages";
 import { requestConfirmDialog } from "~/confirmDialog";
 
@@ -13,9 +14,10 @@ export function isTerminalCloseConfirmPending(view: Window): boolean {
 
 export async function confirmTerminalClose(
   labels: readonly [string, ...string[]],
-  view: Window = window,
+  view?: Window,
 ): Promise<boolean> {
-  pendingConfirmations.set(view, (pendingConfirmations.get(view) ?? 0) + 1);
+  const owner = view ?? globalThis.window;
+  pendingConfirmations.set(owner, (pendingConfirmations.get(owner) ?? 0) + 1);
   try {
     let shouldConfirm = true;
     try {
@@ -24,40 +26,39 @@ export async function confirmTerminalClose(
     } catch {
       // If saved settings cannot be read, keep the destructive confirmation.
     }
-    if (view.closed) return false;
+    if (owner?.closed) return false;
     if (!shouldConfirm) return true;
-    return (
-      (await requestConfirmDialog(
-        labels.length === 1
-          ? [
-              m(msg`Close "${{ label: labels[0] }}"?`),
-              m(msg("This ends its shell and anything running in it, and clears its history.")),
-            ].join("\n")
-          : [
-              m(
-                msg`Close ${plural(
-                  { count: labels.length },
-                  {
-                    one: part`${{ count: labels.length }} terminal`,
-                    other: part`${{ count: labels.length }} terminals`,
-                  },
-                )}?`,
+    const message =
+      labels.length === 1
+        ? [
+            m(msg`Close "${{ label: labels[0] }}"?`),
+            m(msg("This ends its shell and anything running in it, and clears its history.")),
+          ].join("\n")
+        : [
+            m(
+              msg`Close ${plural(
+                { count: labels.length },
+                {
+                  one: part`${{ count: labels.length }} terminal`,
+                  other: part`${{ count: labels.length }} terminals`,
+                },
+              )}?`,
+            ),
+            m(
+              msg(
+                "This ends their shells and anything running in them, and clears their histories.",
               ),
-              m(
-                msg(
-                  "This ends their shells and anything running in them, and clears their histories.",
-                ),
-              ),
-            ].join("\n"),
-        { variant: "destructive" },
-        view,
-      )) ?? false
-    );
+            ),
+          ].join("\n");
+    const answer = view
+      ? requestConfirmDialog(message, { variant: "destructive" }, view)
+      : readLocalApi()?.dialogs.confirm(message, { variant: "destructive" });
+    return (await answer) ?? false;
   } catch {
     return false;
   } finally {
-    const remaining = pendingConfirmations.get(view)! - 1;
-    if (remaining === 0) pendingConfirmations.delete(view);
-    else pendingConfirmations.set(view, remaining);
+    const remaining = pendingConfirmations.get(owner)! - 1;
+    if (remaining === 0) pendingConfirmations.delete(owner);
+    else pendingConfirmations.set(owner, remaining);
   }
 }

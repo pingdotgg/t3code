@@ -255,7 +255,7 @@ describe("IssueDetailPanel", () => {
         <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
       );
       await expect
-        .element(page.getByRole("heading", { level: 2, name: /إصلاح تحميل الصور/ }))
+        .element(page.getByRole("heading", { level: 1, name: /إصلاح تحميل الصور/ }))
         .toHaveAttribute("dir", "rtl");
     } finally {
       (detail as { title: string }).title = title;

@@ -129,6 +129,7 @@ import {
 export { surfaceShortcutActionForKey } from "./SurfaceLauncher";
 
 export interface RightPanelTabsHandle {
+  openAddSurfaceMenu: () => void;
   closeSelectedTabs: () => boolean;
 }
 
@@ -936,6 +937,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const selectedIds = selectedSurfaces.map((surface) => surface.id);
   const clearSelection = useStableCallback(() => setSelection(null));
   useImperativeHandle(ref, () => ({
+    openAddSurfaceMenu: () => setAddSurfaceMenuOpen(true),
     closeSelectedTabs: () => {
       if (!hasSelection) return false;
       props.onCloseSelectedSurfaces(selectedSurfaces);

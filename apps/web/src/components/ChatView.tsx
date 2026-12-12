@@ -81,7 +81,7 @@ import {
 } from "./chat/preparingComposerImages";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
-import { useChatShortcuts } from "./chat/useChatShortcuts";
+import { useChatShortcuts, type ChatShortcutHandler } from "./chat/useChatShortcuts";
 import { useChatBannerLane } from "./chat/ChatBannerLane";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
@@ -3475,6 +3475,18 @@ export default function ChatView(props: ChatViewProps) {
     }
   });
 
+  const closePopoutTab: ChatShortcutHandler = ({ event }) => {
+    if (!activeThreadRef || !rightPanelOpen) return false;
+    if (event.repeat || panelTabsRef.current?.closeSelectedTabs()) return;
+    if (activeRightPanelSurface)
+      void closeThreadSurface(activeThreadRef, activeRightPanelSurface.id);
+    else toggleSidePane();
+  };
+  const openPopoutTabMenu: ChatShortcutHandler = ({ event }) => {
+    if (!rightPanelOpen || !panelTabsRef.current) return false;
+    if (!event.repeat) panelTabsRef.current.openAddSurfaceMenu();
+  };
+
   useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
@@ -3495,13 +3507,10 @@ export default function ChatView(props: ChatViewProps) {
       ...(poppedOut
         ? {
             "rightPanel.toggleMaximized": toggleMaximized,
-            "rightPanel.close": ({ event }) => {
-              if (!activeThreadRef || !rightPanelOpen) return false;
-              if (event.repeat || panelTabsRef.current?.closeSelectedTabs()) return;
-              if (activeRightPanelSurface)
-                void closeThreadSurface(activeThreadRef, activeRightPanelSurface.id);
-              else toggleSidePane();
-            },
+            "rightPanel.close": closePopoutTab,
+            "tab.close": closePopoutTab,
+            "rightPanel.new": openPopoutTabMenu,
+            "tab.new": openPopoutTabMenu,
           }
         : {}),
       ...threadLifecycleShortcuts,

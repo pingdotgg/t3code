@@ -90,8 +90,8 @@ function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
         state={state}
         stateLabel
       />
-      <WorkItemPreviewCardTitle>
-        <bdi dir={textDirection(detail.title)}>{detail.title}</bdi>
+      <WorkItemPreviewCardTitle dir={textDirection(detail.title)}>
+        {detail.title}
       </WorkItemPreviewCardTitle>
       <WorkItemPreviewCardAuthor
         actor={detail.author}
