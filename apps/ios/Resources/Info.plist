@@ -25,7 +25,7 @@
         </dict>
     </dict>
     <key>UIBackgroundModes</key><array><string>audio</string></array>
-    <key>UILaunchScreen</key><dict/>
+    <key>UILaunchStoryboardName</key><string>LaunchScreen</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UISupportedInterfaceOrientations</key>
     <array>

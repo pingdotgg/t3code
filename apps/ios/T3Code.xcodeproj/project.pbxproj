@@ -10,6 +10,7 @@
 		039BEF14C0042967917A4B0C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A54801C33EDEAED454102CF9 /* Assets.xcassets */; };
 		20B475925811560CEABA5D44 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF95A41B5BA111371975632E /* ShareViewController.swift */; };
 		309F30DEAF94B21035BAD9F0 /* TerminalTextSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */; };
+		36CEF8ECBABE5A4316BFD6DC /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = C72109182A8F55CA6C47ADC7 /* LaunchScreen.storyboard */; };
 		44744B01E611DD00DE2E02A6 /* ghostty-vt.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */; };
 		517BC3102D7F4452F4C3A9AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A54801C33EDEAED454102CF9 /* Assets.xcassets */; };
 		594279FC43533BB7114FF410 /* AgentStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 556B4D707C2AFA9A19F0473F /* AgentStatusView.swift */; };
@@ -18,6 +19,7 @@
 		81020F9D5736A8306A1F4F4C /* TerminalTextSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */; };
 		898E85CF7D88CCBF22205647 /* t3-black-web-icon-512x512.png in Resources */ = {isa = PBXBuildFile; fileRef = FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */; };
 		8BE51E30F337CDC2CA963E93 /* VTTerminalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */; };
+		8EB4D79B53D5F0D700D8397A /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = C72109182A8F55CA6C47ADC7 /* LaunchScreen.storyboard */; };
 		A240A80B20C33E83FAE98BCE /* LiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F34844028DEF8E311A127FA /* LiveActivity.swift */; };
 		A2C74D2DADEE3C976EFFEA8E /* ClerkKit in Frameworks */ = {isa = PBXBuildFile; productRef = 30B95289916206D383796EC1 /* ClerkKit */; };
 		A3922F197E91FE59C957B7DE /* ghostty-vt.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */; };
@@ -81,6 +83,7 @@
 		AA4C5728CFFBAF7D9BDD43F1 /* T3CodeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = T3CodeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC416987D26CF26968D15432 /* T3CodePersonal.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = T3CodePersonal.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalTextSelectionViewController.swift; sourceTree = "<group>"; };
+		C72109182A8F55CA6C47ADC7 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		DF95A41B5BA111371975632E /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "t3-black-web-icon-512x512.png"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -235,6 +238,7 @@
 			isa = PBXGroup;
 			children = (
 				A54801C33EDEAED454102CF9 /* Assets.xcassets */,
+				C72109182A8F55CA6C47ADC7 /* LaunchScreen.storyboard */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -417,6 +421,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				039BEF14C0042967917A4B0C /* Assets.xcassets in Resources */,
+				36CEF8ECBABE5A4316BFD6DC /* LaunchScreen.storyboard in Resources */,
 				898E85CF7D88CCBF22205647 /* t3-black-web-icon-512x512.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -426,6 +431,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				517BC3102D7F4452F4C3A9AA /* Assets.xcassets in Resources */,
+				8EB4D79B53D5F0D700D8397A /* LaunchScreen.storyboard in Resources */,
 				61BA4F51292D920853EFAC4D /* t3-black-web-icon-512x512.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

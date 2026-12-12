@@ -34,6 +34,8 @@ targetTemplates:
         type: syncedFolder
       - path: Resources/Assets.xcassets
         buildPhase: resources
+      - path: Resources/LaunchScreen.storyboard
+        buildPhase: resources
       - path: ../../assets/prod/t3-black-web-icon-512x512.png
         buildPhase: resources
       - ../mobile/modules/t3-terminal/ios/VTTerminalViewport.swift
