@@ -2254,3 +2254,6 @@
 " · Outdated" = " · 古い内容";
 " · Resolved" = " · 解決済み";
 "Remote default branch unknown." = "リモートのデフォルトブランチは不明です。";
+"Not opened" = "未表示";
+"Opened" = "表示済み";
+"Unopened diffs" = "未表示の差分";

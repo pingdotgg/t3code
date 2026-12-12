@@ -2254,3 +2254,6 @@
 " · Outdated" = " · Desatualizado";
 " · Resolved" = " · Resolvido";
 "Remote default branch unknown." = "Branch padrão do repositório remoto desconhecida.";
+"Not opened" = "Não aberto";
+"Opened" = "Aberto";
+"Unopened diffs" = "Diferenças não abertas";

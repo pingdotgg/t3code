@@ -2254,3 +2254,6 @@
 " · Outdated" = " · 已过时";
 " · Resolved" = " · 已解决";
 "Remote default branch unknown." = "远程仓库的默认分支未知。";
+"Not opened" = "未打开";
+"Opened" = "已打开";
+"Unopened diffs" = "未打开的差异";

@@ -5,19 +5,17 @@ import UIKit
 private struct PatchText: Sendable {
     var text = ""
     var starts: [[Int]] = []
-    var partial = false
+    var warning: String?
 
     @concurrent static func make(_ files: [GitPatch]) async -> Self? {
-        var result = Self()
+        var result = Self(warning: GitPatch.Coverage.preview(files).warning)
         var offset = 0
         for file in files {
-            result.partial = result.partial || file.isPartial
             var section: [Int] = []
             section.reserveCapacity(file.lines.count)
             for line in file.lines {
                 guard !Task.isCancelled else { return nil }
                 let row = GitLineCell.preview(line)
-                if row.clipped { result.partial = true }
                 let text = row.text.dropFirst(row.indent)
                 section.append(offset)
                 result.text.append(contentsOf: text)
@@ -62,7 +60,7 @@ final class GitDiffFind: FindBar {
     private(set) var searching: Task<Void, Never>?
     private(set) var hit: Hit?
     var following = false
-    override var showsPart: Bool { text?.partial == true }
+    override var showsPart: Bool { text?.warning != nil }
 
     init(columns: DiffColumns) {
         self.columns = columns
@@ -135,7 +133,7 @@ final class GitDiffFind: FindBar {
 
     private func showResult() {
         let count = matches?.count ?? 0
-        showCount(index: current + 1, total: count, part: showsPart ? String(localized: "Partial diff") : nil)
+        showCount(index: current + 1, total: count, part: text?.warning)
         superview?.setNeedsLayout()
         guard let matches, let text, count > 0 else { return }
         if let hit { columns?.cell(at: hit.path)?.showMatch(nil) }

@@ -2254,3 +2254,6 @@
 " · Outdated" = " · Inaktuell";
 " · Resolved" = " · Löst";
 "Remote default branch unknown." = "Fjärrarkivets standardgren är okänd.";
+"Not opened" = "Ej öppnad";
+"Opened" = "Öppnad";
+"Unopened diffs" = "Oöppnade diffar";

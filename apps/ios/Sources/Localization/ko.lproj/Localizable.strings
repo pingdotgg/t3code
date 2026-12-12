@@ -2254,3 +2254,6 @@
 " · Outdated" = " · 오래됨";
 " · Resolved" = " · 해결됨";
 "Remote default branch unknown." = "원격 저장소의 기본 브랜치를 알 수 없습니다.";
+"Not opened" = "열지 않음";
+"Opened" = "열어 봄";
+"Unopened diffs" = "열지 않은 변경 내역";

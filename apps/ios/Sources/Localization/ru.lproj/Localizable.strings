@@ -2254,3 +2254,6 @@
 " · Outdated" = " · Устарело";
 " · Resolved" = " · Решено";
 "Remote default branch unknown." = "Основная ветка удалённого репозитория неизвестна.";
+"Not opened" = "Не открыто";
+"Opened" = "Открыто";
+"Unopened diffs" = "Неоткрытые сравнения";

@@ -39,7 +39,8 @@ struct GitCommitFile: Sendable {
     var replacesStaged: Bool?
     var insertions: Int?
     var deletions: Int?
-    var partial = Set<Patch>()
+    // Only an opened, version-checked patch has a coverage record.
+    var coverage: [Patch: GitPatch.Coverage] = [:]
 
     var counts: String? {
         guard let insertions, let deletions, insertions > 0 || deletions > 0 else { return nil }
@@ -256,6 +257,7 @@ final class GitCommitReview: UIViewController {
     private var patch: UIViewController?
     let button = UIButton(configuration: .filled())
     private let noticeArea = UIScrollView()
+    private var flashNotice = false
     private let warning = promptLabel("", style: .footnote, color: .warningInk)
     private var performAction: (() -> Void)?
 
@@ -301,6 +303,10 @@ final class GitCommitReview: UIViewController {
             noticeArea.frame = CGRect(x: button.frame.minX, y: top, width: width, height: visible)
             warning.frame = CGRect(x: 0, y: 0, width: width, height: full)
             noticeArea.contentSize = warning.bounds.size
+            if flashNotice, full > visible, view.window != nil {
+                flashNotice = false
+                noticeArea.flashScrollIndicators()
+            }
         }
         (patch ?? list).view.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: max(0, top - 8 - safe.minY))
     }
@@ -337,11 +343,11 @@ final class GitCommitReview: UIViewController {
             return
         }
         preview.revisionLabel = change.version
-        let partial = review.patches.contains(where: \.partialReview)
+        let partial = review.patches.contains(where: \.isPartial)
         let notice = partial ? String(localized: "Partial diff. Review the full change in Terminal.")
             : String(localized: "The file on disk stays unchanged.")
         setAction(change.title, notice: notice, informational: !partial) { perform(change) }
-        preview.onPartialChange = { [weak self] partial in self?.button.isEnabled = !partial }
+        preview.onCoverageChange = { [weak self] coverage in self?.button.isEnabled = coverage == .opened }
     }
 
     func setAction(_ title: String, enabled: Bool = false, notice: String? = nil,
@@ -351,7 +357,7 @@ final class GitCommitReview: UIViewController {
         noticeArea.isHidden = notice == nil
         noticeArea.contentOffset = .zero
         viewIfLoaded?.setNeedsLayout()
-        button.accessibilityHint = notice
+        flashNotice = notice != nil
         button.configuration?.title = title
         button.isEnabled = enabled
         performAction = perform
@@ -422,7 +428,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
                 let key = Data(files[index].path.utf8)
                 guard let prior = selected[key] else { continue }
                 if prior.version != files[index].version { updated.insert(key) }
-                else { files[index].partial = prior.partial }
+                else if prior.version != nil { files[index].coverage = prior.coverage }
             }
         } else {
             included = IndexSet(integersIn: files.indices)
@@ -527,7 +533,8 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             config.text = visibleApprovalText(path)
             let notes = [
                 updated.contains(Data(path.utf8)) ? String(localized: "Updated") : nil,
-                !file.partial.isEmpty ? String(localized: "Partial diff") : nil,
+                file.coverage.values.contains(.partial) ? String(localized: "Partial diff") :
+                    file.coverage.values.contains(.shortened) ? String(localized: "Long lines shortened") : nil,
                 file.replacesStaged == true ? String(localized: "Separate staged changes") : nil,
             ].compactMap { $0 }
             if !notes.isEmpty {
@@ -646,13 +653,12 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         guard !busy, let preview, let nav = navigationController, nav.topViewController === review else { return }
         let diff = preview(file, kind)
         diff.onVersionMismatch = { [weak self] in self?.selectionChanged() }
-        diff.onPartialChange = { [weak self, weak review, weak nav] partial in
+        diff.onCoverageChange = { [weak self, weak review, weak nav] coverage in
             guard let self, let review, self.review === review, let nav, !busy, !needsReview,
                   let index = included.first(where: {
                       self.files[$0].path.utf8.elementsEqual(file.path.utf8) && self.files[$0].version == file.version
-                  }), files[index].partial.contains(kind) != partial else { return }
-            if partial { files[index].partial.insert(kind) }
-            else { files[index].partial.remove(kind) }
+                  }), files[index].coverage[kind] != coverage, files[index].coverage[kind] != .opened else { return }
+            files[index].coverage[kind] = coverage
             tableView.reloadRows(at: [IndexPath(row: index + 1, section: 1)], with: .none)
             showReview(review, in: nav)
         }
@@ -692,14 +698,16 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         }
         func fileRow(_ file: GitCommitFile, _ kind: GitCommitFile.Patch) -> SettingsList.Row {
             let path = visibleApprovalText(file.path)
+            let coverage = file.coverage[kind]
+            let status = coverage.map { $0.warning ?? String(localized: "Opened") } ?? String(localized: "Not opened")
             let notes = [
-                file.partial.contains(kind) ? String(localized: "Partial diff") : nil,
+                preview == nil ? nil : status,
                 kind == .proposed && updated.contains(Data(file.path.utf8)) ? String(localized: "Updated") : nil,
                 kind == .proposed ? file.counts : nil,
             ].compactMap { $0 }
             let detail = notes.isEmpty ? nil : notes.joined(separator: " · ")
             guard preview != nil else { return SettingsList.Row(path, detail: detail) }
-            return SettingsList.Row(path, detail: detail, color: file.partial.contains(kind) ? .warningInk : .label,
+            return SettingsList.Row(path, detail: detail, color: coverage?.warning == nil ? .label : .warningInk,
                                     accessory: .disclosure) { [weak self] in
                 self?.openPatch(file, kind)
             }
@@ -736,12 +744,19 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
                 footer: String(localized: "This replaces the staged edits. To commit those edits instead, choose Commit staged changes.")))
         }
         let notice: String?
-        if draft.files.contains(where: { $0.partial.contains(.staged) }) {
+        let unopened = draft.files.count { $0.coverage[.proposed] == nil } + separate.count { $0.coverage[.staged] == nil }
+        var informational = false
+        if separate.contains(where: { $0.coverage[.staged] == .partial }) {
             notice = String(localized: "Partial diff. This replaces unseen staged changes.")
-        } else if draft.files.contains(where: { $0.partial.contains(.proposed) }) {
+        } else if draft.files.contains(where: { $0.coverage[.proposed] == .partial }) {
             notice = String(localized: "Partial diff. This commits all selected changes.")
+        } else if draft.files.contains(where: { $0.coverage.values.contains(.shortened) }) {
+            notice = String(localized: "Long lines shortened") + " · " + String(localized: "View as text")
+        } else if preview != nil, unopened > 0 {
+            notice = String(localized: "Unopened diffs") + " · " + unopened.formatted()
+            informational = true
         } else { notice = nil }
-        page.setAction(action.title, enabled: separate.isEmpty, notice: notice) { [weak self, weak nav, weak page] in
+        page.setAction(action.title, enabled: separate.isEmpty, notice: notice, informational: informational) { [weak self, weak nav, weak page] in
             guard let self, !busy, !needsReview, let nav, let page, review === page,
                   nav.topViewController === page, !nav.isBeingDismissed, separate.isEmpty || page.list.approved else { return }
             var confirmed = draft

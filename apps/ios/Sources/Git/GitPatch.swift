@@ -70,7 +70,22 @@ struct GitPatch: Sendable {
     var isPartial = false
     var canExpand = false
     private(set) var textForLongLines: Substring?
-    var partialReview: Bool { isPartial || textForLongLines != nil }
+    enum Coverage: Sendable {
+        case partial, shortened, opened
+
+        var warning: String? {
+            switch self {
+            case .partial: String(localized: "Partial diff")
+            case .shortened: String(localized: "Long lines shortened")
+            case .opened: nil
+            }
+        }
+
+        static func preview(_ files: [GitPatch]) -> Self {
+            if files.contains(where: \.isPartial) { return .partial }
+            return files.contains { $0.textForLongLines != nil } ? .shortened : .opened
+        }
+    }
 
     // Keep the exact text for Find, including any differences past the cell limit.
     mutating func keepLongLines(in source: Substring) {

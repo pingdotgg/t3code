@@ -2254,3 +2254,6 @@
 " · Outdated" = " · Obsolète";
 " · Resolved" = " · Résolu";
 "Remote default branch unknown." = "Branche par défaut du dépôt distant inconnue.";
+"Not opened" = "Non ouvert";
+"Opened" = "Ouvert";
+"Unopened diffs" = "Diffs non ouverts";

@@ -2254,3 +2254,6 @@
 " · Outdated" = " · Veraltet";
 " · Resolved" = " · Erledigt";
 "Remote default branch unknown." = "Standardbranch des Remotes unbekannt.";
+"Not opened" = "Nicht geöffnet";
+"Opened" = "Geöffnet";
+"Unopened diffs" = "Ungeöffnete Diffs";

@@ -2254,3 +2254,6 @@
 " · Outdated" = " · Desactualizado";
 " · Resolved" = " · Resuelto";
 "Remote default branch unknown." = "Se desconoce la rama predeterminada del remoto.";
+"Not opened" = "Sin abrir";
+"Opened" = "Abierto";
+"Unopened diffs" = "Diferencias sin abrir";
