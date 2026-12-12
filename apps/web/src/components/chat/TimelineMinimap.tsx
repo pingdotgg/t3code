@@ -227,13 +227,14 @@ export function TimelineMinimap({
               const activeDistance =
                 activeMarkIndex === null ? null : Math.abs(index - activeMarkIndex);
               return (
-                // Draw strips with 1px borders instead of background+height: browsers snap
-                // border-width once globally rather than rounding each box's top/bottom
-                // independently, avoiding uneven bar thickness under fractional zoom.
+                // Pills are two borders on a zero-height box: border widths snap to whole
+                // device pixels, so every strip is equally thick under fractional zoom, where
+                // a filled box's edges round per strip. Animates only transform and opacity
+                // because scrolling and the hover fisheye restyle many strips at once.
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "pointer-events-none absolute left-0 h-[2px] w-6 origin-left -translate-y-1/2 transition-transform duration-150 before:absolute before:inset-x-0 before:top-0 before:h-0 before:rounded-full before:border after:absolute after:inset-x-0 after:top-0 after:h-0 after:rounded-full after:border after:border-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
+                    "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 transition-transform duration-150 before:absolute before:inset-x-0 before:top-0 before:h-0 before:rounded-full before:border after:absolute after:inset-x-0 after:top-0 after:h-0 after:rounded-full after:border after:border-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
                     activeDistance === 0
                       ? "before:border-muted-foreground/60"
                       : "before:border-muted-foreground/25",
