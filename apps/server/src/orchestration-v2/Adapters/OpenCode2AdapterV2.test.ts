@@ -3677,6 +3677,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     servers: ReadonlyArray<string>,
     disabledSkills: ReadonlyArray<string>,
     stale: ReadonlyArray<string> = [],
+    shadowed: ReadonlyArray<{ action: string; resource: string; effect: string }> = [],
   ) =>
     out("session.update", {
       sessionID: SESSION,
@@ -3694,6 +3695,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
             effect: "deny",
           })),
         ].toSorted((left, right) => left.action.length - right.action.length),
+        ...shadowed,
         ...disabledSkills.map((name) => ({ action: "skill", resource: name, effect: "deny" })),
       ],
     });
@@ -3704,6 +3706,23 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       config: { type: "remote", url: `https://${server}.example/mcp` },
     }),
     reply("mcp.add", null),
+  ];
+  const listMcp = (
+    entries: ReadonlyArray<
+      | string
+      | {
+          readonly name: string;
+          readonly status: { readonly status: "failed"; readonly error: string };
+        }
+    >,
+  ) => [
+    out("mcp.list", { "location[directory]": WORK }),
+    reply("mcp.list", {
+      location: { directory: WORK },
+      data: entries.map((entry) =>
+        typeof entry === "string" ? { name: entry, status: { status: "connected" } } : entry,
+      ),
+    }),
   ];
   const removeUserMcp = (server: string) =>
     out("mcp.remove", { server: userMcpName(server), "location[directory]": WORK });
@@ -3728,6 +3747,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           reply("session.update", null),
           ...addUserMcp("docs"),
           ...addUserMcp("docs_wiki"),
+          ...listMcp([userMcpName("docs"), userMcpName("docs_wiki")]),
           out("session.instructions.entry.put", {
             sessionID: SESSION,
             key: "t3-code",
@@ -3742,6 +3762,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           removeUserMcp("docs_wiki"),
           reply("mcp.remove", { status: 500, body: { message: "busy" } }),
           ...addUserMcp("docs"),
+          ...listMcp([userMcpName("docs"), userMcpName("docs_wiki")]),
           ...prompt,
           // An external server keeps its MCP servers while T3's event stream reconnects.
           ...reconnected({}, "succeeded"),
@@ -3749,6 +3770,9 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           reply("mcp.remove", null),
           // Idle Location eviction may have dropped an unchanged server.
           ...addUserMcp("docs"),
+          ...listMcp([userMcpName("docs")]),
+          userToolRules(["docs"], ["grill-me"]),
+          reply("session.update", null),
           ...prompt,
           succeeded,
           // A removal that fails on unload is retried when the session closes.
@@ -3774,6 +3798,98 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         yield* Fiber.join(started);
         assert.equal((yield* Fiber.join(terminal))?.status, "completed");
       }
+      yield* runtime.unloadThread!({ providerThread: thread });
+    }),
+  );
+
+  it.effect("hides the user's own OpenCode MCP server behind T3's connected copy", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      const configured = ["browse", "docs", "opencode", "offline"];
+      const kept = ["docs", "opencode", "offline"];
+      yield* setUserTools(configured, []);
+      const prompt = [
+        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+        promptAccepted,
+      ];
+      const succeeded = event("session.execution.succeeded", { sessionID: SESSION });
+      const runtime = yield* openCode2ReplayRuntime(
+        [
+          ...opening,
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo()),
+          ...noOpenRequests,
+          userToolRules(configured, []),
+          reply("session.update", null),
+          // Without a listing T3 cannot tell its copy connected, so both stay visible.
+          ...configured.flatMap((name) => addUserMcp(name)),
+          out("mcp.list", { "location[directory]": WORK }),
+          reply("mcp.list", { status: 500, body: { message: "busy" } }),
+          out("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          reply("session.instructions.entry.put", null),
+          ...prompt,
+          succeeded,
+          // Only browse is hidden: `docs_*` would also hide docs.wiki, `opencode_*` OpenCode's
+          // own actions, and offline's copy did not connect.
+          ...configured.flatMap((name) => addUserMcp(name)),
+          ...listMcp([
+            "browse",
+            "docs",
+            "docs.wiki",
+            "opencode",
+            "offline",
+            userMcpName("browse"),
+            userMcpName("docs"),
+            userMcpName("opencode"),
+            {
+              name: userMcpName("offline"),
+              status: { status: "failed" as const, error: "Connection refused" },
+            },
+          ]),
+          userToolRules(
+            configured,
+            [],
+            [],
+            [{ action: "browse_*", resource: "*", effect: "deny" }],
+          ),
+          reply("session.update", null),
+          ...prompt,
+          succeeded,
+          // Settings drop browse: the session gets its own back before T3's copy goes, and a
+          // failed write stops the turn there.
+          userToolRules(kept, [], ["browse"]),
+          reply("session.update", { status: 500, body: { message: "busy" } }),
+          // Until the session has its browse back, T3's copies stay: unload leaves the thread loaded.
+          userToolRules(kept, [], ["browse"]),
+          reply("session.update", { status: 500, body: { message: "busy" } }),
+          // Shutdown retries, and removes T3's copies only once the session has browse back.
+          userToolRules(kept, [], ["browse"]),
+          reply("session.update", null),
+          ...configured.map(removeUserMcp),
+          ...configured.map(() => reply("mcp.remove", null)),
+        ],
+        { external: true },
+      );
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      for (let turn = 0; turn < 2; turn++) {
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(started);
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }
+      yield* setUserTools(kept, []);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runtime.startTurn(turnInput(thread)))));
       yield* runtime.unloadThread!({ providerThread: thread });
     }),
   );
