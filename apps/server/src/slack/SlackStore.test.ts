@@ -704,7 +704,9 @@ test("clears the copy when another account claims it and keeps it for the same a
     const nothing = { people: 0, messages: 0, sync: false, reads: 0, loadedAt: false };
 
     yield* fill;
+    assert.isFalse(yield* store.hasOwner);
     assert.isTrue(yield* store.claimOwner(ada));
+    assert.isTrue(yield* store.hasOwner);
     assert.deepEqual(yield* held, { ...nothing, people: 1, loadedAt: true });
 
     yield* fill;

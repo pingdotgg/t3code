@@ -98,6 +98,8 @@ export interface SlackStoreShape {
   ) => Effect.Effect<ReadonlyMap<string, SlackStoredPerson>, SlackStoreError>;
   readonly directoryLoadedAt: Effect.Effect<Option.Option<number>, SlackStoreError>;
   readonly setDirectoryLoadedAt: (at: number) => Effect.Effect<void, SlackStoreError>;
+  /** Whether `claimOwner` has ever run on this database. */
+  readonly hasOwner: Effect.Effect<boolean, SlackStoreError>;
   readonly upsertConversations: (
     conversations: ReadonlyArray<SlackStoredConversation>,
   ) => Effect.Effect<void, SlackStoreError>;
@@ -530,6 +532,11 @@ const make = Effect.gen(function* () {
     directoryLoadedAt: loadedAtRow(undefined).pipe(
       Effect.map(Option.map((row) => row.value)),
       Effect.mapError(sqlOrDecodeError("readSlackDirectoryLoadedAt")),
+    ),
+
+    hasOwner: ownerRow(undefined).pipe(
+      Effect.map(Option.isSome),
+      Effect.mapError(sqlOrDecodeError("readSlackOwner")),
     ),
 
     setDirectoryLoadedAt: Effect.fn("SlackStore.setDirectoryLoadedAt")(

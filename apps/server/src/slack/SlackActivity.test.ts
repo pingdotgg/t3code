@@ -2697,6 +2697,59 @@ describe("SlackActivity local copy", () => {
     }),
   );
 
+  it.effect(
+    "forgets a conversation's history sync when its refresh is dropped from a full queue",
+    () =>
+      Effect.gen(function* () {
+        const first = yield* heldRead();
+        const second = yield* heldRead();
+        const { slack, connection } = yield* connected({
+          seed: (store) =>
+            store
+              .upsertMessages([storedMessage({ channelId: DEPLOYS, ts: TS_B, text: "before" })])
+              .pipe(
+                Effect.andThen(
+                  store.setHistorySync(
+                    { channelId: DEPLOYS, threadTs: null },
+                    { syncedAt: 0, oldestTs: "0.000000", complete: true, newestSyncedTs: TS_B },
+                  ),
+                ),
+              ),
+          handlers: {
+            slack_get_channel_history: ({ channel_id }) =>
+              channel_id === DM_BEN
+                ? first.hold(messageIn(TS_A))
+                : channel_id === INCIDENTS
+                  ? second.hold(messageIn(TS_B))
+                  : Effect.succeed(messageIn(TS_C)),
+          },
+        });
+        yield* slack.play(connection, [
+          trigger("Ev1", { channel: DM_BEN, ts: TS_A }),
+          trigger("Ev2", { channel: INCIDENTS, ts: TS_B }),
+        ]);
+        yield* Deferred.await(first.started);
+        yield* Deferred.await(second.started);
+        yield* slack.play(
+          connection,
+          Array.from({ length: 70 }, (_, index) =>
+            trigger(`Ef${index}`, { channel: DM_SLACKBOT, ts: `${1799990000 + index}.000100` }),
+          ),
+        );
+        yield* slack.play(connection, [
+          trigger("Eedit", { kind: "message_changed", channel: DEPLOYS, ts: TS_B }),
+        ]);
+
+        const syncRow = slack.localCopy.historySync({ channelId: DEPLOYS, threadTs: null });
+        for (let window = 0; window < 50 && Option.isSome(yield* syncRow); window++) {
+          yield* TestClock.adjust(CHANGE_WINDOW);
+        }
+        expect(Option.isNone(yield* syncRow)).toBe(true);
+        yield* Deferred.succeed(first.open, undefined);
+        yield* Deferred.succeed(second.open, undefined);
+      }),
+  );
+
   it.effect.each([
     { name: "a new message Slack cannot serve", reason: "unavailable", edit: false },
     { name: "a new message Slack refuses", reason: "not-found", edit: false },

@@ -937,15 +937,18 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     });
 
     // Refreshes have their own queue and permits, so a busy channel cannot hold up mention and DM
-    // handling. A full queue drops the refresh; the next list or reader refresh picks it up.
+    // handling. A full queue drops the refresh and forgets the conversation's history sync, so its
+    // next read fetches the newest page again; the contiguous mark alone would never refetch an edit.
     const refreshes = yield* Queue.dropping<{
       readonly trigger: SlackTrigger;
       readonly ticket: Ticket;
     }>(LOCAL_COPY_REFRESH_BACKLOG);
     const refreshPermits = yield* Semaphore.make(READ_CONCURRENCY);
+    let overflowing = false;
     yield* Queue.take(refreshes).pipe(
       Effect.flatMap(({ trigger, ticket }) =>
         Effect.gen(function* () {
+          overflowing = false;
           yield* refreshPermits.take(1);
           yield* FiberSet.run(readers)(
             readAndApply(trigger, undefined, ticket).pipe(
@@ -975,7 +978,17 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       const key = slackMessageKey(channel, ts);
       const ticket = fence.issue(key);
       const queued = yield* Queue.offer(refreshes, { trigger, ticket });
-      if (!queued) fence.settle(key);
+      if (queued) return;
+      fence.settle(key);
+      if (!overflowing) {
+        overflowing = true;
+        yield* Effect.logWarning("Slack local copy refreshes are backed up; dropping them", {
+          channel,
+        });
+      }
+      yield* localCopy
+        .clearHistorySync({ channelId: channel, threadTs: replyThreadTs(trigger) ?? null })
+        .pipe(Effect.ignoreCause({ log: true }));
     });
 
     const dispatchTrigger = Effect.fnUntraced(function* (trigger: SlackTrigger) {

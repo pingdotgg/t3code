@@ -347,7 +347,7 @@ describe("SlackSender", () => {
           expect(setup.reads).toEqual([
             [
               "slack_get_channel_history",
-              { channel_id: DM, oldest: "1700000040.000000", limit: 10 },
+              { channel_id: DM, oldest: "1700000095.000000", limit: 10 },
             ],
           ]);
           expect((yield* topLevel(DM)).map(({ ts, userId }) => [ts, userId])).toEqual([
@@ -459,7 +459,7 @@ describe("SlackSender", () => {
         expect(setup.reads).toEqual([
           [
             "slack_get_thread_replies",
-            { channel_id: CHANNEL, thread_ts: THREAD, oldest: "1700000040.000000", limit: 10 },
+            { channel_id: CHANNEL, thread_ts: THREAD, oldest: "1700000095.000000", limit: 10 },
           ],
         ]);
         expect((yield* allEntries).threads).toEqual([
@@ -479,6 +479,15 @@ describe("SlackSender", () => {
             { ts: "1700000101.000001", user: OTHER, text: "Looks good" },
             { ts: "1700000101.000002", user: ME, text: "Looks good!" },
           ],
+        })) satisfies Respond,
+      reads: 1,
+    },
+    {
+      name: "the only matching message was posted before the send began",
+      identity: me,
+      respond: (() =>
+        Effect.succeed({
+          messages: [{ ts: "1700000070.000001", user: ME, text: "Looks good" }],
         })) satisfies Respond,
       reads: 1,
     },

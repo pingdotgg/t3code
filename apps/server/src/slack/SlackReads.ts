@@ -81,6 +81,7 @@ const MAX_NEWER_PAGES = 5;
 const THREAD_READ_SCAN = 50;
 const CONVERSATION_FRESH_MS = 10 * 60_000;
 const READER_FRESH_MS = 30_000;
+const CLAIM_WAIT = "3 seconds";
 const DAY_MS = 24 * 60 * 60_000;
 const LOCAL_CURSOR_PREFIX = "local:";
 /** A history sync whose window reaches back to this has stored the whole conversation. */
@@ -310,6 +311,7 @@ export const make = Effect.gen(function* () {
     tabs: { dms: idleTab, threads: idleTab, channels: idleTab },
   });
   const conversationSyncs = yield* Ref.make<ReadonlySet<string>>(new Set());
+  const claimed = yield* Deferred.make<void>();
 
   const local = <A>(effect: Effect.Effect<A, SlackStoreError>) =>
     effect.pipe(
@@ -318,6 +320,13 @@ export const make = Effect.gen(function* () {
           new SlackError({ reason: "failed", message: "Slack's local copy failed.", cause }),
       ),
     );
+
+  // The identity reaches `setIdentity` only after the store has claimed the copy for it, so a copy
+  // left by another account is never served while the stream is still connecting.
+  const trustsLocalCopy = Effect.fnUntraced(function* () {
+    if ((yield* Deferred.isDone(claimed)) || !(yield* local(store.hasOwner))) return true;
+    return Option.isSome(yield* Deferred.await(claimed).pipe(Effect.timeoutOption(CLAIM_WAIT)));
+  });
 
   const teamId = Ref.get(state).pipe(Effect.map(({ current }) => current?.teamId));
   const myUserId = Ref.get(state).pipe(
@@ -738,7 +747,7 @@ export const make = Effect.gen(function* () {
   }: SlackListInput) {
     const { epoch, tabs } = yield* Ref.get(state);
     let stored = yield* local(store.listEntries(tab));
-    if (Option.isNone(stored.fetchedAt) || tabs[tab].mustAwait) {
+    if (Option.isNone(stored.fetchedAt) || tabs[tab].mustAwait || !(yield* trustsLocalCopy())) {
       yield* Deferred.await(yield* startRefresh(tab));
       stored = yield* local(store.listEntries(tab));
     }
@@ -1098,16 +1107,21 @@ export const make = Effect.gen(function* () {
     if (now - sync.value.syncedAt >= READER_FRESH_MS) {
       yield* startConversationSync(ref, syncNewer(ref, sync.value.newestSyncedTs));
     }
-    const oldest = messages[0]?.ts;
-    if (oldest === undefined) {
+    if (messages.length === 0) {
       return reachedStart(sync.value)
         ? { messages, nextCursor: undefined }
         : yield* olderPage(ref, undefined, limit, now);
     }
+    // A kept thread parent can sit below the floor; paging from it would skip the replies between.
+    const floor = sync.value.oldestTs;
+    const inRange = floor === null ? messages : messages.filter(isWithin(floor));
+    const cursorTs = inRange[0]?.ts ?? floor;
     return {
       messages,
       nextCursor:
-        messages.length === limit || !reachedStart(sync.value) ? localCursor(oldest) : undefined,
+        cursorTs !== null && (messages.length === limit || !reachedStart(sync.value))
+          ? localCursor(cursorTs)
+          : undefined,
     };
   });
 
@@ -1116,6 +1130,12 @@ export const make = Effect.gen(function* () {
   ) {
     const { channelId, threadTs, after } = input;
     const now = yield* Clock.currentTimeMillis;
+    if (!(yield* trustsLocalCopy())) {
+      return yield* new SlackError({
+        reason: "unavailable",
+        message: "Slack is still connecting. Try again in a moment.",
+      });
+    }
     const info = yield* readerInfo(channelId, now);
     if (!info.readable) {
       return yield* new SlackError({
@@ -1177,6 +1197,7 @@ export const make = Effect.gen(function* () {
   });
 
   const setIdentity = Effect.fn("SlackReads.setIdentity")(function* (next: Identity | undefined) {
+    if (next !== undefined) yield* Deferred.succeed(claimed, undefined);
     yield* Ref.update(state, ({ confirmed, tabs, epoch }) => {
       const changed =
         next !== undefined && confirmed !== undefined && !sameAccount(confirmed, next);

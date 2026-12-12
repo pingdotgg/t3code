@@ -33,8 +33,9 @@ export class SlackSender extends Context.Service<
 >()("t3/slack/SlackSender") {}
 
 const READ_BACK_LIMIT = 10;
-// Covers clock skew between this machine and Slack for a message posted moments ago.
-const READ_BACK_WINDOW_MS = 60_000;
+// Covers clock skew between this machine and Slack. Kept small: an identical message the user sent
+// from elsewhere a little earlier would otherwise be taken for this send.
+const READ_BACK_SKEW_MS = 5_000;
 
 const decodeTs = Schema.decodeUnknownOption(SlackTs);
 
@@ -96,7 +97,7 @@ export const make = Effect.gen(function* () {
     startedAt: number,
   ) {
     if (who === undefined) return undefined;
-    const oldest = slackTsAt(startedAt - READ_BACK_WINDOW_MS);
+    const oldest = slackTsAt(startedAt - READ_BACK_SKEW_MS);
     const response = yield* (
       input.threadTs === undefined
         ? gateway.call("slack_get_channel_history", {
@@ -121,6 +122,7 @@ export const make = Effect.gen(function* () {
     for (const message of response.success.messages ?? []) {
       const ts = Option.getOrUndefined(decodeTs(message.ts));
       if (ts === undefined || message.user !== who.userId || ts === input.threadTs) continue;
+      if (compareSlackTs(ts, SlackTs.make(oldest)) < 0) continue;
       if (
         [message.text, message.text_resolved].some(
           (text) => text !== undefined && comparable(text) === wanted,
