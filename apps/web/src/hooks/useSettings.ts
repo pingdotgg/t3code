@@ -105,7 +105,15 @@ function getClientSettingsSnapshot(): ClientSettings {
 }
 
 function replaceClientSettingsSnapshot(settings: ClientSettings): void {
-  clientSettingsSnapshot = settings;
+  // Another tab's full snapshot or a queued patch can predate the last math edit.
+  const { mathRenderingEnabled, mathRenderingUpdatedAt } = clientSettingsSnapshot;
+  const newerMath = incomingMathRenderingPatch(
+    settings,
+    mathRenderingUpdatedAt === undefined
+      ? undefined
+      : { enabled: mathRenderingEnabled, updatedAt: mathRenderingUpdatedAt },
+  );
+  clientSettingsSnapshot = newerMath ? { ...settings, ...newerMath } : settings;
   emitClientSettingsChange();
 }
 

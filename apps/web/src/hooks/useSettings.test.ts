@@ -143,11 +143,17 @@ describe("persistClientSettingsPatch", () => {
   });
 
   // regression: #35010 a save in one tab reverted settings another tab saved after it loaded
-  it("keeps a setting another tab saved after this tab loaded", async () => {
+  it("keeps another tab's unrelated change without reverting a newer math preference", async () => {
     vi.stubGlobal("window", new EventTarget());
     try {
       await ensureClientSettingsHydrated();
-      const otherTabSettings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" as const };
+      const newerMath = { mathRenderingEnabled: true, mathRenderingUpdatedAt: 200 };
+      await persistClientSettingsPatch(newerMath);
+      const otherTabSettings = {
+        ...DEFAULT_CLIENT_SETTINGS,
+        timestampFormat: "12-hour" as const,
+        mathRenderingUpdatedAt: 100,
+      };
       persistenceMocks.getClientSettings.mockResolvedValue(otherTabSettings);
       window.dispatchEvent(
         Object.assign(new Event("storage"), { key: "t3code:client-settings:v1" }),
@@ -157,6 +163,7 @@ describe("persistClientSettingsPatch", () => {
 
       expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
         ...otherTabSettings,
+        ...newerMath,
         wordWrap: false,
       });
     } finally {
