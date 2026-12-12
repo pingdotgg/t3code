@@ -85,28 +85,38 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
-  it.effect(
-    "continues a cut run ahead of queued follow-ups, leaving queued follow-ups held",
-    () => {
-      const t1 = Thread.ref("restart-queued");
-      return autoContinueStory(
-        Story.runningTurn(t1, "first task"),
-        Story.when(Thread.queue(t1, "queued follow-up")),
-        Story.runs(t1, ["running", "queued"]),
+  it.effect("delivers queued follow-ups in order once the restart continuation succeeds", () => {
+    const t1 = Thread.ref("restart-queued");
+    return autoContinueStory(
+      Story.runningTurn(t1, "first task"),
+      Story.when(Thread.queue(t1, "first follow-up"), Thread.queue(t1, "second follow-up")),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1, /Continue where/),
+      Story.runs(t1, ["cancelled", "queued:held", "queued:held", "running"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "first follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "second follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "completed", "completed", "completed"]),
+    );
+  });
 
-        // Restart cancels run 1 and runs continuation FIRST while keeping the queued follow-up held.
-        Story.reconcile("startup"),
-        Story.turnStarts(t1),
-        Story.emit(Provider.turnCompleted(t1)),
-
-        Story.projection(t1, (p) => {
-          const queued = p.runs.find((r) => r.status === "queued");
-          assert.isDefined(queued);
-          assert.isTrue(queued.queueHeld);
-        }),
-      );
-    },
-  );
+  it.effect("preserves a hold from Stop when an unrelated restart succeeds", () => {
+    const t1 = Thread.ref("cut-manual");
+    return autoContinueStory(
+      Story.runningTurn(t1, "task"),
+      Story.when(Thread.queue(t1, "review me")),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "server" })),
+      Story.turnStarts(t1, "agent work"),
+      Story.reconcile(),
+      Story.turnStarts(t1),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "queued:held", "cancelled", "completed"]),
+    );
+  });
 
   it.effect("does not continue a run the user already asked to stop before the restart", () => {
     const t1 = Thread.ref("restart-after-stop");

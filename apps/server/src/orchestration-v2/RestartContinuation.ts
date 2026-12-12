@@ -168,6 +168,18 @@ function hasOpenAwaitedWork(
   );
 }
 
+export function latestRestartCandidate(runs: ReadonlyArray<OrchestrationV2Run>) {
+  return runs.reduce<OrchestrationV2Run | undefined>(
+    (latest, candidate) =>
+      candidate.status !== "queued" &&
+      !neverStarted(candidate) &&
+      (!latest || runRanAfter(candidate, latest))
+        ? candidate
+        : latest,
+    undefined,
+  );
+}
+
 /** Settled runs require a live session so stale crash records cannot wake them. */
 export function restartContinuationRun(
   projection: Pick<
@@ -182,15 +194,7 @@ export function restartContinuationRun(
   >,
   now: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
-  const run = projection.runs.reduce<OrchestrationV2Run | undefined>(
-    (latest, candidate) =>
-      candidate.status !== "queued" &&
-      !neverStarted(candidate) &&
-      (!latest || runRanAfter(candidate, latest))
-        ? candidate
-        : latest,
-    undefined,
-  );
+  const run = latestRestartCandidate(projection.runs);
   if (!run) return;
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;

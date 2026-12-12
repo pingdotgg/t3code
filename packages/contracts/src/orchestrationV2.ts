@@ -927,6 +927,10 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /** Only this recovery may release the hold automatically. Existing holds have no owner. */
+  queueHoldOwner: Schema.optional(
+    Schema.Struct({ reason: Schema.Literals(["restart", "usage_limit"]), runId: RunId }),
+  ),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
