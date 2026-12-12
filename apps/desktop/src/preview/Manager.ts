@@ -37,6 +37,7 @@ import {
   type Session,
   clipboard,
   nativeImage,
+  screen,
   shell,
   webContents,
 } from "electron";
@@ -218,6 +219,27 @@ const fitPictureInPictureContentSize = (
   width *= minimumScale;
   height *= minimumScale;
   return [Math.round(width), Math.round(height)];
+};
+
+// Resizing costs about as much as encoding the source; measured resize plus encode stops
+// beating a full-size encode above 0.6 of the capture's width and height. object-fit: contain does the rest.
+const PICTURE_IN_PICTURE_MAX_RESIZE_SCALE = 0.6;
+const fitPictureInPictureFrameSize = (
+  frame: Electron.Size,
+  contentSize: ReadonlyArray<number>,
+  scaleFactor: number,
+): Electron.Size => {
+  const scale = Math.min(
+    ((contentSize[0] ?? frame.width) * scaleFactor) / frame.width,
+    ((contentSize[1] ?? frame.height) * scaleFactor) / frame.height,
+  );
+  if (!Number.isFinite(scale) || scale <= 0 || scale > PICTURE_IN_PICTURE_MAX_RESIZE_SCALE) {
+    return frame;
+  }
+  return {
+    width: Math.max(1, Math.round(frame.width * scale)),
+    height: Math.max(1, Math.round(frame.height * scale)),
+  };
 };
 
 const recordingFileExtension = (mimeType: string): string => {
@@ -3011,35 +3033,57 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     const frameSession = (yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId);
     if (frameSession?.scope !== captureSession.scope) return;
+    if (!frameSession.consumers.has("picture-in-picture")) return;
+    const pictureInPictureWindow = (yield* SynchronizedRef.get(pictureInPictureSessionsRef)).get(
+      tabId,
+    )?.window;
+    if (!pictureInPictureWindow || pictureInPictureWindow.isDestroyed()) return;
+    const encodedSize = yield* attempt(
+      {
+        operation: "frameCapture.fitFrame",
+        tabId,
+        webContentsId: wc.id,
+      },
+      () =>
+        fitPictureInPictureFrameSize(
+          size,
+          pictureInPictureWindow.getContentSize(),
+          screen.getDisplayMatching(pictureInPictureWindow.getBounds()).scaleFactor,
+        ),
+    );
     // Fingerprint before encoding so unchanged frames skip JPEG, base64, and IPC; unreadable frames must still be sent.
-    const fingerprint = fingerprintCapturedFrame(image, size);
-    const pictureInPicture =
-      frameSession.consumers.has("picture-in-picture") &&
-      (fingerprint === null || frameSession.lastPictureInPictureFingerprint !== fingerprint);
-    if (!pictureInPicture) return;
+    // The encoded size is part of it so a resized window gets a frame sized for it.
+    const capturedFingerprint = fingerprintCapturedFrame(image, size);
+    const fingerprint =
+      capturedFingerprint === null
+        ? null
+        : `${capturedFingerprint}@${encodedSize.width}x${encodedSize.height}`;
+    if (fingerprint !== null && frameSession.lastPictureInPictureFingerprint === fingerprint)
+      return;
     const encoded = yield* attempt(
       {
         operation: "frameCapture.encodeFrame",
         tabId,
         webContentsId: wc.id,
       },
-      () => image.toJPEG(PICTURE_IN_PICTURE_JPEG_QUALITY),
+      () => {
+        const fitted =
+          encodedSize === size ? image : image.resize({ ...encodedSize, quality: "good" });
+        return { ...encodedSize, data: fitted.toJPEG(PICTURE_IN_PICTURE_JPEG_QUALITY) };
+      },
     );
     const receivedAt = yield* currentIso;
     const frame: DesktopPreviewRecordingFrame = {
       tabId,
-      data: encoded.toString("base64"),
-      width: size.width,
-      height: size.height,
+      data: encoded.data.toString("base64"),
+      width: encoded.width,
+      height: encoded.height,
       receivedAt,
     };
-    const pictureInPictureWindow = (yield* SynchronizedRef.get(pictureInPictureSessionsRef)).get(
-      tabId,
-    )?.window;
-    if (!pictureInPictureWindow || pictureInPictureWindow.isDestroyed()) return;
     yield* Effect.gen(function* () {
       const previousAspectRatio = (yield* Ref.get(pictureInPictureAspectRatiosRef)).get(tabId);
-      const aspectRatio = frame.width / frame.height;
+      // From the capture, not the rounded encode, so window resizes cannot shift it.
+      const aspectRatio = size.width / size.height;
       if (
         previousAspectRatio === undefined ||
         Math.abs(previousAspectRatio - aspectRatio) > PICTURE_IN_PICTURE_ASPECT_RATIO_EPSILON

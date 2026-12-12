@@ -129,6 +129,9 @@ vi.mock("electron", () => ({
   nativeImage: {
     createFromPath,
   },
+  screen: {
+    getDisplayMatching: vi.fn(() => ({ scaleFactor: 1 })),
+  },
   shell: {
     showItemInFolder,
   },
@@ -546,6 +549,7 @@ const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () 
     setVisibleOnAllWorkspaces: vi.fn(),
     setAspectRatio: vi.fn(),
     getContentSize: vi.fn(() => [480, 320]),
+    getBounds: vi.fn(() => ({ x: 0, y: 0, width: 480, height: 320 })),
     setContentSize: vi.fn(),
     loadURL: vi.fn(loadURL),
     showInactive: vi.fn(() => {
@@ -2139,6 +2143,67 @@ describe("PreviewManager", () => {
         const capturesAfterClose = capturePage.mock.calls.length;
         yield* TestClock.adjust(200);
         expect(capturePage).toHaveBeenCalledTimes(capturesAfterClose);
+      }),
+    ),
+  );
+
+  effectIt.effect("encodes picture-in-picture frames no larger than the window displays", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const encodedSizes: Array<{ width: number; height: number }> = [];
+        const makeImage = (
+          width: number,
+          height: number,
+        ): TestCapturedPreviewImage & {
+          readonly resize: (size: { width?: number; height?: number }) => TestCapturedPreviewImage;
+        } => ({
+          getSize: () => ({ width, height }),
+          toBitmap: () => Buffer.from(`${width}x${height}`),
+          resize: ({ width: w, height: h }) => makeImage(w ?? width, h ?? height),
+          toJPEG: () => {
+            encodedSizes.push({ width, height });
+            return Buffer.from("jpeg");
+          },
+        });
+        const capturePage = vi.fn(async () => makeImage(1400, 800));
+        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
+        const { pictureInPictureWindow, send } = makeTestPictureInPictureWindow();
+        pictureInPictureWindow.getContentSize.mockReturnValue([400, 225]);
+        browserWindowConstructor.mockImplementationOnce(function () {
+          return pictureInPictureWindow;
+        });
+        yield* manager.createTab("tab_small_pip");
+        yield* manager.registerWebview("tab_small_pip", 42);
+
+        yield* manager.openPictureInPicture("tab_small_pip");
+
+        expect(send).toHaveBeenCalledOnce();
+        expect(encodedSizes).toHaveLength(1);
+        const [encoded] = encodedSizes;
+        expect(encoded!.width).toBeLessThanOrEqual(400);
+        expect(encoded!.height).toBeLessThanOrEqual(225);
+        expect(encoded!.width / encoded!.height).toBeCloseTo(1400 / 800, 1);
+
+        const capturesBeforeUnchanged = capturePage.mock.calls.length;
+        yield* TestClock.adjust(100);
+        expect(capturePage.mock.calls.length).toBeGreaterThan(capturesBeforeUnchanged);
+        expect(send).toHaveBeenCalledOnce();
+
+        pictureInPictureWindow.getContentSize.mockReturnValue([600, 340]);
+        yield* TestClock.adjust(100);
+        expect(send).toHaveBeenCalledTimes(2);
+        const enlarged = encodedSizes.at(-1)!;
+        expect(enlarged.width).toBeGreaterThan(encoded!.width);
+        expect(enlarged.width).toBeLessThanOrEqual(600);
+        expect(enlarged.height).toBeLessThanOrEqual(340);
+
+        // Close to the capture size, resizing costs more than it saves.
+        pictureInPictureWindow.getContentSize.mockReturnValue([1000, 570]);
+        yield* TestClock.adjust(100);
+        expect(send).toHaveBeenCalledTimes(3);
+        expect(encodedSizes.at(-1)).toEqual({ width: 1400, height: 800 });
+
+        yield* manager.closePictureInPicture("tab_small_pip");
       }),
     ),
   );
