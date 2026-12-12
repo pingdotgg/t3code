@@ -3254,7 +3254,6 @@
   "6584426816280685": "Environnement non connecté",
   "70db8b135e278033": "Impossible de charger les clés · Réessayer",
   "6c91097864a2f81e": "Vérification des clés d’API…",
-  "f48e45a740513248": ["L’audio est envoyé via ", ["environment"], " avec sa clé d’API."],
   "e4b437458f47d6e7": "Mettez à jour l’environnement pour utiliser ce fournisseur",
   "48f6766374016e4a": [["model"], " · Touchez pour changer de modèle ou de clé"],
   "1923e86125bf5ba8": [["model"], " · Touchez pour changer de modèle"],
@@ -14165,5 +14164,13 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "d190acbbafe85e81": ["L’audio est envoyé via ", ["environment"], " avec le compte configuré."],
+  "72ab631be3507ef2": "Utilise la connexion Codex de l’environnement",
+  "94990028ca545c7e": "Activez la dictée Codex sur le serveur",
+  "de9f80d992c1ed91": [
+    "À l’arrêt, ",
+    ["environment"],
+    " envoie l’enregistrement à ChatGPT via sa connexion Codex. Cette intégration expérimentale utilise un point de terminaison interne d’OpenAI."
+  ]
 }

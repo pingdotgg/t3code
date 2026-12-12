@@ -156,6 +156,26 @@ it("enables the chosen provider only after a successful setup", async () => {
   );
 });
 
+it("enables Codex without a key form and turns dictation off", async () => {
+  chooseAudioDestination({ kind: "environment", environmentId: id });
+  await withVoicePanel(
+    (url) =>
+      url.pathname === "/api/voice/cloud/keys"
+        ? Promise.resolve(Response.json({ openai: false, xai: false, codex: true }))
+        : null,
+    async (screen) => {
+      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+      await destination.click();
+      await page.getByRole("option", { name: "Codex (ChatGPT) via Laptop" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Use Codex (ChatGPT)" }).click();
+      await expect.element(destination).toHaveTextContent("Codex (ChatGPT) via Laptop");
+      await destination.click();
+      await page.getByRole("option", { name: "Off", exact: true }).click();
+      await expect.element(destination).toHaveTextContent("Off");
+    },
+  );
+});
+
 it("uses a provider's saved key without writing it, and turns dictation off", async () => {
   chooseAudioDestination({ kind: "environment", environmentId: id });
   await withVoicePanel(

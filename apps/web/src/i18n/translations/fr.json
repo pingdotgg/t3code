@@ -23533,5 +23533,13 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "de9f80d992c1ed91": [
+    "À l’arrêt, ",
+    ["environment"],
+    " envoie l’enregistrement à ChatGPT via sa connexion Codex. Cette intégration expérimentale utilise un point de terminaison interne d’OpenAI."
+  ],
+  "ac4ec45fad3d2d01": "Choisissez Désactivé pour arrêter le partage.",
+  "02c6931dd6573cde": "Sur le serveur, définissez T3_CODEX_DICTATION_HOME sur un dossier Codex connecté à ChatGPT.",
+  "d17ec05b02778723": "Vérification de la connexion à Codex…"
 }

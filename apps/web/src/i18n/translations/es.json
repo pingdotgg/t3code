@@ -23426,5 +23426,13 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "de9f80d992c1ed91": [
+    "Al detener la grabación, ",
+    ["environment"],
+    " la envía a ChatGPT con su sesión de Codex. Esta integración experimental usa un endpoint interno de OpenAI."
+  ],
+  "ac4ec45fad3d2d01": "Elige Desactivado para dejar de compartir.",
+  "02c6931dd6573cde": "En el servidor, configura T3_CODEX_DICTATION_HOME con el directorio de Codex que tenga una sesión de ChatGPT iniciada.",
+  "d17ec05b02778723": "Comprobando el acceso a Codex…"
 }

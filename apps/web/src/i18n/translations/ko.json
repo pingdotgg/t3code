@@ -22220,5 +22220,13 @@
   "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
   "4dfea773d58f15a8": ["입력: ", ["tokens"]],
   "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
-  "eaf3beb8101eccd9": "선택한 항목 없음"
+  "eaf3beb8101eccd9": "선택한 항목 없음",
+  "de9f80d992c1ed91": [
+    "녹음을 중지하면 ",
+    ["environment"],
+    "에서 Codex 로그인으로 녹음을 ChatGPT에 보냅니다. 이 실험적 기능은 OpenAI 내부 엔드포인트를 사용합니다."
+  ],
+  "ac4ec45fad3d2d01": "공유를 중지하려면 끄기를 선택하세요.",
+  "02c6931dd6573cde": "서버의 T3_CODEX_DICTATION_HOME을 ChatGPT에 로그인된 Codex 디렉터리로 설정하세요.",
+  "d17ec05b02778723": "Codex 로그인 확인 중…"
 }

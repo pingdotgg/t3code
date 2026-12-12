@@ -3211,7 +3211,6 @@
   "6584426816280685": "Miljön är inte ansluten",
   "70db8b135e278033": "Kunde inte läsa in nycklar · Försök igen",
   "6c91097864a2f81e": "Kontrollerar API-nycklar…",
-  "f48e45a740513248": ["Ljudet skickas via ", ["environment"], " med dess API-nyckel."],
   "e4b437458f47d6e7": "Uppdatera miljön för att använda den här leverantören",
   "48f6766374016e4a": [["model"], " · Tryck för att byta modell eller nyckel"],
   "1923e86125bf5ba8": [["model"], " · Tryck för att byta modell"],
@@ -13978,5 +13977,13 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "d190acbbafe85e81": ["Ljud skickas via ", ["environment"], " med det konfigurerade kontot."],
+  "72ab631be3507ef2": "Använder miljöns Codex-inloggning",
+  "94990028ca545c7e": "Aktivera Codex-diktering på servern",
+  "de9f80d992c1ed91": [
+    "När du stoppar inspelningen skickar ",
+    ["environment"],
+    " den till ChatGPT med sin Codex-inloggning. Den här experimentella integrationen använder en intern OpenAI-slutpunkt."
+  ]
 }

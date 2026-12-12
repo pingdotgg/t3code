@@ -23496,5 +23496,13 @@
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "de9f80d992c1ed91": [
+    "Nach dem Stoppen sendet ",
+    ["environment"],
+    " die Aufnahme über die Codex-Anmeldung an ChatGPT. Diese experimentelle Funktion nutzt einen internen OpenAI-Endpunkt."
+  ],
+  "ac4ec45fad3d2d01": "Zum Beenden der Freigabe „Aus“ wählen.",
+  "02c6931dd6573cde": "Setze T3_CODEX_DICTATION_HOME auf dem Server auf ein Codex-Verzeichnis mit ChatGPT-Anmeldung.",
+  "d17ec05b02778723": "Codex-Anmeldung wird geprüft…"
 }

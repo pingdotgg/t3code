@@ -3208,7 +3208,6 @@
   "6584426816280685": "Umgebung nicht verbunden",
   "70db8b135e278033": "Schlüssel konnten nicht geladen werden · Erneut versuchen",
   "6c91097864a2f81e": "API-Schlüssel werden geprüft…",
-  "f48e45a740513248": ["Audio wird über ", ["environment"], " mit deren API-Schlüssel gesendet."],
   "e4b437458f47d6e7": "Aktualisiere die Umgebung, um diesen Anbieter zu nutzen",
   "48f6766374016e4a": [["model"], " · Tippen, um Modell oder Schlüssel zu ändern"],
   "1923e86125bf5ba8": [["model"], " · Tippen, um das Modell zu ändern"],
@@ -14158,5 +14157,17 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "d190acbbafe85e81": [
+    "Audio wird über ",
+    ["environment"],
+    " mit dem dort konfigurierten Konto gesendet."
+  ],
+  "72ab631be3507ef2": "Nutzt die Codex-Anmeldung der Umgebung",
+  "94990028ca545c7e": "Codex-Diktat auf dem Server aktivieren",
+  "de9f80d992c1ed91": [
+    "Nach dem Stoppen sendet ",
+    ["environment"],
+    " die Aufnahme über die Codex-Anmeldung an ChatGPT. Diese experimentelle Funktion nutzt einen internen OpenAI-Endpunkt."
+  ]
 }

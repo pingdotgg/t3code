@@ -3237,7 +3237,6 @@
   "6584426816280685": "Entorno no conectado",
   "70db8b135e278033": "No se pudieron cargar las claves · Reintentar",
   "6c91097864a2f81e": "Comprobando claves de API…",
-  "f48e45a740513248": ["El audio se envía a través de ", ["environment"], " con su clave de API."],
   "e4b437458f47d6e7": "Actualiza el entorno para usar este proveedor",
   "48f6766374016e4a": [["model"], " · Toca para cambiar el modelo o la clave"],
   "1923e86125bf5ba8": [["model"], " · Toca para cambiar el modelo"],
@@ -14124,5 +14123,17 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "d190acbbafe85e81": [
+    "El audio se envía a través de ",
+    ["environment"],
+    " con la cuenta configurada."
+  ],
+  "72ab631be3507ef2": "Usa la sesión de Codex del entorno",
+  "94990028ca545c7e": "Activa el dictado de Codex en el servidor",
+  "de9f80d992c1ed91": [
+    "Al detener la grabación, ",
+    ["environment"],
+    " la envía a ChatGPT con su sesión de Codex. Esta integración experimental usa un endpoint interno de OpenAI."
+  ]
 }

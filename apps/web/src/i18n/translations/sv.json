@@ -23267,5 +23267,13 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "de9f80d992c1ed91": [
+    "När du stoppar inspelningen skickar ",
+    ["environment"],
+    " den till ChatGPT med sin Codex-inloggning. Den här experimentella integrationen använder en intern OpenAI-slutpunkt."
+  ],
+  "ac4ec45fad3d2d01": "Välj Av för att sluta dela.",
+  "02c6931dd6573cde": "Ange en Codex-katalog med aktiv ChatGPT-inloggning i T3_CODEX_DICTATION_HOME på servern.",
+  "d17ec05b02778723": "Kontrollerar inloggning i Codex…"
 }

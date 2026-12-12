@@ -1,3 +1,6 @@
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Config from "effect/Config";
 import {
   SpeechSynthesisError,
   type CloudSpeechSynthesisProvider,
@@ -16,6 +19,7 @@ import {
   type SecretReference,
   type ServerSettingsError,
   type CloudSpeechKeys,
+  type CloudSpeechKeyProvider,
   type CloudSpeechProvider,
   EnvironmentSpeechTranscriptionResult,
   type SpeechTranscriptionOptions,
@@ -130,7 +134,21 @@ const decodeElevenLabsVoices = Schema.decodeUnknownEffect(
   ),
 );
 
+// Only a server administrator can opt a file-backed Codex profile into shared dictation.
+// Read it anew for each clip so logout / token rotation takes effect without a restart.
+const decodeCodexLogin = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      auth_mode: Schema.Literal("chatgpt"),
+      tokens: Schema.Struct({
+        access_token: Schema.NonEmptyString,
+        account_id: Schema.NonEmptyString,
+      }),
+    }),
+  ),
+);
 const endpoints = {
+  codex: { url: "https://chatgpt.com/backend-api/transcribe" },
   openai: { url: "https://api.openai.com/v1/audio/transcriptions", model: "gpt-transcribe" },
   xai: { url: "https://api.x.ai/v1/stt", model: "grok-voice-transcribe-2.0" },
   openrouter: { url: "https://openrouter.ai/api/v1/audio/transcriptions" },
@@ -310,7 +328,7 @@ export class CloudSpeech extends Context.Service<
     /** OpenRouter's public transcription catalog, cached briefly on this server. */
     readonly models: Effect.Effect<ReadonlyArray<CloudSpeechModel>, CloudSpeechError>;
     readonly setKey: (
-      provider: CloudSpeechProvider,
+      provider: CloudSpeechKeyProvider,
       key: Redacted.Redacted<string> | SecretReference | null,
     ) => Effect.Effect<void, ServerSettingsError>;
     readonly transcribe: (
@@ -343,13 +361,25 @@ export const layer = Layer.effect(
       if (!isApiKey(key)) return yield* Effect.fail(failure("unreadable-key"));
       return key;
     });
-    const configured = credentials.pipe(
-      Effect.map(({ openai, xai, openrouter, elevenlabs }) => ({
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const codexLogin = Effect.gen(function* () {
+      const home = yield* Config.String("T3_CODEX_DICTATION_HOME").pipe(Config.withDefault(""));
+      if (!path.isAbsolute(home)) return undefined;
+      const file = yield* fs.readFileString(path.join(home, "auth.json"));
+      const { tokens } = yield* decodeCodexLogin(file);
+      return { token: Redacted.make(tokens.access_token), account: tokens.account_id };
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    const configured = Effect.zipWith(
+      credentials,
+      codexLogin,
+      ({ openai, xai, openrouter, elevenlabs }, login) => ({
+        codex: Boolean(login),
         openai: Boolean(openai),
         xai: Boolean(xai),
         openrouter: Boolean(openrouter),
         elevenlabs: Boolean(elevenlabs),
-      })),
+      }),
     );
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       http
@@ -790,7 +820,7 @@ export const layer = Layer.effect(
         );
       });
     const setKey = Effect.fn("CloudSpeech.setKey")(function* (
-      provider: CloudSpeechProvider,
+      provider: CloudSpeechKeyProvider,
       key: Redacted.Redacted<string> | SecretReference | null,
     ) {
       yield* settings.updateSettings({
@@ -806,8 +836,9 @@ export const layer = Layer.effect(
         options: SpeechTranscriptionOptions,
         model?: string,
       ) {
-        const source = (yield* credentials)[provider];
-        if (!source) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
+        const source = provider === "codex" ? undefined : (yield* credentials)[provider];
+        if (provider !== "codex" && !source)
+          return yield* new CloudSpeechError({ provider, reason: "missing-key" });
         if (provider === "openrouter" && (!model || !isModelId(model)))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const samples = yield* Effect.try({
@@ -821,27 +852,42 @@ export const layer = Layer.effect(
         const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
         if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
-        const key = yield* resolveKey(
-          source,
-          (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
-        );
-        const audio = wave(samples);
-        const request = HttpClientRequest.post(endpoints[provider].url).pipe(
-          authorize(provider, key),
-          provider === "openrouter"
-            ? openRouterBody(model!, audio, language)
-            : provider === "elevenlabs"
-              ? elevenLabsAudioBody(audio, language, options)
-              : audioBody(provider, audio, language, options),
-        );
         const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });
-        // A catalog fetch or vault lookup may have outlived the credential it started with.
-        const current = (yield* credentials)[provider];
-        if (!source || !current || !sameCredential(source, current))
-          return yield* new CloudSpeechError({
-            provider,
-            reason: current ? "key-changed" : "missing-key",
-          });
+        const audio = wave(samples);
+        let request: HttpClientRequest.HttpClientRequest;
+        if (provider === "codex") {
+          const login = yield* codexLogin;
+          if (!login) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
+          const form = new FormData();
+          form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
+          request = HttpClientRequest.post(endpoints.codex.url).pipe(
+            HttpClientRequest.bearerToken(login.token),
+            HttpClientRequest.setHeader("ChatGPT-Account-Id", login.account),
+            HttpClientRequest.bodyFormData(form),
+          );
+        } else {
+          const key = yield* resolveKey(
+            source,
+            (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
+          );
+
+          request = HttpClientRequest.post(endpoints[provider].url).pipe(
+            authorize(provider, key),
+            provider === "openrouter"
+              ? openRouterBody(model!, audio, language)
+              : provider === "elevenlabs"
+                ? elevenLabsAudioBody(audio, language, options)
+                : audioBody(provider, audio, language, options),
+          );
+
+          // A catalog fetch or vault lookup may have outlived the credential it started with.
+          const current = (yield* credentials)[provider];
+          if (!source || !current || !sameCredential(source, current))
+            return yield* new CloudSpeechError({
+              provider,
+              reason: current ? "key-changed" : "missing-key",
+            });
+        }
         const response = yield* execute(request).pipe(Effect.mapError(unavailable));
         if (response.status < 200 || response.status >= 300)
           return yield* new CloudSpeechError({

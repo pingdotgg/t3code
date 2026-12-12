@@ -23434,5 +23434,13 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "de9f80d992c1ed91": [
+    "Ao parar, ",
+    ["environment"],
+    " envia a gravação ao ChatGPT usando o login do Codex. Esta integração experimental usa um endpoint interno da OpenAI."
+  ],
+  "ac4ec45fad3d2d01": "Selecione Desativado para parar de compartilhar.",
+  "02c6931dd6573cde": "No servidor, defina T3_CODEX_DICTATION_HOME como um diretório do Codex com login no ChatGPT.",
+  "d17ec05b02778723": "Verificando o login do Codex…"
 }

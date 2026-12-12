@@ -22387,5 +22387,13 @@
   "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
   "4dfea773d58f15a8": ["入力: ", ["tokens"]],
   "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
-  "eaf3beb8101eccd9": "選択なし"
+  "eaf3beb8101eccd9": "選択なし",
+  "de9f80d992c1ed91": [
+    "録音を停止すると、",
+    ["environment"],
+    " が Codex のログイン情報を使って録音を ChatGPT に送信します。この試験機能は OpenAI の内部エンドポイントを使用します。"
+  ],
+  "ac4ec45fad3d2d01": "共有を停止するにはオフを選択してください。",
+  "02c6931dd6573cde": "サーバーの T3_CODEX_DICTATION_HOME に ChatGPT にログイン済みの Codex ディレクトリを指定してください。",
+  "d17ec05b02778723": "Codex のログインを確認中…"
 }
