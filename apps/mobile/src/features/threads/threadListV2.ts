@@ -865,10 +865,11 @@ export function buildThreadListV2Items(input: {
     section: ThreadListSection,
     listed: ReadonlyArray<EnvironmentThreadShell>,
     shape: Pick<ThreadListV2Item, "variant" | "snoozed" | "pinned">,
-    loaded = listed,
+    loaded: ReadonlyArray<EnvironmentThreadShell> | null = listed,
   ) => {
+    // A closed shelf keeps only the open thread. Its group cannot expand until the shelf opens.
     const grouped =
-      shape.variant === "folder"
+      loaded === null || shape.variant === "folder"
         ? { threads: listed, outlines: null, headings: [], ends: null, activeIds: null }
         : layoutThreadGroupSection({
             threads: listed,
@@ -917,21 +918,21 @@ export function buildThreadListV2Items(input: {
     "working",
     shelves.visibleWorkingThreads,
     { variant: "card", snoozed: false, pinned: false },
-    partition.workingThreads,
+    input.workingShelfExpanded ? partition.workingThreads : null,
   );
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
   push(
     "snoozed",
     shelves.visibleSnoozedThreads,
     { variant: "slim", snoozed: true, pinned: false },
-    partition.snoozedThreads,
+    input.snoozedShelfExpanded ? partition.snoozedThreads : null,
   );
   const settledShelfHeaderIndex = shelves.settledCount > 0 ? items.length : null;
   push(
     "settled",
     shelves.renderedSettledThreads,
     { variant: "slim", snoozed: false, pinned: false },
-    partition.settledThreads,
+    input.settledShelfExpanded !== false ? partition.settledThreads : null,
   );
   const last = items.at(-1);
   if (last) {
