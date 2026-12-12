@@ -658,7 +658,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
-  const fonts = new Map<number, TextDecoder>();
+  const fontCharsets = new Map<number, TextDecoder>();
+  const fontCodePages = new Map<number, TextDecoder>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -690,7 +691,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const decodeBytes = () => {
     if (!encodedLength) return;
     run += escape(
-      (fonts.get(state.font) ?? state.decoder).decode(encoded.subarray(0, encodedLength)),
+      (fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder).decode(
+        encoded.subarray(0, encodedLength),
+      ),
     );
     encodedLength = 0;
   };
@@ -798,8 +801,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.fontTable = true;
         state.skip = true;
       } else if (word === "deff") state.font = defaultFont = arg;
-      else if (word === "f") state.font = arg;
-      else if (word === "fcharset" && state.fontTable) {
+      else if (word === "f") {
+        state.font = arg;
+        if (state.fontTable) {
+          fontCharsets.delete(arg);
+          fontCodePages.delete(arg);
+        }
+      } else if (word === "fcharset" && state.fontTable) {
         const label = (
           {
             0: "windows-1252",
@@ -820,12 +828,12 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label));
-        else if (arg === 1) fonts.delete(state.font);
+        if (label) fontCharsets.set(state.font, new TextDecoder(label));
+        else if (arg === 1) fontCharsets.delete(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg)));
+          fontCodePages.set(state.font, new TextDecoder(rtfCodePageLabel(arg)));
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
