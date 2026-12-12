@@ -54,6 +54,7 @@ Resolve conflicts with that in mind:
 - A fork feature never disappears quietly. When upstream rewrote or removed what a fork feature hangs on and putting it back is not straightforward, stop.
 - Package versions are upstream's. Never edit a `version` by hand: S3 releases are `<upstream version>-s3.<n>` and the release workflow stamps them.
 - User-facing copy that upstream added with its product name is renamed the way the fork's brand commit did it (`git log --grep 'call the product S3 Code'`). Identifiers, package names, environment variables, URLs and docs stay upstream's.
+- Images that show the product's mark are the fork's. The welcome screen's `apps/mobile/assets/welcome-motion/mark.png` and `apps/mobile/assets/welcome.jpg` have S3 versions on `main` (a merge that adds upstream's shows them as add/add conflicts): keep the fork's. An image with upstream's mark that has no S3 version yet is a reason to stop.
 - Then regenerate what is generated: `vp run i18n:generate` in `apps/web`, `apps/mobile` and `apps/desktop`, and `vp fmt`. Where a renamed message lost its translations, carry upstream's translation over with the name changed.
 
 Commit the merge with a message that lists the conflicted files and, in a line each, how they were resolved.
