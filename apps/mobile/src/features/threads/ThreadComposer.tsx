@@ -30,7 +30,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, View, type ViewInstance } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -267,6 +267,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const foregroundColor = useUniwindTheme()["--color-foreground"];
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
+  const cameraAnchor = useRef<ViewInstance>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
   const pendingPastedTextAttachmentCountRef = useRef(0);
@@ -809,6 +810,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         pointerEvents="none"
       />
       <Animated.View
+        ref={cameraAnchor}
+        collapsable={false}
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
       >
@@ -898,6 +901,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           >
             <View className="flex-row items-end">
               <ComposerAttachmentButton
+                cameraAnchor={cameraAnchor}
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isSubmissionLocked}
                 supportsFiles={props.serverConfig !== null}

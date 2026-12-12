@@ -1,24 +1,43 @@
 import { Camera, CameraView, type CameraType } from "expo-camera";
 import type { ImagePickerResult } from "expo-image-picker";
 import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
-import { Linking, Modal, Pressable, StyleSheet, View } from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { use, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ViewInstance,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FullWindowOverlay } from "react-native-screens";
 
+import { OverlayPortal } from "../../components/ui/OverlayPortal";
+import { useHardwareBack } from "../../lib/backHandler";
 import { removeTemporaryPhoto } from "../../lib/composerImages";
-import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { deriveMenuHorizontalPlacement } from "../../lib/menu-placement";
 import * as Dialog from "../../components/ui/Dialog";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { WindowHingeContext } from "../../native/window-hinge-context";
+
+const CameraOverlay = Platform.OS === "ios" ? FullWindowOverlay : OverlayPortal;
 
 type Capture = {
   resolve: (result: ImagePickerResult | null) => boolean;
   reject: (error: unknown) => void;
 };
 
-export function useComposerCamera() {
+type CameraPopover = {
+  request: Capture;
+  anchorX: number;
+  anchorY: number;
+};
+
+export function useComposerCamera(anchor: RefObject<ViewInstance | null>) {
   const gt = useGT();
   const pending = useRef<Capture | null>(null);
-  const [capture, setCapture] = useState<Capture | null>(null);
+  const [capture, setCapture] = useState<CameraPopover | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the draft operation if the composer disappears during permission or capture
   useEffect(
@@ -55,7 +74,12 @@ export function useComposerCamera() {
       }
       if (pending.current !== request) return;
       if (permission.granted) {
-        setCapture(request);
+        if (!anchor.current) {
+          request.resolve(null);
+          return;
+        }
+        const { x: anchorX, y: anchorY } = anchor.current.getBoundingClientRect();
+        setCapture({ request, anchorX, anchorY });
         return;
       }
       request.resolve(null);
@@ -74,14 +98,32 @@ export function useComposerCamera() {
     return promise;
   };
 
-  return { camera: capture && <ComposerCamera request={capture} />, takePhoto };
+  return { camera: capture && <ComposerCamera {...capture} />, takePhoto };
 }
 
-function ComposerCamera({ request }: { request: Capture }) {
+function ComposerCamera({ request, anchorX, anchorY }: CameraPopover) {
+  const { width: overlayWidth, height: overlayHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const desiredWidth = Math.min(
+    180,
+    Math.max(0, overlayHeight - insets.top - insets.bottom - 24) * 0.75,
+  );
+  const { left, width } = deriveMenuHorizontalPlacement({
+    anchorX,
+    anchorWidth: desiredWidth,
+    overlayWidth,
+    desiredWidth,
+    margin: 12,
+    hinge: use(WindowHingeContext),
+  });
+  const height = (width * 4) / 3;
+  const top = Math.max(
+    insets.top + 12,
+    Math.min(anchorY - 12, overlayHeight - insets.bottom - 12) - height,
+  );
   const gt = useGT();
   const camera = useRef<CameraView>(null);
   const [facing, setFacing] = useState<CameraType>("back");
-  const [canSwitch, setCanSwitch] = useState(true);
   const [phase, setPhase] = useState<"starting" | "ready" | "capturing">("starting");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- CameraX can stay pending without sending Expo a mount error.
@@ -96,6 +138,10 @@ function ComposerCamera({ request }: { request: Capture }) {
   const close = () => {
     request.resolve(null);
   };
+  useHardwareBack(true, () => {
+    close();
+    return true;
+  });
   const shoot = async () => {
     if (phase !== "ready" || !camera.current) return;
     setPhase("capturing");
@@ -113,72 +159,48 @@ function ComposerCamera({ request }: { request: Capture }) {
     }
   };
   return (
-    <Modal
-      animationType="none"
-      presentationStyle="fullScreen"
-      onRequestClose={close}
-      statusBarTranslucent
-      navigationBarTranslucent
-    >
-      <SafeAreaProvider style={{ flex: 1, backgroundColor: "black" }}>
-        <SafeAreaView style={{ flex: 1 }}>
-          <View className="flex-1 overflow-hidden rounded-[24px]">
+    <CameraOverlay unstable_accessibilityContainerViewIsModal>
+      <View className="flex-1" accessibilityViewIsModal onAccessibilityEscape={close}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Cancel`}
+          style={StyleSheet.absoluteFill}
+          onPress={close}
+        />
+        <View
+          className="absolute rounded-[24px] bg-black shadow-lg"
+          style={{ top, left, width, height }}
+        >
+          <View className="flex-1 items-center justify-end overflow-hidden rounded-[24px] pb-3">
             <CameraView
               ref={camera}
               key={facing}
               facing={facing}
               responsiveOrientationWhenOrientationLocked
-              ratio="4:3"
               style={StyleSheet.absoluteFill}
               onCameraReady={() =>
                 setPhase((current) => (current === "starting" ? "ready" : current))
               }
               onMountError={(error) => {
-                if (!canSwitch || phase !== "starting") {
+                if (facing === "back" && phase === "starting") {
+                  setFacing("front");
+                } else {
                   request.reject(error);
-                  return;
                 }
-                setCanSwitch(false);
-                setFacing(facing === "back" ? "front" : "back");
               }}
             />
-            {phase === "starting" ? (
-              <AppActivityIndicator color="white" style={StyleSheet.absoluteFill} />
-            ) : null}
-          </View>
-          <View className="flex-row items-center justify-evenly py-6">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Cancel`}
-              onPress={close}
-              className="size-[48px] items-center justify-center rounded-full bg-white/15 active:opacity-70"
-            >
-              <SymbolView name="xmark" size={22} tintColor="white" />
-            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Take Photo`}
               disabled={phase !== "ready"}
               onPress={() => void shoot()}
-              className="size-[76px] items-center justify-center rounded-full border-[3px] border-white active:opacity-70 disabled:opacity-50"
+              className="size-14 items-center justify-center rounded-full border-[3px] border-white bg-black/25 active:opacity-70 disabled:opacity-50"
             >
-              <View className="size-[62px] rounded-full bg-white" />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Switch camera`}
-              disabled={!canSwitch || phase !== "ready"}
-              onPress={() => {
-                setPhase("starting");
-                setFacing(facing === "back" ? "front" : "back");
-              }}
-              className="size-[48px] items-center justify-center rounded-full bg-white/15 active:opacity-70 disabled:opacity-50"
-            >
-              <SymbolView name="camera.rotate" size={24} tintColor="white" />
+              <View className="size-11 rounded-full bg-white" />
             </Pressable>
           </View>
-        </SafeAreaView>
-      </SafeAreaProvider>
-    </Modal>
+        </View>
+      </View>
+    </CameraOverlay>
   );
 }
