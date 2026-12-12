@@ -5772,6 +5772,30 @@ function gatewayCooldownResetAt(
     : undefined;
 }
 
+// Z.ai states its reset in server-local time with no zone. The request id that follows starts
+// with the same clock, so the gap between the two carries over to receivedAt.
+const ZAI_USAGE_LIMIT_RESET =
+  /^API Error: Request rejected \(429\) · \[\d+\]\[[^\]\r\n]*Your limit will reset at (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\]\[(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/;
+
+function zaiUsageLimitResetAt(result: string, receivedAt: DateTime.Utc): string | undefined {
+  const match = ZAI_USAGE_LIMIT_RESET.exec(result);
+  if (match === null) return undefined;
+  const wallClockMs = (parts: ReadonlyArray<string>) =>
+    Date.UTC(
+      Number(parts[0]),
+      Number(parts[1]) - 1,
+      Number(parts[2]),
+      Number(parts[3]),
+      Number(parts[4]),
+      Number(parts[5]),
+    );
+  const untilReset = wallClockMs(match.slice(1, 7)) - wallClockMs(match.slice(7, 13));
+  const resetMs = DateTime.toEpochMillis(receivedAt) + untilReset;
+  return Number.isFinite(untilReset) && untilReset > 0 && resetMs < 8.64e15
+    ? DateTime.formatIso(DateTime.makeUnsafe(resetMs))
+    : undefined;
+}
+
 const CLAUDE_UNSUPPORTED_VERSION_ERROR =
   /^API Error: 400 Claude Code (\d+\.\d+\.\d+) does not support this model; version (\d+\.\d+\.\d+) or newer is required\./;
 
@@ -5862,7 +5886,7 @@ function providerFailureFromResult(
   // API-key sessions get no rate_limit_info, so a gateway's 429 carries its reset only as text.
   const resetAt =
     apiErrorStatus === 429 && message.result.startsWith("API Error:")
-      ? gatewayCooldownResetAt(
+      ? (gatewayCooldownResetAt(
           // CLIProxyAPI nests upstream errors in its message; only its own cooldown counts.
           message.result.startsWith(
             "API Error: Request rejected (429) · All credentials for model ",
@@ -5875,7 +5899,7 @@ function providerFailureFromResult(
                 ))
             : /\(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(message.result),
           receivedAt,
-        )
+        ) ?? zaiUsageLimitResetAt(message.result, receivedAt))
       : undefined;
   return makeProviderFailure({
     message: listedError ?? structuredError ?? failureHint ?? message.result,

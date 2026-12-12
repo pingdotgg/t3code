@@ -9194,6 +9194,77 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    {
+      name: "reset and request id",
+      result:
+        "API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-12-06 07:54:52][2026120604040026a71c6a7dc7455d]",
+      seconds: 3 * 3_600 + 50 * 60 + 52,
+    },
+    {
+      name: "no request id",
+      result:
+        "API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-12-06 07:54:52]",
+      seconds: 0,
+    },
+    {
+      name: "reset before request",
+      result:
+        "API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-12-06 04:00:00][2026120604040026a71c6a7dc7455d]",
+      seconds: 0,
+    },
+  ])("reads a Z.ai usage limit reset from its 429 text ($name)", (input) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-zai-usage-limit"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offerAll(harness.sdkMessages, [
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000656",
+          error: "rate_limit",
+          text: input.result,
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000657",
+          result: input.result,
+          terminalReason: "api_error",
+          isError: true,
+          apiErrorStatus: 429,
+        }),
+      ]);
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.equal(
+        terminal.failure.resetAt,
+        input.seconds > 0
+          ? DateTime.formatIso(
+              DateTime.makeUnsafe(DateTime.toEpochMillis(now) + input.seconds * 1_000),
+            )
+          : null,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   const usageStreamFrame = (event: unknown, parentToolUseId: string | null = null) =>
     claudeSdkFrame({
       type: "stream_event",
