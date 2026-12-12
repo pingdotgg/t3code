@@ -225,6 +225,8 @@ import CodeShipMigration0085 from "./CodeShipMigrations/085_FailureLedgerBackfil
 import CodeShipMigration0086 from "./CodeShipMigrations/086_FailureTurnIdentity.ts";
 import CodeShipMigration0087 from "./CodeShipMigrations/087_ScheduledTaskCapacityWait.ts";
 import CodeShipMigration0088 from "./CodeShipMigrations/088_ThreadWorkIdentity.ts";
+import CodeShipMigration0089 from "./CodeShipMigrations/089_OverflowReceipts.ts";
+import CodeShipMigration0090 from "./CodeShipMigrations/090_CommandFailureOwnership.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -437,6 +439,8 @@ const codeShipMigrationEntries = [
   [86, "FailureTurnIdentity", CodeShipMigration0086],
   [87, "ScheduledTaskCapacityWait", CodeShipMigration0087],
   [88, "ThreadWorkIdentity", CodeShipMigration0088],
+  [89, "OverflowReceipts", CodeShipMigration0089],
+  [90, "CommandFailureOwnership", CodeShipMigration0090],
 ] as const;
 
 export const codeShipMigrationManifest = codeShipMigrationEntries.map(

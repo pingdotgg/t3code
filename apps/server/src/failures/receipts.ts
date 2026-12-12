@@ -41,7 +41,8 @@ function category(row: LocalRow) {
   if (row.class === "required_operation_failed")
     return row.stage === "scheduled_final" ? "schedule" : "gate";
   if (row.class === "contract_violation") return "contract";
-  if (row.class === "usage_limit" || row.class === "cancelled") return "metric";
+  if (row.class === "usage_limit" || row.class === "cancelled" || row.class === "command_duplicate")
+    return "metric";
   switch (row.class) {
     case "heal":
     case "rotation":
@@ -110,7 +111,8 @@ function readReceiptPage(db: NodeSqlite.DatabaseSync, after: number) {
     const input = {
       component: refusal ? "delegation" : row.producer,
       operation: refusal ? "delegate_task" : row.stage,
-      code: row.code,
+      // An exit status alone is not a shared cause across unrelated commands.
+      code: row.class === "command_failed" ? local("command", row.cause_id) : row.code,
       catalogAdvertised:
         row.advertised === "true" ? true : row.advertised === "false" ? false : null,
       message,

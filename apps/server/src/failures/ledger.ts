@@ -1,7 +1,7 @@
 // SQL shared by the live projection triggers and the resumable historical reader.
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const turnTable = "orchestration_v2_projection_turn_items";
-export const failedTurnSql = `i.type='error' OR (i.status = 'failed' AND i.type <> 'command_execution')
+export const failedTurnSql = `i.type='error' OR i.status = 'failed'
   OR (i.type = 'dynamic_tool' AND i.status = 'completed' AND
     CASE WHEN json_valid(i.payload_json) THEN json_type(i.payload_json,'$.output.isError') END = 'true')`;
 
@@ -14,13 +14,58 @@ export const scheduleAttemptSql = (row: "NEW" | "s") =>
   `'schedule:'||${row}.run_id||':'||${row}.started_at`;
 export const commandAttemptSql = (row: "NEW" | "c") => `'command:'||${row}.task_id`;
 
-export function captureTurnItems(source: string, range: string, live = false) {
+// Command cards and genuine delegates share a type and the same allocator. The card
+// survives a deleted runner row, including a queued command that never launched.
+export const commandTaskIdSql = `CASE WHEN i.type='subagent' AND json_valid(i.payload_json) THEN
+  CASE WHEN json_extract(i.payload_json,'$.origin')='app_owned'
+    AND json_type(i.payload_json,'$.command.command')='text'
+    AND json_extract(i.payload_json,'$.childThreadId') IS NULL
+    AND json_extract(i.payload_json,'$.remoteChild') IS NULL
+    AND json_type(i.payload_json,'$.subagentId')='text'
+  THEN nullif(json_extract(i.payload_json,'$.subagentId'),'') END END`;
+
+export function commandFailureSql(row: "NEW" | "c") {
+  const operation = `${row}.required_operation`;
+  const status = `${row}.status`;
+  return {
+    stage: `coalesce(${operation},'command_run')`,
+    kind: `CASE WHEN ${operation} IS NULL THEN 'command_failed' ELSE 'required_operation_failed' END`,
+    code: `CASE WHEN ${status}='exited' AND ${row}.exit_code IS NULL THEN 'exit_status_missing'
+      WHEN ${status} IN ('exited','lost','timed_out','unstarted') THEN ${status} ELSE 'unrecorded' END`,
+    // The landing CLI reports its own normal exits (including conflicts).
+    cli: `(${operation} IS 'landing' AND ${status} IS 'exited' AND ${row}.exit_code IS NOT NULL)`,
+  };
+}
+
+const projected = commandFailureSql("c");
+const terminal = commandFailureSql("NEW");
+export const commandCaptureTrigger = `CREATE TRIGGER failure_required_command AFTER UPDATE OF status,exit_code ON command_runs
+    WHEN (NEW.status IN ('timed_out','unstarted') OR
+      (NEW.status='lost' AND (NEW.required_operation IS NOT 'landing' OR NEW.lost_reason IS NOT 'no-pid')) OR
+      (NEW.status='exited' AND NEW.exit_code IS NOT 0 AND NOT ${terminal.cli}))
+    BEGIN
+      INSERT INTO failure_events(attempt_id,producer,stage,class,code,occurred_at,evidence)
+      VALUES(${commandAttemptSql("NEW")},'codeship',${terminal.stage},${terminal.kind},
+        ${terminal.code},coalesce(NEW.ended_at,${now}),json_object('threadId',NEW.thread_id,'taskId',NEW.task_id))
+      ON CONFLICT(attempt_id) DO NOTHING;
+    END`;
+
+export function captureTurnItems(
+  source: string,
+  range: string,
+  mode: "live" | "backfill" | "legacy" = "backfill",
+) {
+  const live = mode === "live";
   const environment = live
     ? `json_object('codeshipSha',ctx.codeship_sha,'agentConfigSha',ctx.agent_config_sha,
     'providerCliVersions',(SELECT json_group_object(instance_id,version) FROM failure_provider_versions))`
     : "'{}'";
   // The projection transaction classifies messages in freezeTurnIdentities. The trigger never copies diagnostic text.
   return `INSERT INTO failure_events(attempt_id,retry_of,producer,stage,class,code,occurred_at,evidence,facets,environment)
+    WITH failed AS (
+      SELECT i.*, ${mode === "legacy" ? "NULL" : commandTaskIdSql} AS command_id FROM ${source} i
+      WHERE (${range}) AND (${failedTurnSql})
+    )
     SELECT ${turnAttemptSql},
       CASE WHEN (${retry}) > 1 THEN 'turn-retry:'||json_array(i.turn_item_id,(${retry})-1) END,
       'codeship', i.type,
@@ -38,17 +83,49 @@ export function captureTurnItems(source: string, range: string, live = false) {
           CASE json_type(i.payload_json,'$.failure.catalogAdvertised')
             WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' END END,
         'accountAlias',r.provider_instance_id,'machineAlias',${live ? "ctx.machine_alias" : "NULL"}), ${environment}
-    FROM ${source} i LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id
+    FROM failed i LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id
     ${live ? "CROSS JOIN failure_runtime ctx" : ""}
-    WHERE (${range}) AND (${failedTurnSql}) ON CONFLICT(attempt_id) DO NOTHING`;
+    WHERE i.command_id IS NULL
+    UNION ALL
+    SELECT 'command:'||i.command_id,NULL,'codeship',${projected.stage},${projected.kind},${projected.code},
+      coalesce(c.ended_at,i.updated_at),json_object('threadId',i.thread_id,'taskId',i.command_id),'{}','{}'
+    FROM failed i LEFT JOIN command_runs c ON c.task_id=i.command_id AND c.thread_id=i.thread_id
+    WHERE i.command_id IS NOT NULL AND NOT ${projected.cli}
+    ON CONFLICT(attempt_id) DO NOTHING`;
 }
 
 export const turnCaptureTriggers = ["INSERT", "UPDATE OF status,payload_json"].map(
   (operation, index) =>
     `CREATE TRIGGER failure_turn_${index} AFTER ${operation} ON ${turnTable}
       WHEN NEW.type='error' OR NEW.status='failed' OR (NEW.type='dynamic_tool' AND NEW.status='completed')
-      BEGIN ${captureTurnItems(turnTable, "i.rowid=NEW.rowid", true)}; END`,
+      BEGIN ${captureTurnItems(turnTable, "i.rowid=NEW.rowid", "live")}; END`,
 );
+
+// The cap limits detail only. Each attempt still advances the receipt cursor.
+// Pre-upgrade overflow markers have already contributed to their daily totals.
+export const admissionTriggers = [
+  `CREATE TRIGGER failure_event_admission BEFORE INSERT ON failure_events BEGIN
+    INSERT INTO failure_deadletter SELECT lower(hex(randomblob(16))),'oversize',${now}
+      WHERE length(cast(NEW.attempt_id || coalesce(NEW.retry_of,'') || NEW.producer || NEW.stage ||
+        NEW.class || coalesce(NEW.code,'') || NEW.masked_template || NEW.facets || NEW.environment || NEW.evidence AS BLOB))>32768;
+    SELECT RAISE(IGNORE) WHERE changes()>0;
+    SELECT RAISE(IGNORE) WHERE EXISTS(SELECT 1 FROM failure_events WHERE attempt_id=NEW.attempt_id);
+    INSERT INTO failure_daily(day,signature,events) SELECT substr(NEW.occurred_at,1,10),
+      json_array(NEW.producer,NEW.stage,NEW.class,NEW.code),1
+      WHERE NOT EXISTS(SELECT 1 FROM failure_overflow WHERE attempt_id=NEW.attempt_id)
+      ON CONFLICT(day,signature) DO UPDATE SET events=events+1, overflow=overflow+(events>=1000);
+    INSERT INTO failure_overflow(attempt_id) SELECT NEW.attempt_id WHERE changes()>0 AND EXISTS(
+      SELECT 1 FROM failure_daily WHERE day=substr(NEW.occurred_at,1,10)
+      AND signature=json_array(NEW.producer,NEW.stage,NEW.class,NEW.code) AND overflow>0);
+  END`,
+  `CREATE TRIGGER failure_event_compact AFTER INSERT ON failure_events
+    WHEN EXISTS(SELECT 1 FROM failure_overflow WHERE attempt_id=NEW.attempt_id) BEGIN
+    UPDATE failure_events SET facets=json_remove(facets,'$.model','$.option','$.machineAlias'),
+      environment=json_remove(environment,'$.providerCliVersions'),
+      evidence=json_remove(evidence,'$.localRef')
+    WHERE seq=NEW.seq;
+  END`,
+];
 
 export const failureSchema = [
   `CREATE TABLE failure_runtime(id INTEGER PRIMARY KEY CHECK(id=1),machine_alias TEXT NOT NULL,codeship_sha TEXT,agent_config_sha TEXT)`,
@@ -70,33 +147,8 @@ export const failureSchema = [
   "CREATE INDEX failure_overflow_retention ON failure_overflow(ingested_at)",
   `CREATE TABLE failure_invalid(digest TEXT PRIMARY KEY, attempts INTEGER NOT NULL, last_seen TEXT NOT NULL)`,
   `CREATE TABLE failure_deadletter(digest TEXT PRIMARY KEY, reason TEXT NOT NULL, quarantined_at TEXT NOT NULL)`,
-  `CREATE TRIGGER failure_event_admission BEFORE INSERT ON failure_events BEGIN
-    INSERT INTO failure_deadletter SELECT lower(hex(randomblob(16))),'oversize',${now}
-      WHERE length(cast(NEW.attempt_id || coalesce(NEW.retry_of,'') || NEW.producer || NEW.stage ||
-        NEW.class || coalesce(NEW.code,'') || NEW.masked_template || NEW.facets || NEW.environment || NEW.evidence AS BLOB))>32768;
-    SELECT RAISE(IGNORE) WHERE changes()>0;
-    SELECT RAISE(IGNORE) WHERE EXISTS(SELECT 1 FROM failure_events WHERE attempt_id=NEW.attempt_id)
-      OR EXISTS(SELECT 1 FROM failure_overflow WHERE attempt_id=NEW.attempt_id);
-    INSERT INTO failure_daily(day,signature,events) VALUES(substr(NEW.occurred_at,1,10),
-      json_array(NEW.producer,NEW.stage,NEW.class,NEW.code),1)
-      ON CONFLICT(day,signature) DO UPDATE SET events=events+1, overflow=overflow+(events>=1000);
-    INSERT INTO failure_overflow(attempt_id) SELECT NEW.attempt_id WHERE EXISTS(
-      SELECT 1 FROM failure_daily WHERE day=substr(NEW.occurred_at,1,10)
-      AND signature=json_array(NEW.producer,NEW.stage,NEW.class,NEW.code) AND overflow>0);
-    SELECT RAISE(IGNORE) WHERE changes()>0;
-  END`,
-  // The CLI reports a landing's normal exit, but an interrupted process may never run its reporter.
-  `CREATE TRIGGER failure_required_command AFTER UPDATE OF status,exit_code ON command_runs
-    WHEN NEW.required_operation IS NOT NULL AND (
-      NEW.status='timed_out' OR
-      (NEW.status='lost' AND (NEW.required_operation<>'landing' OR NEW.lost_reason IS NOT 'no-pid')) OR
-      (NEW.status='exited' AND NEW.exit_code<>0 AND NEW.required_operation<>'landing'))
-    BEGIN
-      INSERT INTO failure_events(attempt_id,producer,stage,class,code,occurred_at,evidence)
-      VALUES(${commandAttemptSql("NEW")},'codeship',NEW.required_operation,'required_operation_failed',
-        NEW.status,coalesce(NEW.ended_at,${now}),json_object('threadId',NEW.thread_id,'taskId',NEW.task_id))
-      ON CONFLICT(attempt_id) DO NOTHING;
-    END`,
+  ...admissionTriggers,
+  commandCaptureTrigger,
   `CREATE TRIGGER failure_schedule_terminal AFTER UPDATE OF outcome ON scheduled_task_runs
     WHEN NEW.outcome='failed' AND OLD.outcome<>'failed' BEGIN
       INSERT INTO failure_events(attempt_id,producer,stage,class,code,occurred_at,evidence)
@@ -107,7 +159,7 @@ export const failureSchema = [
   ...turnCaptureTriggers,
 ];
 
-export const failureRetention = [
+const expiringRows = [
   ["failure_events", "ingested_at"],
   ["failure_overflow", "ingested_at"],
   ["failure_invalid", "last_seen"],
@@ -116,3 +168,8 @@ export const failureRetention = [
   ([table, column]) =>
     `DELETE FROM ${table} WHERE ${column}<strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')`,
 );
+
+export const failureRetention = [
+  ...expiringRows,
+  "DELETE FROM failure_daily WHERE day<date('now','-30 days')",
+];

@@ -36,9 +36,10 @@ it("retains insert and update failures after success, suppresses replays and rol
   expect(db.prepare("SELECT attempt_id,class FROM failure_events ORDER BY seq").all()).toEqual([
     { attempt_id: "turn:a", class: "refusal" },
     { attempt_id: "turn:b", class: "turn_failed" },
+    { attempt_id: "turn:d", class: "turn_failed" },
     { attempt_id: "turn:m", class: "contract_violation" },
   ]);
-  expect(db.prepare("SELECT sum(events) AS n FROM failure_daily").get()?.n).toBe(3);
+  expect(db.prepare("SELECT sum(events) AS n FROM failure_daily").get()?.n).toBe(4);
   expect(JSON.stringify(db.prepare("SELECT * FROM failure_events").all())).not.toContain("secret");
 });
 it("links repeated native attempts on one item and deduplicates its recovery", () => {
@@ -74,7 +75,7 @@ it("records interrupted landings once and leaves normal exits to the landing CLI
   );
 });
 
-it("counts overflow once, requires a command marker, and retains daily totals after raw expiry", () => {
+it("keeps unclassified commands distinct from required gates and expires old daily totals with their raw rows", () => {
   using db = new NodeSqlite.DatabaseSync(":memory:");
   install(db);
   db.exec(`INSERT INTO command_runs VALUES('task','thread','running',NULL,NULL,'repository_gate',NULL),('red','thread','running',NULL,NULL,NULL,NULL);
@@ -82,7 +83,11 @@ it("counts overflow once, requires a command marker, and retains daily totals af
     INSERT INTO scheduled_task_runs VALUES('run','thread','2020','running',NULL);
     UPDATE scheduled_task_runs SET outcome='failed';
   `);
-  expect(db.prepare("SELECT count(*) n FROM failure_events").get()?.n).toBe(2);
+  expect(db.prepare("SELECT attempt_id,class FROM failure_events ORDER BY seq").all()).toEqual([
+    { attempt_id: "command:task", class: "required_operation_failed" },
+    { attempt_id: "command:red", class: "command_failed" },
+    { attempt_id: "schedule:run:2020", class: "required_operation_failed" },
+  ]);
   const insert = db.prepare(
     "INSERT INTO failure_events(attempt_id,producer,stage,class,occurred_at,ingested_at) VALUES(?,'p','s','c','2000-01-01','2000-01-01')",
   );
@@ -92,7 +97,8 @@ it("counts overflow once, requires a command marker, and retains daily totals af
     db.prepare("SELECT events,overflow FROM failure_daily WHERE day='2000-01-01'").get(),
   ).toEqual({ events: 1002, overflow: 2 });
   for (const sql of failureRetention) db.exec(sql);
-  expect(db.prepare("SELECT count(*) n FROM failure_events").get()?.n).toBe(2);
+  expect(db.prepare("SELECT count(*) n FROM failure_events").get()?.n).toBe(3);
+  expect(db.prepare("SELECT 1 FROM failure_daily WHERE day='2000-01-01'").get()).toBeUndefined();
 });
 
 it("replays each attempt once across the daily detail cap for its signature", () => {
@@ -107,7 +113,11 @@ it("replays each attempt once across the daily detail cap for its signature", ()
   write.run("new-day", "2026-12-07", "first");
 
   const check = () => {
-    const details = db.prepare("SELECT attempt_id FROM failure_events ORDER BY seq").all();
+    const details = db
+      .prepare(
+        "SELECT attempt_id FROM failure_events e WHERE NOT EXISTS (SELECT 1 FROM failure_overflow o WHERE o.attempt_id=e.attempt_id) ORDER BY seq",
+      )
+      .all();
     expect(details.map((row) => row.attempt_id)).toEqual([
       ...Array.from({ length: 1000 }, (_, index) => `turn:${index + 1}`),
       "turn:new-code",

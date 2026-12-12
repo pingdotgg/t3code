@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Read a snapshot with the native failure receipt CLI.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -13,8 +18,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import { checkCapture } from "../failures/captureCheck.ts";
+import { receiptPage } from "../failures/receipts.ts";
+import { requiredOperation } from "../failures/requiredOperation.ts";
+import { backfillLedger } from "../failures/migrations.ts";
+import commandOwnership from "../persistence/CodeShipMigrations/090_CommandFailureOwnership.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -344,6 +356,127 @@ const command = {
   logPath: "/state/logs/commands/task/output.log",
   timeoutMinutes: 60,
 };
+
+it.effect(
+  "separates a red browser command from seven successful delegates through receipt export",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const start = (yield* sql<{ start: number }>`SELECT unixepoch(created_at)*1000+1000 AS start
+        FROM codeship_migrations WHERE name='FailureLedger'`)[0]!.start;
+      yield* TestClock.setTime(start);
+      const parent = yield* seedLiveParent("command-ledger");
+      const scope = {
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+      };
+      const remote = Effect.fnUntraced(function* (index: number, status: "completed" | "failed") {
+        const request = yield* orchestrator.dispatch({
+          ...scope,
+          type: "delegated_task.remote.request",
+          commandId: CommandId.make("command:remote:" + index),
+          task: "Check the change",
+          driver: ProviderDriverKind.make("remote"),
+          modelSelection,
+          remoteChild: { ...remoteChild, threadId: ThreadId.make("thread:child:" + index) },
+          completionWake: "always",
+        });
+        const event = request.storedEvents.find((e) => e.event.type === "subagent.updated")?.event;
+        assert(event?.type === "subagent.updated");
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.complete",
+          commandId: CommandId.make("command:remote-end:" + index),
+          parentThreadId: parent.threadId,
+          taskId: event.payload.id,
+          status,
+          result: "Result",
+          stoppedThere: "ran-out",
+        });
+      });
+      for (let i = 0; i < 7; i++) yield* remote(i, "completed");
+      const failCommand = Effect.fnUntraced(function* (
+        name: string,
+        text: string,
+        exit: number | null,
+      ) {
+        const request = yield* orchestrator.dispatch({
+          ...scope,
+          type: "delegated_task.command.request",
+          commandId: CommandId.make("command:command-run:" + name),
+          driver: ProviderDriverKind.make("command"),
+          providerInstanceId: instanceId,
+          command: { ...command, command: text },
+        });
+        const event = request.storedEvents.find((e) => e.event.type === "subagent.updated")?.event;
+        assert(event?.type === "subagent.updated");
+        const id = event.payload.id;
+        const started = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`INSERT INTO command_runs(task_id,thread_id,run_id,command,cwd,directory,status,
+        started_at,deadline_at,required_operation) VALUES(${id},${parent.threadId},${parent.runId},
+        ${text},'/work','/logs','running',${started},${started},${requiredOperation(text)})`;
+        yield* TestClock.adjust("53 seconds");
+        yield* sql`UPDATE command_runs SET status='exited',exit_code=${exit},
+        ended_at=${DateTime.formatIso(yield* DateTime.now)} WHERE task_id=${id}`;
+        const complete = orchestrator.dispatch({
+          type: "delegated_task.command.complete",
+          commandId: CommandId.make("command:command-end:" + name),
+          parentThreadId: parent.threadId,
+          taskId: id,
+          status: "failed",
+          result: exit === null ? "Exit status unavailable." : "Exited with code 1 after 53s.",
+        });
+        yield* complete;
+        yield* complete;
+        return id;
+      });
+      const red = yield* failCommand("red", "vp test run usage.browser.test.ts", 1);
+      const projected = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.equal(projected.subagents.filter((task) => task.status === "completed").length, 7);
+      assert.equal(projected.subagents.find((task) => task.id === red)?.status, "failed");
+      const delivery = yield* failCommand("delivery", "T3_REQUIRED_OPERATION=delivery run", null);
+      yield* remote(7, "failed");
+      using dir = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "command-failure-"));
+      const snapshot = Effect.fnUntraced(function* (name: string) {
+        const file = NodePath.join(dir.path, name + ".sqlite");
+        yield* sql`VACUUM INTO ${file}`;
+        using db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
+        const page = receiptPage(db, 0);
+        assert.deepEqual(checkCapture(db, start + 600000).coverage, { expected: 3, observed: 3 });
+        return page.receipts
+          .map(({ attempt, cause, kind }) => ({ attempt, cause, kind }))
+          .sort((a, b) => a.attempt.localeCompare(b.attempt));
+      });
+      const live = yield* snapshot("live");
+      assert.deepEqual(yield* sql`SELECT attempt_id,stage,class FROM failure_events ORDER BY seq`, [
+        { attempt_id: "command:" + red, stage: "command_run", class: "command_failed" },
+        {
+          attempt_id: "command:" + delivery,
+          stage: "delivery",
+          class: "required_operation_failed",
+        },
+        {
+          attempt_id: "turn:turn-item:delegated-task:command:remote:7",
+          stage: "subagent",
+          class: "turn_failed",
+        },
+      ]);
+      assert.deepEqual(live.map((row) => row.kind).sort(), ["gate", "runtime", "runtime"]);
+      yield* sql`DELETE FROM failure_events`;
+      yield* sql`DELETE FROM failure_daily`;
+      yield* sql`INSERT INTO failure_events(attempt_id,producer,stage,class,occurred_at,evidence)
+      SELECT 'turn:'||turn_item_id,'codeship','subagent','turn_failed',updated_at,
+        json_object('threadId',thread_id,'turnItemId',turn_item_id,'runId',run_id)
+      FROM orchestration_v2_projection_turn_items WHERE type='subagent' AND status='failed'`;
+      yield* commandOwnership.step(undefined);
+      assert.deepEqual(yield* snapshot("upgraded"), live);
+      yield* sql`DELETE FROM failure_events`;
+      yield* sql`DELETE FROM failure_daily`;
+      yield* backfillLedger.step(undefined);
+      assert.deepEqual(yield* snapshot("replayed"), live);
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.layer(layerTest)("a command task", (it) => {
   it.effect("is recorded once and wakes its parent once with the first result", () =>

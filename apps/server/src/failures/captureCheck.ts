@@ -36,6 +36,9 @@ function exercise(source: NodeSqlite.DatabaseSync, stamp: string) {
     stamp,
   );
   db.exec("UPDATE command_runs SET status='exited',exit_code=1");
+  db.prepare(
+    "INSERT INTO orchestration_v2_projection_turn_items VALUES('card','t','run',?,'failed','subagent',?)",
+  ).run(stamp, '{"origin":"app_owned","command":{"command":"probe"},"subagentId":"drill"}');
   db.prepare("INSERT INTO scheduled_task_runs VALUES('drill','t',?,'running',?)").run(stamp, stamp);
   db.exec("UPDATE scheduled_task_runs SET outcome='failed'");
   for (const [stage, kind] of [
@@ -56,6 +59,7 @@ function exercise(source: NodeSqlite.DatabaseSync, stamp: string) {
     const key = identifyFailureCause({ component, operation, code })?.key.slice(5);
     return (
       !missing.has("failure_event_admission") &&
+      !missing.has("failure_event_compact") &&
       page.receipts.filter((r) => r.kind === kind && r.cause === key && r.at === Date.parse(stamp))
         .length === 1
     );
@@ -67,6 +71,7 @@ function exercise(source: NodeSqlite.DatabaseSync, stamp: string) {
       detected("codeship", "error", "drill_session", "runtime"),
     required:
       !missing.has("failure_required_command") &&
+      !db.prepare("SELECT 1 FROM failure_events WHERE attempt_id='turn:card'").get() &&
       detected("codeship", "delivery", "exited", "gate"),
     schedule:
       !missing.has("failure_schedule_terminal") &&
@@ -83,9 +88,9 @@ export function checkCapture(db: NodeSqlite.DatabaseSync, now: number) {
   const drills = exercise(db, iso(now));
   const attempts = new Set<string>();
   const recorded = db.prepare(
-    "SELECT 1 FROM failure_events WHERE attempt_id=? UNION ALL SELECT 1 FROM failure_overflow WHERE attempt_id=? LIMIT 1",
+    "SELECT 1 FROM failure_events WHERE attempt_id=? AND class<>'pipeline'",
   );
-  const seen = (id: string) => Boolean(recorded.get(id, id));
+  const seen = (id: string) => Boolean(recorded.get(id));
   // Only projection failures were backfilled. Commands and schedules before installation had no receipt contract.
   const installed = db
     .prepare(
@@ -94,10 +99,17 @@ export function checkCapture(db: NodeSqlite.DatabaseSync, now: number) {
     .get()?.at;
   if (typeof installed !== "string") throw new Error("Missing failure ledger installation time.");
   const since = installed > from ? installed : from;
+  // Sample commands separately so a burst cannot displace delegate failures. Use the
+  // producer's ownership fields independently of the ledger's attempt classification.
+  const card = `CASE WHEN i.type='subagent' AND json_valid(i.payload_json) THEN
+      json_extract(i.payload_json,'$.origin')='app_owned'
+      AND json_type(i.payload_json,'$.command')='object'
+      AND json_extract(i.payload_json,'$.childThreadId') IS NULL
+      AND json_extract(i.payload_json,'$.remoteChild') IS NULL END`;
   for (const row of db
     .prepare(`SELECT ${turnAttemptSql} AS attempt FROM orchestration_v2_projection_turn_items i
     WHERE i.rowid > (SELECT max(rowid)-4096 FROM orchestration_v2_projection_turn_items)
-      AND i.updated_at BETWEEN ? AND ? AND (${failedTurnSql})
+      AND i.updated_at BETWEEN ? AND ? AND (${failedTurnSql}) AND (${card}) IS NOT TRUE
     ORDER BY i.updated_at DESC LIMIT 100`)
     .all(from, until))
     attempts.add(String(row.attempt));
@@ -107,15 +119,14 @@ export function checkCapture(db: NodeSqlite.DatabaseSync, now: number) {
     .all(since, until))
     attempts.add(String(row.attempt));
   for (const row of db
-    .prepare(`SELECT ${commandAttemptSql("c")} AS attempt,task_id,command,status,lost_reason FROM command_runs c
+    .prepare(`SELECT ${commandAttemptSql("c")} AS attempt,task_id,command,status,lost_reason,exit_code,required_operation FROM command_runs c
     WHERE ended_at BETWEEN ? AND ? AND started_at>=?
-    AND (status IN ('lost','timed_out') OR (status='exited' AND exit_code<>0)) ORDER BY ended_at DESC LIMIT 256`)
+    AND (status IN ('lost','timed_out','unstarted') OR (status='exited' AND exit_code IS NOT 0)) ORDER BY ended_at DESC LIMIT 256`)
     .all(since, until, installed)) {
-    const operation = requiredOperation(String(row.command));
-    if (!operation) continue;
+    const operation = row.required_operation ?? requiredOperation(String(row.command));
     if (operation === "landing") {
       if (row.status === "lost" && row.lost_reason === "no-pid") continue;
-      if (row.status === "exited") {
+      if (row.status === "exited" && row.exit_code !== null) {
         const ref = landingAttemptRef(String(row.task_id));
         attempts.add(
           seen("landing-conflict:" + ref) ? "landing-conflict:" + ref : "landing:" + ref,
@@ -125,6 +136,17 @@ export function checkCapture(db: NodeSqlite.DatabaseSync, now: number) {
     }
     attempts.add(String(row.attempt));
   }
+  for (const row of db
+    .prepare(`SELECT json_extract(i.payload_json,'$.subagentId') task_id
+      FROM orchestration_v2_projection_turn_items i
+      LEFT JOIN command_runs c ON c.thread_id=i.thread_id AND c.task_id=CASE WHEN json_valid(i.payload_json)
+        THEN json_extract(i.payload_json,'$.subagentId') END
+      WHERE i.rowid > (SELECT max(rowid)-4096 FROM orchestration_v2_projection_turn_items)
+        AND i.type='subagent' AND i.status='failed' AND i.updated_at BETWEEN ? AND ?
+        AND (${card}) AND NOT (c.required_operation IS 'landing' AND c.status IS 'exited' AND c.exit_code IS NOT NULL)
+      ORDER BY i.updated_at DESC LIMIT 100`)
+    .all(from, until))
+    attempts.add("command:" + String(row.task_id));
 
   // A delegate's node id lives in the payload. Its turn item has a separate id and may already be in the sample.
   const children = db
@@ -135,7 +157,11 @@ export function checkCapture(db: NodeSqlite.DatabaseSync, now: number) {
     ORDER BY i.rowid DESC LIMIT 1
   ) AS attempt FROM (
     SELECT subagent_id,thread_id FROM orchestration_v2_projection_subagents
-    WHERE status='failed' AND completed_at BETWEEN ? AND ? ORDER BY completed_at DESC LIMIT 100
+    WHERE status='failed' AND completed_at BETWEEN ? AND ?
+      AND CASE WHEN origin='app_owned' AND child_thread_id IS NULL AND json_valid(payload_json)
+        THEN json_type(payload_json,'$.command')='object' AND json_extract(payload_json,'$.remoteChild') IS NULL
+      END IS NOT TRUE
+    ORDER BY completed_at DESC LIMIT 100
   ) a`)
     .all(from, until);
   let missingItems = 0;

@@ -270,6 +270,8 @@ describe("runMigrations", () => {
           [86, "FailureTurnIdentity"],
           [87, "ScheduledTaskCapacityWait"],
           [88, "ThreadWorkIdentity"],
+          [89, "OverflowReceipts"],
+          [90, "CommandFailureOwnership"],
         ]);
         assert.deepEqual(yield* sql`SELECT request_key, exclusions_json FROM auto_quota_shadow`, [
           { request_key: "existing", exclusions_json: null },
