@@ -680,6 +680,177 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
   ),
 );
 
+it.effect("t3_thread_configure validates and normalizes model options against descriptors", () => {
+  const picks: Array<unknown> = [];
+  const providers = [
+    {
+      instanceId: ProviderInstanceId.make("codex"),
+      enabled: true,
+      status: "ready",
+      models: [{ slug: "gpt-5.4", name: "GPT-5.4" }],
+      workspaceSnapshots: [
+        {
+          cwd: "/worktrees/custom-model",
+          models: [
+            {
+              slug: "workspace-codex",
+              name: "Workspace Codex",
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "reasoningEffort",
+                    label: "Reasoning",
+                    type: "select",
+                    options: [{ id: "high", label: "High" }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      instanceId: ProviderInstanceId.make("claude"),
+      enabled: true,
+      status: "ready",
+      models: [
+        {
+          slug: "claude-opus-4-7",
+          name: "Claude Opus 4.7",
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "effort",
+                label: "Effort",
+                type: "select",
+                options: [
+                  { id: "high", label: "High" },
+                  { id: "xhigh", label: "XHigh" },
+                ],
+              },
+              {
+                id: "ultracode",
+                label: "Ultracode",
+                type: "boolean",
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const configure = (
+      modelSelection: {
+        readonly instanceId: string;
+        readonly model: string;
+        readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
+      },
+      worktreePath: string | null = null,
+    ) =>
+      server
+        .callTool({
+          name: "t3_thread_configure",
+          arguments: { threadId: "configure-options-thread", modelSelection },
+        })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.provideService(
+            ThreadManagement.ThreadManagementService,
+            ThreadManagement.ThreadManagementService.of({
+              getThreadShell: () =>
+                Effect.succeed({
+                  id: ThreadId.make("configure-options-thread"),
+                  projectId: "project",
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  deletedAt: null,
+                } as never),
+              getProjectThreadRecords: () =>
+                Effect.succeed({
+                  thread: {
+                    id: ThreadId.make("configure-options-thread"),
+                    projectId: "project",
+                    providerInstanceId: ProviderInstanceId.make("codex"),
+                    worktreePath,
+                    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    deletedAt: null,
+                  },
+                } as never),
+              dispatch: (command: { readonly modelSelection?: unknown }) =>
+                Effect.sync(() => {
+                  picks.push(command.modelSelection);
+                  return { sequence: 7 } as never;
+                }),
+            } as never),
+          ),
+        );
+
+    // The model is only in the worktree's snapshot, so its descriptors come from there.
+    expect(
+      declaredFailure(
+        yield* configure(
+          {
+            instanceId: "codex",
+            model: "workspace-codex",
+            options: [{ id: "effort", value: "high" }],
+          },
+          "/worktrees/custom-model",
+        ),
+      ),
+    ).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("Unknown option effort"),
+    });
+    expect(picks).toEqual([]);
+
+    // Legacy `effort: "ultracode"` normalizes before dispatch.
+    const normalized = yield* configure({
+      instanceId: "claude",
+      model: "claude-opus-4-7",
+      options: [{ id: "effort", value: "ultracode" }],
+    });
+    expect(normalized.isError).toBe(false);
+
+    expect(picks).toEqual([
+      {
+        instanceId: "claude",
+        model: "claude-opus-4-7",
+        options: [
+          { id: "effort", value: "xhigh" },
+          { id: "ultracode", value: true },
+        ],
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+        Layer.provide(
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed(providers as never),
+          }),
+        ),
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+      ),
+    ),
+  );
+});
+
 it.effect("hides act-as-caller tools from a client caller", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
