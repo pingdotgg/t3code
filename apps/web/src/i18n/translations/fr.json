@@ -23387,7 +23387,6 @@
   "42b160509203f90d": "Afficher la fenêtre",
   "4e4aef4304d3d46b": "Revenir à la fenêtre principale",
   "fdce7a834dd0dc4e": "Détacher dans une fenêtre",
-  "3c308ae0ad70a2b1": "Faites un clic droit sur un fil pour l’ouvrir dans sa propre fenêtre.",
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "44217ed844aab32e": ["Ne plus demander de se connecter à ", ["server"]],
@@ -23730,5 +23729,40 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7f077a6f7a5a8548": [
+    "Prépare le contexte pendant que l’agent travaille avec ",
+    ["providers"],
+    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+  ],
+  "7ce4baaec52762dd": "Revenez à la fenêtre principale pour lancer une discussion annexe.",
+  "75564189a4660dd1": "Rechercher dans le terminal",
+  "0a669d9783403000": "Ouvrir le diff",
+  "bfe8496c33b2169d": "Compactage en arrière-plan",
+  "ab8f35e31aabf233": "bêta compacter compactage contexte fenêtre de contexte résumer pause codex claude pi opencode",
+  "44f4b38d4af447bd": [
+    "Mettre à jour ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " fournisseur"],
+        "other": [["providers"], " fournisseurs"]
+      }
+    ],
+    " sur ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " machine"],
+        "other": [["machines"], " machines"]
+      }
+    ]
+  ],
+  "1fc9a5b50f2757e7": "Impossible d’ouvrir la fenêtre du fil",
+  "9bcd5d376f71671d": "Cet onglet de navigateur se trouve dans la fenêtre principale",
+  "8d5cae422ef84b98": "Revenir à la fenêtre principale pour voir le navigateur",
+  "33f48a29f21532b7": "Fil : détacher dans une fenêtre",
+  "4d8fc9313e363b2d": "Ouvrez un fil dans sa propre fenêtre, depuis le menu de son titre ou par un clic droit."
 }

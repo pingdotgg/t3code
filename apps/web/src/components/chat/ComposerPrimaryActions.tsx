@@ -27,7 +27,6 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ComposerFilledPillContext } from "./ComposerSpeechButton";
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
@@ -44,10 +43,6 @@ interface PendingActionState {
 interface ComposerPrimaryActionsProps {
   /** Footer controls (dictation) that always sit right before the primary button. */
   children?: ReactNode;
-  /** Dictation's mic, or its recording controls, sharing one capsule with send and stop. */
-  speechAction?: ReactNode;
-  /** Dictation's floating status: an error, a model download, or transcript cleanup. */
-  speechNotice?: ReactNode;
   compact: boolean;
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
@@ -111,12 +106,10 @@ const STOP_LANDED_CLICK_GUARD_MS = 500;
 const messageActionPillClassName =
   "relative isolate inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-control before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:surface-lit font-medium text-base text-primary-foreground outline-none hover:before:surface-lit-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
 
-// The mic + send pill: light gray in light mode, black in dark mode.
+// Send and stop stay neutral across appearances.
 const COMPOSER_PILL_CLASS_NAME =
   "relative isolate inline-flex h-8 shrink-0 items-center rounded-lg surface-pill";
 
-// One 32px button slot inside the pill (send, stop, and later the mic), concentric
-// with the pill inside its 1px rim.
 const COMPOSER_PILL_SLOT_CLASS_NAME =
   "relative isolate flex h-full shrink-0 cursor-pointer items-center justify-center rounded-item outline-none transition-colors duration-150 hover:bg-foreground/8 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_svg]:pointer-events-none";
 
@@ -128,40 +121,6 @@ function MessageActionPill({ className, type = "button", ...props }: ComponentPr
 const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
   event.preventDefault();
 };
-
-/** Floats dictation's status above its control, inside a `relative` parent, so nothing beside it moves. */
-export function ComposerFloatingNotice(props: { children: ReactNode }) {
-  return props.children ? (
-    <span className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,calc(100vw-2rem))]">
-      {props.children}
-    </span>
-  ) : null;
-}
-
-/**
- * Joins dictation to the primary button in one capsule, so the mic turning into Stop and
- * Send finishing the recording read as one control. Without dictation it adds nothing.
- */
-function ComposerJoinedActions(props: {
-  speechAction: ReactNode;
-  /** Dictation's error, download or cleanup status. It floats, so nothing beside the pill moves. */
-  notice: ReactNode;
-  children: ReactNode;
-}) {
-  if (!props.speechAction) return props.children;
-  const notice = <ComposerFloatingNotice>{props.notice}</ComposerFloatingNotice>;
-  return (
-    // The gaps make this as wide as the filled pill, so a turn starting or ending moves nothing.
-    <span
-      data-composer-joined-actions="true"
-      className="relative flex shrink-0 items-center gap-2 sm:gap-1"
-    >
-      {notice}
-      {props.speechAction}
-      {props.children}
-    </span>
-  );
-}
 
 type StopPhase = "pending" | "timedOut" | "landed" | null;
 
@@ -295,8 +254,6 @@ export function CollapsedComposerStopAction({
 
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
-  speechAction = null,
-  speechNotice = null,
   compact,
   canOperateThread,
   pendingAction,
@@ -441,9 +398,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return (
       <>
         {children}
-        <ComposerJoinedActions speechAction={speechAction} notice={speechNotice}>
-          {renderStopGenerationButton(false)}
-        </ComposerJoinedActions>
+        {renderStopGenerationButton(false)}
       </>
     );
   }
@@ -543,20 +498,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   const submit = (
-    <span
-      data-composer-joined-actions={speechAction ? "true" : undefined}
-      className="relative flex shrink-0"
-    >
-      <ComposerFloatingNotice>{speechNotice}</ComposerFloatingNotice>
-      <ComposerSendPill>
-        <ComposerFilledPillContext value={true}>{speechAction}</ComposerFilledPillContext>
-        <Tooltip>
-          {/* A span trigger keeps the tooltip reachable while send is disabled. */}
-          <TooltipTrigger render={<span className="flex h-full" />}>{sendButton}</TooltipTrigger>
-          <TooltipPopup>{submitTooltip}</TooltipPopup>
-        </Tooltip>
-      </ComposerSendPill>
-    </span>
+    <ComposerSendPill>
+      <Tooltip>
+        {/* A span trigger keeps the tooltip reachable while send is disabled. */}
+        <TooltipTrigger render={<span className="flex h-full" />}>{sendButton}</TooltipTrigger>
+        <TooltipPopup>{submitTooltip}</TooltipPopup>
+      </Tooltip>
+    </ComposerSendPill>
   );
   if (compactTokens === null || hideCompactToggle) {
     return withStopButton(
@@ -609,10 +557,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 });
 
-/**
- * The mic + send pill. Send and stop render inside it, and dictation's mic
- * joins as a sibling slot before them, so the pill keeps one shape in every state.
- */
 export function ComposerSendPill({
   className,
   children,

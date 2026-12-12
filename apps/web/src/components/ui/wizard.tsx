@@ -94,7 +94,8 @@ export function WizardSteps({
               "flex w-full min-w-0 items-center gap-2 rounded-[var(--control-radius)] px-2.5 py-2 text-left outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring max-sm:justify-center max-sm:px-2",
               onStepChange &&
                 "cursor-pointer hover:surface-ghost-hover disabled:cursor-default disabled:hover:bg-none",
-              index === currentStep && "surface-selected text-strong-foreground",
+              index === currentStep &&
+                "surface-selected text-strong-foreground forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_*]:bg-transparent!",
             )}
             aria-current={index === currentStep ? "step" : undefined}
             aria-label={
