@@ -3395,6 +3395,168 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["/opt/bin/claude-agent-acp", "/opt/bin/qoder-agent-acp"])(
+    "follows standard v2 subagent updates from a local agent at %s",
+    (commandPath) =>
+      Effect.gen(function* () {
+        const session = yield* openClaudeReplaySession(
+          [
+            ...claudeFrames.open,
+            ...claudeFrames.prompt(1),
+            ...claudeChild,
+            claudeFrames.update("child-1", {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "child-reply",
+              content: { type: "text", text: "Found the regression." },
+            }),
+            claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
+            claudeFrames.idle("end_turn"),
+          ],
+          undefined,
+          true,
+          { source: "local", commandPath },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const events = yield* session.until((event) => event.type === "turn.terminal");
+        assert.notInclude(JSON.stringify(events), "Unsupported ACP update");
+        const child = events.findLast((event) => event.type === "subagent.updated");
+        if (child?.type !== "subagent.updated") throw new Error("Missing subagent update");
+        assert.equal(child.subagent.prompt, "Review the code");
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === child.subagent.childThreadId &&
+              event.message.text === "Found the regression.",
+          ),
+          "the child's reply lands in its own thread",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect(
+    "links a child announced without state or a named sender, and ends it only on idle",
+    () =>
+      Effect.gen(function* () {
+        const session = yield* openClaudeReplaySession(
+          [
+            ...claudeFrames.open,
+            ...claudeFrames.prompt(1),
+            claudeFrames.update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "subagent_update",
+              sessionId: "child-1",
+            }),
+            claudeFrames.update("child-1", {
+              sessionUpdate: "session_message",
+              messageId: "delegation-1",
+              senderSessionId: null,
+              content: [{ type: "text", text: "Check the tests" }],
+            }),
+            claudeFrames.update("child-1", {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "child-reply",
+              content: { type: "text", text: "Tests pass." },
+            }),
+            claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "unknown"),
+            claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "_working"),
+            claudeFrames.update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "session_info_update",
+              title: "before child idle",
+            }),
+            claudeFrames.update("child-1", {
+              sessionUpdate: "state_update",
+              state: "idle",
+              stopReason: "end_turn",
+            }),
+            claudeFrames.idle("end_turn"),
+          ],
+          undefined,
+          true,
+          { source: "local", commandPath: "/opt/bin/qoder-agent-acp" },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const beforeIdle = yield* session.throughMarker("before child idle");
+        assert.isFalse(
+          beforeIdle.some(
+            (event) => event.type === "subagent.updated" && event.subagent.status !== "running",
+          ),
+          "unknown and unrecognized states do not end the child",
+        );
+        const events = [
+          ...beforeIdle,
+          ...(yield* session.until((event) => event.type === "turn.terminal")),
+        ];
+        const child = events.findLast((event) => event.type === "subagent.updated");
+        if (child?.type !== "subagent.updated") throw new Error("Missing subagent update");
+        assert.equal(child.subagent.prompt, "Check the tests");
+        assert.equal(child.subagent.status, "completed");
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === child.subagent.childThreadId &&
+              event.message.text === "Tests pass.",
+          ),
+          "the child's reply lands in its own thread",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("keeps a tool-launched subagent's output when the agent negotiates ACP v2", () =>
+    Effect.gen(function* () {
+      const copilotEvent = (type: string, data: Record<string, unknown>) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "github.com/copilot/sessionEvent",
+          params: { sessionId: CLAUDE_ROOT_SESSION, type, agentId: "agent-a", data },
+        },
+      });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          claudeFrames.update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "task-1",
+            title: "Explore",
+            kind: "other",
+            status: "in_progress",
+            rawInput: { agent_type: "explore", prompt: "Look around", description: "Explore" },
+          }),
+          copilotEvent("subagent.started", { toolCallId: "task-1" }),
+          copilotEvent("assistant.message_delta", { deltaContent: "Found it." }),
+          claudeFrames.update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Found it." },
+          }),
+          claudeFrames.update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "task-1",
+            status: "completed",
+          }),
+          claudeFrames.idle("end_turn"),
+        ],
+        undefined,
+        true,
+        "github-copilot-cli",
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const child = events.findLast((event) => event.type === "subagent.updated");
+      if (child?.type !== "subagent.updated") throw new Error("Missing subagent update");
+      assert.isTrue(
+        events.some(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.threadId === child.subagent.childThreadId &&
+            event.message.text === "Found it.",
+        ),
+        "the child's reply lands in its own thread",
+      );
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect.each([
     { stopReason: "refusal", childUpdate: "state_update" },
     { stopReason: "max_tokens", childUpdate: "subagent_update" },
