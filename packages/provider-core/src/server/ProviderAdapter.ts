@@ -179,6 +179,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     providerTurnId: ProviderTurnId,
     pending: Schema.Boolean,
+    /** The run keeps reading for this work, which is not agent activity. */
+    ingestionOnly: Schema.optional(Schema.Literal(true)),
   }),
   // The query process exited under a live session before this work reported back.
   Schema.Struct({

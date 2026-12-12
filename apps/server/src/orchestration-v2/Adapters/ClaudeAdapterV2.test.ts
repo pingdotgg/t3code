@@ -15686,6 +15686,288 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // SDK-shaped frames: no backgrounded MCP task or ambient task was recorded from a live session.
+  it.effect.each(["the root", "a subagent"] as const)(
+    "shows a backgrounded MCP task's status and result on the call %s made",
+    (launcher) =>
+      Effect.gen(function* () {
+        const MCP_TASK = "task-mcp-export";
+        const MCP_CALL = "toolu-mcp-export";
+        // A subagent's call shows in its thread and names no run.
+        const AGENT_CALL = launcher === "the root" ? null : "toolu-mcp-export-agent";
+        const harness = yield* makeWakeHarness;
+        let frames = 0;
+        const offer = (frame: Record<string, unknown>) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              ...frame,
+              uuid: `00000000-0000-4000-8000-0000000071${String(++frames).padStart(2, "0")}`,
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        const startTurn = Effect.fnUntraced(function* (providerTurnOrdinal: number) {
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-claude-mcp-task-${providerTurnOrdinal}`),
+              text: "Export the files.",
+              attachments: [],
+              providerTurnOrdinal,
+            }),
+          );
+        });
+        const roster = () =>
+          harness.events.findLast((event) => event.type === "provider_thread.updated")
+            ?.providerThread.pendingBackgroundTasks;
+
+        yield* startTurn(1);
+        if (AGENT_CALL !== null) {
+          yield* harness.offerAndWait(
+            makeSubagentTaskStartedFrame({
+              taskId: "task-mcp-export-agent",
+              toolUseId: AGENT_CALL,
+              uuid: "00000000-0000-4000-8000-000000007100",
+            }),
+          );
+        }
+        yield* offer({
+          type: "assistant",
+          message: {
+            model: "claude-sonnet-4-6",
+            id: "msg_mcp_export",
+            type: "message",
+            role: "assistant",
+            content: [{ type: "tool_use", id: MCP_CALL, name: "mcp__files__export", input: {} }],
+          },
+          parent_tool_use_id: AGENT_CALL,
+        });
+        yield* offer({
+          subtype: "task_started",
+          task_id: MCP_TASK,
+          task_type: "mcp_task",
+          tool_use_id: MCP_CALL,
+          description: "Export files",
+          owned_by_subagent: AGENT_CALL !== null,
+        });
+        yield* offer({
+          subtype: "task_started",
+          task_id: "task-upkeep",
+          task_type: "local_agent",
+          description: "Upkeep",
+          is_backgrounded: true,
+          ambient: true,
+        });
+        yield* offer({
+          type: "user",
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: MCP_CALL, content: "Running." }],
+          },
+          parent_tool_use_id: AGENT_CALL,
+        });
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000007190", result: "Started." }),
+        );
+        yield* harness.awaitTerminal(1);
+
+        // The task reports its status after the turn that started it settled.
+        yield* offer({
+          subtype: "task_progress",
+          task_id: MCP_TASK,
+          description: "Export files",
+          summary: "Exporting 7 of 8",
+          usage: { total_tokens: 0, tool_uses: 0, duration_ms: 100 },
+        });
+        yield* harness.until(() => roster()?.[0]?.description?.endsWith("7 of 8") === true);
+        assert.deepEqual(roster(), [
+          {
+            taskId: MCP_TASK,
+            kind: "background_task",
+            description: "Export files: Exporting 7 of 8",
+            nativeItemId: MCP_CALL,
+          },
+        ]);
+
+        // Both tasks end during a later turn, which has no memory of their starts.
+        yield* startTurn(2);
+        const ended = { status: "completed", output_file: "" };
+        yield* offer({
+          subtype: "task_notification",
+          task_id: "task-upkeep",
+          summary: "Done.",
+          ...ended,
+        });
+        yield* offer({
+          subtype: "task_notification",
+          task_id: MCP_TASK,
+          tool_use_id: MCP_CALL,
+          summary: "Exported 8 files.",
+          resource_links: [{ uri: "file:///exports/report.csv", name: "report.csv" }],
+          owned_by_subagent: AGENT_CALL !== null,
+          ...ended,
+        });
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000007191", result: "Exported." }),
+        );
+        yield* harness.awaitTerminal(2);
+
+        // Neither task is an agent, so only a launching subagent has a thread.
+        assert.lengthOf(
+          harness.events.filter((event) => event.type === "app_thread.created"),
+          AGENT_CALL === null ? 0 : 1,
+        );
+        const call = harness.events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === MCP_CALL,
+        );
+        assert.deepEqual(
+          call?.type === "turn_item.updated" && call.turnItem.type === "dynamic_tool"
+            ? { runId: call.turnItem.runId, output: call.turnItem.output }
+            : undefined,
+          {
+            runId: AGENT_CALL === null ? RunId.make("run-attempt-claude-mcp-task-1") : null,
+            output: [
+              { type: "text", text: "Exported 8 files." },
+              { uri: "file:///exports/report.csv", name: "report.csv", type: "resource_link" },
+            ],
+          },
+        );
+        // The first run keeps reading until the result it is owed has been sent. The hold names
+        // the turn that launched the task, and it is not agent activity.
+        const launchTurnId = harness.terminalEvents()[0]?.providerTurnId;
+        assert.deepEqual(
+          harness.events.flatMap((event) =>
+            event.type === "background_work.updated"
+              ? [[event.pending, event.providerTurnId, event.ingestionOnly]]
+              : [],
+          ),
+          [
+            [true, launchTurnId, true],
+            [false, launchTurnId, true],
+          ],
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  // SDK-shaped frames: the recorded sessions hold no cloud launch, pause or ambient change.
+  it.effect("keeps a paused or ambient agent open until its real outcome", () =>
+    Effect.gen(function* () {
+      const TASK_ID = "task-remote-agent";
+      const TOOL_USE_ID = "toolu-remote-agent";
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-remote-agent"),
+          text: "Run it in the cloud.",
+          attachments: [],
+        }),
+      );
+      let frames = 0;
+      const offer = (frame: Record<string, unknown>) =>
+        harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            ...frame,
+            uuid: `00000000-0000-4000-8000-00000000720${++frames}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      const patch = (status: string) =>
+        offer({ subtype: "task_updated", task_id: TASK_ID, patch: { status } });
+      const level = (flags: object) =>
+        offer({
+          subtype: "background_tasks_changed",
+          tasks: [{ task_id: TASK_ID, task_type: "remote_agent", description: "Audit", ...flags }],
+        });
+
+      // A level that flags the agent before its start hides it until a level lists it as activity.
+      yield* level({ ambient: true });
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          ...makeSubagentTaskStartedFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000007210",
+          }),
+          task_type: "remote_agent",
+        }),
+      );
+      yield* level({});
+      // The receipt names the cloud session to follow. It is not the agent's result.
+      yield* offer({
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: TOOL_USE_ID, content: "Launched." }],
+        },
+        parent_tool_use_id: null,
+        tool_use_result: { status: "remote_launched", taskId: TASK_ID },
+      });
+      yield* patch("paused");
+      // A terminal status on a patch is not an outcome.
+      yield* patch("completed");
+      yield* patch("running");
+      yield* level({ ambient: true });
+      yield* level({});
+      // The agent ends ambient, after the root turn. Its notice carries no flag.
+      yield* level({ ambient: true });
+      yield* harness.offerAndWait(turnOneResult);
+      yield* harness.awaitTerminal(1);
+      yield* harness.offerAndWait(
+        makeSubagentNotificationFrame({
+          taskId: TASK_ID,
+          toolUseId: TOOL_USE_ID,
+          summary: "REMOTE_DONE",
+          uuid: "00000000-0000-4000-8000-000000007211",
+        }),
+      );
+
+      const shown = () =>
+        harness.events.flatMap((event) =>
+          event.type === "subagent.updated" ? [event.subagent] : [],
+        );
+      yield* harness.until(() => shown().at(-1)?.result === "REMOTE_DONE");
+      assert.deepEqual(
+        shown().map((subagent) => subagent.status),
+        ["running", "waiting", "running", "idle", "running", "idle", "completed"],
+      );
+      // A run counts an idle agent as settled, so the adapter holds it until the agent is back.
+      const holds = () =>
+        harness.events.flatMap((event) =>
+          event.type === "background_work.updated" ? [event.pending] : [],
+        );
+      yield* harness.until(() => holds().length === 4);
+      assert.deepEqual(holds(), [true, false, true, false]);
+      // An ambient agent is not root activity, so its outcome asks for no wake turn.
+      assert.lengthOf(harness.continuationRequests, 0);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("drops a subagent's finished background command while the root turn is idle", () =>
     Effect.gen(function* () {
       const TASK_ID = "task-sub-owned-bg";

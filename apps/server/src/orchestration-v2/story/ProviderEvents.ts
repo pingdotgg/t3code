@@ -914,6 +914,25 @@ export const ProviderEvents = {
       }),
     ),
 
+  /**
+   * The latest turn is owed a result that may come after it ends, as a backgrounded tool call
+   * is. While `held`, the run keeps reading without counting as agent activity.
+   */
+  ingestionHold: (threadId: ThreadId, state: "held" | "released") =>
+    builder(threadId, `ingestion hold ${state}`, (turn) =>
+      Effect.succeed({
+        events: [
+          {
+            type: "background_work.updated",
+            driver: turn.driver,
+            providerTurnId: turn.providerTurnId,
+            pending: state === "held",
+            ingestionOnly: true,
+          },
+        ],
+      }),
+    ),
+
   /** Any turn item on the latest turn, such as a tool call, file change or answer. */
   turnItem: (threadId: ThreadId, item: StoryTurnItem) =>
     builder(
