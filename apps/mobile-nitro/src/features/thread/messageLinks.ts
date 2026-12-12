@@ -9,6 +9,7 @@ import {
   type ThreadLink,
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
+import { parseWorkflowRunHref, type WorkflowRunLink } from "@t3tools/shared/workflowRunLinks";
 
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 
@@ -18,6 +19,8 @@ const EXTERNAL_URL = /^(?:mailto|tel):/i;
 /** What a link in a thread's markdown opens, in the order apps/mobile's message links try them. */
 export type MessageLinkTarget =
   | { readonly kind: "thread"; readonly link: ThreadLink }
+  /** The web app's relative workflow run route, which opens the run screen. */
+  | { readonly kind: "workflowRun"; readonly run: WorkflowRunLink }
   /** One of the environment's own localhost pages, which this device reaches through the tunnel. */
   | { readonly kind: "loopback"; readonly url: string }
   /** A web page: a change request opens its PR screen, anything else the browser. */
@@ -39,6 +42,8 @@ export function messageLinkTarget(
   // Before web links: a hosted thread link is an https URL that opens the thread in the app.
   const link = parseThreadLinkHref(url, appOrigins);
   if (link !== null) return { kind: "thread", link };
+  const run = parseWorkflowRunHref(url);
+  if (run !== null) return { kind: "workflowRun", run };
   if (WEB_URL.test(url)) {
     const web = url.startsWith("//") ? `https:${url}` : url;
     const loopback = tunnelOff ? null : loopbackUrlForDevice(web);
