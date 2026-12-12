@@ -295,10 +295,10 @@ function ModelCard(props: ModelCardProps) {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent}
-                className="h-1 overflow-hidden rounded-full bg-muted"
+                className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
               >
                 <div
-                  className="h-full bg-primary transition-[width] duration-200"
+                  className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
                   style={{ width: `${percent}%` }}
                 />
               </div>
@@ -1301,6 +1301,8 @@ function TranscriptionTest(props: {
                 <Button
                   size="sm"
                   variant="outline"
+                  onPointerEnter={speech.prewarm}
+                  onFocus={speech.prewarm}
                   onClick={() => {
                     setShowTranscript(true);
                     void speech.start();
@@ -1527,6 +1529,7 @@ export function VoiceSettingsPanel() {
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
+          devicePreference
           title={gt`Transcribe with`}
           description={
             destination.environmentId && chosenUnsupported

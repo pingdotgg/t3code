@@ -251,7 +251,11 @@ function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"])
 }
 
 /** Astra threads start at medium even where the catalog default is lower. */
-const MEDIUM_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = ["gpt-6-astra", "gpt-6.2-astra"];
+const MEDIUM_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
+  "gpt-6-astra",
+  "gpt-6.2-astra",
+  "gpt-6.3-astra",
+];
 
 export function codexDefaultReasoningEffortOverride(model: string): "medium" | undefined {
   return MEDIUM_DEFAULT_CODEX_MODELS.includes(codexModelFamily(model)) ? "medium" : undefined;
@@ -356,6 +360,7 @@ function parseCodexModelListResponse(
     name: model.displayName,
     isCustom: false,
     ...(model.isDefault ? { isDefault: true } : {}),
+    ...(model.inputModalities?.includes("audio") ? { supportsAudioInput: true } : {}),
     capabilities: mapCodexModelCapabilities(model),
   }));
 }

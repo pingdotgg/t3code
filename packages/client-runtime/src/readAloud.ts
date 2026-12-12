@@ -517,6 +517,7 @@ export function createReadAloudController(
       for (const chunk of chunks) {
         publish({ id, status: paused ? "paused" : "loading" });
         const from = Math.max(0, Math.min(offset, chunk.start + chunk.text.length) - chunk.start);
+        spokenAt = chunk.start + from;
         // A speed picked during the reading applies to the chunks after it too.
         const next = await prepare(
           chunk.text,
@@ -532,7 +533,6 @@ export function createReadAloudController(
         chunkStart = chunk.start;
         chunkFrom = chunk.start + from;
         chunkEnd = chunk.start + chunk.text.length;
-        spokenAt = chunkFrom;
         if (next.words)
           unfollow = next.words((word) => {
             if (word) spokenAt = chunk.start + word.start;
