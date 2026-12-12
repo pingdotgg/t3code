@@ -2051,6 +2051,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       settled = false,
     ) {
       let { cursor, output } = snapshot;
+      let chunk = "";
       // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
       for (let page = 0; page < (settled ? 5 : 4); page++) {
         const { data } = yield* client.shell.output({
@@ -2060,6 +2061,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           limit: 65536,
         });
         output += data.output;
+        chunk += data.output;
         const start = Math.max(0, output.length - 262144);
         output = output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
         const previous = cursor;
@@ -2068,9 +2070,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (settled && data.size - data.cursor > 262144) {
           cursor = data.size - 262144;
           output = "";
+          chunk = "";
         }
       }
-      return { cursor, output };
+      return { cursor, output, chunk };
     }, Effect.timeout(INVENTORY_TIMEOUT));
 
     const readShellOutput = Effect.fn("OpenCode2Adapter.readShellOutput")(function* (
@@ -2079,7 +2082,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return;
-      const output = yield* fetchShellOutput(
+      const { cursor, output } = yield* fetchShellOutput(
         id,
         {
           directory: shell.state.directory,
@@ -2088,8 +2091,28 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         },
         settled,
       );
-      Object.assign(shell, output);
+      Object.assign(shell, { cursor, output });
     });
+
+    // Live output is not persisted; the item is stored again only when the shell settles.
+    const emitShellOutput = (id: string, chunk: string) => {
+      const shell = shells.get(id);
+      if (shell === undefined || chunk.length === 0) return Effect.void;
+      const { turn, toolId } = shell;
+      const tooled = turn !== undefined && toolId !== undefined;
+      return emit({
+        type: "command_output.delta",
+        driver,
+        threadId: tooled
+          ? turn.input.threadId
+          : (shell.state.providerThread.appThreadId ?? input.threadId),
+        itemId: idAllocator.derive.turnItemFromProviderItem({
+          driver,
+          nativeItemId: tooled ? `${turn.scope}${toolId}` : id,
+        }),
+        chunk,
+      });
+    };
 
     const emitShell = Effect.fnUntraced(function* (
       id: string,
@@ -4256,8 +4279,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   )
                     return;
                   if (next.cursor <= shell.cursor) return;
-                  Object.assign(shell, next);
-                  yield* emitShell(snapshot.id, "running");
+                  shell.cursor = next.cursor;
+                  shell.output = next.output;
+                  yield* emitShellOutput(snapshot.id, next.chunk);
                 }),
               ),
             ),
