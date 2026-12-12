@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -136,6 +136,44 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.turnStarts(t1, "second on mini", { provider: codex, model: "gpt-5.4-mini" }),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "hands interactive turns on a provider thread a fresh scheduled run started back to the other provider",
+    () => {
+      const t1 = Thread.ref("scheduled-fresh-reused-interactively");
+      return story(
+        Story.runningTurn(t1, "codex conversation"),
+        Story.emit(Provider.assistantMessage(t1, "Codex knows the project")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // A fresh-session scheduled run on Claude starts its own Claude thread.
+        Story.when(
+          Thread.send(t1, "scheduled task", {
+            modelSelection: claudeModel,
+            scheduledTaskId: ScheduledTaskId.make("schedule:fresh-claude"),
+            freshContext: true,
+          }),
+        ),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /scheduled task/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // The user keeps working on Claude, which reuses the scheduled run's Claude thread.
+        Story.when(Thread.send(t1, "pick a test", { modelSelection: claudeModel })),
+        Story.turnStarts(t1, /pick a test/, { provider: claude }),
+        Story.emit(Provider.assistantMessage(t1, "We agreed on test PLAN_XYZ")),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // Back on Codex, the interactive Claude turns must arrive as a handoff.
+        Story.when(Thread.switchProvider(t1, codexModel)),
+        Story.when(Thread.send(t1, "run the test we discussed")),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(t1, /PLAN_XYZ[\s\S]*run the test we discussed/, { provider: codex }),
       );
     },
   );
