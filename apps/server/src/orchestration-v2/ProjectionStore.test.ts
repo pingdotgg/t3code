@@ -9612,6 +9612,45 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.equal(targetShell.visibleItemCount, 4);
       assert.equal(targetProjection.visibleTurnItems.length, 4);
 
+      // A fork summary must not read the source's later runs, even if they were rolled back.
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      const single = yield* projectionStore.getThreadShell(targetThreadId).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+      assert.deepEqual(single, targetShell);
+      const sql = yield* SqlClient.SqlClient;
+      const path = "file:/fork-shell-steps?vfs=memdb";
+      using copy = new NodeSqlite.DatabaseSync(path);
+      yield* sql`VACUUM INTO ${path}`;
+      const steps = () =>
+        statements.reduce((sum, [query, params]) => {
+          const statement = copy.prepare(query);
+          statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+          return sum + statement.stat("vmStep");
+        }, 0);
+      const initial = steps();
+      assert.isAbove(initial, 0);
+      const laterRun = copy.prepare(`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        SELECT ?, thread_id, ?, provider, 'rolled_back', requested_at, completed_at, payload_json
+        FROM orchestration_v2_projection_runs WHERE run_id = ?
+      `);
+      const laterItems = copy.prepare(`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        SELECT run_id, thread_id, run_id, ordinal + 2, 'assistant_message', 'completed', requested_at, '{}'
+        FROM orchestration_v2_projection_runs WHERE thread_id = ? AND ordinal > 1
+      `);
+      for (let ordinal = 2; ordinal <= 100; ordinal++) {
+        laterRun.run(`${sourceRunId}:${ordinal}`, ordinal, sourceRunId);
+      }
+      assert.equal(laterItems.run(sourceThreadId).changes, 99);
+      assert.isAtMost(steps(), initial * 1.1);
+
       const sideChatShell = shell.threads.find((thread) => thread.id === sideChatThreadId);
       assert.equal(sideChatShell?.visibleItemCount, 0);
       const sideChatProjection = yield* projectionStore.getThreadProjection(sideChatThreadId);
