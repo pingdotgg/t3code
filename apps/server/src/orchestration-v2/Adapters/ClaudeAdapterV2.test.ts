@@ -8221,6 +8221,57 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    {
+      errorName: "AbortError",
+      expected:
+        "Claude Code aborted the session (AbortError). A hook timeout or stopping the Claude Code process can cause this.",
+    },
+    { errorName: "TypeError", expected: "Claude Code crashed (TypeError)." },
+  ])("reports a Claude session crash ($errorName) after a blank error", ({ errorName, expected }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("session-crash-attempt"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000931",
+          result: "",
+          subtype: "error_during_execution",
+          isError: true,
+          errors: [
+            "",
+            `[session_crash] error_name=${errorName} api_error_status=none cause_name=none`,
+          ],
+          terminalReason: null,
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status === "failed") {
+        assert.equal(terminal.failure.message, expected);
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("names an expired Claude login instead of the terminal API error", () =>
     Effect.gen(function* () {
       const configDir = "/synthetic/Claude config";
