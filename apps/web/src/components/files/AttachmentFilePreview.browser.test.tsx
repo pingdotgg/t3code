@@ -2,7 +2,7 @@ import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
@@ -81,6 +81,7 @@ import LargeTextViewer from "./LargeTextViewer";
 import { MermaidFilePreview } from "./MermaidFilePreview";
 import JSZip from "jszip";
 import BinaryViewer from "./BinaryViewer";
+import demoDmgUrl from "../../../test/fixtures/disk-images/demo.dmg?url";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
@@ -152,6 +153,165 @@ describe("bounded binary previews", () => {
       expect(rows()).toEqual(["a"]);
     } finally {
       URL.revokeObjectURL(src);
+    }
+  });
+
+  it("cancels an in-flight disk image member read when leaving it", async () => {
+    const transform = async (bytes: Uint8Array<ArrayBuffer>, stream: GenericTransformStream) =>
+      new Uint8Array(
+        await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer(),
+      );
+    const toBase64 = (bytes: Uint8Array) =>
+      btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+    const demo = new Uint8Array(await (await fetch(demoDmgUrl)).arrayBuffer());
+    const rawFiles = await transform(
+      demo.slice(5774, 5774 + 235),
+      new DecompressionStream("deflate"),
+    );
+    // Split demo.dmg's shared data chunk so Info.plist and Demo occupy separate uncached ranges.
+    const fileChunks = await Promise.all(
+      [0, 1, 2, 3].map((index) =>
+        transform(
+          rawFiles.slice(index * 4096, (index + 1) * 4096),
+          new CompressionStream("deflate"),
+        ),
+      ),
+    );
+    const parts = [demo.subarray(6402, 6402 + 5511), ...fileChunks];
+    const offsets: number[] = [];
+    let offset = 0;
+    for (const part of parts) {
+      offsets.push(offset);
+      offset += part.length;
+    }
+    const chunks = [
+      [0x80000005, 0, 2010, offsets[0]!, parts[0]!.length],
+      [0, 2010, 1686, 0, 0],
+      ...fileChunks.map(
+        (chunk, index) =>
+          [0x80000005, 3696 + index * 8, 8, offsets[index + 1]!, chunk.length] as const,
+      ),
+      [0xffffffff, 3728, 0, 0, 0],
+    ] as const;
+    const table = new Uint8Array(204 + chunks.length * 40);
+    const tableView = new DataView(table.buffer);
+    table.set(new TextEncoder().encode("mish"));
+    tableView.setUint32(4, 1);
+    tableView.setBigUint64(16, 3728n);
+    tableView.setUint32(200, chunks.length);
+    chunks.forEach(([type, start, count, chunkOffset, length], index) => {
+      const at = 204 + index * 40;
+      tableView.setUint32(at, type);
+      tableView.setBigUint64(at + 8, BigInt(start));
+      tableView.setBigUint64(at + 16, BigInt(count));
+      tableView.setBigUint64(at + 24, BigInt(chunkOffset));
+      tableView.setBigUint64(at + 32, BigInt(length));
+    });
+    const plist = new TextEncoder().encode(
+      `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>resource-fork</key><dict><key>blkx</key><array><dict><key>CFName</key><string>disk image (Apple_HFS : 0)</string><key>Data</key><data>${toBase64(table)}</data></dict></array></dict></dict></plist>`,
+    );
+    const trailer = new Uint8Array(512);
+    const trailerView = new DataView(trailer.buffer);
+    trailer.set(new TextEncoder().encode("koly"));
+    trailerView.setUint32(4, 4);
+    trailerView.setUint32(8, 512);
+    trailerView.setBigUint64(32, BigInt(offset));
+    trailerView.setBigUint64(216, BigInt(offset));
+    trailerView.setBigUint64(224, BigInt(plist.length));
+    trailerView.setBigUint64(492, 3728n);
+    const image = new Uint8Array(offset + plist.length + trailer.length);
+    let cursor = 0;
+    for (const part of [...parts, plist, trailer]) {
+      image.set(part, cursor);
+      cursor += part.length;
+    }
+    const infoRange = `bytes=${offsets[2]!}-${offsets[2]! + fileChunks[1]!.length - 1}`;
+
+    const session = cdp();
+    let heldNetworkId: string | undefined;
+    const failed = vi.fn();
+    const onAttached = (event: { sessionId: string }) => {
+      void session
+        .send("Target.sendMessageToTarget", {
+          sessionId: event.sessionId,
+          message: JSON.stringify({ id: 1, method: "Network.enable" }),
+        })
+        .catch(() => undefined);
+    };
+    const onTargetMessage = (event: { message: string }) => {
+      const parsed = JSON.parse(event.message) as { method?: string; params?: unknown };
+      if (parsed.method === "Network.loadingFailed") failed(parsed.params);
+    };
+    const onPaused = (event: {
+      requestId: string;
+      networkId?: string;
+      request: { headers: Record<string, string> };
+    }) => {
+      const range = event.request.headers.Range ?? event.request.headers.range ?? "";
+      if (range === infoRange) {
+        heldNetworkId = event.networkId;
+        return;
+      }
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (!match) return;
+      const start = match[1] ? Number(match[1]) : image.length - Number(match[2]);
+      const end = match[1] && match[2] ? Number(match[2]) : image.length - 1;
+      const slice = image.subarray(start, end + 1);
+      void session
+        .send("Fetch.fulfillRequest", {
+          requestId: event.requestId,
+          responseCode: 206,
+          responseHeaders: [
+            { name: "Content-Range", value: `bytes ${start}-${end}/${image.length}` },
+            { name: "Content-Length", value: String(slice.length) },
+          ],
+          body: toBase64(slice),
+        })
+        .catch(() => undefined);
+    };
+    session.on("Target.attachedToTarget", onAttached);
+    session.on("Target.receivedMessageFromTarget", onTargetMessage);
+    session.on("Fetch.requestPaused", onPaused);
+    try {
+      await session.send("Target.setAutoAttach", {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: false,
+      });
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/split-demo.dmg" }] });
+      await using screen = await render(
+        <BinaryViewer src="/split-demo.dmg" name="split-demo.dmg" kind="archive" />,
+      );
+      await vi.waitFor(
+        () => expect(screen.getByRole("button", { name: "Demo.app" }).query()).not.toBeNull(),
+        10_000,
+      );
+      await screen.getByRole("button", { name: "Demo.app" }).click();
+      await screen.getByRole("button", { name: "Contents" }).click();
+      await screen.getByRole("button", { name: "Info.plist" }).click();
+      await vi.waitFor(() => expect(heldNetworkId).toBeDefined());
+      await screen.getByRole("button", { name: "Back to archive" }).click();
+      await vi.waitFor(() =>
+        expect(failed).toHaveBeenCalledWith(
+          expect.objectContaining({ requestId: heldNetworkId, canceled: true }),
+        ),
+      );
+      await screen.getByRole("button", { name: "MacOS" }).click();
+      await screen.getByRole("button", { name: "Demo" }).click();
+      await vi.waitFor(
+        () => expect(screen.container.querySelector("pre")?.textContent).toContain("#!/bin/sh"),
+        10_000,
+      );
+    } finally {
+      session.off("Target.attachedToTarget", onAttached);
+      session.off("Target.receivedMessageFromTarget", onTargetMessage);
+      session.off("Fetch.requestPaused", onPaused);
+      await session.send("Fetch.disable");
+      await session.send("Target.setAutoAttach", {
+        autoAttach: false,
+        waitForDebuggerOnStart: false,
+        flatten: false,
+      });
     }
   });
 
@@ -436,6 +596,39 @@ it("grows a wide output by the horizontal scrollbar its frame paints", async () 
   // Wider than the body's 860px cap, so only the root element resizes.
   frame.parentElement!.style.width = "1000px";
   await vi.waitFor(() => expect(frame.style.height).toBe(height(10)));
+});
+
+it("cancels a sent video's pending download when its preview closes", async () => {
+  const session = cdp();
+  const paused = vi.fn<(event: { networkId?: string }) => void>();
+  const failed = vi.fn();
+  session.on("Fetch.requestPaused", paused);
+  session.on("Network.loadingFailed", failed);
+  await session.send("Network.enable");
+  refresh.mockReset().mockResolvedValue("/pending-attachment.mp4");
+  try {
+    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-attachment.mp4" }] });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="clip.mp4"
+        mimeType="video/mp4"
+        sizeBytes={1_000_000}
+        asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "clip" }}
+      />,
+    );
+    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    const requestId = paused.mock.calls[0]![0].networkId;
+    expect(requestId).toBeDefined();
+    await screen.unmount();
+    await vi.waitFor(() =>
+      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
+    );
+  } finally {
+    session.off("Fetch.requestPaused", paused);
+    session.off("Network.loadingFailed", failed);
+    await session.send("Fetch.disable");
+    await session.send("Network.disable");
+  }
 });
 
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
