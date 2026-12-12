@@ -11,7 +11,7 @@ final class ReplyActions: UIView {
         super.init(frame: frame)
         time.font = .preferredFont(forTextStyle: .caption1)
         time.adjustsFontForContentSizeCategory = true
-        time.textColor = .secondaryLabel
+        time.textColor = .ink(light: 0x53535b, dark: 0xb0b0b8)
         addSubview(time)
     }
 

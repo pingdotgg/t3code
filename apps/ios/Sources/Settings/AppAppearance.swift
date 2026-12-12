@@ -113,7 +113,7 @@ extension UIColor {
 
     static func ink(light: Int, dark: Int) -> UIColor {
         let day = UIColor(rgb: light), night = UIColor(rgb: dark)
-        return UIColor { $0.userInterfaceStyle == .dark ? night : day }
+        return UIColor { ($0[AppAppearance.self] ?? .current).isDark(in: $0) ? night : day }
     }
 
     static let additionInk = ink(light: 0x075526, dark: 0x77e29a)
@@ -133,9 +133,7 @@ extension UIColor {
 
     static let appBackground = paletteColor(\.background)
     static let appPanel = paletteColor(\.panel)
-    static let appText = UIColor { traits in
-        (traits[AppAppearance.self] ?? .current).isDark(in: traits) ? .white : .black
-    }
+    static let appText = ink(light: 0x000000, dark: 0xffffff)
     static let appBubble = paletteColor(\.bubble)
     static let appAccent = paletteColor(\.accent)
 }

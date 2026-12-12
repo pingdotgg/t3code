@@ -134,7 +134,7 @@ enum ChatCode {
         paragraph: NSParagraphStyle? = nil
     ) -> NSMutableAttributedString {
         let language = language?.lowercased() ?? ""
-        var base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label]
+        var base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.appText]
         if let paragraph {
             base[.paragraphStyle] = paragraph
             base[.chatCodeBlock] = language

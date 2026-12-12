@@ -266,6 +266,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         var config: UIButton.Configuration
         if #available(iOS 26, *) { config = .prominentGlass() }
         else { config = .filled() }
+        config.baseBackgroundColor = .appAccent
+        config.baseForegroundColor = .ink(light: 0xffffff, dark: 0x000000)
         config.cornerStyle = .capsule
         config.titleLineBreakMode = .byTruncatingTail
         button.configuration = config
@@ -394,7 +396,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .appBackground
-        text.accessibilityLabel = title
+        text.accessibilityLabel = [String(localized: "Source"), title].compactMap { $0 }.joined(separator: ", ")
         // The nested tool bar can change height during a fold.
         text.contentInsetAdjustmentBehavior = .never
         columns.delegate = self
@@ -1297,7 +1299,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             text.preservingReadingPosition(replacingWith: replace && !renderedMarkdown ? draft.text : nil) {
                 if replace {
                     self.text.font = font
-                    self.text.textColor = .label
+                    self.text.textColor = .appText
                     self.text.text = draft.text
                 }
                 let starts = draft.text.utf8.count <= WorkspaceDocument.formattingLimit
@@ -1809,8 +1811,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             } else {
                 let asks = policy == .checked && !checkedSave
                 title = asks ? String(localized: "Save…") : String(localized: "Save")
-                symbol = sharesBar ? "square.and.arrow.down" : nil
-                if sharesBar, asks { suffix = "…" }
+                // The clock leaves less room for a long translation or a large text size.
+                let fits = !sharesBar || (title as NSString).size(withAttributes: [
+                    .font: UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traitCollection)
+                ]).width <= view.bounds.width * 0.15
+                symbol = fits ? nil : "square.and.arrow.down"
+                if !fits, asks { suffix = "…" }
             }
             // UIKit fades native bar item titles out before replacing them, even during a fast save.
             if control.accessibilityLabel != title || (control.configuration?.image != nil) != (symbol != nil) {
@@ -1818,7 +1824,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 if control.isTracking { control.cancelTracking(with: nil) }
                 UIView.performWithoutAnimation {
                     var config = control.configuration
-                    let inset: CGFloat = suffix == nil ? 14 : 5
+                    let inset: CGFloat = suffix != nil ? 5 : symbol == nil ? 10 : 14
                     config?.contentInsets = .init(top: 12, leading: inset, bottom: 12, trailing: inset)
                     config?.title = symbol == nil ? title : suffix
                     config?.image = symbol.flatMap { UIImage(systemName: $0) }

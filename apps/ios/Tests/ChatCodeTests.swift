@@ -14,25 +14,25 @@ final class ChatCodeTests: XCTestCase {
     func testKeywordsFollowLanguageAndCase() throws {
         let swift = ChatCode.highlight("let select = join + lEt", language: "Swift", font: font)
         let keyword = try color("let", in: swift)
-        XCTAssertNotEqual(keyword, .label)
+        XCTAssertNotEqual(keyword, .appText)
         for name in ["select", "join", "lEt"] {
-            XCTAssertEqual(try color(name, in: swift), .label, name)
+            XCTAssertEqual(try color(name, in: swift), .appText, name)
         }
 
         let sql = ChatCode.highlight("SeLeCt let FROM users", language: "sql", font: font)
         XCTAssertEqual(try color("SeLeCt", in: sql), keyword)
         XCTAssertEqual(try color("FROM", in: sql), keyword)
-        XCTAssertEqual(try color("let", in: sql), .label)
+        XCTAssertEqual(try color("let", in: sql), .appText)
 
         let unknown = ChatCode.highlight("let select = 1", language: "unknown", font: font)
         XCTAssertEqual(try color("let", in: unknown), keyword)
-        XCTAssertEqual(try color("select", in: unknown), .label)
+        XCTAssertEqual(try color("select", in: unknown), .appText)
     }
 
     func testLabelsAndQuotedKeysStandApartFromValues() throws {
         let swift = ChatCode.highlight("fetch(from: 42)", language: "swift", font: font)
         let label = try color("from", in: swift)
-        XCTAssertNotEqual(label, .label)
+        XCTAssertNotEqual(label, .appText)
         XCTAssertNotEqual(label, try color("42", in: swift))
 
         let json = ChatCode.highlight(#"{"count": 42, "name": "example"}"#, language: "json", font: font)
