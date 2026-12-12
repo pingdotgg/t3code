@@ -21,6 +21,7 @@ import {
   type OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -2312,6 +2313,68 @@ describe("PiAdapterV2", () => {
           .allRequests()
           .findLast((request) => request["type"] === "set_thinking_level")!;
         assert.equal(resetLevel["level"], failFirstRestore === "previous" ? "high" : "medium");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.live.each(["absolute", "relative"])(
+    "retains Pi history after a worktree move with %s session storage",
+    (kind) =>
+      Effect.gen(function* () {
+        const paths = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const destination = yield* fs.makeTempDirectoryScoped();
+        const dir = kind === "absolute" ? `${cwd}/.pi-sessions` : ".pi-sessions";
+        const adapter = yield* makePiAdapterV2({
+          instanceId: PI_INSTANCE_ID,
+          settings: {
+            enabled: true,
+            binaryPath: "pi",
+            launchArgs: `--offline --session-dir "${dir}"`,
+            customModels: [],
+          },
+          environment: { PATH: (yield* HostProcess.Environment).PATH, HOME: home },
+        });
+        const input = {
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: { ...runtimePolicy, cwd },
+        };
+        const source = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const runtime = yield* adapter.openSession(input);
+            return yield* runtime.ensureThread(input);
+          }),
+        );
+        const id = source.nativeThreadRef?.nativeId;
+        if (!id) return assert.fail("Missing source session");
+        const file = paths.resolve(cwd, id);
+        const records = [
+          {
+            type: "session",
+            version: 3,
+            id: "original",
+            cwd,
+            timestamp: DateTime.formatIso(at(0)),
+          },
+          ...TURN_ONE_ENTRIES,
+        ];
+        yield* fs.makeDirectory(`${cwd}/.pi-sessions`, { recursive: true });
+        yield* fs.writeFileString(file, records.map((r) => encodeJsonLine(r)).join("\n") + "\n");
+        assert.include(yield* fs.readFileString(file), '"id":"a1b"');
+        const moved = yield* adapter.openSession({
+          ...input,
+          runtimePolicy: { ...runtimePolicy, cwd: destination },
+          initialNativeThreadId: id,
+        });
+        const resumed = yield* moved.resumeThread({ providerThread: source });
+        const next = resumed.nativeThreadRef?.nativeId;
+        if (!next) return assert.fail("Missing resumed session");
+        const path = paths.resolve(destination, next);
+        assert.isTrue(yield* fs.exists(path));
+        assert.include(yield* fs.readFileString(path), '"id":"a1b"');
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
