@@ -128,6 +128,7 @@ function layerExecutorFor(input: {
         forgetLoadedProviderThread: () => Effect.void,
         holdForTurnStart: (_input, effect) => effect,
         subscribePromptSuggestion: () => Stream.empty,
+        prewarmThread: () => Effect.void,
       }),
     ),
     Layer.succeed(

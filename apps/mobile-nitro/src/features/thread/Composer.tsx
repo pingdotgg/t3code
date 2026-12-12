@@ -7,6 +7,7 @@ import {
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
+  createComposerSessionPrewarm,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
@@ -56,6 +57,7 @@ import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useIsFocused } from "../../lib/screenState.ts";
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
@@ -93,6 +95,7 @@ import {
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -841,9 +844,29 @@ export function Composer(props: {
   });
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
+  const [sessionPrewarm] = useState(() =>
+    createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
+  );
+  const screenFocused = useIsFocused();
+  const prewarmTarget =
+    screenFocused &&
+    props.run !== undefined &&
+    props.onSend === undefined &&
+    connected &&
+    canOperate &&
+    controls?.busy !== true &&
+    queuedEdit === null &&
+    !uploading &&
+    !savingEdit
+      ? props.threadRef
+      : null;
+  const prewarmKey = prewarmTarget && composerKey;
+  useEffect(() => () => sessionPrewarm.cancel(prewarmKey), [sessionPrewarm, prewarmKey]);
+
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
     if (!canSend) return;
+    sessionPrewarm.cancel();
     setError(null);
     const sending = attachments;
     const text = trimMessageText(draftRef.current);
@@ -1512,6 +1535,7 @@ export function Composer(props: {
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(composerKey, state.text);
+                  sessionPrewarm.onInput(prewarmTarget, state.text);
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                   editor.current?.setChips(state.text, chipsFor(state.text));
                 }}

@@ -16,6 +16,8 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
@@ -308,6 +310,7 @@ import { usePendingUserInputDraft } from "./usePendingThreadRequests";
 import type { PendingApproval, PendingUserInput } from "../../session-logic";
 import {
   composerRunsDraftLocally,
+  createComposerSessionPrewarm,
   resolveComposerDispatchMode,
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -799,6 +802,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ...pendingApprovals.map((request) => request.requestId),
     ...incomingPendingUserInputs.map((request) => request.requestId),
   ]);
+  const [sessionPrewarm] = useState(() =>
+    createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
+  );
+  const hiddenThread = use(HiddenThreadContext);
+  const isEditingQueuedMessage = editingQueuedAttachments !== null;
+  const prewarmTarget =
+    canOperateThread &&
+    !hiddenThread &&
+    !isEditingQueuedMessage &&
+    routeKind !== "draft" &&
+    activeThreadId !== null &&
+    phase !== "running" &&
+    phase !== "connecting" &&
+    !isSendBusy &&
+    environmentUnavailable === null
+      ? { environmentId, threadId: activeThreadId }
+      : null;
+  const prewarmKey = prewarmTarget && scopedThreadKey(prewarmTarget);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the timer when the composer leaves this idle thread
+  useEffect(() => () => sessionPrewarm.cancel(prewarmKey), [sessionPrewarm, prewarmKey]);
   // A layout effect so the timeline never paints a held approval as answerable.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes held requests to the timeline without lifting per-keystroke typing state
   useLayoutEffect(() => {
@@ -815,7 +838,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
-  const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
@@ -1349,7 +1371,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const backgroundThread = use(BackgroundThreadContext);
-  const hiddenThread = use(HiddenThreadContext);
   const hiddenThreadRef = useRef(hiddenThread);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed visibility flag so background KeepAlive dictation does not steal focus
   useLayoutEffect(() => {
@@ -1961,7 +1982,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     onTypingGuardDraftChange();
-    if (textChanged) pendingPromptHistoryRef.current = null;
+    if (textChanged) {
+      sessionPrewarm.onInput(prewarmTarget, nextPrompt);
+      pendingPromptHistoryRef.current = null;
+    }
     promptRef.current = nextPrompt;
     setPrompt(nextPrompt);
     if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
@@ -2842,6 +2866,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
     onTypingGuardSend();
+    sessionPrewarm.cancel();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
     }

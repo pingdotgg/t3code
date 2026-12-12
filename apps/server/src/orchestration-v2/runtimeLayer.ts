@@ -151,6 +151,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
       ProviderInstallationGate.layer,
+      layerRuntimePolicyProvided,
       ThreadCommandExecutor.layer,
     ),
   ),

@@ -208,6 +208,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,
     }),
+    prewarmThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:prewarm-thread",
+      tag: ORCHESTRATION_V2_WS_METHODS.prewarmThread,
+    }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: OrchestrationV2GetTurnItemInput;

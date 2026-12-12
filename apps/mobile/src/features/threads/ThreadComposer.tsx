@@ -26,7 +26,12 @@ import {
   hasProviderUsageLimits,
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
-import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
+import {
+  StackActions,
+  useFocusEffect,
+  useIsFocused,
+  useNavigation,
+} from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -97,8 +102,11 @@ import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
   composerRunsDraftLocally,
+  createComposerSessionPrewarm,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
   resolveComposerSendPresentation,
@@ -576,6 +584,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   const onEditorFocusChange = props.onEditorFocusChange;
+  const [sessionPrewarm] = useState(() =>
+    createComposerSessionPrewarm(appAtomRegistry, orchestrationEnvironment.prewarmThread),
+  );
+  const screenFocused = useIsFocused();
+  const prewarmTarget =
+    screenFocused &&
+    queuedEdit === null &&
+    props.canOperateThread &&
+    props.isDraft !== true &&
+    !props.activeThreadBusy &&
+    !isSubmissionLocked
+      ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
+      : null;
+  const prewarmKey = prewarmTarget && composerOwnerKey;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the timer when the composer leaves this idle thread
+  useEffect(() => () => sessionPrewarm.cancel(prewarmKey), [sessionPrewarm, prewarmKey]);
   const handleFocus = () => {
     setIsFocused(true);
     settingsSheetPresentation.onEditorFocusChange(true);
@@ -589,6 +613,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
+    sessionPrewarm.cancel();
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
@@ -998,6 +1023,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         );
                         return;
                       }
+                      sessionPrewarm.onInput(prewarmTarget, text);
                       props.onChangeDraftMessage(text);
                     }}
                     onSelectionChange={composerMenu.onSelectionChange}

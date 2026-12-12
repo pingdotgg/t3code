@@ -26,6 +26,10 @@ import {
   omitToolOutputImageData,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import {
+  CHANGE_REQUEST_URL_LINE,
+  sourceControlDefinitions,
+} from "../sourceControl/sourceControlDefinitions.ts";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -381,6 +385,107 @@ export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): Orches
     : bounded;
 }
 
+/**
+ * Bound stored tool output to what clients can read: command rows show the output's tail, tool
+ * details the first `MAX_ON_DEMAND_BYTES`. Both already mark what they leave out.
+ */
+export function boundToolOutputForStorage(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type === "command_execution") {
+    const output = item.output;
+    if (
+      output === undefined ||
+      (output.length <= MAX_ON_DEMAND_BYTES && Buffer.byteLength(output) <= MAX_ON_DEMAND_BYTES)
+    ) {
+      return item;
+    }
+    // The PR reactor reads standalone URLs after ingestion, even when a verbose command follows.
+    const creates = sourceControlDefinitions.definitions.some((definition) =>
+      definition.changeRequestCreateCommand?.test(item.input),
+    );
+    let urls = "";
+    let tailBudget = MAX_ON_DEMAND_BYTES;
+    if (creates) {
+      for (const match of output.matchAll(CHANGE_REQUEST_URL_LINE)) {
+        const url = match[1]!;
+        if (sourceControlDefinitions.parseChangeRequestUrl(url) === null) continue;
+        if (
+          output.length - match.index <= tailBudget &&
+          Buffer.byteLength(output.slice(match.index)) <= tailBudget
+        ) {
+          break;
+        }
+        const size = Buffer.byteLength(url) + 1;
+        if (MAX_ON_DEMAND_BYTES - tailBudget + size > 8192) break;
+        urls += url + "\n";
+        tailBudget -= size;
+      }
+    }
+    const bytes = Buffer.from(output.slice(-tailBudget), "utf8");
+    let start = bytes.length - tailBudget;
+    // Skip only continuation bytes of a split UTF-8 character, keeping literal replacement characters.
+    while ((bytes[start]! & 0xc0) === 0x80) start++;
+    const tail = bytes.toString("utf8", start);
+    // Drop a partial first line only when the next line starts nearby.
+    const newline = output[output.length - tail.length - 1] === "\n" ? -1 : tail.indexOf("\n");
+    const lines = newline !== -1 && newline < 4096 ? tail.slice(newline + 1) : tail;
+    // The cut can drop a leading failure message that the wire projection reads.
+    const failed = commandIndicatesFailure(item);
+    return {
+      ...item,
+      output: urls + lines,
+      ...(failed ? { outputIndicatesFailure: true } : {}),
+    };
+  }
+  if (item.type !== "dynamic_tool") return item;
+  const { output } = item;
+  if (
+    typeof output === "object" &&
+    output !== null &&
+    "result" in output &&
+    MCP_APP_OUTPUT_KEY in output &&
+    readMcpAppReference(output[MCP_APP_OUTPUT_KEY])
+  ) {
+    const overhead = Buffer.byteLength(JSON.stringify({ ...output, result: "" })) - 2;
+    const result = boundStoredToolResult(
+      output.result,
+      item.toolName,
+      MAX_ON_DEMAND_BYTES - overhead,
+    );
+    return result === output.result ? item : { ...item, output: { ...output, result } };
+  }
+  const bounded = boundStoredToolResult(output, item.toolName);
+  return bounded === output ? item : { ...item, output: bounded };
+}
+
+/** Keeps the failure flag, compact metadata, and served images that the timeline reads. */
+function boundStoredToolResult(
+  output: unknown,
+  toolName?: string | null,
+  maxBytes = MAX_ON_DEMAND_BYTES,
+): unknown {
+  // Only image bytes are exempt from the storage limit.
+  const omitted = omitToolOutputImageData(output, "storage");
+  const bounded = boundDynamicValue(omitted, maxBytes);
+  if (bounded === omitted || typeof bounded !== "string") return output;
+  const { isError, ...structuredContent } = compactDynamicToolOutput(output, toolName) ?? {};
+  const images = toolOutputImages(output).map((image) => ({ type: "image", ...image }));
+  const hasMetadata = Object.keys(structuredContent).length > 0;
+  if (!isError && !hasMetadata && images.length === 0) {
+    return bounded;
+  }
+  const block = { type: "text", text: "" };
+  const result = {
+    ...(isError === true ? { isError } : {}),
+    ...(hasMetadata ? { structuredContent } : {}),
+    content: [block, ...images],
+  };
+  // The empty text field already accounts for the quotes. Image bytes are served separately.
+  const overhead =
+    Buffer.byteLength(JSON.stringify(omitToolOutputImageData(result, "storage"))) - 2;
+  block.text = boundJsonText(bounded, maxBytes - overhead);
+  return result;
+}
+
 function summarizeDynamicValue(value: unknown): unknown {
   let serialized: string;
   try {
@@ -540,18 +645,30 @@ function hasDynamicValue(value: unknown): boolean {
   return typeof value !== "object" || Object.keys(value).length > 0;
 }
 
-function boundDynamicValue(value: unknown): unknown {
+function boundJsonText(value: string, maxBytes = MAX_ON_DEMAND_BYTES): string {
+  // A single UTF-16 unit can expand to six bytes as a JSON escape.
+  if (value.length * 6 + 2 <= maxBytes) return value;
+  let budget = maxBytes - 2;
+  while (budget >= TRUNCATION_MARKER_BYTES) {
+    const text = truncateDetail(value, budget)!;
+    const excess = Buffer.byteLength(JSON.stringify(text)) - maxBytes;
+    if (excess <= 0) return text;
+    const bytes = Buffer.byteLength(text);
+    budget = Math.max(Math.floor(bytes / 2), bytes - excess);
+  }
+  return "";
+}
+
+function boundDynamicValue(value: unknown, maxBytes = MAX_ON_DEMAND_BYTES): unknown {
   if (value === undefined) return value;
-  if (typeof value === "string") return truncateDetail(value, MAX_ON_DEMAND_BYTES);
+  if (typeof value === "string") return boundJsonText(value, maxBytes);
   let json: string;
   try {
     json = JSON.stringify(value) ?? String(value);
   } catch {
     return "Unserializable tool value";
   }
-  return Buffer.byteLength(json, "utf8") <= MAX_ON_DEMAND_BYTES
-    ? value
-    : truncateDetail(json, MAX_ON_DEMAND_BYTES);
+  return Buffer.byteLength(json, "utf8") <= maxBytes ? value : boundJsonText(json, maxBytes);
 }
 
 /** Preserve ordered image markers in truncated output so clients can load images by index. */

@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   HttpClient,
   HttpClientRequest,
@@ -42,6 +43,11 @@ import {
 } from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
+  DESKTOP_ACTIVE_RUNS_PATH,
+  currentDesktopActiveRunsToken,
+  currentDesktopBootstrapToken,
+} from "@t3tools/shared/desktopBootstrapToken";
+import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
@@ -51,6 +57,8 @@ import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "./persistence/Sqlite.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -440,6 +448,76 @@ describe("desktop readiness proof", () => {
       expect((yield* get("")).status).toBe(404);
       expect((yield* get(`?challenge=${"a".repeat(129)}`)).status).toBe(404);
     }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layerMac)),
+  );
+});
+
+describe("desktop active runs probe", () => {
+  it.effect("reports active runs only to callers presenting a valid active-runs token", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const config = yield* ServerConfig.ServerConfig;
+      const route = yield* HttpRouter.toHttpEffect(ServerHttp.layerDesktopActiveRunsRoute);
+      const get = (token?: string, secret: string | null = "launch-secret") =>
+        route.pipe(
+          Effect.provideService(ServerConfig.ServerConfig, {
+            ...config,
+            desktopBootstrapSecret: secret ?? undefined,
+          }),
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(
+              new Request(`http://172.20.84.98:3773${DESKTOP_ACTIVE_RUNS_PATH}`, {
+                headers: token ? { authorization: `Bearer ${token}` } : {},
+              }),
+            ),
+          ),
+          Effect.map((response) => HttpServerResponse.toWeb(response)),
+        );
+      const nowMs = (yield* DateTime.now).epochMilliseconds;
+      const token = yield* currentDesktopActiveRunsToken("launch-secret", nowMs);
+      const bootstrapToken = yield* currentDesktopBootstrapToken("launch-secret", nowMs);
+
+      expect((yield* get()).status).toBe(404);
+      expect((yield* get(bootstrapToken)).status).toBe(404);
+
+      const idleResponse = yield* get(token);
+      expect(idleResponse.status).toBe(200);
+      expect(yield* Effect.promise(() => idleResponse.json())).toEqual({ active: false });
+
+      yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
+        run_id: "run-done",
+        thread_id: "thread-1",
+        ordinal: 1,
+        provider: "codex",
+        status: "completed",
+        requested_at: "2026-01-01T00:00:00.000Z",
+        payload_json: "{}",
+      })}`;
+      const completedResponse = yield* get(token);
+      expect(yield* Effect.promise(() => completedResponse.json())).toEqual({ active: false });
+
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE run_id = 'run-done'`;
+      const activeResponse = yield* get(token);
+      expect(yield* Effect.promise(() => activeResponse.json())).toEqual({ active: true });
+
+      expect((yield* get(token, null)).status).toBe(404);
+      expect((yield* get(token, "")).status).toBe(404);
+
+      // SQLite query failures must return 503 rather than claiming { active: false }.
+      yield* sql`DROP TABLE orchestration_v2_projection_runs`;
+      const failedProbe = yield* get(token);
+      expect(failedProbe.status).toBe(503);
+      expect(failedProbe.headers.get("cache-control")).toBe("no-store");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(ProjectionStoreV2.layer),
+      Effect.provide([
+        SqlitePersistence.layerMemory,
+        NodeCrypto.layer,
+        ServerConfig.layerTest(process.cwd(), { prefix: "http-active-runs-test-" }),
+      ]),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 });
 

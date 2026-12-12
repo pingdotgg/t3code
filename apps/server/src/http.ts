@@ -20,6 +20,10 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
+  DESKTOP_ACTIVE_RUNS_PATH,
+  isValidDesktopActiveRunsToken,
+} from "@t3tools/shared/desktopBootstrapToken";
+import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
@@ -28,6 +32,7 @@ import {
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -64,6 +69,7 @@ import {
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
@@ -607,6 +613,40 @@ export const layerDesktopReadinessProofRoute = HttpRouter.add(
       return HttpServerResponse.empty({ status: 404 });
     }
     return HttpServerResponse.text(yield* desktopReadinessProof(secret, challenge));
+  }),
+);
+
+// Answers only for desktop-launched backends, so Desktop can check managed homes (including WSL)
+// for active agent runs before quitting on window-all-closed.
+export const layerDesktopActiveRunsRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    const projectionStore = yield* ProjectionStoreV2.ProjectionStoreV2;
+    return HttpRouter.add(
+      "GET",
+      DESKTOP_ACTIVE_RUNS_PATH,
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const secret = config.desktopBootstrapSecret;
+        const token = EnvironmentAuth.parseBearerToken(request);
+        if (
+          !secret ||
+          !token ||
+          !(yield* isValidDesktopActiveRunsToken(secret, token, yield* Clock.currentTimeMillis))
+        ) {
+          return HttpServerResponse.empty({ status: 404 });
+        }
+        const headers = { "cache-control": "no-store" };
+        return yield* projectionStore.hasActiveRuns.pipe(
+          Effect.map((active) => HttpServerResponse.jsonUnsafe({ active }, { headers })),
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to query active runs for desktop probe", { cause }).pipe(
+              Effect.as(HttpServerResponse.empty({ status: 503, headers })),
+            ),
+          ),
+        );
+      }),
+    );
   }),
 );
 

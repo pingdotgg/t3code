@@ -45,6 +45,7 @@ import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
@@ -170,7 +171,7 @@ describe("DesktopClerk", () => {
     },
   );
 
-  it.effect.each(["before configure", "after configure"] as const)(
+  it.effect.each(["before configure", "after configure", "from the tray"] as const)(
     "reveals the running window when a second instance launches %s",
     (entry) => {
       storageMock.mockReturnValue(storageAdapter);
@@ -179,6 +180,9 @@ describe("DesktopClerk", () => {
       const listeners = new Map<string, (...args: unknown[]) => void>();
       const revealed = Promise.withResolvers<unknown>();
       const window = { id: 1 };
+      const fromTray = entry === "from the tray";
+      const platform = fromTray ? "linux" : "darwin";
+      let activations = 0;
       const electronApp = {
         quit: Effect.sync(quit),
         on: (eventName: string, listener: (...args: unknown[]) => void) =>
@@ -187,7 +191,7 @@ describe("DesktopClerk", () => {
           }),
       } as unknown as ElectronApp.ElectronApp["Service"];
       const electronWindow = {
-        currentMainOrFirst: Effect.succeedSome(window),
+        currentMainOrFirst: fromTray ? Effect.succeedNone : Effect.succeedSome(window),
         reveal: (value: unknown) => Effect.sync(() => revealed.resolve(value)),
       } as unknown as ElectronWindow.ElectronWindow["Service"];
 
@@ -197,11 +201,25 @@ describe("DesktopClerk", () => {
         yield* clerk.configure;
 
         assert.equal(quit.mock.calls.length, 0);
-        if (entry === "after configure") listeners.get("second-instance")!({}, ["t3"]);
-        assert.strictEqual(yield* Effect.promise(() => revealed.promise), window);
+        if (entry !== "before configure") listeners.get("second-instance")!({}, ["t3"]);
+        assert.strictEqual(
+          yield* Effect.promise(() => revealed.promise),
+          fromTray ? "activated" : window,
+        );
+        assert.equal(activations, fromTray ? 1 : 0);
       }).pipe(
         Effect.scoped,
-        Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
+        Effect.provide([
+          layerDesktopClerk(true, [], platform, undefined, undefined, listeners),
+          fromTray
+            ? Layer.succeed(DesktopWindow.DesktopWindow, {
+                activate: Effect.sync(() => {
+                  activations++;
+                  revealed.resolve("activated");
+                }),
+              } as unknown as DesktopWindow.DesktopWindow["Service"])
+            : Layer.empty,
+        ]),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
         Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
         Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
@@ -290,9 +308,9 @@ describe("DesktopClerk", () => {
   );
 });
 
-it.effect(
-  "provider auth deep links navigate and reveal the running desktop without handling Clerk URLs",
-  () => {
+it.effect.each(["window", "tray"])(
+  "provider auth deep links return from the %s without handling Clerk URLs",
+  (from) => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
@@ -300,13 +318,14 @@ it.effect(
     const loadURL = vi.fn(async (_url: string) => undefined);
     const window = { loadURL };
     const electronApp = {
+      whenReady: Effect.void,
       on: (name: string, listener: (...args: unknown[]) => void) =>
         Effect.sync(() => {
           listeners.set(name, listener);
         }),
     } as unknown as ElectronApp.ElectronApp["Service"];
     const electronWindow = {
-      currentMainOrFirst: Effect.succeedSome(window),
+      currentMainOrFirst: from === "tray" ? Effect.succeedNone : Effect.succeedSome(window),
       reveal: () => Effect.sync(() => revealed.resolve()),
     } as unknown as ElectronWindow.ElectronWindow["Service"];
     return Effect.gen(function* () {
@@ -330,6 +349,9 @@ it.effect(
     }).pipe(
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
+      Effect.provideService(DesktopWindow.DesktopWindow, {
+        ensureMain: Effect.succeed(window),
+      } as unknown as DesktopWindow.DesktopWindow["Service"]),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),

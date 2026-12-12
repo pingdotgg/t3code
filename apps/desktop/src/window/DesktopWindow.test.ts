@@ -509,6 +509,11 @@ describe("DesktopWindow", () => {
           yield* windows.handleBackendNotReady;
           yield* windows.activate;
           assert.equal(reveal.mock.calls.length, 2);
+          fake.windowListeners.get("closed")!();
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          assert.equal(yield* Ref.get(createCount), 1);
+          yield* windows.activate;
+          assert.equal(yield* Ref.get(createCount), 2);
         }).pipe(
           Effect.provide(
             layerTest({

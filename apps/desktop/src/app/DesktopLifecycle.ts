@@ -1,7 +1,9 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Mac from "effect/crypto/Mac";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientRequest } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -9,16 +11,25 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import type * as Electron from "electron";
+import { msg } from "gt-i18n";
 
+import {
+  DESKTOP_ACTIVE_RUNS_PATH,
+  currentDesktopActiveRunsToken,
+} from "@t3tools/shared/desktopBootstrapToken";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
+import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import { m } from "../i18n/messages.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import * as ElectronTray from "../electron/ElectronTray.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
@@ -64,8 +75,47 @@ export class DesktopLifecycle extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopLifecycle") {}
 
-const { logInfo: logLifecycleInfo, logError: logLifecycleError } =
-  makeComponentLogger("desktop-lifecycle");
+const {
+  logInfo: logLifecycleInfo,
+  logWarning: logLifecycleWarning,
+  logError: logLifecycleError,
+} = makeComponentLogger("desktop-lifecycle");
+
+const ACTIVE_RUNS_PROBE_TIMEOUT = Duration.seconds(2);
+
+const decodeActiveRunsResponse = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ active: Schema.Boolean })),
+);
+
+/** Asks one running backend whether an agent run is active. No answer counts as active. */
+const probeBackendActiveRuns = Effect.fn("desktop.lifecycle.probeBackendActiveRuns")(
+  function* (
+    instance: DesktopBackendPool.DesktopBackendInstance,
+    httpClient: HttpClient.HttpClient,
+    mac: Mac.Mac["Service"],
+  ) {
+    const snapshot = yield* instance.snapshot;
+    if (!snapshot.ready && Option.isNone(snapshot.activePid)) return false;
+    const config = yield* instance.currentConfig;
+    const secret = Option.getOrUndefined(config)?.bootstrap.desktopBootstrapSecret;
+    if (Option.isNone(config) || !secret) return true;
+    const token = yield* currentDesktopActiveRunsToken(secret, yield* Clock.currentTimeMillis).pipe(
+      Effect.provideService(Mac.Mac, mac),
+    );
+    const request = HttpClientRequest.get(
+      new URL(DESKTOP_ACTIVE_RUNS_PATH, config.value.httpBaseUrl).href,
+    ).pipe(HttpClientRequest.bearerToken(token));
+    const response = yield* httpClient.execute(request);
+    if (response.status !== 200) return true;
+    return (yield* decodeActiveRunsResponse(yield* response.text)).active;
+  },
+  (effect) =>
+    effect.pipe(
+      Effect.timeoutOption(ACTIVE_RUNS_PROBE_TIMEOUT),
+      Effect.map(Option.getOrElse(() => true)),
+      Effect.orElseSucceed(() => true),
+    ),
+);
 
 function addScopedListener<Args extends ReadonlyArray<unknown>>(
   target: unknown,
@@ -257,6 +307,18 @@ export const make = DesktopLifecycle.of({
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
     const quit: QuitState = { phase: "running", waitingSinceNanos: 0n };
+    let windowActivityGeneration = 0;
+    const desktopAssets = yield* Effect.serviceOption(DesktopAssets.DesktopAssets);
+    const electronTray = yield* Effect.serviceOption(ElectronTray.ElectronTray);
+    const backendPool = yield* Effect.serviceOption(DesktopBackendPool.DesktopBackendPool);
+    const httpClient = yield* Effect.serviceOption(HttpClient.HttpClient);
+    const mac = yield* Effect.serviceOption(Mac.Mac);
+    const state = yield* DesktopState.DesktopState;
+    const destroyTray = Option.isSome(electronTray) ? electronTray.value.destroy : Effect.void;
+    const leaveBackground = () => {
+      windowActivityGeneration += 1;
+      void runEffect(destroyTray);
+    };
     yield* electronTheme.onUpdated(() => {
       void runEffect(
         desktopWindow.syncAppearance.pipe(Effect.withSpan("desktop.lifecycle.themeUpdated")),
@@ -266,6 +328,7 @@ export const make = DesktopLifecycle.of({
       // Electron's updater owns the remaining quit/install/relaunch sequence.
       // Cancelling the following app "before-quit" event breaks that sequence,
       // most visibly on macOS where the native updater performs the relaunch.
+      leaveBackground();
       quit.phase = "allowed";
       // This event is synchronous and the updater's quit proceeds as soon as
       // the listener returns, so a forked destroyAll would race the quit
@@ -281,26 +344,82 @@ export const make = DesktopLifecycle.of({
         ),
       );
     });
+    // Keeps a closed app reachable while its agents run: the tray reopens the window or quits.
+    const showBackgroundTray = Effect.fn("desktop.lifecycle.showBackgroundTray")(function* (
+      generation: number,
+    ) {
+      if (Option.isNone(electronTray)) return yield* desktopWindow.activate.pipe(Effect.ignore);
+      const paths = Option.isSome(desktopAssets) ? yield* desktopAssets.value.iconPaths : undefined;
+      const iconPath =
+        paths && Option.getOrUndefined(environment.platform === "win32" ? paths.ico : paths.png);
+      const stale = Effect.map(
+        Ref.get(state.quitting),
+        (quitting) => quitting || generation !== windowActivityGeneration,
+      );
+      if (yield* stale) return;
+      const appName = environment.displayName ?? "T3 Code";
+      const open = () => void runEffect(desktopWindow.activate.pipe(Effect.ignore));
+      yield* electronTray.value
+        .show({
+          iconPath,
+          tooltip: appName,
+          menu: [
+            { label: m(msg`Open ${{ appName }}`), click: open },
+            { type: "separator" },
+            { label: m(msg`Quit ${{ appName }}`), click: () => void runEffect(electronApp.quit) },
+          ],
+          onClick: open,
+        })
+        .pipe(
+          // Without a tray the closed app would be unreachable, so bring its window back.
+          Effect.catchCause((cause) =>
+            logLifecycleWarning("could not create the background tray icon", { cause }).pipe(
+              Effect.andThen(stale),
+              Effect.flatMap((isStale) =>
+                isStale ? Effect.void : desktopWindow.activate.pipe(Effect.ignore),
+              ),
+            ),
+          ),
+        );
+    });
+    yield* Effect.addFinalizer(() => destroyTray);
+    yield* electronApp.on("browser-window-created", leaveBackground);
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
+      leaveBackground();
       handleBeforeQuit(event, runEffect, quit);
     });
     yield* electronApp.on("activate", () => {
       void runEffect(
         Effect.gen(function* () {
-          const state = yield* DesktopState.DesktopState;
           if (yield* Ref.get(state.quitting)) return;
           yield* desktopWindow.activate;
         }).pipe(Effect.withSpan("desktop.lifecycle.activate")),
       );
     });
     yield* electronApp.on("window-all-closed", () => {
+      const generation = ++windowActivityGeneration;
       void runEffect(
         Effect.gen(function* () {
-          const app = yield* ElectronApp.ElectronApp;
-          const state = yield* DesktopState.DesktopState;
-          if (environment.platform !== "darwin" && !(yield* Ref.get(state.quitting))) {
-            yield* app.quit;
+          if (environment.platform === "darwin" || (yield* Ref.get(state.quitting))) {
+            return;
           }
+          const active =
+            Option.isSome(backendPool) && Option.isSome(httpClient) && Option.isSome(mac)
+              ? (yield* Effect.forEach(
+                  yield* backendPool.value.list,
+                  (instance) => probeBackendActiveRuns(instance, httpClient.value, mac.value),
+                  { concurrency: "unbounded" },
+                )).some(Boolean)
+              : false;
+          if ((yield* Ref.get(state.quitting)) || generation !== windowActivityGeneration) {
+            return;
+          }
+          if (active) {
+            yield* logLifecycleInfo("keeping the app in the tray while agent runs are active");
+            yield* showBackgroundTray(generation);
+            return;
+          }
+          yield* electronApp.quit;
         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),
       );
     });

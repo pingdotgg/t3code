@@ -1,6 +1,16 @@
+// oxlint-disable effecttsgo/global-timers -- The composer prewarm timer runs in UI clients outside an Effect runtime.
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 
+import type {
+  EnvironmentId,
+  OrchestrationV2PrewarmThreadInput,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import type { AtomRegistry } from "effect/reactivity";
+
+import { scopedThreadKey } from "../environment/scoped.ts";
+import { runAtomCommand, type AtomCommand } from "./runtime.ts";
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
@@ -74,4 +84,49 @@ export function composerRunsDraftLocally(input: {
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
+}
+
+const COMPOSER_PREWARM_DELAY_MS = 1_500;
+const COMPOSER_PREWARM_COOLDOWN_MS = 60_000;
+
+const coolingDown = new Set<string>();
+
+/** Asks the server to reopen an idle thread's provider session soon after typing starts. */
+export function createComposerSessionPrewarm(
+  registry: AtomRegistry.AtomRegistry,
+  command: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: OrchestrationV2PrewarmThreadInput },
+    void,
+    unknown
+  >,
+) {
+  let pending: { key: string; timer: ReturnType<typeof setTimeout> } | undefined;
+  const cancel = (key?: string | null) => {
+    if (!pending || (key !== undefined && pending.key !== key)) return;
+    clearTimeout(pending.timer);
+    pending = undefined;
+  };
+  return {
+    cancel,
+    onInput: (target: ScopedThreadRef | null, text: string) => {
+      if (!target || !text.trim()) return cancel();
+      const key = scopedThreadKey(target);
+      if (pending?.key === key) return;
+      cancel();
+      if (coolingDown.has(key)) return;
+      const timer = setTimeout(() => {
+        pending = undefined;
+        if (coolingDown.has(key)) return;
+        coolingDown.add(key);
+        setTimeout(() => coolingDown.delete(key), COMPOSER_PREWARM_COOLDOWN_MS);
+        void runAtomCommand(
+          registry,
+          command,
+          { environmentId: target.environmentId, input: { threadId: target.threadId } },
+          { reportFailure: false, reportDefect: false },
+        );
+      }, COMPOSER_PREWARM_DELAY_MS);
+      pending = { key, timer };
+    },
+  };
 }

@@ -23,6 +23,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 
@@ -169,6 +170,7 @@ export const make = Effect.gen(function* () {
     configure: Effect.gen(function* () {
       const electronApp = yield* ElectronApp.ElectronApp;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
+      const desktopWindow = yield* Effect.serviceOption(DesktopWindow.DesktopWindow);
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
@@ -206,7 +208,11 @@ export const make = Effect.gen(function* () {
         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {
-            const mainWindow = yield* electronWindow.currentMainOrFirst;
+            let mainWindow = yield* electronWindow.currentMainOrFirst;
+            if (Option.isNone(mainWindow) && Option.isSome(desktopWindow)) {
+              yield* electronApp.whenReady;
+              mainWindow = Option.some(yield* desktopWindow.value.ensureMain);
+            }
             if (Option.isNone(mainWindow)) return;
             yield* Effect.promise(() => mainWindow.value.loadURL(destination));
             yield* electronWindow.reveal(mainWindow.value);
@@ -254,10 +260,12 @@ export const make = Effect.gen(function* () {
         )
           return;
         void runPromise(
-          Effect.gen(function* () {
-            const mainWindow = yield* electronWindow.currentMainOrFirst;
-            if (Option.isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
-          }),
+          Option.isSome(desktopWindow)
+            ? desktopWindow.value.activate.pipe(Effect.ignore)
+            : Effect.gen(function* () {
+                const mainWindow = yield* electronWindow.currentMainOrFirst;
+                if (Option.isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
+              }),
         );
       };
       for (const argv of pendingSecondInstances.splice(0)) handleSecondInstance(argv);

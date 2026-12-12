@@ -19,6 +19,7 @@ import {
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import {
+  CHANGE_REQUEST_URL_LINE,
   isChangeRequestCloseCommand,
   sourceControlDefinitions,
 } from "../sourceControl/sourceControlDefinitions.ts";
@@ -91,7 +92,6 @@ const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 // Commands that print other change requests' URLs, so output beside them proves nothing.
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
-const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
 
 /** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
 function shellScript(input: string): string {
@@ -300,7 +300,7 @@ export function changeRequestsCreatedBy(input: string, output: string) {
     CREATE_COMMANDS.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),
   );
   const created = new Map<string, ThreadPullRequestKey & { readonly url: string }>();
-  for (const [, url = ""] of output.matchAll(URL_LINE)) {
+  for (const [, url = ""] of output.matchAll(CHANGE_REQUEST_URL_LINE)) {
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);
     // Only the host whose create command ran can have printed a new change request.
     if (parsed === null || !creators.has(parsed.definition.kind)) continue;

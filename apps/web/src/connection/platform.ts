@@ -575,6 +575,9 @@ const loadSecondaryConnectionRegistration = Effect.fn(
 
 // The bridge has no topology event. Cache registrations until bearer credentials near expiry.
 const PLATFORM_POLL_INTERVAL = "3 seconds";
+// The desktop window opens before its backend is ready, so look for it often at first.
+const DESKTOP_STARTUP_POLL_INTERVAL = "250 millis";
+const DESKTOP_STARTUP_POLL_WINDOW_MS = 15_000;
 const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
 
 function secondaryBearerExpiresAtEpochMs(
@@ -865,9 +868,23 @@ const layerPlatformConnectionSource = Layer.effect(
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    const startupDeadline =
+      window.desktopBridge === undefined
+        ? 0
+        : (yield* Clock.currentTimeMillis) + DESKTOP_STARTUP_POLL_WINDOW_MS;
+    const nextPollDelay = Effect.gen(function* () {
+      const waitingForBackend =
+        !(yield* Ref.get(cacheRef)).has(PRIMARY_LOCAL_ENVIRONMENT_ID) &&
+        (yield* Clock.currentTimeMillis) < startupDeadline;
+      return waitingForBackend ? DESKTOP_STARTUP_POLL_INTERVAL : PLATFORM_POLL_INTERVAL;
+    });
+
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
+      registrations: Stream.unfold(true, (first) =>
+        Effect.gen(function* () {
+          if (!first) yield* Effect.sleep(yield* nextPollDelay);
+          return [yield* buildPlatformRegistrations, false] as const;
+        }),
       ),
     });
   }),

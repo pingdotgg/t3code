@@ -1,11 +1,55 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
 describe("Spec: Provider Event Ingestion", () => {
   const story = Story.make({ name: "provider-event-ingestor" });
+
+  it.effect("bounds stored tool output without losing failures or the command tail", () => {
+    const thread = Thread.ref("oversized-output");
+    const big = "x".repeat(400_000);
+    return story(
+      Story.runningTurn(thread, "read the log"),
+      Story.emit(
+        Provider.turnItem(thread, {
+          id: "command",
+          type: "command_execution",
+          status: "completed",
+          input: "cat big.log",
+          output: "command not found: tsc\n" + big + "\nTAIL",
+        }),
+      ),
+      Story.emit(
+        Provider.turnItem(thread, {
+          id: "tool",
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "mcp__logs__read",
+          input: {},
+          output: {
+            isError: true,
+            content: [{ type: "text", text: '"'.repeat(400_000) }],
+            structuredContent: { threadId: "useful-project-thread" },
+          },
+        }),
+      ),
+      Story.projection(thread, ({ turnItems }) => {
+        const command = turnItems.find((item) => item.type === "command_execution");
+        assert.equal(command?.output, (big + "\nTAIL").slice(-256 * 1024));
+        assert.isTrue(command?.outputIndicatesFailure);
+        const tool = turnItems.find((item) => item.type === "dynamic_tool");
+        assert.deepEqual(compactDynamicToolOutput(tool?.output), {
+          isError: true,
+          threadId: "useful-project-thread",
+        });
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(tool?.output)), 256 * 1024);
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+    );
+  });
 
   it.effect("shows a failed turn as one error item with the provider's last retry", () => {
     const t1 = Thread.ref("failed-terminal");

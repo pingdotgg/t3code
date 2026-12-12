@@ -1,5 +1,7 @@
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -9,6 +11,7 @@ import {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
   type OrchestrationV2PromptSuggestion,
+  type OrchestrationV2PrewarmThreadInput,
   type OrchestrationV2RestartCancelledBackgroundWork as Work,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
@@ -17,6 +20,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  resolveProjectProviderInstanceEnabled,
   type RunId,
   type ServerSettings as ServerSettingsValue,
   ThreadId,
@@ -93,6 +97,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
@@ -128,12 +133,13 @@ type ProviderRetryItem = ProviderErrorItem & {
 };
 /** Suggestions outlive their sessions, so keep only the most recently updated threads. */
 const MAX_PROMPT_SUGGESTIONS = 256;
-const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
+const WORKING_RUN_STATUS_LIST = [
   "preparing",
   "starting",
   "running",
   "waiting",
-]);
+] as const satisfies ReadonlyArray<OrchestrationV2Run["status"]>;
+const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set(WORKING_RUN_STATUS_LIST);
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
 const delegatedTaskWillWake = (records: {
@@ -270,6 +276,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
+    readonly prewarmSnapshot?: OrchestrationV2AppThread;
   }) => Effect.Effect<
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
     ProviderSessionManagerV2Error
@@ -354,12 +361,28 @@ export interface ProviderSessionManagerV2Shape {
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
+  /** Reopens an idle thread's released session ahead of its next send. Never fails. */
+  readonly prewarmThread: (input: OrchestrationV2PrewarmThreadInput) => Effect.Effect<void>;
 }
 
 export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2,
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
+
+export function sessionResumeOptions(
+  thread: OrchestrationV2ProviderThread,
+  session: OrchestrationV2ProviderSession | undefined,
+) {
+  const nativeId = thread.status === "error" ? null : thread.nativeThreadRef?.nativeId;
+  const version = thread.nativeMetadata?.itemIdentityVersion;
+  return {
+    expectedDriver: thread.nativeThreadRef?.driver ?? thread.driver,
+    ...(session === undefined ? {} : { resumeFromSession: session }),
+    ...(nativeId == null ? {} : { initialNativeThreadId: nativeId }),
+    ...(version === undefined ? {} : { initialProviderItemIdentityVersion: version }),
+  };
+}
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
@@ -513,6 +536,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const runtimePolicy = yield* Effect.serviceOption(RuntimePolicy.RuntimePolicyV2);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
@@ -3498,7 +3522,78 @@ export const layerWithOptions = (
           ),
         );
 
-      return ProviderSessionManagerV2.of({
+      const prewarmThread = Effect.fn("ProviderSessionManagerV2.prewarmThread")(
+        function* ({ threadId }: OrchestrationV2PrewarmThreadInput) {
+          if (shutdownSignal.received || Option.isNone(runtimePolicy)) return;
+          const { thread, runs, providerThreads, providerSessions } =
+            yield* projectionStore.getThreadRecords(
+              threadId,
+              ["runs", "providerThreads", "providerSessions"],
+              { runStatuses: WORKING_RUN_STATUS_LIST },
+            );
+          const providerThread = providerThreads.find(
+            (candidate) => candidate.id === thread.activeProviderThreadId,
+          );
+          const providerSessionId = providerThread?.providerSessionId;
+          if (
+            thread.archivedAt !== null ||
+            thread.deletedAt !== null ||
+            thread.handoff?.state === "departing" ||
+            thread.handoff?.state === "departed" ||
+            runs.length > 0 ||
+            providerThread === undefined ||
+            providerSessionId == null ||
+            providerThread.nativeThreadRef?.nativeId == null ||
+            providerThread.providerInstanceId !== thread.modelSelection.instanceId ||
+            providerThread.status === "error" ||
+            (yield* manager.isLive(providerSessionId))
+          ) {
+            return;
+          }
+          const { instanceId } = thread.modelSelection;
+          if (
+            Option.isSome(serverSettings) &&
+            !resolveProjectProviderInstanceEnabled(
+              yield* serverSettings.value.getSettings,
+              thread.projectId,
+              instanceId,
+            )
+          ) {
+            return;
+          }
+          const adapter = yield* registry.get(instanceId);
+          // Without native resume, opening starts a new conversation instead of the thread's own.
+          if (!(yield* adapter.getCapabilities()).turns.supportsNativeResume) return;
+          const existingSession = providerSessions.find(
+            (session) => session.id === providerSessionId,
+          );
+          yield* manager.open({
+            threadId,
+            providerSessionId,
+            prewarmSnapshot: thread,
+            modelSelection: thread.modelSelection,
+            runtimePolicy: yield* runtimePolicy.value.resolve({
+              thread,
+              modelSelection: thread.modelSelection,
+            }),
+            ...sessionResumeOptions(providerThread, existingSession),
+          });
+        },
+        (effect, { threadId }) =>
+          effect.pipe(
+            // A real send waits for the same session lock if speculative startup stalls.
+            Effect.timeout("5 seconds"),
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) => Effect.logDebug("Provider session prewarm skipped", { threadId, cause }),
+            ),
+            // Only interruption is left, which callers never see as a typed failure.
+            Effect.orDie,
+          ),
+      );
+
+      const manager: ProviderSessionManagerV2Shape = ProviderSessionManagerV2.of({
+        prewarmThread,
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
@@ -3508,6 +3603,7 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              const { prewarmSnapshot } = input;
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -3529,6 +3625,7 @@ export const layerWithOptions = (
                 expectedDriver: input.expectedDriver,
               };
               if (existing !== undefined) {
+                if (prewarmSnapshot !== undefined) return existing.exposedRuntime;
                 yield* checkDriver(target, existing.runtime.driver);
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
@@ -3550,10 +3647,50 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
+              const checkThread = Effect.gen(function* () {
+                const thread = yield* projectionStore.findThread(input.threadId);
+                if (thread !== null && thread.deletedAt !== null) {
+                  return yield* new ProviderSessionOpenError({
+                    ...target,
+                    cause: `Thread ${input.threadId} was deleted while its session opened.`,
+                  });
+                }
+                if (
+                  prewarmSnapshot !== undefined &&
+                  (thread?.activeProviderThreadId !== prewarmSnapshot.activeProviderThreadId ||
+                    thread.projectId !== prewarmSnapshot.projectId ||
+                    thread.worktreePath !== prewarmSnapshot.worktreePath ||
+                    thread.runtimeMode !== prewarmSnapshot.runtimeMode ||
+                    thread.interactionMode !== prewarmSnapshot.interactionMode ||
+                    !modelSelectionsEqual(thread.modelSelection, prewarmSnapshot.modelSelection) ||
+                    !threadToolOverridesEqual(
+                      thread.toolOverrides,
+                      prewarmSnapshot.toolOverrides,
+                    ) ||
+                    thread.archivedAt !== null ||
+                    thread.handoff?.state === "departing" ||
+                    thread.handoff?.state === "departed")
+                ) {
+                  return yield* new ProviderSessionOpenError({
+                    ...target,
+                    cause: "The thread changed while prewarming its provider session.",
+                  });
+                }
+              });
+              // Thread settings can change during policy resolution or adapter startup.
+              // Guard credential rotation and attachment separately so startup never holds the lock.
+              const prepare = prepareMcpSession(input.threadId, target.instanceId).pipe(
+                Effect.tap(() => agentScope.clear(input.threadId)),
               );
+              const prepared = yield* prewarmSnapshot === undefined
+                ? prepare
+                : withActivityError(
+                    input.providerSessionId,
+                    threadCommands.withLock(
+                      input.threadId,
+                      checkThread.pipe(Effect.andThen(prepare)),
+                    ),
+                  );
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {
@@ -3571,7 +3708,6 @@ export const layerWithOptions = (
               // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
-              yield* agentScope.clear(input.threadId);
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
@@ -3669,14 +3805,7 @@ export const layerWithOptions = (
                 threadCommands.withLock(
                   input.threadId,
                   Effect.gen(function* () {
-                    const thread = yield* projectionStore.findThread(input.threadId);
-                    if (thread !== null && thread.deletedAt !== null) {
-                      return yield* new ProviderSessionOpenError({
-                        instanceId: runtime.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause: `Thread ${input.threadId} was deleted while its session opened.`,
-                      });
-                    }
+                    yield* checkThread;
                     yield* writeProviderSessionEvents({
                       runtime,
                       threadIds: [input.threadId],
@@ -3689,7 +3818,7 @@ export const layerWithOptions = (
                 // Release on interruption too; no event pump or idle timer exists to clean up yet.
                 Effect.onError((cause) =>
                   releaseEntry(
-                    Cause.hasInterruptsOnly(cause)
+                    Cause.hasInterruptsOnly(cause) || prewarmSnapshot !== undefined
                       ? {
                           providerSessionId: input.providerSessionId,
                           reason: "manual_shutdown",
@@ -4071,6 +4200,7 @@ export const layerWithOptions = (
             Stream.changes,
           ),
       } satisfies ProviderSessionManagerV2Shape);
+      return manager;
     }),
   );
 

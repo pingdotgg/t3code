@@ -1,17 +1,27 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
+import {
+  DESKTOP_ACTIVE_RUNS_PATH,
+  isValidDesktopActiveRunsToken,
+} from "@t3tools/shared/desktopBootstrapToken";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import type * as Electron from "electron";
 
+import type * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
+import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import * as ElectronTray from "../electron/ElectronTray.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
@@ -329,4 +339,91 @@ describe("DesktopLifecycle", () => {
       ).pipe(Effect.provide(layer));
     }),
   );
+  describe("closing the last window with a backend running", () => {
+    const backend: DesktopBackendPool.DesktopBackendInstance = {
+      id: DesktopBackendPool.BackendInstanceId("wsl:Ubuntu"),
+      label: Effect.succeed("WSL (Ubuntu)"),
+      start: Effect.void,
+      stop: () => Effect.void,
+      currentConfig: Effect.succeedSome({
+        httpBaseUrl: new URL("http://172.27.0.99:3774"),
+        bootstrap: { desktopBootstrapSecret: "launch-secret" },
+      } as unknown as DesktopBackendManager.DesktopBackendStartConfig),
+      snapshot: Effect.succeed({
+        desiredRunning: true,
+        ready: true,
+        activePid: Option.some(42),
+        restartAttempt: 0,
+        restartScheduled: false,
+      }),
+      waitForReady: () => Effect.succeed(true),
+    };
+
+    it.effect.each([
+      { active: false, trayFails: false, expected: "quit" },
+      { active: true, trayFails: false, expected: "tray" },
+      { active: null, trayFails: false, expected: "tray" },
+      { active: true, trayFails: true, expected: "window" },
+    ])(
+      "chooses $expected with active=$active and tray failure=$trayFails",
+      ({ active, trayFails, expected }) =>
+        Effect.gen(function* () {
+          const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+          const outcome = yield* Deferred.make<"quit" | "tray" | "window">();
+          let authorization: string | undefined;
+          const layer = Layer.mergeAll(
+            DesktopLifecycle.layer,
+            layerElectronApp(appListeners, Deferred.succeed(outcome, "quit").pipe(Effect.asVoid)),
+            layerElectronTheme,
+            layerElectronWindow(),
+            layerDesktopWindow({
+              activate: Deferred.succeed(outcome, "window").pipe(Effect.asVoid),
+            }),
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              platform: "win32",
+              isDevelopment: false,
+            } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+            Layer.succeed(ElectronTray.ElectronTray, {
+              show: () =>
+                trayFails
+                  ? Effect.fail(new ElectronTray.ElectronTrayError({ cause: "no tray" }))
+                  : Deferred.succeed(outcome, "tray").pipe(Effect.asVoid),
+              destroy: Effect.void,
+            }),
+            DesktopBackendPool.layerTest([backend]),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  assert.equal(request.url, `http://172.27.0.99:3774${DESKTOP_ACTIVE_RUNS_PATH}`);
+                  authorization = request.headers.authorization;
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    active === null
+                      ? new Response(null, { status: 503 })
+                      : Response.json({ active }),
+                  );
+                }),
+              ),
+            ),
+            NodeCrypto.layerMac,
+            DesktopShutdown.layer,
+            DesktopState.layer,
+          );
+          yield* Effect.gen(function* () {
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+            appListeners.get("window-all-closed")?.();
+            assert.equal(yield* Deferred.await(outcome), expected);
+            const token = authorization?.replace(/^Bearer /, "") ?? "";
+            assert.isTrue(
+              yield* isValidDesktopActiveRunsToken(
+                "launch-secret",
+                token,
+                yield* Clock.currentTimeMillis,
+              ),
+            );
+          }).pipe(Effect.provide(layer), Effect.scoped);
+        }),
+    );
+  });
 });
