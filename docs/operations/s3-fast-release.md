@@ -25,8 +25,11 @@ sandboxes need the release.
 Both S3 release workflows publish [the latest changelog](https://downloads.bpafreereceipts.com/desktop/changelog.txt)
 and keep each release at `desktop/v<version>/changelog.txt`. The Mac and Linux update feeds carry
 highlights. The previous feed commit anchors the diff even if tagging failed, with the nearest
-`s3-v*` tag as a fallback. Preview the notes locally with
-`node scripts/release-local/changelog.ts --release preview --output "$(mktemp -d)"`.
+`s3-v*` tag as a fallback. The fast release also has an agent (`claude -p` with Sonnet, no tools)
+turn the commits into descriptive notes, grouped by what users will notice, above the full list
+in `changelog.txt`. That needs the `claude` CLI signed in for the runner's user; without it the
+release ships the plain list and logs a warning. Preview the notes locally with
+`node scripts/release-local/changelog.ts --release preview --output "$(mktemp -d)" --describe`.
 
 The fast build and Mobile slop3 iOS (including EAS submissions from Release slop3) wait for the
 exact build in App Store Connect. TestFlight's **What to Test** starts with mobile changes since the

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import * as NodeOS from "node:os";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
@@ -22,11 +23,12 @@ export const readOutput = Effect.fn("changelog.readOutput")(function* (
   command: string,
   args: string[],
   input?: string,
+  cwd?: string,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const stdin = input === undefined ? "ignore" : Stream.make(new TextEncoder().encode(input));
   const child = yield* spawner.spawn(
-    ChildProcess.make(command, args, { stdin, stderr: "inherit" }),
+    ChildProcess.make(command, args, { stdin, stderr: "inherit", cwd }),
   );
   const output = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString);
   const code = yield* child.exitCode;
@@ -105,11 +107,58 @@ export const generateChangelog = Effect.fn("changelog.generate")(function* (
   const link = log && base ? `compare/${base}...${sha}` : `commit/${sha}`;
   return {
     sha,
+    range,
     full: lines.join("\n"),
     highlights,
     more,
     link: `https://github.com/colechristini/t3code/${link}`,
   };
+});
+
+const describePrompt = (release: string, commits: string) => `\
+You write the release notes for S3 Code ${release}. S3 Code is a fork of T3 Code, a GUI for coding
+agents (Claude Code, Codex and others) with desktop, web and iOS apps and a server people run on
+their own machines; S3 Connect is its remote-access service. The notes go out by email to S3
+Connect users and are published with the update.
+
+Using the commits below (newest first), write:
+- One or two sentences summing up what this release means for users.
+- Then the user-visible changes, grouped under short plain-text headings that end with a colon,
+  such as "New:", "Improved:", "Fixed:", or areas like "Mobile:" and "Desktop:". Under each
+  heading, write bullets that start with "- ". Each bullet is one or two full sentences that say
+  what changed and why it matters to someone using the app. Merge related commits into one bullet.
+- Leave out tests, CI, refactors, release tooling and docs unless users would notice them.
+
+Plain text only: no Markdown headings, bold, links or code formatting. At most 3000 characters.
+Reply with the notes only, nothing before or after them.
+
+Commits:
+${commits}`;
+
+// Best effort: the plain list still ships if no agent CLI is signed in on this machine.
+const describe = Effect.fn("changelog.describe")(function* (release: string, range: string[]) {
+  const commits = (yield* git("log", "--no-merges", "--format=* %s%n%n%b", ...range, "--")).slice(
+    0,
+    150_000,
+  );
+  const summary = yield* readOutput(
+    "claude",
+    [
+      "-p",
+      "--model",
+      "claude-sonnet-5-5",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--no-session-persistence",
+    ],
+    describePrompt(release, commits),
+    // Outside the repo, so its agent instructions don't load.
+    NodeOS.tmpdir(),
+  ).pipe(Effect.timeout("5 minutes"));
+  if (!summary || summary.length > 6000)
+    return yield* new ReleaseNotesError({ message: `Unusable summary (${summary.length} chars)` });
+  return summary;
 });
 
 const command = Command.make(
@@ -118,24 +167,37 @@ const command = Command.make(
     release: Flag.String("release"),
     previous: Flag.String("previous").pipe(Flag.withDefault("")),
     output: Flag.String("output"),
+    describe: Flag.Boolean("describe"),
   },
-  Effect.fn("changelog.write")(function* ({ release, previous, output }) {
+  Effect.fn("changelog.write")(function* ({ release, previous, output, describe: wanted }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const { sha, full, highlights, more, link } = yield* generateChangelog(previous, false);
+    const { sha, range, full, highlights, more, link } = yield* generateChangelog(previous, false);
     const header = `S3 Code ${release}`;
+    const summary = wanted
+      ? yield* describe(release, range).pipe(
+          Effect.tapError((error) =>
+            Console.error(`warning: no descriptive release notes, using the commit list: ${error}`),
+          ),
+          Effect.orElseSucceed(() => ""),
+        )
+      : "";
     // The desktop updater takes the last eight bullets and displays them in reverse order.
     const notes = yield* encodeNotes(highlights.toReversed().join("\n"));
     yield* fs.writeFileString(
       path.join(output, "changelog.txt"),
-      `${header}\n\n${full}\n\n${link}\n`,
+      summary
+        ? `${header}\n\n${summary}\n\nEvery change:\n${full}\n\n${link}\n`
+        : `${header}\n\n${full}\n\n${link}\n`,
     );
     yield* fs.writeFileString(
       path.join(output, "notes.yml"),
       `\nreleaseCommit: ${sha}\nreleaseNotes: ${notes}\n`,
     );
     yield* Console.log(
-      [header, ...highlights, ...(more ? [`Plus ${more} more changes.`] : [])].join("\n"),
+      summary
+        ? `${header}\n\n${summary}`
+        : [header, ...highlights, ...(more ? [`Plus ${more} more changes.`] : [])].join("\n"),
     );
   }),
 );

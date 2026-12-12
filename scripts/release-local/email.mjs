@@ -56,7 +56,10 @@ for (const to of recipients) {
     const { result } = await request(
       `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/email/sending/send`,
       process.env.CLOUDFLARE_EMAIL_TOKEN,
-      { method: "POST", body: JSON.stringify({ from: FROM, to, subject, text }) },
+      {
+        method: "POST",
+        body: JSON.stringify({ from: FROM, to, subject: `${subject} is out`, text }),
+      },
     );
     if (result.delivered.length) counts.delivered++;
     else if (result.queued.length) counts.queued++;

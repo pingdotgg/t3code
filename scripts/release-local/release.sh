@@ -106,10 +106,6 @@ rm -rf "$OUT"
 mkdir -p "$OUT/cli" "$OUT/desktop" "$OUT/ios" "$OUT/logs" "$CACHE"
 log "Releasing S3 Code $VERSION ($([ $DRY_RUN = 1 ] && echo 'dry run' || echo 'for real')) -> $OUT"
 PREVIOUS="$(curl -fsS "$FEED_URL/latest-mac.yml" | sed -n 's/^releaseCommit: //p' || true)"
-node scripts/release-local/changelog.ts --release "$VERSION" --previous "$PREVIOUS" --output "$OUT" | tee "$OUT/highlights.txt"
-if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  sed 's/^/    /' "$OUT/highlights.txt" >> "$GITHUB_STEP_SUMMARY"
-fi
 
 # --- Signing material -----------------------------------------------------------------------
 P12_PASS="$(openssl rand -hex 16)"
@@ -258,6 +254,12 @@ EOF
   fi
 }
 
+# An agent turns the commits into descriptive notes (changelog.txt, emailed to S3 Connect users);
+# without a signed-in `claude` CLI on the runner it falls back to the plain commit list.
+notes_job() {
+  node scripts/release-local/changelog.ts --release "$VERSION" --previous "$PREVIOUS" --output "$OUT" --describe
+}
+
 run() {
   local name="$1" start=$SECONDS
   if ( "${name}_job" ) >"$OUT/logs/$name.log" 2>&1; then
@@ -270,8 +272,9 @@ run() {
 }
 
 START=$SECONDS
-log "Building linux-arm64, macOS (server + desktop)$([ $IOS = 1 ] && echo ' and iOS'); logs in $OUT/logs"
+log "Writing release notes and building linux-arm64, macOS (server + desktop)$([ $IOS = 1 ] && echo ' and iOS'); logs in $OUT/logs"
 pids=()
+run notes & pids+=($!)
 run linux & pids+=($!)
 run mac & pids+=($!)
 [ $IOS = 1 ] && { run ios & pids+=($!); }
@@ -279,6 +282,11 @@ failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 [ $failed = 0 ] || die "a build failed; nothing was published"
 log "All builds done in $(( (SECONDS - START) / 60 ))m$(( (SECONDS - START) % 60 ))s"
+grep -q '^warning: no descriptive' "$OUT/logs/notes.log" && log "Release notes fell back to the commit list; see $OUT/logs/notes.log"
+awk '/^Every change:/{exit} {print}' "$OUT/changelog.txt"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  awk '/^Every change:/{exit} {print}' "$OUT/changelog.txt" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+fi
 
 (cd "$OUT/cli" && shasum -a 256 t3-* > SHA256SUMS && cat SHA256SUMS)
 
