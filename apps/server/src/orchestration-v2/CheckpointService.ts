@@ -999,6 +999,7 @@ export const layer: Layer.Layer<
                     ...folder,
                     checkpointRef: preRewindRef,
                   });
+                  yield* Cache.invalidate(preparationAttempts, folder.cwd);
                 }
                 snapshots.push({ ...folder, checkpointRef: preRewindRef });
                 // What this process knew of the folder no longer holds.
