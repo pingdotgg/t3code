@@ -28,6 +28,7 @@ import {
 } from "../serviceLauncher.ts";
 import {
   ensurePinnedRuntimeInstalled,
+  isPinnedRuntimeUpdatesRefusedError,
   launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
@@ -725,6 +726,23 @@ export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootSer
   }
 }
 
+/**
+ * The managed policy refuses to download the runtime the service needs. An installed runtime
+ * still reconciles, so only a machine that must fetch t3 hits this.
+ */
+export class BootServiceUpdatesRefusedError extends Schema.TaggedError<BootServiceUpdatesRefusedError>()(
+  "BootServiceUpdatesRefusedError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export const formatBootServiceBaseDirOption = (baseDir: string) =>
   `--base-dir '${baseDir.replaceAll("'", `'"'"'`)}'`;
 
@@ -766,7 +784,8 @@ export type BootServiceError =
   | BootServiceInstallError
   | BootServicePrerequisiteError
   | BootServiceUpdatePendingError
-  | BootServiceDowngradeRefusedError;
+  | BootServiceDowngradeRefusedError
+  | BootServiceUpdatesRefusedError;
 
 export interface BootServiceStatus {
   readonly supported: boolean;
@@ -787,6 +806,13 @@ export class BootService extends Context.Service<
     readonly install: (options?: {
       readonly allowDowngrade?: boolean;
       readonly start?: boolean;
+      /** What the managed policy says about fetching the pinned runtime. */
+      readonly updates?: {
+        readonly releaseBaseUrl?: string;
+        readonly requirePublishedRelease?: boolean;
+        /** Why the policy refuses a download, when it does. An installed runtime still installs. */
+        readonly refusal?: string;
+      };
     }) => Effect.Effect<BootServicePlan, BootServiceError>;
     /**
      * Only when the unit serves this base dir: the unit name is per user, so
@@ -1319,6 +1345,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const install = Effect.fn("cloud.boot_service.install")(function* (options?: {
     readonly allowDowngrade?: boolean;
     readonly start?: boolean;
+    readonly updates?: {
+      readonly releaseBaseUrl?: string;
+      readonly requirePublishedRelease?: boolean;
+      readonly refusal?: string;
+    };
   }) {
     let manager = yield* requireManager;
     if (manager.kind === "systemd" && systemdUnsafeValue(plan)) {
@@ -1364,7 +1395,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       httpClient,
       platform,
       arch,
-      releaseBaseUrl,
+      releaseBaseUrl: options?.updates?.releaseBaseUrl ?? releaseBaseUrl,
+      // BootService never drives the cached-runtime release check: a stale read
+      // of the runtime cache could otherwise turn it on. Missing runtimes still
+      // fetch and verify their release checksums in pinnedRuntime.
+      requirePublishedRelease: false,
+      ...(options?.updates?.refusal === undefined ? {} : { refusal: options.updates.refusal }),
       validate: (runtime) =>
         runner
           .run({
@@ -1396,15 +1432,17 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ),
     }).pipe(
       Effect.mapError((error) =>
-        error._tag === "PinnedRuntimeInstallError"
-          ? new BootServiceCommandError({
-              step: error.step,
-              exitCode: error.exitCode,
-              stdoutLength: error.stdoutLength,
-              stderrLength: error.stderrLength,
-              cause: error,
-            })
-          : new BootServiceInstallError({ cause: error }),
+        isPinnedRuntimeUpdatesRefusedError(error)
+          ? new BootServiceUpdatesRefusedError({ reason: error.reason })
+          : error._tag === "PinnedRuntimeInstallError"
+            ? new BootServiceCommandError({
+                step: error.step,
+                exitCode: error.exitCode,
+                stdoutLength: error.stdoutLength,
+                stderrLength: error.stderrLength,
+                cause: error,
+              })
+            : new BootServiceInstallError({ cause: error }),
       ),
     );
     const installed = yield* fs

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -197,6 +198,102 @@ it.layer(layerTest)("service commands", (it) => {
       );
       expect(uninstalls).toEqual(input.removed);
       expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.t3'" : "Removed");
+    }),
+  );
+
+  it.effect.each([
+    {
+      label: "the policy's update mirror",
+      document: {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { updates: { mode: "auto", feedUrl: "https://updates.example.com/t3code" } },
+      },
+      expected: {
+        releaseBaseUrl: "https://updates.example.com/t3code",
+        requirePublishedRelease: true,
+      },
+    },
+    {
+      label: "updates turned off",
+      document: {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { updates: { mode: "off" } },
+      },
+      expected: {
+        requirePublishedRelease: false,
+        refusal: "Example Corp manages T3 Code updates.",
+      },
+    },
+  ] satisfies ReadonlyArray<{
+    label: string;
+    document: ManagedPolicyDocument;
+    expected: NonNullable<Parameters<BootService.BootService["Service"]["install"]>[0]>["updates"];
+  }>)("install passes $label to the boot service", ({ document, expected }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
+      // Source builds read the policy from here, as an administrator would install it.
+      const policyPath = `${baseDir}/policy.json`;
+      yield* fs.writeFileString(policyPath, JSON.stringify(document));
+      const { service, installOptions } = makeTestService({
+        ...status,
+        installed: false,
+        current: false,
+      });
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+
+      yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+        "install",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { T3CODE_DEV_MANAGED_POLICY_PATH: policyPath } }),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+
+      expect(installOptions[0]?.updates).toMatchObject(expected);
+    }),
+  );
+
+  it.effect("uninstall works while the managed policy cannot be read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
+      const policyPath = `${baseDir}/policy.json`;
+      yield* fs.writeFileString(policyPath, "{ not json");
+      const { service, uninstalls } = makeTestService({ ...status, installedBaseDir: baseDir });
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+
+      yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+        "uninstall",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { T3CODE_DEV_MANAGED_POLICY_PATH: policyPath } }),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+
+      expect(uninstalls).toEqual([true]);
     }),
   );
 });
