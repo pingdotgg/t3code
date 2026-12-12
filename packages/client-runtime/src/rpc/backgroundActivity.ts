@@ -23,8 +23,7 @@ import {
 } from "./client.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
-// Best-effort dedupe hint; capped tightly so stalled lookups cannot push renewals past 120s.
-const GENERATION_LOOKUP_TIMEOUT_MS = 2_000;
+const STATE_LOOKUP_TIMEOUT_MS = 2_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
 // Bounded retry delay keeping worst-case renewal + retry dispatch under the 120s lease.
@@ -53,7 +52,7 @@ interface ReportAttempt extends ReportStateKey {
   readonly isRetry: boolean;
 }
 
-interface PendingGenerationLookup {
+interface PendingStateLookup {
   readonly entry: unknown;
   isRetry: boolean;
   fiber: Fiber.Fiber<void, never> | undefined;
@@ -220,7 +219,7 @@ export function makeBackgroundActivity<R>(options: {
       const latestAttemptByEnvironment = new Map<EnvironmentId, ReportAttempt>();
       const reassertEpochByEnvironment = new Map<EnvironmentId, number>();
       const lastObservedGenerationByEnvironment = new Map<EnvironmentId, number>();
-      const lookupInFlightByEnvironment = new Map<EnvironmentId, PendingGenerationLookup>();
+      const lookupInFlightByEnvironment = new Map<EnvironmentId, PendingStateLookup>();
       const pendingRetryByEnvironment = new Map<EnvironmentId, PendingRetry>();
       const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
       let appState = options.appState.current();
@@ -285,11 +284,10 @@ export function makeBackgroundActivity<R>(options: {
         }
       };
 
-      const readGeneration = (environmentId: EnvironmentId): Effect.Effect<number | undefined> =>
+      const readConnectionState = (environmentId: EnvironmentId) =>
         typeof registry.state === "function"
           ? registry.state(environmentId).pipe(
-              Effect.map((state) => (state.phase === "connected" ? state.generation : undefined)),
-              Effect.timeout(`${GENERATION_LOOKUP_TIMEOUT_MS} millis`),
+              Effect.timeout(`${STATE_LOOKUP_TIMEOUT_MS} millis`),
               Effect.orElseSucceed(() => undefined),
             )
           : Effect.undefined;
@@ -412,7 +410,7 @@ export function makeBackgroundActivity<R>(options: {
             }
             cancelPendingLookup(environmentId);
           }
-          const lookupRecord: PendingGenerationLookup = {
+          const lookupRecord: PendingStateLookup = {
             entry,
             isRetry,
             fiber: undefined,
@@ -420,7 +418,7 @@ export function makeBackgroundActivity<R>(options: {
           };
           lookupInFlightByEnvironment.set(environmentId, lookupRecord);
           const fiber = yield* Effect.gen(function* () {
-            const generation = yield* readGeneration(environmentId).pipe(
+            const state = yield* readConnectionState(environmentId).pipe(
               Effect.onInterrupt(() =>
                 Effect.sync(() => {
                   if (lookupInFlightByEnvironment.get(environmentId) === lookupRecord) {
@@ -437,8 +435,9 @@ export function makeBackgroundActivity<R>(options: {
               return;
             }
             lookupInFlightByEnvironment.delete(environmentId);
+            if (state !== undefined && state.phase !== "connected") return;
+            const generation = state?.generation;
 
-            // Re-read current state after `readGeneration` so a slow lookup never sends stale data.
             const currentEntries = yield* SubscriptionRef.get(registry.entries);
             const currentEntry = currentEntries.get(environmentId);
             if (currentEntry !== entry || !currentEntry?.enabled) {
