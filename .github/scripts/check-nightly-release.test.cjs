@@ -226,10 +226,14 @@ test("update feed check reads the pointer again after a stray error status", asy
 test("pointer verification retries until the repaired tag is served and fails if it stays stale", async () => {
   const recovered = updateFeedFixture({
     feed: atomFeed([NEWEST]),
-    pointer: [Response.json({ tag_name: OLDER }), Response.json({ tag_name: NEWEST })],
+    // Release 6055 still served the replaced asset 20s after the upload.
+    pointer: [
+      ...Array(5).fill(Response.json({ tag_name: OLDER })),
+      Response.json({ tag_name: NEWEST }),
+    ],
   });
   assert.equal(await readNightlyPointer({ ...recovered, expectedTag: NEWEST }), NEWEST);
-  assert.deepEqual(recovered.sleeps, [10_000]);
+  assert.deepEqual(recovered.sleeps, Array(5).fill(10_000));
 
   const stuck = updateFeedFixture({
     feed: atomFeed([NEWEST]),
@@ -239,7 +243,7 @@ test("pointer verification retries until the repaired tag is served and fails if
     readNightlyPointer({ ...stuck, expectedTag: NEWEST }),
     new RegExp(`Expected nightly\\.json to offer ${NEWEST}, got ${OLDER}`),
   );
-  assert.deepEqual(stuck.sleeps, [10_000, 10_000]);
+  assert.deepEqual(stuck.sleeps, Array(17).fill(10_000));
 });
 
 const missing = () => new Response("Not Found", { status: 404 });
