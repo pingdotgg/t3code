@@ -18127,11 +18127,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .pipe(mapDispatchError(command));
             if (parentArchive !== null && latest?.commandType === "thread.archive") {
               if (
-                latest.resultSequence !== parentArchive.resultSequence ||
-                latest.commandId !== sideChatLifecycleCommandId(parentArchive.commandId, threadId)
-              )
+                latest.resultSequence === parentArchive.resultSequence &&
+                latest.commandId === sideChatLifecycleCommandId(parentArchive.commandId, threadId)
+              ) {
+                archiveCommandId = latest.commandId;
+              } else if (
+                // Older servers recorded only the parent receipt. A prior direct receipt can
+                // predate the side chat's current archive but cannot authorize a child restore.
+                parentArchive.archiveSourceCommandId !== undefined ||
+                latest.resultSequence >= parentArchive.resultSequence ||
+                DateTime.toEpochMillis(latest.acceptedAt) >=
+                  DateTime.toEpochMillis(sideChatArchivedAt)
+              ) {
                 continue;
-              archiveCommandId = latest.commandId;
+              }
             }
           }
           const sideChatCommand = {

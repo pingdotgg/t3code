@@ -6053,17 +6053,32 @@ describe("subagent lifecycle cascade", () => {
         assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "000000");
       }).pipe(Effect.provide(layerTest)),
   );
-  it.effect("stops a committed archive cascade at a side chat moved before delivery", () =>
-    Effect.gen(function* () {
-      const f = yield* fixture;
-      const { side, child } = yield* f.sideChatWithChild();
-      yield* f.commit("archive");
-      const projectId = ProjectId.make("foreign");
-      yield* f.set(side, { projectId });
-      yield* f.set(child, { projectId });
-      yield* f.drain;
-      assert.equal(yield* f.archived(parent, side, child), "110");
-    }).pipe(Effect.provide(layerTest)),
+  it.effect.each(["side chat moves", "parent moves away and back"] as const)(
+    "stops stale side-chat work when the %s before delivery",
+    (move) =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const { side, child } = yield* f.sideChatWithChild();
+        const projectId = ProjectId.make("foreign");
+        yield* f.commit("archive");
+        if (move === "side chat moves") {
+          yield* f.set(side, { projectId });
+          yield* f.set(child, { projectId });
+        } else {
+          yield* f.drain;
+          yield* f.commit("unarchive");
+          // The side chat follows both commands across projects without new child jobs.
+          yield* f.set(parent, { projectId });
+          yield* f.commit("archive", parent, "archive-away");
+          yield* f.commit("unarchive", parent, "restore-away");
+          yield* f.set(parent, { projectId: ProjectId.make("project") });
+        }
+        yield* f.drain;
+        assert.equal(
+          yield* f.archived(parent, side, child),
+          move === "side chat moves" ? "110" : "001",
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("restores only what a parent archive cascaded, through independent archives", () =>
