@@ -312,7 +312,7 @@ export function workEntryRowLabel(
   if (entry.itemType === "fork") return entry.label;
   if (entry.questionAnswer) {
     const heading = getQuestionTextPreview(entry.questionAnswer);
-    if (heading) return heading;
+    if (heading) return compactWorkEntryText(heading);
   }
   if (expanded && entry.itemType === "reasoning")
     return entry.toolLifecycleStatus === "inProgress"
