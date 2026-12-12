@@ -773,6 +773,8 @@ export interface ProjectionStoreV2Shape {
   readonly getPullRequestSnapshot: (options: {
     readonly threadId?: ThreadId;
     readonly unsettledOnly?: boolean;
+    /** Only threads that link a pull request of this number or saved it as their branch PR. */
+    readonly pullRequestNumber?: number;
   }) => Effect.Effect<
     {
       readonly snapshotSequence: number;
@@ -11717,7 +11719,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
-    )(function* ({ threadId, unsettledOnly = false }) {
+    )(function* ({ threadId, unsettledOnly = false, pullRequestNumber }) {
       const { rows, sequenceRows } = yield* sql.withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<PayloadRow>`
@@ -11726,6 +11728,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             threadId === undefined
               ? sql` AND t.archived_at IS NULL`
               : sql` AND t.thread_id = ${threadId}`
+          }${
+            pullRequestNumber === undefined
+              ? sql``
+              : sql` AND (json_extract(t.payload_json, '$.branchPullRequest.number') = ${pullRequestNumber}
+                OR EXISTS (
+                  SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') link
+                  WHERE json_extract(link.value, '$.number') = ${pullRequestNumber}
+                ))`
           }${
             unsettledOnly
               ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL

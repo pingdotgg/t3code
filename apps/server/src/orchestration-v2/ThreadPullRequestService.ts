@@ -34,6 +34,7 @@ import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
+  visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -117,7 +118,13 @@ interface RefreshRequest {
   readonly threadId: ThreadId | null;
   readonly refresh: boolean;
   readonly backfill?: boolean;
+  /** Only release the thread's linked PRs from other threads, with no lookup. */
+  readonly release?: boolean;
 }
+
+type PullRequestSnapshot = Effect.Success<
+  ReturnType<Orchestrator.OrchestratorV2["Service"]["getPullRequestSnapshot"]>
+>;
 
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -223,9 +230,112 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // A PR a thread linked is that thread's. Other project-root threads drop a saved copy of it,
+  // including settled ones, which the sweep never reads.
+  const releaseClaimedBranchPullRequests = Effect.fn(
+    "ThreadPullRequestServiceV2.releaseClaimedBranchPullRequests",
+  )(function* (snapshot: PullRequestSnapshot) {
+    const holders = snapshot.threads.filter(
+      (thread) =>
+        thread.archivedAt === null &&
+        thread.worktreePath === null &&
+        thread.branchPullRequest != null,
+    );
+    const linkers = snapshot.threads.flatMap((thread) => {
+      const links = visibleThreadPullRequests(thread.pullRequests ?? []);
+      return links.length === 0 ? [] : [{ id: thread.id, links }];
+    });
+    yield* Effect.forEach(
+      holders,
+      (thread) =>
+        Effect.gen(function* () {
+          const saved = thread.branchPullRequest!;
+          const key = sourceControlDefinitions.parseChangeRequestUrl(saved.url)?.link;
+          if (key === undefined) return;
+          const claimants = linkers.filter((linker) =>
+            linker.links.some((link) => threadPullRequestKeysEqual(link, key)),
+          );
+          if (claimants.length === 0 || claimants.some((linker) => linker.id === thread.id)) {
+            return;
+          }
+          // The snapshot may predate discovery, which can have cleared this PR, or the claimant
+          // may have unlinked it since. Nothing restores a settled thread's PR once it is cleared.
+          const reread = yield* orchestrator.getPullRequestSnapshot({
+            pullRequestNumber: key.number,
+          });
+          const linksKey = (candidate: (typeof reread.threads)[number]) =>
+            visibleThreadPullRequests(candidate.pullRequests ?? []).some((link) =>
+              threadPullRequestKeysEqual(link, key),
+            );
+          const current = reread.threads.find((candidate) => candidate.id === thread.id);
+          if (
+            current === undefined ||
+            current.archivedAt !== null ||
+            current.worktreePath !== null ||
+            !samePullRequest(current.branchPullRequest, saved) ||
+            linksKey(current) ||
+            !reread.threads.some((other) => other.id !== current.id && linksKey(other))
+          ) {
+            return;
+          }
+          const project = yield* projectStore.getShell(current.projectId);
+          if (Option.isNone(project)) return;
+          const uuid = yield* random.uuidV4();
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.sync",
+            commandId: CommandId.make(`server:thread-pull-request:${current.id}:${uuid}`),
+            threadId: current.id,
+            projectId: current.projectId,
+            snapshotSequence: reread.snapshotSequence,
+            expected: {
+              workspaceRoot: project.value.workspaceRoot,
+              branch: current.branch,
+              worktreePath: current.worktreePath,
+              linkedPullRequest: current.linkedPullRequest ?? null,
+              branchPullRequest: saved,
+            },
+            branchPullRequest: null,
+          });
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("claimed branch pull request release failed", {
+                threadId: thread.id,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+      { discard: true },
+    );
+  });
+
+  const releaseLinkedPullRequests = Effect.fn(
+    "ThreadPullRequestServiceV2.releaseLinkedPullRequests",
+  )(function* (threadId: ThreadId) {
+    const { threads } = yield* orchestrator.getPullRequestSnapshot({ threadId });
+    const numbers = new Set(
+      threads.flatMap((thread) =>
+        visibleThreadPullRequests(thread.pullRequests ?? []).map((link) => link.number),
+      ),
+    );
+    yield* Effect.forEach(
+      numbers,
+      (number) =>
+        orchestrator
+          .getPullRequestSnapshot({ pullRequestNumber: number })
+          .pipe(Effect.flatMap((snapshot) => releaseClaimedBranchPullRequests(snapshot))),
+      { discard: true },
+    );
+  });
+
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
+    if (request.release) {
+      if (request.threadId !== null) yield* releaseLinkedPullRequests(request.threadId);
+      return;
+    }
     const [threadSnapshot, projectShells] = yield* Effect.all([
       readThreadSnapshot(request),
       projectStore.listShells(),
@@ -354,6 +464,29 @@ export const make = Effect.gen(function* () {
                 }
               : null;
 
+          // Threads in the project root share its branch. A PR one of them linked itself is that
+          // thread's, so the others on the branch do not take it, even one they saved before.
+          const detectedKey =
+            detected === null
+              ? undefined
+              : sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
+          const claimants =
+            detectedKey === undefined || group.every((thread) => thread.worktreePath !== null)
+              ? new Set<ThreadId>()
+              : new Set(
+                  (yield* orchestrator.getPullRequestSnapshot({
+                    pullRequestNumber: detectedKey.number,
+                  })).threads
+                    .filter((thread) =>
+                      visibleThreadPullRequests(thread.pullRequests ?? []).some((link) =>
+                        threadPullRequestKeysEqual(link, detectedKey),
+                      ),
+                    )
+                    .map((thread) => thread.id),
+                );
+          const claimedElsewhere = (thread: (typeof group)[number]) =>
+            thread.worktreePath === null && claimants.size > 0 && !claimants.has(thread.id);
+
           // Only a new association is refused: a thread keeps a PR it already saved, and a PR the
           // user checked out stays with the threads made for it, however long ago it closed.
           const isHistoricalFor = (thread: (typeof group)[number]) =>
@@ -368,10 +501,12 @@ export const make = Effect.gen(function* () {
 
           const plans = yield* Effect.forEach(group, (thread) =>
             Effect.gen(function* () {
+              const claimed = claimedElsewhere(thread);
               let branchPullRequest =
-                dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
+                claimed || (dropsHistorical && isHistoricalFor(thread)) ? null : detectedReference;
               if (
                 branchPullRequest === null &&
+                !claimed &&
                 thread.branch !== null &&
                 thread.worktreePath === null &&
                 thread.branchPullRequest != null
@@ -389,6 +524,7 @@ export const make = Effect.gen(function* () {
 
               let replacement: ThreadLinkedPullRequest | undefined;
               if (
+                !claimed &&
                 (thread.pullRequests ?? []).length === 0 &&
                 thread.linkedPullRequest != null &&
                 detected?.state === "open" &&
@@ -522,15 +658,21 @@ export const make = Effect.gen(function* () {
       );
     }
     if (request.threadId === null) noPullRequestRechecks.retain(groups);
+    // Also reaches settled threads, which discovery skips, and ones whose lookup failed.
+    if (request.backfill) yield* releaseClaimedBranchPullRequests(threadSnapshot);
   });
 
   // At most one queued request per thread, so a turn end's events share one lookup.
   // A request after that lookup starts queues another, so later host changes are still read.
   const queuedThreadRequests = new Map<ThreadId, { threadId: ThreadId; refresh: boolean }>();
+  const queuedReleases = new Set<ThreadId>();
 
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
     Effect.suspend(() => {
-      if (request.threadId !== null) queuedThreadRequests.delete(request.threadId);
+      if (request.threadId !== null) {
+        if (request.release) queuedReleases.delete(request.threadId);
+        else queuedThreadRequests.delete(request.threadId);
+      }
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
@@ -554,6 +696,13 @@ export const make = Effect.gen(function* () {
       const request = { threadId, refresh };
       queuedThreadRequests.set(threadId, request);
       return worker.enqueue(request);
+    });
+
+  const enqueueRelease = (threadId: ThreadId) =>
+    Effect.suspend(() => {
+      if (queuedReleases.has(threadId)) return Effect.void;
+      queuedReleases.add(threadId);
+      return worker.enqueue({ threadId, refresh: false, release: true });
     });
 
   const linkedThreadsChange = makeLinkedThreadsChangeDetector();
@@ -584,6 +733,10 @@ export const make = Effect.gen(function* () {
       case "thread.unsettled":
       case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
+      case "thread.pull-request-synced":
+        return visibleThreadPullRequests(event.payload.pullRequests ?? []).length === 0
+          ? Effect.void
+          : enqueueRelease(event.threadId);
       case "run.updated":
         if (
           event.payload.status === "completed" ||

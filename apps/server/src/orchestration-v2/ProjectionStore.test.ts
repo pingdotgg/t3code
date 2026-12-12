@@ -7126,6 +7126,39 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (yield* projectionStore.getPullRequestSnapshot({ threadId: readThreadId })).threads.length,
         1,
       );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.pullRequests', json(${JSON.stringify([
+          {
+            host: "github.com",
+            repository: "acme/project",
+            number: 42,
+            url: "https://github.com/acme/project/pull/42",
+            source: "created",
+            linkedAt: "2026-11-03T00:00:00.000Z",
+            snapshot: null,
+            stack: null,
+          },
+        ])})) WHERE thread_id = ${readThreadId}`;
+      const linkedTo = (number: number) =>
+        projectionStore
+          .getPullRequestSnapshot({ pullRequestNumber: number })
+          .pipe(
+            Effect.map((snapshot) =>
+              snapshot.threads
+                .map((thread) => thread.id)
+                .filter((id) => id === readThreadId || id === laterThreadId),
+            ),
+          );
+      assert.deepEqual(yield* linkedTo(42), [readThreadId]);
+      assert.deepEqual(yield* linkedTo(43), []);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.branchPullRequest', json(${JSON.stringify({
+          projectId: "project:shell-read",
+          repository: "acme/project",
+          number: 43,
+          url: "https://github.com/acme/project/pull/43",
+        })})) WHERE thread_id = ${readThreadId}`;
+      assert.deepEqual(yield* linkedTo(43), [readThreadId]);
       yield* settledPayload(null, DateTime.formatIso(now));
       assert.isFalse(
         (yield* projectionStore.getPullRequestSnapshot({})).threads.some(
