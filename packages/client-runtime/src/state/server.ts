@@ -63,7 +63,9 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
 } from "./runtime.ts";
-import type { ConnectionTarget } from "../connection/model.ts";
+import type { ConnectionTarget, PreparedConnection } from "../connection/model.ts";
+import { isDirectUploadConnection } from "../connection/routes.ts";
+import { directFileAttachmentUploadBytes } from "./attachments.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -1284,6 +1286,10 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly initialConfigValueAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
+    /** Mobile reads the upload limit from config. Web checks its route in the composer. */
+    readonly fileUploadConnectionAtom?: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<Option.Option<PreparedConnection>>;
     readonly omitKeybindings?: boolean;
     readonly keybindingsOverridesOnly?: boolean;
     readonly sparseSettings?: boolean;
@@ -1368,11 +1374,27 @@ export function createServerEnvironmentAtoms<R, E>(
         get(configProjection({ environmentId, input: {} })),
         () => null,
       );
-      const config = resolveServerConfigValue(
-        projection,
-        get(options.initialConfigValueAtom(environmentId)),
-      );
+      const initial = get(options.initialConfigValueAtom(environmentId));
+      let config = resolveServerConfigValue(projection, initial);
       if (config === null) return null;
+      const { environment } = config;
+      const advertised = environment.capabilities.fileAttachments;
+      if (options.fileUploadConnectionAtom && advertised) {
+        // A projection can outlive its socket. Only the current session can offer a larger limit.
+        const files = initial?.environment.capabilities.fileAttachments;
+        const connection = files
+          ? Option.getOrNull(get(options.fileUploadConnectionAtom(environmentId)))
+          : null;
+        const maxUploadBytes = directFileAttachmentUploadBytes(
+          files?.maxUploadBytes ?? advertised.maxUploadBytes,
+          isDirectUploadConnection(connection, files?.tailscalePeer),
+        );
+        if (maxUploadBytes !== advertised.maxUploadBytes) {
+          const fileAttachments = { ...advertised, maxUploadBytes };
+          const capabilities = { ...environment.capabilities, fileAttachments };
+          config = { ...config, environment: { ...environment, capabilities } };
+        }
+      }
       const merged = withFetchedWorkspaceSnapshots(
         config,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
