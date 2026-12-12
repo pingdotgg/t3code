@@ -1030,6 +1030,68 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       }),
   );
 
+  it.effect("streams new background shell output as deltas instead of full snapshots", () =>
+    Effect.gen(function* () {
+      const shellID = "sh_chatty";
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        event("session.tool.input.started", { ...tool, name: "shell" }),
+        event("session.tool.called", {
+          ...tool,
+          name: "shell",
+          input: { command: "while true; do echo tick; sleep 1; done", background: true },
+          executed: false,
+        }),
+        event(
+          "session.tool.success",
+          {
+            ...tool,
+            content: [{ type: "text", text: "Launched" }],
+            metadata: { shellID },
+            executed: false,
+          },
+          undefined,
+          2,
+        ),
+        out("shell.output", "<any>"),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "tick\n", cursor: 5, size: 5, truncated: false },
+        }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        out("shell.output", { id: shellID, cursor: "5" }),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "tick\n", cursor: 10, size: 10, truncated: false },
+        }),
+      ]);
+      const terminal = yield* runtime.events.pipe(
+        Stream.filter((e) => e.type === "turn.terminal"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(withLineage(thread));
+      yield* Fiber.join(terminal);
+      const firstAfterPoll = yield* runtime.events.pipe(
+        Stream.filter(
+          (e) =>
+            e.type === "command_output.delta" ||
+            (e.type === "turn_item.updated" && e.turnItem.type === "command_execution"),
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrUndefined),
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("2 seconds");
+      const emitted = yield* Fiber.join(firstAfterPoll);
+      // Each running poll stored a turn_item.updated with the whole retained tail (up to 256 KiB).
+      assert.deepInclude(emitted, { type: "command_output.delta", chunk: "tick\n" });
+    }),
+  );
+
   it.effect.each([
     "shell",
     "job",
