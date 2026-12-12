@@ -124,7 +124,11 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import {
+  attachmentFileExtension,
+  resolveAttachmentPath,
+  resolveAttachmentPathById,
+} from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
@@ -4527,18 +4531,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (attachmentPath === null) {
               return yield* toProtocolError(`Invalid attachment id '${attachment.id}'`);
             }
-            if (attachment.type === "file") {
-              // Dragged WAVs can lack a MIME type, and Codex trusts the file extension.
-              const header = yield* fileSystem.open(attachmentPath).pipe(
-                Effect.flatMap((file) => file.readAlloc(12)),
-                Effect.scoped,
-                Effect.orElseSucceed(() => Option.none()),
-              );
-              if (Option.isNone(header)) return null;
-              const signature = Buffer.from(header.value).toString("latin1");
-              if (!signature.startsWith("RIFF") || signature.slice(8) !== "WAVE") return null;
-              return { type: "localAudio" as const, path: attachmentPath };
-            }
             const bytes = yield* fileSystem.readFile(attachmentPath).pipe(
               Effect.mapError(
                 (cause) =>
@@ -4555,6 +4547,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               url: `data:${imageMimeTypeFromBytes(bytes) ?? attachment.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
             } satisfies CodexSchema.V2TurnStartParams__UserInput;
           },
+        );
+
+        // Dragged WAVs can lack a MIME type. A queued message can also outlive the original file size.
+        const wavBytes = Effect.fn("CodexAdapterV2.wavBytes")(
+          function* (path: string) {
+            const file = yield* fileSystem.open(path);
+            const size = Number((yield* file.stat).size);
+            if (size <= 44) return 0;
+            const header = yield* file.readAlloc(12);
+            if (Option.isNone(header) || header.value.length < 12) return 0;
+            const bytes = Buffer.from(header.value);
+            if (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8) !== "WAVE")
+              return 0;
+            // Streaming encoders can leave the RIFF length unknown.
+            const length = bytes.readUInt32LE(4);
+            return length === 0xffffffff || length + 8 <= size ? size : 0;
+          },
+          Effect.scoped,
+          Effect.orElseSucceed(() => 0),
         );
 
         const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
@@ -4578,24 +4589,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               text,
             });
           }
-          const attachments = message.attachments.filter(
-            (attachment) =>
-              isProviderNativeImageAttachment(attachment) ||
-              (attachment.type === "file" && attachment.name.toLowerCase().endsWith(".wav")),
-          );
-          const sendAudio =
-            attachments.some((attachment) => attachment.type === "file") &&
-            adapterOptions.models !== undefined &&
-            (yield* adapterOptions.models).some(
-              (candidate) => candidate.slug === model && candidate.supportsAudioInput,
-            );
+          let sendAudio: boolean | undefined;
           let audioBytes = 0;
-          for (const attachment of attachments) {
-            if (attachment.type === "file" && !sendAudio) continue;
-            const item = yield* resolveCodexAttachment(attachment);
-            if (item === null) continue;
-            if (item.type === "localAudio") audioBytes += attachment.sizeBytes;
-            inputItems.push(item);
+          for (const attachment of message.attachments) {
+            if (isProviderNativeImageAttachment(attachment)) {
+              inputItems.push(yield* resolveCodexAttachment(attachment));
+              continue;
+            }
+            if (attachment.type !== "file" || attachmentFileExtension(attachment.name) !== ".wav")
+              continue;
+            sendAudio ??=
+              adapterOptions.models !== undefined &&
+              (yield* adapterOptions.models).some(
+                (candidate) => candidate.slug === model && candidate.supportsAudioInput,
+              );
+            if (!sendAudio) continue;
+            const path = resolveAttachmentPath({
+              attachmentsDir: serverConfig.attachmentsDir,
+              attachment,
+            });
+            if (path === null) continue;
+            const size = yield* wavBytes(path);
+            if (size === 0) continue;
+            audioBytes += size;
+            inputItems.push({ type: "localAudio", path });
           }
           // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
           if (audioBytes > 50 * 1024 * 1024) {

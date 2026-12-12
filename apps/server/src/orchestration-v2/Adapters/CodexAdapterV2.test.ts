@@ -4563,12 +4563,25 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           id: "other",
           name: "other.wav",
           mimeType: "audio/wav",
-          sizeBytes: 12,
+          sizeBytes: 46,
         };
         const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
-        yield* fs.writeFileString(path, "RIFF0000WAVE");
-        yield* fs.writeFileString(other, secondWav ? "RIFF0000WAVE" : "RIFF0000WEBP");
+        // Mono 16-bit PCM. Extend the file with silence without allocating 50 MiB.
+        const header = Buffer.from(
+          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "hex",
+        );
+        for (const [target, size] of [
+          [path, wav.sizeBytes],
+          [other, file.sizeBytes],
+        ] as const) {
+          header.writeUInt32LE(size - 8, 4);
+          header.writeUInt32LE(size - 44, 40);
+          if (target === other && !secondWav) header.write("WEBP", 8);
+          yield* fs.writeFile(target, header);
+          yield* fs.truncate(target, size);
+        }
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario: "codex-wav",
