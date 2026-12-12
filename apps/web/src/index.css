@@ -1940,7 +1940,12 @@ body {
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   }
 
-  html.window-glass :is([data-slot="sidebar-inner"], [data-workspace-area="settings-nav"]) {
+  /* Paint under the translucent resize border without tinting the sidebar twice. */
+  html.window-glass [data-slot="sidebar-container"] > [data-slot="sidebar-inner"] {
+    background-color: transparent;
+  }
+
+  html.window-glass :is([data-slot="sidebar-container"], [data-workspace-area="settings-nav"]) {
     background-color: color-mix(in srgb, var(--sidebar) var(--sidebar-tint, 78%), transparent);
   }
 
