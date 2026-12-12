@@ -52,6 +52,7 @@ describe("extractTerminalLinks", () => {
         `    at run (${text})`,
         `error at ${text}: failed`,
         `**${text}**`,
+        `${text}。次へ`,
       ]) {
         const start = line.indexOf(text);
         expect(extractTerminalLinks(line, folder)).toEqual([

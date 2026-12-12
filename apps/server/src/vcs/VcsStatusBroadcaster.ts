@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the ref snapshot already in memory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of the ref snapshot already in memory.
 import * as NodeCrypto from "node:crypto";
 
 import * as Cause from "effect/Cause";

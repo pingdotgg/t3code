@@ -25,7 +25,6 @@ jobs:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
-      typecheck: ${{ steps.detect.outputs.typecheck }}
       build: ${{ steps.detect.outputs.build }}
       desktop_launch: ${{ steps.detect.outputs.desktop_launch }}
       test: ${{ steps.detect.outputs.test }}
@@ -57,8 +56,8 @@ jobs:
         uses: ./.github/actions/ci-changes
 
   # Lint and the desktop build each get a runner so they run side by side.
-  # Typecheck shares the build's install. Lint always runs: it formats every
-  # file, docs included. The `Check` job at the end of this file passes only
+  # Lint always runs: it formats every file, docs included, and type checks
+  # the whole workspace. The `Check` job at the end of this file passes only
   # when every other job passes or was skipped by `changes`.
   lint:
     permissions:
@@ -117,16 +116,17 @@ jobs:
       - name: Check i18n catalogs
         run: vp run i18n:check
 
+      # Format, lint and type errors in one pass, with the Effect diagnostics.
       - name: Check
-        run: vp check
+        run: vpr check
 
   build:
     permissions:
       contents: read
       id-token: write
-    name: Build and Typecheck
+    name: Build
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
@@ -181,18 +181,6 @@ jobs:
       - name: Ensure Electron runtime is installed
         id: electron
         run: vp run --filter @t3tools/desktop ensure:electron
-
-      # Runs in the background while the build runs, and reports in the last
-      # step: neither result hides the other.
-      - name: Start typecheck
-        id: typecheck
-        if: ${{ !cancelled() && steps.electron.outcome == 'success' && needs.changes.outputs.typecheck != 'false' }}
-        run: |
-          (
-            set +e
-            vpr typecheck
-            echo "$?" > "$RUNNER_TEMP/typecheck-status"
-          ) > "$RUNNER_TEMP/typecheck.log" 2>&1 < /dev/null &
 
       - name: Finish installing browser secret helper build libraries
         id: apt
@@ -274,14 +262,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
         timeout-minutes: 3
         run: node apps/web/scripts/verify-built-boot.ts
-
-      - name: Typecheck
-        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
-        timeout-minutes: 5
-        run: |
-          until test -s "$RUNNER_TEMP/typecheck-status"; do sleep 1; done
-          cat "$RUNNER_TEMP/typecheck.log"
-          exit "$(cat "$RUNNER_TEMP/typecheck-status")"
 
   # Everything except `t3` (apps/server) and the web app, which has its own job
   # below. `--parallel` drops the package dependency ordering that `vp run`
@@ -765,7 +745,7 @@ jobs:
           # not needed. Gates are keyed by job name, except merged Build and the
           # macOS lint.
           echo "$RESULTS" | jq -e '.changes.outputs as $gates
-            | {build: ["build", "typecheck", "desktop_launch"], mobile_native_static_analysis: ["mobile_native"]} as $renamed
+            | {build: ["build", "desktop_launch"], mobile_native_static_analysis: ["mobile_native"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The SDK must load from disk beside its Webpack chunks.
 import * as NodeModule from "node:module";
 
 // createRequire preserves adjacent Webpack chunks and native modules in bundled/SEA builds.

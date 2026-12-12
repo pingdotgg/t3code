@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- inspects and restores Node's process-wide TLS CA list, which has no Effect service
 
 import { it } from "@effect/vitest";
 import * as NodeTls from "node:tls";

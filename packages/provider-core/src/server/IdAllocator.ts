@@ -21,7 +21,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- derive ids are synchronous, so the hash must be too.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- derive ids are synchronous, so the hash must be too.
 import * as NodeCrypto from "node:crypto";
 
 import * as Context from "effect/Context";
@@ -459,14 +459,12 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer: Layer.Layer<IdAllocatorV2> = Layer.effect(IdAllocatorV2, make).pipe(
-  Layer.provide(SecureRandom.layerWebCrypto),
-);
+export const layer = Layer.effect(IdAllocatorV2, make);
 
 /** For adapters: subagent threads already stored under a legacy derived id keep that id. */
 export const layerWithLegacySubagentThreads = (
   legacyThreadIds: ReadonlySet<string>,
-): Layer.Layer<IdAllocatorV2> =>
+): Layer.Layer<IdAllocatorV2, never, SecureRandom.SecureRandom> =>
   Layer.effect(
     IdAllocatorV2,
     Effect.gen(function* () {

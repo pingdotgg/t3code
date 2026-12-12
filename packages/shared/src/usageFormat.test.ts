@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- A fixed instant keeps calendar-window assertions deterministic.
+// oxlint-disable effecttsgo/global-date -- A fixed instant keeps calendar-window assertions deterministic.
 import { describe, expect, it } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts";
 

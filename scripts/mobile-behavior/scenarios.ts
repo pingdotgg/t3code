@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off - scenario windows are wall-clock by nature.
 /**
  * Scenarios drive one flow on the device and return metrics. Cases in `cases.ts` name a
  * scenario and check its metrics, so one flow can serve several issues.

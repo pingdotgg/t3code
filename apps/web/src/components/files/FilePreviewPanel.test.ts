@@ -4,6 +4,7 @@ import { openEpub } from "./epubPreview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
+import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
   resolveFilePreviewPath,
   shouldShowFileExplorer,
@@ -1159,14 +1160,14 @@ describe("document preview contents", () => {
         "one.xhtml",
         `<html><body>
           <audio id="direct" src="data:audio/wav;base64,${wav}"></audio>
-          <audio id="source"><source src="data:audio/x-wav;base64,${wav}" type="audio/x-wav"/><source src='data:audio/ogg; codecs="opus";base64,${ogg}'/><source src="data:audio/webm;base64,${webm}"/><source src="data:audio/mp3;base64,${mp3}"/><source src="data:audio/mpeg;base64,${mp3Frame}"/><source src="data:audio/x-m4a;base64,${m4a}"/><source src="data:audio/wav;base64,${webp}"/><source src="data:audio/wav;base64,${mp4}"/><source src="data:text/html;base64,PGI+eDwvYj4="/><source src="data:audio/wav,RIFF0000WAVE"/></audio>
+          <audio id="source"><source src="data:audio/x-wav;base64,${wav}" type="audio/wave"/><source src='data:audio/ogg; codecs="opus";base64,${ogg}'/><source src="data:audio/webm;base64,${webm}"/><source src="data:audio/mp3;base64,${mp3}"/><source src="data:audio/mpeg;base64,${mp3Frame}"/><source src="data:audio/x-m4a;base64,${m4a}"/><source src="data:audio/wav;base64,${webp}"/><source src="data:audio/wav;base64,${mp4}"/><source src="data:text/html;base64,PGI+eDwvYj4="/><source src="data:audio/wav,RIFF0000WAVE"/></audio>
           <video id="clip" src="data:video/mp4;codecs=avc1.42E01E%2Cmp4a.40.2;base64,${mp4}"><source src="data:video/webm;base64,${webm}"/></video>
         </body></html>`,
       );
     const page = await (await openEpub(archive)).page(0);
     expect(page.assets).toHaveLength(9);
     expect(page.html).toContain(`<audio id="direct" src="${page.assets[0]}" controls></audio>`);
-    expect(page.html).toContain(`<source type="audio/x-wav" src="${page.assets[1]}">`);
+    expect(page.html).toContain(`<source type="audio/wav" src="${page.assets[1]}">`);
     expect(page.html).toContain(
       `<video id="clip" src="${page.assets[7]}" controls playsinline><source src="${page.assets[8]}"></video>`,
     );
@@ -1289,6 +1290,39 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("keeps EPUB data URL fonts and images labelled application/octet-stream", async () => {
+    // Fontello's embedded CSS labels its icon font this way; browsers sniff generic data URLs.
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><head><link rel="stylesheet" href="book.css"/></head><body><img alt="Kept" src="data:application/octet-stream;base64,${png}"/></body></html>`,
+      )
+      .file(
+        "book.css",
+        "@font-face{src:url('data:application/octet-stream;base64,d09GRgAAAAAAAAAA') format('woff')}",
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.assets).toHaveLength(1);
+    expect(page.html).toContain(`alt="Kept" src="${page.assets[0]}"`);
+    expect(page.styles).toEqual([
+      {
+        css: "@font-face{src:url(\"data:font/woff;base64,d09GRgAAAAAAAAAA\") format('woff')}",
+        media: "",
+      },
+    ]);
+    URL.revokeObjectURL(page.assets[0]!);
+  });
+
   it("reads EPUB chapters in spine order and removes active and remote content", async () => {
     const reversedList = '<ol reversed="reversed"><li>First</li><li>Second</li><li>Third</li></ol>';
     const metadata = Buffer.alloc(65_537);
@@ -1344,5 +1378,44 @@ describe("document preview contents", () => {
     expect(image.headers.get("Content-Type")).toBe("image/png");
     for (const url of [...first.assets, ...second.assets]) URL.revokeObjectURL(url);
     expect(second.html).not.toMatch(/https:|script|alert/);
+  });
+});
+
+describe("resolveEditorSelectedLineRange", () => {
+  it("converts single, multi-line, trailing-column-0, backward, and multi selections", () => {
+    expect(resolveEditorSelectedLineRange(undefined, 10)).toBeNull();
+    expect(
+      resolveEditorSelectedLineRange(
+        [{ start: { line: 2, character: 4 }, end: { line: 2, character: 4 } }],
+        10,
+      ),
+    ).toBeNull();
+    expect(
+      resolveEditorSelectedLineRange(
+        [{ start: { line: 0, character: 2 }, end: { line: 0, character: 9 } }],
+        10,
+      ),
+    ).toEqual({ startLine: 1, endLine: 1 });
+    expect(
+      resolveEditorSelectedLineRange(
+        [{ start: { line: 1, character: 0 }, end: { line: 4, character: 0 } }],
+        10,
+      ),
+    ).toEqual({ startLine: 2, endLine: 4 });
+    expect(
+      resolveEditorSelectedLineRange(
+        [{ start: { line: 5, character: 3 }, end: { line: 2, character: 1 } }],
+        10,
+      ),
+    ).toEqual({ startLine: 3, endLine: 6 });
+    expect(
+      resolveEditorSelectedLineRange(
+        [
+          { start: { line: 1, character: 0 }, end: { line: 2, character: 5 } },
+          { start: { line: 6, character: 1 }, end: { line: 7, character: 0 } },
+        ],
+        10,
+      ),
+    ).toEqual({ startLine: 2, endLine: 7 });
   });
 });

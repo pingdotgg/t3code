@@ -101,6 +101,9 @@ describe("GhosttyTerminalSurface visibility", () => {
       getContext() {
         return context;
       }
+      get ownerDocument() {
+        return fakeDocument;
+      }
       focus() {
         fakeDocument.activeElement = this;
         this.dispatchEvent(new Event("focus"));
@@ -144,21 +147,29 @@ describe("GhosttyTerminalSurface visibility", () => {
       activeElement: null as TerminalTestElement | null,
       createElement: (tag: string) => (tag === "canvas" ? canvas : new TerminalTestElement()),
       fonts: Object.assign(new EventTarget(), { load: async () => [], add() {} }),
+      get defaultView() {
+        return window;
+      },
     };
     vi.stubGlobal("document", fakeDocument);
     vi.stubGlobal(
       "window",
-      Object.assign(new EventTarget(), {
-        devicePixelRatio: 1,
-        innerHeight: 104,
-        requestAnimationFrame: requestFrame,
-        cancelAnimationFrame: (id: number) => frames.delete(id),
-        setTimeout,
-        clearTimeout,
-        setInterval,
-        clearInterval,
-        matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
-      }),
+      // Tests stub `navigator` after the harness is made, so the window reads it when asked.
+      Object.defineProperty(
+        Object.assign(new EventTarget(), {
+          devicePixelRatio: 1,
+          innerHeight: 104,
+          requestAnimationFrame: requestFrame,
+          cancelAnimationFrame: (id: number) => frames.delete(id),
+          setTimeout,
+          clearTimeout,
+          setInterval,
+          clearInterval,
+          matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+        }),
+        "navigator",
+        { get: () => navigator },
+      ),
     );
     vi.stubGlobal(
       "ResizeObserver",
