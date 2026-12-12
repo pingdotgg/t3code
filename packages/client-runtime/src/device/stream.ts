@@ -110,8 +110,8 @@ export interface DeviceStreamEvents {
    */
   readonly onMjpegFallback: (url: string) => void;
   /**
-   * The stream moved from MJPEG back to painting the canvas, because the
-   * device serves WebRTC only; the owner should show the canvas again.
+   * The stream moved from MJPEG back to painting the canvas (a WebRTC-only
+   * device or a restart); the owner should show the canvas again.
    */
   readonly onCanvasVideo?: () => void;
   readonly onInputConnected: (connected: boolean, detail?: string) => void;
@@ -1391,8 +1391,11 @@ export function createDeviceStreamClient(
         );
     } else if (platform === "ios") {
       if (!target.videoOnly) void connectIosInput();
-      if (useWebCodecs) void readIosVideo();
-      else void startIosWithoutWebCodecs();
+      if (useWebCodecs) {
+        // A restart can follow a decoder MJPEG fallback that left the canvas hidden.
+        events.onCanvasVideo?.();
+        void readIosVideo();
+      } else void startIosWithoutWebCodecs();
     } else void startAndroid();
   };
 
