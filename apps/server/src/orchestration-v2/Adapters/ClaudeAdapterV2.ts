@@ -10629,7 +10629,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (line.type !== "assistant") return false;
           yield* emitSubagentThinking(target, line, at);
           const assistantText = textFromClaudeContent(line.message.content);
-          if (assistantText.length === 0) return false;
+          // A whitespace-only intermediate text block (e.g. "\n\n" between tool calls)
+          // projects no assistant message; tool calls in the same response still project.
+          if (assistantText.trim().length === 0) return false;
           yield* emitSubagentConversationMessage({
             nativeItemId: line.uuid,
             threadId: target.childThreadId,
@@ -10673,13 +10675,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     if (subagent === undefined || uuid === undefined || shownUuids.has(uuid)) {
                       continue;
                     }
+                    // Project: tool calls and non-whitespace text blocks; whitespace-only
+                    // text blocks no-op after the trim() guard in projectSubagentTranscriptLine.
+                    yield* projectSubagentTranscriptLine(subagentProjectionTarget(subagent), line);
+                    // Track the forked skill's last reply independently of projection: every
+                    // text-bearing assistant line (including whitespace-only) replaces the
+                    // tracked reply so a later reply replaces an earlier one. Tool-only lines
+                    // keep the earlier report.
                     if (
-                      (yield* projectSubagentTranscriptLine(
-                        subagentProjectionTarget(subagent),
-                        line,
-                      )) &&
                       isClaudeTranscriptConversationLine(line) &&
-                      line.type === "assistant"
+                      line.type === "assistant" &&
+                      line.message.content.some((part) => part.type === "text")
                     ) {
                       const messageId =
                         typeof line.message.id === "string" ? line.message.id : null;

@@ -18718,6 +18718,72 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("projects no assistant message for a workflow member's whitespace-only text", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWorkflowHarness;
+      const transcriptPath = NodePath.join(harness.transcriptDir, "agent-a1.jsonl");
+      NodeFS.writeFileSync(transcriptPath, memberTranscript);
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-workflow-whitespace"),
+          text: "Run the alpha workflow.",
+          attachments: [],
+        }),
+      );
+      yield* launchWorkflow({ harness, snapshotUuid: "00000000-0000-4000-8000-000000001370" });
+      const threadId = workflowMemberEvents(harness.events, 1)[0]?.subagent.childThreadId;
+      const itemsBefore = memberThreadItems(harness.events, threadId).length;
+
+      NodeFS.appendFileSync(
+        transcriptPath,
+        [
+          memberAssistantLine("line-ws-1", "msg_ws_1", [{ type: "text", text: "\n\n" }]),
+          memberAssistantLine("line-ws-2", "msg_ws_2", [
+            { type: "text", text: " \t\r\n" },
+            { type: "tool_use", id: "toolu_ws_ls", name: "Bash", input: { command: "ls" } },
+          ]),
+          memberToolResultLine("line-ws-result", "toolu_ws_ls", "README.md"),
+          memberAssistantLine("line-ws-3", "msg_ws_3", [
+            { type: "text", text: "\nUseful update\n" },
+          ]),
+        ].join(""),
+      );
+      yield* harness.offerAndWait(
+        workflowSnapshot({ uuid: "00000000-0000-4000-8000-000000001371", state: "start" }),
+      );
+
+      assert.deepEqual(
+        memberThreadItems(harness.events, threadId).slice(itemsBefore).map(describeItem),
+        ["command running: ", "command completed: README.md", "assistant_message"],
+      );
+      assert.deepEqual(
+        threadMessages(harness.events, threadId).map((event) => event.message.text),
+        ["Reply with exactly: A1", "A1 found README.md", "\nUseful update\n"],
+      );
+
+      yield* harness.offerAndWait(
+        workflowSnapshot({ uuid: "00000000-0000-4000-8000-000000001372", state: "done" }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000001373", result: "Done." }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("reads a settled workflow member's transcript to its end past the read cap", () =>
     Effect.gen(function* () {
       const harness = yield* makeWorkflowHarness;
