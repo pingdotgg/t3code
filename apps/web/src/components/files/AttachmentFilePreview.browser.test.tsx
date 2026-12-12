@@ -547,6 +547,7 @@ it("reports a denied clipboard write when copying an attached file's contents", 
   using write = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
+  using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith("attached notes\n");

@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
-import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
+import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon, ShareIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import {
@@ -172,6 +172,13 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const expiresAtMs = new Date(pairingLink.expiresAt).getTime();
   const [isRevealDialogOpen, setIsRevealDialogOpen] = useState(false);
   const [isQrPanelOpen, setIsQrPanelOpen] = useState(defaultShareOpen);
+  const [wasDefaultShareOpen, setWasDefaultShareOpen] = useState(defaultShareOpen);
+  if (defaultShareOpen && !wasDefaultShareOpen) {
+    setWasDefaultShareOpen(true);
+    if (!isQrPanelOpen) setIsQrPanelOpen(true);
+  } else if (!defaultShareOpen && wasDefaultShareOpen) {
+    setWasDefaultShareOpen(false);
+  }
   const [qrEndpointId, setQrEndpointId] = useState<string | null>(null);
   const qrPanelId = useId();
 
@@ -227,8 +234,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     endpointCopyOptions.find((option) => option.url === revealValue)?.qrShareable ?? true;
   const canCopyToClipboard =
     typeof window !== "undefined" &&
-    window.isSecureContext &&
-    navigator.clipboard?.writeText != null;
+    ((window.isSecureContext && navigator.clipboard?.writeText != null) ||
+      (typeof document !== "undefined" && typeof document.execCommand === "function"));
+  const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<{
@@ -268,6 +276,14 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     if (credential) copyPairingValue(credential, "code");
   };
   const isCodeCopied = isCopied && copiedValue === credential;
+
+  const handleNativeShare = (url: string) => {
+    if (!canNativeShare) return;
+    void navigator.share({ title: primaryLabel, url }).catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      copyPairingValue(url, copyKindForUrl(url));
+    });
+  };
 
   const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt, timestampFormat);
 
@@ -316,7 +332,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           ) : null}
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-          {shareablePairingUrl && canCopyToClipboard ? (
+          {shareablePairingUrl && (canCopyToClipboard || canNativeShare) ? (
             <Button
               size="xs"
               variant="outline"
@@ -369,8 +385,14 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                   readOnly
                   value={revealValue}
                   rows={isRevealValueUrl ? 4 : 3}
-                  onFocus={(event) => event.currentTarget.select()}
-                  onClick={(event) => event.currentTarget.select()}
+                  onFocus={(event) => {
+                    event.currentTarget.select();
+                    event.currentTarget.setSelectionRange(0, event.currentTarget.value.length);
+                  }}
+                  onClick={(event) => {
+                    event.currentTarget.select();
+                    event.currentTarget.setSelectionRange(0, event.currentTarget.value.length);
+                  }}
                 />
                 {isRevealValueUrl && isRevealValueQrShareable ? (
                   <div className="flex justify-center rounded-xl border border-border/60 bg-muted/30 p-4">
@@ -388,6 +410,12 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 <Button variant="outline" onClick={() => setIsRevealDialogOpen(false)}>
                   <T>Done</T>
                 </Button>
+                {canNativeShare && isRevealValueUrl ? (
+                  <Button variant="outline" onClick={() => handleNativeShare(revealValue)}>
+                    <ShareIcon aria-hidden />
+                    <T>Share</T>
+                  </Button>
+                ) : null}
                 {canCopyToClipboard ? (
                   <Button variant="outline" onClick={handleCopyCode}>
                     {isCodeCopied ? <CheckIcon aria-hidden /> : null}
@@ -457,7 +485,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">
               <SharedTooltipTrigger
                 render={
-                  <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
+                  <code className="min-w-0 flex-1 select-all truncate font-mono text-2xs text-muted-foreground">
                     {qrPairingUrl}
                   </code>
                 }
@@ -473,10 +501,18 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 {isLinkCopied ? gt`Copied` : gt`Copy link`}
               </Button>
             </div>
-            <Button size="xs" variant="ghost" onClick={handleCopyCode}>
-              {isCodeCopied ? <CheckIcon aria-hidden /> : null}
-              {isCodeCopied ? gt`Copied` : gt`Copy code only`}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {canNativeShare ? (
+                <Button size="xs" variant="outline" onClick={() => handleNativeShare(qrPairingUrl)}>
+                  <ShareIcon aria-hidden />
+                  <T>Share</T>
+                </Button>
+              ) : null}
+              <Button size="xs" variant="ghost" onClick={handleCopyCode}>
+                {isCodeCopied ? <CheckIcon aria-hidden /> : null}
+                {isCodeCopied ? gt`Copied` : gt`Copy code only`}
+              </Button>
+            </div>
           </div>
           {canRenderQrForSelection ? (
             <div className="w-fit shrink-0 self-center rounded-xl bg-white p-3 sm:self-start">

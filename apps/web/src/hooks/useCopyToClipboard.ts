@@ -130,6 +130,15 @@ function writeTextWithExecCommand(
     textarea.focus({ preventScroll: true });
     textarea.select();
     textarea.setSelectionRange(0, value.length);
+    // iOS WebKit ignores textarea.select() on readonly textareas unless a Range selects its node.
+    const selection = typeof window !== "undefined" ? window.getSelection?.() : null;
+    if (selection && typeof document.createRange === "function" && selection.toString() !== value) {
+      const range = document.createRange();
+      range.selectNodeContents(textarea);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      textarea.setSelectionRange(0, value.length);
+    }
     return document.execCommand("copy") && (!requireHtml || copiedHtml);
   } catch {
     return false;
@@ -213,6 +222,9 @@ export async function writeTextToClipboard(
     await focusedClipboard().writeText(value);
     return true;
   } catch (cause) {
+    if (!options?.requireHtml && writeTextWithExecCommand(value, extraFlavors)) {
+      return true;
+    }
     throw new ClipboardWriteError({ ...clipboardTargetFields(target, "failure"), cause });
   }
 }
