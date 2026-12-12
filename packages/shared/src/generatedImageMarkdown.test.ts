@@ -35,6 +35,24 @@ it.each([
 ![](</tmp/C.png>)`,
   },
   {
+    name: "a leading byte-order mark keeps an unclosed fence closable",
+    text: "\uFEFF```\nunfinished",
+    saved: ["/tmp/a.png"],
+    expected: "\uFEFF```\nunfinished\n```\n\n![](</tmp/a.png>)",
+  },
+  {
+    name: "a leading byte-order mark keeps an unclosed raw HTML block closable",
+    text: "\uFEFF<pre>\nunfinished",
+    saved: ["/tmp/a.png"],
+    expected: "\uFEFF<pre>\nunfinished\n</pre>\n\n![](</tmp/a.png>)",
+  },
+  {
+    name: "only one leading byte-order mark is skipped",
+    text: "\uFEFF\uFEFF  ```\nunfinished",
+    saved: ["/tmp/a.png"],
+    expected: "\uFEFF\uFEFF  ```\nunfinished\n\n![](</tmp/a.png>)",
+  },
+  {
     name: "Windows, UNC and reserved characters keep their path",
     text: "",
     saved: [
