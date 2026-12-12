@@ -74,19 +74,18 @@ const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
 export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
   isElectron && !(target !== undefined && reachesEnvironmentLoopback(target));
 
-type LoopbackRoute = "tunnel" | "in-app" | "system-browser";
-
 const resolveLoopbackUrlOrThrow = (
   environmentId: EnvironmentId,
   rawUrl: string,
-  route: LoopbackRoute,
+  tunnelled: boolean,
+  namedLocalhost = false,
 ): string => {
   const normalizedUrl = normalizePreviewUrl(rawUrl);
   const parsed = new URL(normalizedUrl);
   const host = parsed.hostname;
   // RFC 6761 keeps every *.localhost name on loopback, so the system browser resolves it here.
-  const named = route === "system-browser" && normalizeHostname(host).endsWith(".localhost");
-  if (route === "tunnel" || (!isLoopbackHost(host) && !isWildcardHost(host) && !named)) {
+  const named = namedLocalhost && normalizeHostname(host).endsWith(".localhost");
+  if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host) && !named)) {
     return normalizedUrl;
   }
   const target = readPreparedConnection(environmentId)?.target;
@@ -111,10 +110,11 @@ const resolveLoopbackUrlOrThrow = (
 const resolveLoopbackUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
-  route: LoopbackRoute,
+  tunnelled: boolean,
+  namedLocalhost = false,
 ): string => {
   try {
-    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, route);
+    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, tunnelled, namedLocalhost);
   } catch {
     return rawUrl;
   }
@@ -122,28 +122,33 @@ const resolveLoopbackUrl = (
 
 /** The URL an in-app tab loads. A desktop webview keeps localhost; its partition reaches the environment. */
 export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
-  resolveLoopbackUrl(environmentId, rawUrl, isElectron ? "tunnel" : "in-app");
+  resolveLoopbackUrl(environmentId, rawUrl, isElectron);
 
 /** The URL for the system browser, which has no tunnel and needs an address it can reach itself. */
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
-  resolveLoopbackUrl(environmentId, rawUrl, "system-browser");
+  resolveLoopbackUrl(environmentId, rawUrl, false);
 
 /**
  * Where the system browser finds a tab's page. A saved route can lead back to this computer,
- * whose loopback-only servers and hostname routers answer only under the tab's own URL, so the
- * move to the environment's address waits for `sharesLoopback` to settle.
+ * whose loopback-only servers and hostname routers answer only under the tab's own URL. So the
+ * page moves to the environment's address once `locality` proves another machine, and stays for
+ * a streamed tab or a *.localhost name while that is unknown, as on the web client, which cannot ask.
  */
 export const resolveSystemBrowserUrl = async (
   environmentId: EnvironmentId,
   tabUrl: string,
-  sharesLoopback: (environmentId: EnvironmentId) => Promise<boolean>,
+  streamed: boolean,
+  locality: (environmentId: EnvironmentId) => Promise<"local" | "remote" | "unknown">,
 ): Promise<string> => {
-  const resolved = resolveExternalServerUrl(environmentId, tabUrl);
-  return resolved !== tabUrl && (await sharesLoopback(environmentId)) ? tabUrl : resolved;
+  const remoteUrl = resolveLoopbackUrl(environmentId, tabUrl, false, true);
+  if (remoteUrl === tabUrl) return tabUrl;
+  const where = await locality(environmentId);
+  if (where === "remote") return remoteUrl;
+  return where === "local" || streamed ? tabUrl : resolveExternalServerUrl(environmentId, tabUrl);
 };
 
 /** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
 export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
-): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, "system-browser");
+): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);

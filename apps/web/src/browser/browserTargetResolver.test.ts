@@ -46,14 +46,16 @@ describe("browser target resolver", () => {
     expect(
       resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:3000/app"),
     ).toBe("http://192.168.1.25:3000/app");
-    // A streamed tab reports the environment's own URL; the web client has no probe to ask.
+    // The web client cannot tell whether that address is this computer, so a streamed tab's
+    // loopback-only page keeps the URL it answers under.
     expect(
       await resolveSystemBrowserUrl(
         EnvironmentId.make("environment-1"),
         "http://app.localhost:1355/app",
-        async () => false,
+        true,
+        async () => "unknown",
       ),
-    ).toBe("http://192.168.1.25:1355/app");
+    ).toBe("http://app.localhost:1355/app");
   });
 
   it("keeps an explicit loopback host when the web client reaches the environment on loopback", async () => {
@@ -102,9 +104,16 @@ describe("browser target resolver", () => {
       expect(resolveDiscoveredServerUrl(environmentId, "http://app.localhost:1355/app")).toBe(
         "http://app.localhost:1355/app",
       );
-      expect(resolveExternalServerUrl(environmentId, "http://app.localhost:1355/app?x=1")).toBe(
-        "http://192.168.1.25:1355/app?x=1",
-      );
+      for (const streamed of [false, true]) {
+        expect(
+          await resolveSystemBrowserUrl(
+            environmentId,
+            "http://app.localhost:1355/app?x=1",
+            streamed,
+            async () => "remote",
+          ),
+        ).toBe("http://192.168.1.25:1355/app?x=1");
+      }
       // A saved route to this computer's own address: loopback-only servers and hostname routers
       // answer only under the original URL.
       readPreparedConnection.mockReturnValue({
@@ -112,28 +121,45 @@ describe("browser target resolver", () => {
         target: { _tag: "BearerConnectionTarget", connectionId: "saved:same-machine" },
       });
       // The click waits for the probe: a pending answer is not proof of another machine.
-      let settle = (_shares: boolean) => {};
+      let settle = (_locality: "local") => {};
       const pending = resolveSystemBrowserUrl(
         environmentId,
         "http://app.localhost:1355/",
-        () => new Promise<boolean>((resolve) => (settle = resolve)),
+        false,
+        () => new Promise((resolve) => (settle = resolve)),
       );
-      settle(true);
+      settle("local");
       expect(await pending).toBe("http://app.localhost:1355/");
+      // Neither is a failed probe (tunnel off, environment unreachable).
+      const unknown = async () => "unknown" as const;
+      for (const streamed of [false, true]) {
+        expect(
+          await resolveSystemBrowserUrl(
+            environmentId,
+            "http://app.localhost:1355/",
+            streamed,
+            unknown,
+          ),
+        ).toBe("http://app.localhost:1355/");
+      }
       expect(
-        await resolveSystemBrowserUrl(
-          environmentId,
-          "http://app.localhost:1355/",
-          async () => false,
-        ),
-      ).toBe("http://100.100.20.30:1355/");
+        await resolveSystemBrowserUrl(environmentId, "http://localhost:3001/", true, unknown),
+      ).toBe("http://localhost:3001/");
+      expect(
+        await resolveSystemBrowserUrl(environmentId, "http://localhost:3001/", false, unknown),
+      ).toBe("http://100.100.20.30:3001/");
       readPreparedConnection.mockReturnValue({
         httpBaseUrl: "http://127.0.0.1:43123",
         target: { _tag: "SshConnectionTarget" },
       });
-      expect(resolveExternalServerUrl(environmentId, "http://app.localhost:1355/")).toBe(
-        "http://app.localhost:1355/",
-      );
+      expect(
+        await resolveSystemBrowserUrl(
+          environmentId,
+          "http://app.localhost:1355/",
+          false,
+          async () => "remote",
+        ),
+      ).toBe("http://app.localhost:1355/");
       expect(
         resolveExternalServerUrl(EnvironmentId.make("environment-1"), "http://[::1]:8081/config"),
       ).toBe("http://localhost:8081/config");

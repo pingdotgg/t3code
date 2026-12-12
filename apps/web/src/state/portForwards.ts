@@ -110,11 +110,16 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
   ),
 );
 
-/** One settled answer for an action that cannot wait on retries; unconfirmed counts as another machine. */
-export const confirmsSharedLoopback = (environmentId: EnvironmentId): Promise<boolean> =>
+/** One settled answer for an action that cannot wait on retries. Only the desktop app can ask. */
+export const probeForwardLocality = (
+  environmentId: EnvironmentId,
+): Promise<Exclude<ForwardLocality, "pending">> =>
   previewBridge()
     ?.sharesLoopback(environmentId)
-    .catch(() => false) ?? Promise.resolve(false);
+    .then(
+      (shares) => (shares ? "local" : "remote"),
+      () => "unknown",
+    ) ?? Promise.resolve("unknown");
 
 const localityAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ForwardLocality => {

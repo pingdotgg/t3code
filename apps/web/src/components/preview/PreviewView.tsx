@@ -62,7 +62,7 @@ import {
   useEnvironmentHttpBaseUrl,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
-import { confirmsSharedLoopback } from "~/state/portForwards";
+import { probeForwardLocality } from "~/state/portForwards";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -152,9 +152,9 @@ function previewProfileName(
 const localApi = typeof window === "undefined" ? null : ensureLocalApi();
 
 // A tab's localhost is its environment's; the system browser needs its own route there.
-function openInSystemBrowser(environmentId: EnvironmentId, url: string) {
+function openInSystemBrowser(environmentId: EnvironmentId, url: string, streamed: boolean) {
   if (!localApi) return;
-  void resolveSystemBrowserUrl(environmentId, url, confirmsSharedLoopback)
+  void resolveSystemBrowserUrl(environmentId, url, streamed, probeForwardLocality)
     .then((externalUrl) => localApi.shell.openExternal(externalUrl))
     .catch(() => undefined);
 }
@@ -178,7 +178,7 @@ function ServerTabFileNotShown(props: {
             )
           : null
       }
-      onOpen={() => openInSystemBrowser(props.threadRef.environmentId, props.url)}
+      onOpen={() => openInSystemBrowser(props.threadRef.environmentId, props.url, true)}
     />
   );
 }
@@ -485,7 +485,7 @@ export function PreviewView({
   };
 
   const handleOpenInBrowser = () => {
-    if (url) openInSystemBrowser(threadRef.environmentId, url);
+    if (url) openInSystemBrowser(threadRef.environmentId, url, isServerTab);
   };
 
   const moveTarget = alternatePreviewRuntime(
