@@ -88,6 +88,7 @@ import {
   WebhookFilterOp,
   weekdayShortLabel,
   WorkspaceMode,
+  workspaceDraft,
 } from "./DataScheduledTasks.ts";
 import { formatScheduledRelative } from "./DataFormat.ts";
 import { DataBranchPicker } from "./DataBranchPicker.ts";
@@ -658,17 +659,18 @@ export const ScheduledTasksSettings = Html.component({
         $.evolve({ secret: Redacted.value(value).trim() === "" ? null : value }),
       SelectedDraftProject: ($, { projectId }) => {
         const project = $.props.projects.find((candidate) => candidate.id === projectId);
+        if ($.model.draft?.projectId === projectId) return $.model;
         const saved = $.model.tasks?.tasks.find((task) => task.id === $.model.draft?.editingId);
-        // Back in the task's own project, its saved thread returns.
+        const home = saved !== undefined && saved.projectId === projectId ? saved : undefined;
+        // Back in the task's own project, its saved thread and workspace return.
         const restored =
-          saved?.threadId &&
-          saved.projectId === projectId &&
-          $.model.draft?.threadMode !== "new_thread"
-            ? saved.threadId
-            : null;
+          home?.threadId && $.model.draft?.threadMode !== "new_thread" ? home.threadId : null;
         return $.set(
           updateDraft($.model, (draft) => ({
             ...draft,
+            ...(home === undefined
+              ? { baseRef: "", existingWorktreePath: "" }
+              : workspaceDraft(home.workspaceStrategy)),
             projectId,
             threadId: restored,
             threadTitle: restored === null ? "" : draft.threadTitle,

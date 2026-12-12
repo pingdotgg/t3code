@@ -299,6 +299,36 @@ it.effect("scheduled tasks create, pause and run", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect(
+  "switching back to a scheduled task's project keeps its checkout path, as apps/web (#53892)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(HostedScheduledTasksSettings), {
+        ...props,
+        projects: [
+          ...props.projects,
+          { ...props.projects[0]!, id: ProjectId.make("proj-2"), title: "docs-site" },
+        ],
+      });
+      yield* play.click(HtmlLocator.role("button", { name: "New task" }));
+      yield* play.type(HtmlLocator.label("Name"), "Nightly audit");
+      yield* play.type(HtmlLocator.label("Prompt"), "Audit dependencies");
+      yield* play.click(HtmlLocator.role("combobox", { name: "Workspace" }));
+      yield* play.click(HtmlLocator.role("option", { name: "Use a specific checkout" }));
+      yield* play.type(HtmlLocator.label("Checkout path"), "/repos/checkout");
+      yield* play.click(Locator.text("Create task"));
+
+      yield* play.click(HtmlLocator.role("button", { name: "Actions for Nightly audit" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
+      yield* play.click(HtmlLocator.role("combobox", { name: "Project" }));
+      yield* play.click(HtmlLocator.role("option", { name: "docs-site" }));
+      yield* play.expect(HtmlLocator.label("Checkout path")).toHaveValue("");
+      yield* play.click(HtmlLocator.role("combobox", { name: "Project" }));
+      yield* play.click(HtmlLocator.role("option", { name: "codething-mvp" }));
+      yield* play.expect(HtmlLocator.label("Checkout path")).toHaveValue("/repos/checkout");
+    }).pipe(Effect.provide(makeTestLayer())),
+);
+
 it.effect("projects rename, pin and add an action", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);

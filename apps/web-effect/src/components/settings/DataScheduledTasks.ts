@@ -168,6 +168,15 @@ export function newTaskDraft(project: ProjectItem | undefined): TaskDraft {
   };
 }
 
+/** The draft fields a saved workspace strategy fills. */
+export const workspaceDraft = (strategy: ScheduledTask["workspaceStrategy"]) =>
+  ({
+    workspaceMode: strategy.type,
+    baseRef: strategy.type === "worktree" ? strategy.baseRef : "",
+    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : true,
+    existingWorktreePath: strategy.type === "existing_worktree" ? strategy.worktreePath : "",
+  }) satisfies Partial<TaskDraft>;
+
 export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
@@ -190,10 +199,7 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
         : [...ALL_WEEKDAYS],
     runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
-    workspaceMode: strategy.type,
-    baseRef: strategy.type === "worktree" ? strategy.baseRef : "",
-    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : true,
-    existingWorktreePath: strategy.type === "existing_worktree" ? strategy.worktreePath : "",
+    ...workspaceDraft(strategy),
     threadId: task.threadId,
     threadTitle,
     savedThreadId: task.threadId,
