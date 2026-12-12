@@ -4862,11 +4862,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: a thread loaded without its effort ignored a higher turn/start effort
-  it.effect("resumes and forks a thread at the selected reasoning effort", () =>
+  // regression: #54110 a load-time effort replaced Codex's cached request baseline
+  it.effect("resumes and forks a thread without a load-time reasoning effort", () =>
     Effect.gen(function* () {
       const nativeThreadId = "effort-source";
-      const config = { ...CodexAdapterV2.CODEX_THREAD_CONFIG, model_reasoning_effort: "high" };
+      const config = CodexAdapterV2.CODEX_THREAD_CONFIG;
       const exchange = (
         id: number,
         method: string,
