@@ -290,9 +290,10 @@ final class FilesTests: XCTestCase {
 
     func testSearchLineJumpUsesTextKitOffsets() throws {
         let file = try WorkspaceDocument(["contents": "🧩\r\nabc\r\ndef", "byteLength": 14, "truncated": false])
-        XCTAssertEqual(file.range(ofLine: 2), NSRange(location: 4, length: 5))
-        XCTAssertEqual(file.range(ofLine: 3), NSRange(location: 9, length: 3))
-        XCTAssertEqual(file.range(ofLine: 90), NSRange(location: 12, length: 0))
+        let source = file.text as NSString
+        XCTAssertEqual(WorkspaceDocument.range(ofLine: 2, in: source), NSRange(location: 4, length: 5))
+        XCTAssertEqual(WorkspaceDocument.range(ofLine: 3, in: source), NSRange(location: 9, length: 3))
+        XCTAssertEqual(WorkspaceDocument.range(ofLine: 90, in: source), NSRange(location: 12, length: 0))
     }
 
     func testDownloadedNamesStayInThePreviewDirectoryAndKeepTheFileType() {

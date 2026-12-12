@@ -210,7 +210,7 @@ final class InlineEditorTests: XCTestCase {
         text.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
         text.text = file.text
         text.showLines(InlineSourceTextView.lines(in: file.text), font: .systemFont(ofSize: 14))
-        text.revealLine(file.range(ofLine: 2))
+        text.revealLine(number: 2)
         let selection = text.editingSelection
         XCTAssertEqual(selection, NSRange(location: 4, length: 0))
         text.isEditable = true

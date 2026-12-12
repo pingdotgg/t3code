@@ -245,28 +245,24 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         else { reading = saved }
     }
 
-    func revealLine(number: Int, column: DiagnosticColumn?, countsBytes: Bool) {
-        let range: NSRange
+    func revealLine(number: Int, column: DiagnosticColumn? = nil, countsBytes: Bool = true) {
+        let start: Int
         if lineStarts.isEmpty {
-            range = WorkspaceDocument.range(ofLine: number, in: textStorage.mutableString)
+            start = WorkspaceDocument.range(ofLine: number, in: textStorage.mutableString).location
         } else {
             let index = max(1, number) - 1
-            range = NSRange(location: index < lineStarts.count ? lineStarts[index] : textStorage.length, length: 0)
+            start = index < lineStarts.count ? lineStarts[index] : textStorage.length
         }
+        guard start <= textStorage.length else { return }
         beginReadingScroll()
-        revealLine(range, column: column, countsBytes: countsBytes)
-    }
-
-    // Only a matching compiler diagnostic can select text for the first keystroke to replace.
-    func revealLine(_ range: NSRange, column: DiagnosticColumn? = nil, countsBytes: Bool = true) {
-        guard NSMaxRange(range) <= textStorage.length else { return }
-        var selection = NSRange(location: range.location, length: 0)
-        var end = range.location
+        var selection = NSRange(location: start, length: 0)
+        var end = start
         textStorage.mutableString.getLineStart(nil, end: nil, contentsEnd: &end, for: selection)
-        if let column, end > range.location {
-            let line = textStorage.mutableString.substring(with: NSRange(location: range.location, length: end - range.location))
+        // Only a matching compiler diagnostic can select text for the first keystroke to replace.
+        if let column, end > start {
+            let line = textStorage.mutableString.substring(with: NSRange(start..<end))
             selection = column.selection(in: line, countsBytes: countsBytes)
-            selection.location += range.location
+            selection.location += start
         }
         selectedRange = selection
         reading = nil
@@ -282,7 +278,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         let marker = UIView()
         marker.isUserInteractionEnabled = false
         marker.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.2)
-        highlight = (range.location, end, marker)
+        highlight = (start, end, marker)
         addSubview(marker)
         setNeedsLayout()
         Task { [weak self, weak marker] in

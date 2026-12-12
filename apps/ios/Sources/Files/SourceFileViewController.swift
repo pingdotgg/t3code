@@ -73,10 +73,6 @@ struct WorkspaceDocument {
             && text.utf8.elementsEqual(draft.text.utf8.dropFirst(Self.bom.count))
     }
 
-    func range(ofLine number: Int) -> NSRange {
-        Self.range(ofLine: number, in: text as NSString)
-    }
-
     static func range(ofLine number: Int, in value: NSString) -> NSRange {
         var offset = 0
         for _ in 1..<max(1, number) {
@@ -1140,9 +1136,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             self.text.showLines(starts, font: font)
             self.columns.fit(codeWidth, margins: self.text.lineMargins)
         }
-        if let target = line.flatMap({ file?.range(ofLine: $0) }) {
-            line = nil
-            text.revealLine(target, column: column, countsBytes: ext != "rs")
+        if let line, file != nil {
+            self.line = nil
+            text.revealLine(number: line, column: column, countsBytes: ext != "rs")
         }
         if next != nil { showFileUpdate() }
     }
@@ -1286,7 +1282,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 self.text.showLines(starts, font: font)
             }
         }
-        let target = line.flatMap { original?.range(ofLine: $0) }
+        let target = original == nil ? nil : line
         let selection = text.editingSelection
         line = nil
         configureEditorButtons()
@@ -1294,7 +1290,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if let position = recovered?.position {
             text.restore(position)
         } else if let target {
-            text.revealLine(target, column: column, countsBytes: ext != "rs")
+            text.revealLine(number: target, column: column, countsBytes: ext != "rs")
         } else if text.isEditable, NSMaxRange(selection) <= text.textStorage.length {
             text.selectedRange = selection
             text.scrollRangeToVisible(selection)
