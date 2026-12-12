@@ -23532,5 +23532,7 @@
   "49d1be29d40cbc2f": "Noch nicht verknüpft",
   "dfa08f9553455a5d": "Auf diesem Rechner ist kein Projekt verfügbar.",
   "98e49c7a31366df9": "Die Verschiebung beginnt, sobald diese Runde und ihre Subagenten fertig sind.",
-  "d95c0ec500affcbd": "Ausblenden"
+  "d95c0ec500affcbd": "Ausblenden",
+  "470341a4a623a54a": "Sende oder entferne Nachrichten in der Warteschlange, bevor du diesen Thread verschiebst.",
+  "98bbf65d736c002d": "Warte, bis die Arbeit abgeschlossen ist, bevor du diesen Thread auf diesem Server verschiebst."
 }

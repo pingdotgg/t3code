@@ -23458,5 +23458,7 @@
   "49d1be29d40cbc2f": "Sin vincular",
   "dfa08f9553455a5d": "No hay ningún proyecto disponible en esta máquina.",
   "98e49c7a31366df9": "El traslado comenzará cuando terminen este turno y sus subagentes.",
-  "d95c0ec500affcbd": "Ocultar"
+  "d95c0ec500affcbd": "Ocultar",
+  "470341a4a623a54a": "Envía o elimina los mensajes en cola antes de mover este hilo.",
+  "98bbf65d736c002d": "Espera a que termine el trabajo antes de mover este hilo en este servidor."
 }

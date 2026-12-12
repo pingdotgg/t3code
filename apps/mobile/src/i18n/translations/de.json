@@ -14178,5 +14178,7 @@
   "4577a0c25a2dc442": "Projekt hinzufügen, verknüpfen und verschieben",
   "68f7cc6f696da917": "Erneut verknüpfen und verschieben",
   "66e4b3e778f6dc5b": ["Auf ", ["machine"], " verschieben"],
-  "98e49c7a31366df9": "Die Verschiebung beginnt, sobald diese Runde und ihre Subagenten fertig sind."
+  "98e49c7a31366df9": "Die Verschiebung beginnt, sobald diese Runde und ihre Subagenten fertig sind.",
+  "470341a4a623a54a": "Sende oder entferne Nachrichten in der Warteschlange, bevor du diesen Thread verschiebst.",
+  "98bbf65d736c002d": "Warte, bis die Arbeit abgeschlossen ist, bevor du diesen Thread auf diesem Server verschiebst."
 }

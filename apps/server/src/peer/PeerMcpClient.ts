@@ -125,19 +125,27 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
   toolRequestSent: Schema.Boolean,
 }) {}
 
+/** Only a local credential failure or an HTTP 401 calls for replacing the link. */
+class PeerLinkRejected extends OrchestratorMcpFailure {}
+export const isPeerLinkRejected = Schema.is(Schema.instanceOf(PeerLinkRejected));
+
+const revoked = new PeerLinkRejected({
+  code: "capability_denied",
+  message:
+    "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
+});
+
 /** A peer link problem, as the agent that asked hears it. */
-const fromLinkError = (error: PeerLinkError) =>
-  error.reason === "unreachable"
-    ? transportFailure.unreachable(error.message)
-    : new OrchestratorMcpFailure({
-        code:
-          error.reason === "unknown_link"
-            ? "invalid_request"
-            : error.reason === "expired" || error.reason === "incompatible"
-              ? "capability_denied"
-              : "orchestration_error",
-        message: error.message,
-      });
+const fromLinkError = (error: PeerLinkError) => {
+  if (error.reason === "unreachable") return transportFailure.unreachable(error.message);
+  if (error.reason === "unknown_link") {
+    return new PeerLinkRejected({ code: "invalid_request", message: error.message });
+  }
+  if (error.reason === "expired" || error.reason === "incompatible") {
+    return new PeerLinkRejected({ code: "capability_denied", message: error.message });
+  }
+  return new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+};
 
 /** A peer whose links are off, by policy or an older one's Labs beta. Not final: a task there resumes once they are on. */
 const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
@@ -221,12 +229,10 @@ const make = Effect.gen(function* () {
         return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
       }
       if (initialized.status !== 200 || sessionId === undefined) {
+        if (initialized.status === 401) return yield* revoked;
         return yield* new OrchestratorMcpFailure({
-          code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
-          message:
-            initialized.status === 401
-              ? "The linked environment no longer accepts this link. It may have been revoked there; link it again."
-              : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
+          code: "orchestration_error",
+          message: `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
         });
       }
       yield* recordLinkExpiry(link, initialized.headers);
@@ -309,13 +315,7 @@ const make = Effect.gen(function* () {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
         response = yield* callOnce(renewed);
       }
-      if (response.status === 401) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message:
-            "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
-        });
-      }
+      if (response.status === 401) return yield* revoked;
       if (response.status === 403) return yield* linkedEnvironmentsOffThere;
       if (response.status >= 500) {
         return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });

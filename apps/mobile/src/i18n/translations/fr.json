@@ -14178,5 +14178,7 @@
   "4577a0c25a2dc442": "Ajouter le projet, lier et déplacer",
   "68f7cc6f696da917": "Lier à nouveau et déplacer",
   "66e4b3e778f6dc5b": ["Déplacer vers ", ["machine"]],
-  "98e49c7a31366df9": "Le déplacement commencera une fois ce tour et le travail de ses sous-agents terminés."
+  "98e49c7a31366df9": "Le déplacement commencera une fois ce tour et le travail de ses sous-agents terminés.",
+  "470341a4a623a54a": "Envoyez ou supprimez les messages en attente avant de déplacer ce fil.",
+  "98bbf65d736c002d": "Sur ce serveur, attendez la fin du travail avant de déplacer ce fil."
 }

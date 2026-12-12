@@ -1,4 +1,5 @@
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import * as Dialog from "../../components/ui/Dialog";
@@ -61,6 +62,7 @@ import {
   CommandId,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ProjectCloneSnapshot,
   ProjectId,
   type ScopedThreadRef,
   type TurnItemId,
@@ -89,8 +91,7 @@ import { useProjects, useServerConfigs, waitForProject } from "../../state/entit
 import { filesystemEnvironment } from "../../state/filesystem";
 import { waitForHandoffClone } from "../../state/projectClones";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
-import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
-import { scopedThreadKey } from "../../lib/scopedEntities";
+import { readHandoffBlockReason } from "../threads/readHandoffBlockReason";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
@@ -1639,7 +1640,7 @@ export function AddProjectDestinationScreen(props: {
 }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
   const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [clonedProject, setClonedProject] = useState<ProjectId | null>(null);
+  const [clonedProject, setClonedProject] = useState<ProjectCloneSnapshot | null>(null);
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
@@ -1690,10 +1691,9 @@ export function AddProjectDestinationScreen(props: {
     const targetId = environment.environmentId;
     const move = async (projectId: ProjectId) => {
       if (!handoff || !navigation.isFocused()) return;
-      if (threadHasQueuedMessages(scopedThreadKey(handoff.environmentId, handoff.threadId))) {
-        setError(
-          gt`A message is still waiting to send from this device. Send or discard it first.`,
-        );
+      const reason = readHandoffBlockReason(handoff, handoff.turnItemId === undefined);
+      if (reason) {
+        setError(reason);
         return;
       }
       const result = await startHandoff({
@@ -1705,16 +1705,28 @@ export function AddProjectDestinationScreen(props: {
           ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
         },
       });
-      if (AsyncResult.isFailure(result)) setError(errorMessage(Cause.squash(result.cause)));
-      else if (navigation.isFocused()) {
-        navigation.dispatch(StackActions.pop(handoff.turnItemId === undefined ? 2 : 1));
+      if (AsyncResult.isFailure(result)) {
+        if (isAtomCommandInterrupted(result)) return;
+        const message = errorMessage(Cause.squash(result.cause));
+        if (navigation.isFocused()) setError(message);
+        else Dialog.alert(m(msg("Move this thread")), message);
+      } else if (navigation.isFocused()) {
+        const closePicker = handoff.turnItemId === undefined && result.value.state !== "departing";
+        navigation.dispatch(StackActions.pop(closePicker ? 2 : 1));
       }
     };
     if (clonedProject !== null) {
       setIsSubmitting(true);
-      await move(clonedProject);
+      await move(clonedProject.projectId);
       setIsSubmitting(false);
       return;
+    }
+    if (handoff) {
+      const reason = readHandoffBlockReason(handoff, handoff.turnItemId === undefined);
+      if (reason) {
+        setError(reason);
+        return;
+      }
     }
     const resolved = resolveAddProjectPath(
       {
@@ -1761,7 +1773,7 @@ export function AddProjectDestinationScreen(props: {
       if (handoff) {
         const clone = await waitForHandoffClone(environment.environmentId, projectId);
         if (clone?.phase === "done") {
-          setClonedProject(projectId);
+          setClonedProject(clone);
           await move(projectId);
         } else {
           setError(clone?.error ?? gt`Could not start the clone.`);
@@ -1816,7 +1828,13 @@ export function AddProjectDestinationScreen(props: {
       ) : null}
       {environment ? (
         <>
-          <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
+          {clonedProject ? (
+            <Text className="text-sm text-foreground-secondary">
+              {clonedProject.destinationPath}
+            </Text>
+          ) : (
+            <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
+          )}
           <PrimaryActionButton
             label={
               clonedProject
@@ -1838,14 +1856,16 @@ export function AddProjectDestinationScreen(props: {
               {gt`This connection cannot clone projects.`}
             </Text>
           ) : null}
-          <FolderBrowser
-            environment={environment}
-            navigateToBrowsePath={navigateToBrowsePath}
-            pathInput={pathInput}
-            setPathInput={setPathInput}
-            pinnedDirectoryName={cloneDirectoryName}
-            cloning={Boolean(remoteUrl)}
-          />
+          {clonedProject ? null : (
+            <FolderBrowser
+              environment={environment}
+              navigateToBrowsePath={navigateToBrowsePath}
+              pathInput={pathInput}
+              setPathInput={setPathInput}
+              pinnedDirectoryName={cloneDirectoryName}
+              cloning={Boolean(remoteUrl)}
+            />
+          )}
         </>
       ) : (
         <EmptyEnvironmentState />

@@ -13910,5 +13910,7 @@
   "4577a0c25a2dc442": "Add project, link and move",
   "68f7cc6f696da917": "Relink and move",
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
-  "98e49c7a31366df9": "The move will start when this turn and its subagents finish."
+  "98e49c7a31366df9": "The move will start when this turn and its subagents finish.",
+  "470341a4a623a54a": "Send or remove queued messages before moving this thread.",
+  "98bbf65d736c002d": "Wait for work to finish before moving this thread on this server."
 }

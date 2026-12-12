@@ -9,6 +9,27 @@ import type {
 } from "@t3tools/contracts";
 
 import type { LinkableMachine } from "./linkRequest.ts";
+import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./state/models.ts";
+
+export function handoffWorkState(
+  thread:
+    | Pick<EnvironmentThreadShell, "runtime" | "latestRun" | "runningSubagentCount">
+    | null
+    | undefined,
+  canDefer: boolean,
+  manual: boolean,
+  resolve: M = mFallback,
+) {
+  const subagents = (thread?.runningSubagentCount ?? 0) > 0;
+  const busy = threadRuntimeIsActive(thread?.runtime) || subagents;
+  const queued = thread?.runtime?.status === "queued" || thread?.latestRun?.status === "queued";
+  const blockedReason = queued
+    ? resolve(msg("Send or remove queued messages before moving this thread."))
+    : busy && !canDefer && (manual || subagents)
+      ? resolve(msg("Wait for work to finish before moving this thread on this server."))
+      : null;
+  return { waiting: busy && blockedReason === null, blockedReason };
+}
 
 export const HANDOFF_PHASES = ["packing", "uploading", "importing"] as const;
 

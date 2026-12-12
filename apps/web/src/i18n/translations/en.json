@@ -23158,5 +23158,7 @@
   "49d1be29d40cbc2f": "Not linked yet",
   "dfa08f9553455a5d": "No project is available on this machine.",
   "98e49c7a31366df9": "The move will start when this turn and its subagents finish.",
-  "d95c0ec500affcbd": "Hide"
+  "d95c0ec500affcbd": "Hide",
+  "470341a4a623a54a": "Send or remove queued messages before moving this thread.",
+  "98bbf65d736c002d": "Wait for work to finish before moving this thread on this server."
 }

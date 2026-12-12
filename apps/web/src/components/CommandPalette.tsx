@@ -1806,7 +1806,12 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null && canMoveActiveThread && threadCanStartHandoff(activeThread.handoff)) {
+  if (
+    activeThread !== null &&
+    activeThread.archivedAt === null &&
+    canMoveActiveThread &&
+    threadCanStartHandoff(activeThread.handoff)
+  ) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",

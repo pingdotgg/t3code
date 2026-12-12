@@ -13994,5 +13994,7 @@
   "4577a0c25a2dc442": "Lägg till projekt, länka och flytta",
   "68f7cc6f696da917": "Länka om och flytta",
   "66e4b3e778f6dc5b": ["Flytta till ", ["machine"]],
-  "98e49c7a31366df9": "Flytten börjar när den här omgången och dess subagenter är klara."
+  "98e49c7a31366df9": "Flytten börjar när den här omgången och dess subagenter är klara.",
+  "470341a4a623a54a": "Skicka eller ta bort meddelandena i kön innan du flyttar tråden.",
+  "98bbf65d736c002d": "På den här servern måste du vänta tills arbetet är klart innan du flyttar tråden."
 }

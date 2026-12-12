@@ -23299,5 +23299,7 @@
   "49d1be29d40cbc2f": "Inte länkad än",
   "dfa08f9553455a5d": "Inget projekt är tillgängligt på den här datorn.",
   "98e49c7a31366df9": "Flytten börjar när den här omgången och dess subagenter är klara.",
-  "d95c0ec500affcbd": "Dölj"
+  "d95c0ec500affcbd": "Dölj",
+  "470341a4a623a54a": "Skicka eller ta bort meddelandena i kön innan du flyttar tråden.",
+  "98bbf65d736c002d": "På den här servern måste du vänta tills arbetet är klart innan du flyttar tråden."
 }

@@ -23565,5 +23565,7 @@
   "49d1be29d40cbc2f": "Pas encore liée",
   "dfa08f9553455a5d": "Aucun projet n’est disponible sur cette machine.",
   "98e49c7a31366df9": "Le déplacement commencera une fois ce tour et le travail de ses sous-agents terminés.",
-  "d95c0ec500affcbd": "Masquer"
+  "d95c0ec500affcbd": "Masquer",
+  "470341a4a623a54a": "Envoyez ou supprimez les messages en attente avant de déplacer ce fil.",
+  "98bbf65d736c002d": "Sur ce serveur, attendez la fin du travail avant de déplacer ce fil."
 }

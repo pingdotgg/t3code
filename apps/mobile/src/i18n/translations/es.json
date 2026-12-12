@@ -14137,5 +14137,7 @@
   "4577a0c25a2dc442": "Añadir proyecto, vincular y mover",
   "68f7cc6f696da917": "Volver a vincular y mover",
   "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
-  "98e49c7a31366df9": "El traslado comenzará cuando terminen este turno y sus subagentes."
+  "98e49c7a31366df9": "El traslado comenzará cuando terminen este turno y sus subagentes.",
+  "470341a4a623a54a": "Envía o elimina los mensajes en cola antes de mover este hilo.",
+  "98bbf65d736c002d": "Espera a que termine el trabajo antes de mover este hilo en este servidor."
 }
