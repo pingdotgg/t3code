@@ -153,6 +153,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.value = SENTINEL;
     input.disabled = true;
     input.blur();
+    post({ type: "inputFocus", focused: false });
   };
 
   const connect = () => {
@@ -597,7 +598,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
     input.addEventListener("compositionend", onCompositionEnd);
-    input.addEventListener("focus", resetInput);
+    input.addEventListener("focus", () => {
+      resetInput();
+      post({ type: "inputFocus", focused: true });
+    });
+    input.addEventListener("blur", () => post({ type: "inputFocus", focused: false }));
     // Copying the input would put its sentinel on this device's clipboard.
     input.addEventListener("copy", preventDefault);
     input.addEventListener("cut", preventDefault);

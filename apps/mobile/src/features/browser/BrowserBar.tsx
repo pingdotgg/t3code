@@ -22,6 +22,7 @@ import { useBarInset } from "../../components/ui/useBarInset";
 import { WorkspaceColumnMetricsContext } from "../../native/v5-workspace-context";
 import { isDuoDevice } from "../../lib/device-type";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 type BrowserBarProps = {
@@ -57,7 +58,14 @@ export function BrowserChrome(props: {
   }) => ReactNode;
 }) {
   const [scrolledDown, setScrolledDown] = useState(false);
-  const compact = scrolledDown && !props.holdExpanded;
+  const keyboardShowing = useSoftKeyboardShowing();
+  const keepExpanded = props.holdExpanded === true || keyboardShowing;
+  const [previousKeepExpanded, setPreviousKeepExpanded] = useState(keepExpanded);
+  if (keepExpanded !== previousKeepExpanded) {
+    setPreviousKeepExpanded(keepExpanded);
+    if (keepExpanded) setScrolledDown(false);
+  }
+  const compact = scrolledDown && !keepExpanded;
   const overlay = Platform.OS === "ios" && props.scrollsUnderBar;
   const duo = isDuoDevice(useDeviceType());
   const hidesStatusBar = !props.inPane && duo;
@@ -83,7 +91,7 @@ export function BrowserChrome(props: {
   );
   const page = props.children({
     topInset: overlay ? barHeight : 0,
-    onScrollDirection: (direction) => setScrolledDown(direction === "down"),
+    onScrollDirection: (direction) => setScrolledDown(direction === "down" && !keepExpanded),
   });
   if (!overlay) {
     return (
