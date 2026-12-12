@@ -1740,18 +1740,19 @@ type StreamingFields = {
   readonly responseStreamingMode?: ResponseStreamingMode;
   smoothResponseStreaming?: boolean;
 };
+function decodeStreamingFields<T extends StreamingFields>(value: T): T {
+  if (value.smoothResponseStreaming === undefined) return value;
+  const decoded = { ...value };
+  delete decoded.smoothResponseStreaming;
+  return value.smoothResponseStreaming && value.responseStreamingMode === "paragraph"
+    ? { ...decoded, responseStreamingMode: "smooth" }
+    : decoded;
+}
 function withStreamingWire<S extends Schema.Constraint & { readonly Type: StreamingFields }>(
   schema: S,
 ) {
   return Schema.decode<S>({
-    decode: SchemaGetter.transform((value) => {
-      if (value.smoothResponseStreaming === undefined) return value;
-      const decoded = { ...value };
-      delete decoded.smoothResponseStreaming;
-      return value.smoothResponseStreaming && value.responseStreamingMode === "paragraph"
-        ? { ...decoded, responseStreamingMode: "smooth" as const }
-        : decoded;
-    }),
+    decode: SchemaGetter.transform(decodeStreamingFields),
     encode: SchemaGetter.transform((value) =>
       value.responseStreamingMode === "smooth"
         ? { ...value, responseStreamingMode: "paragraph" as const, smoothResponseStreaming: true }
@@ -2314,6 +2315,13 @@ export const ServerSettingsPatch = Schema.Struct({
           Schema.Struct({
             ...ProjectSettingsOverrides.fields,
             sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyleSettings),
+            smoothResponseStreaming: Schema.optionalKey(Schema.Boolean),
+          }),
+        ).pipe(
+          // Older clients copy the whole project entry when editing an unrelated field.
+          Schema.decode({
+            decode: SchemaGetter.transform(decodeStreamingFields),
+            encode: SchemaGetter.passthrough(),
           }),
         ),
       ),

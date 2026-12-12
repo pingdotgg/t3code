@@ -417,6 +417,35 @@ describe("serverSettings helpers", () => {
     });
   });
 
+  it("keeps smooth delivery when an older client echoes a project override", () => {
+    const project = ProjectId.make("demo");
+    const current = {
+      ...FOLDED_SERVER_SETTINGS,
+      projectSettingsOverrides: { [project]: { responseStreamingMode: "smooth" as const } },
+    };
+    const echoed = decodeServerSettingsPatch({
+      projectSettingsOverrides: {
+        [project]: {
+          responseStreamingMode: "paragraph",
+          smoothResponseStreaming: true,
+          defaultAutoPull: true,
+        },
+      },
+    });
+    const updated = applyServerSettingsPatch(current, echoed);
+    expect(updated.projectSettingsOverrides[project]).toEqual({
+      responseStreamingMode: "smooth",
+      defaultAutoPull: true,
+    });
+    const explicit = decodeServerSettingsPatch({
+      projectSettingsOverrides: { [project]: { responseStreamingMode: "paragraph" } },
+    });
+    expect(
+      applyServerSettingsPatch(updated, explicit).projectSettingsOverrides[project]
+        ?.responseStreamingMode,
+    ).toBe("paragraph");
+  });
+
   // regression: #18334 a newer client must still see this server drop a key it does not know
   it("drops an override key this server does not know from a patch and keeps one it stored", () => {
     const projectId = ProjectId.make("project-a");

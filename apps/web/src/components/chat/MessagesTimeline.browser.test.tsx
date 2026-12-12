@@ -913,9 +913,9 @@ describe("MessagesTimeline messages", () => {
   });
 
   it("keeps expanded details mounted when a smooth response finishes", async () => {
-    const context = { ...baseProps(), threadRef: null, smoothResponses: true };
-    const view = (streaming: boolean) => (
-      <TimelineRowCtx value={context as never}>
+    const context = { ...baseProps(), threadRef: null };
+    const view = (streaming: boolean, smoothResponses = true) => (
+      <TimelineRowCtx value={{ ...context, smoothResponses } as never}>
         <AssistantTimelineRow
           row={
             message("<details><summary>Result</summary>Passed</details>", {
@@ -928,11 +928,17 @@ describe("MessagesTimeline messages", () => {
     );
     await using screen = await renderElement(view(true));
     await click(screen.button("Result"));
+    await vi.waitFor(() =>
+      expect(screen.button("Result").getAttribute("aria-expanded")).toBe("true"),
+    );
     const expanded = screen.button("Result");
-    expect(expanded.getAttribute("aria-expanded")).toBe("true");
-    await screen.rerender(view(false));
-    expect(screen.button("Result")).toBe(expanded);
-    expect(expanded.getAttribute("aria-expanded")).toBe("true");
+    for (const smooth of [true, false, true]) {
+      await screen.rerender(view(false, smooth));
+      await vi.waitFor(() => {
+        expect(screen.button("Result")).toBe(expanded);
+        expect(expanded.getAttribute("aria-expanded")).toBe("true");
+      });
+    }
   });
 
   it("renders sanitized raw HTML in assistant messages", async () => {

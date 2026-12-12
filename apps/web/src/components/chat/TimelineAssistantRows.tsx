@@ -10,7 +10,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { use, useLayoutEffect, useRef, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
@@ -37,21 +37,20 @@ const REVEAL_MS = 180;
 
 // Spread each burst over the same time window, even when the next one arrives early.
 // Mount with the current text so scrolling back to a live row never replays its history.
-function SmoothMarkdown(props: ComponentProps<typeof ChatMarkdown>) {
-  const { text, isStreaming } = props;
+function useSmoothText(text: string, active: boolean) {
   const [shown, setShown] = useState(text);
-  const source = useRef(text);
+  const source = useRef(active ? text : null);
   const arrivals = useRef<Array<{ at: number; size: number }>>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pace the visible prefix against the browser animation clock.
   useLayoutEffect(() => {
     const previous = source.current;
-    source.current = text;
+    source.current = active ? text : null;
     const queue = arrivals.current;
-    if (!isStreaming) {
+    if (!active) {
       queue.length = 0;
       return;
     }
-    if (!text.startsWith(previous)) {
+    if (previous === null || !text.startsWith(previous)) {
       queue.length = 0;
       setShown(text);
       return;
@@ -78,8 +77,8 @@ function SmoothMarkdown(props: ComponentProps<typeof ChatMarkdown>) {
     }
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [text, isStreaming]);
-  return <ChatMarkdown {...props} text={isStreaming ? shown : text} />;
+  }, [text, active]);
+  return active ? shown : text;
 }
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -92,11 +91,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
-  const Markdown = ctx.smoothResponses ? SmoothMarkdown : ChatMarkdown;
+  const visibleText = useSmoothText(text, Boolean(ctx.smoothResponses && row.message.streaming));
   const messageText =
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
-      : text;
+      : visibleText;
 
   return (
     <>
@@ -120,7 +119,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
           >
-            <Markdown
+            <ChatMarkdown
               text={messageText}
               renderInsights
               previewMarkdownFences
