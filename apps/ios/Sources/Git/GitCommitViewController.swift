@@ -72,11 +72,8 @@ struct GitCommitFile: Sendable {
               let patch = response["patch"].string else {
             throw Changed()
         }
-        var patches = GitPatch.parse(patch, fallback: path, partial: response["truncated"] == true)
-        if patches.count == 1, patches[0].isPartial, !expanded {
-            patches[0].canExpand = response["canExpandPatch"] == true
-        }
-        return patches
+        return GitPatch.parse(patch, fallback: path, partial: response["truncated"] == true,
+                              canExpand: !expanded && response["canExpandPatch"] == true)
     }
 }
 

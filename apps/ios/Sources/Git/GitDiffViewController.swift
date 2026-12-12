@@ -20,6 +20,7 @@ struct GitDiffBookmark: Codable, Sendable {
     let baseRef: String?
     var version: Version?
     var ignoreWhitespace = false
+    var expanded: Bool?
     var position: Position?
     var horizontalOffset: CGFloat?
 
@@ -45,8 +46,10 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     var comparesStaging = false
     var onVersionMismatch: (() -> Void)?
     var onPartialChange: ((Bool) -> Void)?
-    var expandedPatch: (@Sendable () async throws -> [GitPatch])?
-    private var expanding = false
+    struct Options: Sendable {
+        var ignoreWhitespace = false
+        var expanded = false
+    }
     var review: DiffReview?
     var onQuote: ((String) -> Void)?
     private var canQuote: Bool { review != nil || onQuote != nil }
@@ -62,19 +65,20 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private var subscription: Task<Void, Never>?
     private var fileWatch: Task<Void, Never>?
     private var needsRefresh = false
-    private let load: @Sendable (Bool) async throws -> [GitPatch]
-    private var canIgnoreWhitespace = true
-    private var ignoreWhitespace = false
+    private let load: @Sendable (Options) async throws -> [GitPatch]
+    private let canIgnoreWhitespace: Bool
+    private var filter = Options()
     private var bookmark: GitDiffBookmark?
 
     func setBookmark(_ location: GitDiffBookmark) {
         bookmark = location
-        ignoreWhitespace = location.ignoreWhitespace
+        filter = Options(ignoreWhitespace: location.ignoreWhitespace, expanded: location.expanded == true)
     }
 
     var restorationLocation: GitDiffBookmark? {
         guard var saved = bookmark else { return nil }
-        saved.ignoreWhitespace = ignoreWhitespace
+        saved.ignoreWhitespace = filter.ignoreWhitespace
+        saved.expanded = filter.expanded ? true : nil
         guard let file = files.first else { return saved }
         guard files.count == 1, !file.isPartial, file.path.utf8.elementsEqual((saved.version?.path ?? saved.path).utf8) else { return nil }
         saved.horizontalOffset = columns.contentOffset.x > 0 ? columns.contentOffset.x : nil
@@ -118,12 +122,12 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     })
 
     convenience init(title: String, load: @escaping @Sendable () async throws -> [GitPatch]) {
-        self.init(title: title, fetch: { _ in try await load() })
-        canIgnoreWhitespace = false
+        self.init(title: title, canIgnoreWhitespace: false) { _ in try await load() }
     }
 
-    init(title: String, fetch: @escaping @Sendable (Bool) async throws -> [GitPatch]) {
+    init(title: String, canIgnoreWhitespace: Bool = true, fetch: @escaping @Sendable (Options) async throws -> [GitPatch]) {
         self.load = fetch
+        self.canIgnoreWhitespace = canIgnoreWhitespace
         super.init(nibName: nil, bundle: nil)
         self.title = title
     }
@@ -246,13 +250,11 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             navigationItem.rightBarButtonItem?.isEnabled = false
         }
         task?.cancel()
-        task = Task { [weak self, load, ignoreWhitespace, expanded = expanding ? expandedPatch : nil] in
+        task = Task { [weak self, load, filter] in
             defer { if !Task.isCancelled { self?.refreshIfNeeded() } }
             do {
                 // The nonisolated loader parses patches away from the main actor.
-                let files: [GitPatch]
-                if let expanded { files = try await expanded() }
-                else { files = try await load(ignoreWhitespace) }
+                let files = try await load(filter)
                 guard let self, !Task.isCancelled else { return }
                 task = nil
                 tableView.refreshControl?.endRefreshing()
@@ -380,9 +382,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         if !files.isEmpty { actions.append(ReadingPreferences.wrappingAction) }
         if canIgnoreWhitespace {
             actions.append(
-                UIAction(title: String(localized: "Ignore whitespace"), state: ignoreWhitespace ? .on : .off) {
+                UIAction(title: String(localized: "Ignore whitespace"), state: filter.ignoreWhitespace ? .on : .off) {
                     [weak self] _ in
-                    self?.ignoreWhitespace.toggle()
+                    self?.filter.ignoreWhitespace.toggle()
                     self?.fetch()
                 })
         }
@@ -470,9 +472,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                        openTitle: selectingLines ? nil : action, instruction: selectionPrompt, staging: stagingAction(for: file),
                        showFullPath: parent is GitCommitReview) { [weak self, weak header] in
             guard let self, files.indices.contains(section) else { return }
-            if files[section].canExpand, expandedPatch != nil {
+            if files[section].canExpand {
                 header?.loading()
-                expanding = true
+                filter.expanded = true
                 fetch()
                 return
             }
@@ -514,7 +516,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         page.workspace = workspace
         if var saved = bookmark {
             saved.version = .init(sha: version.sha, path: version.path)
-            saved.ignoreWhitespace = ignoreWhitespace
+            saved.ignoreWhitespace = filter.ignoreWhitespace
+            saved.expanded = filter.expanded ? true : nil
             page.setBookmark(saved)
         }
         navigationController?.pushViewController(page, animated: true)

@@ -408,11 +408,12 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     private func diff(path: String, baseRef: String? = nil, restoring saved: GitDiffBookmark? = nil,
                       resolve: @escaping @Sendable () async throws -> JSON?) -> GitDiffViewController {
-        let diff = GitDiffViewController(title: (path as NSString).lastPathComponent) { [call, page] ignoreWhitespace in
+        let diff = GitDiffViewController(title: (path as NSString).lastPathComponent) { [call, page] filter in
             guard var request = try await resolve(), let filePath = request["file"]["path"].string else { return [] }
             try Task.checkCancellation()
             if page == .staged { request["stagedOnly"] = true }
-            request["ignoreWhitespace"] = .bool(ignoreWhitespace)
+            request["ignoreWhitespace"] = .bool(filter.ignoreWhitespace)
+            if filter.expanded { request["file"]["expandPatch"] = true }
             let result = try await call("review.getDiffPreview", request)
             if page == .staged { try Self.checkStagedSource(result["sources"].array ?? []) }
             if let saved {
@@ -427,7 +428,8 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             }
             return (result["sources"].array ?? []).flatMap { source in
                 let text = source["diff"].string ?? ""
-                let patches = GitPatch.parse(text, fallback: filePath, partial: source["truncated"] == true)
+                let patches = GitPatch.parse(text, fallback: filePath, partial: source["truncated"] == true,
+                                             canExpand: !filter.expanded && source["canExpandPatch"] == true)
                 // A staged deletion can coexist with new files under a folder of the same name.
                 return page == .staged ? patches.filter { $0.path.utf8.elementsEqual(path.utf8) } : patches
             }

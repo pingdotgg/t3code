@@ -219,7 +219,8 @@ struct GitPatch: Sendable {
         return nearest ?? sameNumber ?? lines.indices.last.map { min(row, $0) }
     }
 
-    static func parse(_ diff: String, folder: String = "", fallback: String = "", partial: Bool = false) -> [GitPatch] {
+    static func parse(_ diff: String, folder: String = "", fallback: String = "",
+                      partial: Bool = false, canExpand: Bool = false) -> [GitPatch] {
         var files: [GitPatch] = []
         var file = GitPatch(path: fallback)
         var old = 0
@@ -227,19 +228,24 @@ struct GitPatch: Sendable {
         var inHunk = false
         var nextDeletion: Int?
         let prefix = folder.isEmpty || folder == "." ? "" : folder + "/"
+        // A few MiB of single-character rows can otherwise create millions of line records.
+        let lineLimit = 128_000
+        // A byte limit can cut a changed line in half. Never offer the fragment as a complete line.
+        var end = partial ? (diff.lastIndex { $0 == "\n" || $0 == "\r\n" } ?? diff.startIndex) : diff.endIndex
+        var rows = diff[..<end].split(maxSplits: lineLimit, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
+        let clipped = rows.count > lineLimit
+        if clipped { end = rows.removeLast().startIndex }
         var fileStart = diff.startIndex
         func finish(at end: String.Index) {
             guard !file.lines.isEmpty else { return }
             file.previousPath = file.previousPath.flatMap { $0 == file.path ? nil : prefix + $0 }
             file.path = prefix + file.path
-            file.isPartial = partial
+            file.isPartial = partial || clipped
             file.keepLongLines(in: diff[fileStart..<end])
             files.append(file)
         }
 
-        // A byte limit can cut a changed line in half. Never offer the fragment as a complete line.
-        let end = partial ? (diff.lastIndex { $0 == "\n" || $0 == "\r\n" } ?? diff.startIndex) : diff.endIndex
-        for line in diff[..<end].split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
+        for line in rows {
             if line.hasPrefix("diff --git ") {
                 finish(at: line.startIndex)
                 fileStart = line.startIndex
@@ -298,10 +304,12 @@ struct GitPatch: Sendable {
                 file.lines.append(.init(kind: .note, text: line))
             }
         }
-        if partial {
-            file.lines.append(.init(kind: .note, text: Substring(String(localized: "The server returned a partial diff."))))
+        if clipped || partial {
+            let notice = clipped ? String(localized: "Partial diff") : String(localized: "The server returned a partial diff.")
+            file.lines.append(.init(kind: .note, text: Substring(notice)))
         }
         finish(at: end)
+        if canExpand, partial, !clipped, files.count == 1 { files[0].canExpand = true }
         return files
     }
 

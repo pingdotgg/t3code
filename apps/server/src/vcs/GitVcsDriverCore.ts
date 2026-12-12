@@ -140,6 +140,7 @@ const REVIEW_UNTRACKED_MAX_BYTES = 256 * 1024 * 1024;
 const UNTRACKED_TOTALS_RETRY_MIN_MS = 60_000;
 const UNTRACKED_TOTALS_RETRY_MAX_MS = 30 * 60_000;
 const REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
+const REVIEW_DIFF_EXPANDED_FILE_MAX_OUTPUT_BYTES = 4 * REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES;
 const REVIEW_FILE_FINGERPRINT_MAX_BYTES = 128 * 1024;
 const REVIEW_FILE_FINGERPRINT_TOTAL_BYTES = 1024 * 1024;
 const REVIEW_FILE_FINGERPRINT_READ_CHUNK_BYTES = 32 * 1024;
@@ -5075,7 +5076,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               {
                 env,
                 maxOutputBytes: options?.expandPatch
-                  ? 4 * REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES
+                  ? REVIEW_DIFF_EXPANDED_FILE_MAX_OUTPUT_BYTES
                   : REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES,
                 appendTruncationMarker: true,
               },
@@ -7369,9 +7370,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (path) => `:(top,literal)${path}`,
         )
       : [];
-    const patchLimit = input.file
-      ? REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES
-      : REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES;
+    const patchLimit = input.file?.expandPatch
+      ? REVIEW_DIFF_EXPANDED_FILE_MAX_OUTPUT_BYTES
+      : input.file
+        ? REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES
+        : REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES;
+    const patchCoverage = (truncated: boolean, files: ReviewDiffPreviewSource["files"]) => ({
+      truncated,
+      ...(input.file && !input.file.expandPatch && truncated && files !== undefined
+        ? { canExpandPatch: true as const }
+        : {}),
+    });
     const sourceKind = input.file?.sourceKind ?? input.sourceKind;
     const stagedOnly = input.stagedOnly === true;
     if (
@@ -8359,7 +8368,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             diff: patch.stdout,
             files,
             diffHash,
-            truncated: patch.stdoutTruncated,
+            ...patchCoverage(patch.stdoutTruncated, files),
             ...(input.metadataOnly && !input.file ? { patchesDeferred: true } : {}),
           },
         ],
@@ -8542,7 +8551,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         diff: dirtyDiff,
         ...(dirtyFiles === undefined ? {} : { files: dirtyFiles }),
         diffHash: dirtyDiffHash,
-        truncated: dirtyTrackedResult.stdoutTruncated,
+        ...patchCoverage(dirtyTrackedResult.stdoutTruncated, dirtyFiles),
         ...(input.metadataOnly && !input.file && dirtyFiles !== undefined
           ? { patchesDeferred: true }
           : {}),
@@ -8557,7 +8566,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         diff: baseDiff,
         ...(baseFiles === undefined ? {} : { files: baseFiles }),
         diffHash: baseDiffHash,
-        truncated: baseResult.stdoutTruncated,
+        ...patchCoverage(baseResult.stdoutTruncated, baseFiles),
         ...(input.metadataOnly && !input.file && baseFiles !== undefined
           ? { patchesDeferred: true }
           : {}),

@@ -569,10 +569,10 @@ final class GitViewController: UITableViewController {
             title: title, symbol: full ? "text.bubble" : "clock",
             action: { [weak self] in
                 guard let self else { return }
-                let diff = GitDiffViewController(title: title) { [rpc] ignoreWhitespace in
+                let diff = GitDiffViewController(title: title) { [rpc] filter in
                     var input: JSON = [
                         "threadId": .string(threadID), "toTurnCount": .number(Double(turn)),
-                        "ignoreWhitespace": .bool(ignoreWhitespace),
+                        "ignoreWhitespace": .bool(filter.ignoreWhitespace),
                     ]
                     if !full { input["fromTurnCount"] = .number(Double(turn - 1)) }
                     let method = full ? "orchestration.getFullThreadDiff" : "orchestration.getTurnDiff"
@@ -1074,11 +1074,8 @@ extension GitViewController {
         }
         if files.first?.version != nil, permissions.contains("filesystem:read") {
             picker.preview = { [rpc, cwd, destination] file, kind in
-                let page = GitDiffViewController(title: (file.path as NSString).lastPathComponent) {
-                    try await file.patch(kind, action: action, rpc: rpc, cwd: cwd, socket: socket)
-                }
-                page.expandedPatch = {
-                    try await file.patch(kind, action: action, rpc: rpc, cwd: cwd, socket: socket, expanded: true)
+                let page = GitDiffViewController(title: (file.path as NSString).lastPathComponent, canIgnoreWhitespace: false) { filter in
+                    try await file.patch(kind, action: action, rpc: rpc, cwd: cwd, socket: socket, expanded: filter.expanded)
                 }
                 page.navigationItem.setCheckoutSubtitle(destination)
                 page.revisionLabel = kind == .staged ? String(localized: "Staged changes") : action.fileHeading
