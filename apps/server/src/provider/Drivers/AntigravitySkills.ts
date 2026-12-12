@@ -312,6 +312,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     input.profileDirectory,
   );
+  // Untraced: shares the enclosing discoverAntigravitySkills span.
   const userRootPair = Effect.fnUntraced(function* (profileDir: string, userDir: string) {
     const [resolvedProfile, resolvedUser] = yield* Effect.all([
       readIfPresent(fileSystem.realPath(profileDir), profileDir),
