@@ -30,8 +30,9 @@ const linkedIssueRef = ({ projectId, tracker, host, scope, key }: ThreadIssueLin
 
 function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) {
   return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
+    if (!enabled) return null;
     const capabilities = configs.get(environmentId)?.environment.capabilities;
-    if (!enabled || capabilities?.issues !== true) return null;
+    if (capabilities?.issues !== true) return null;
     return capabilities.gitLabIssueSummaries === true ? "summary" : "detail";
   });
 }

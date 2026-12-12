@@ -1041,13 +1041,18 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
 const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLinkedIssueReads")(
   function* () {
     const GITLAB = IssueTrackerKind.make("gitlab");
+    const otherProject = ProjectId.make("project-wire-efficiency-other");
     const reads: IssueSummariesInput[] = [];
     let detailReads = 0;
     const client = {
       [WS_METHODS.issuesSummaries]: (input: IssueSummariesInput) =>
         Effect.sync(() => {
           reads.push(input);
-          return input.keys.map((key): IssueSummary => ({
+          // A second binding may see fewer issues even when both point at the same repository.
+          const keys = input.keys
+            .toReversed()
+            .filter((key) => input.projectId !== otherProject || key !== "2");
+          return keys.map((key): IssueSummary => ({
             tracker: GITLAB,
             host: "gitlab.com",
             scope: input.scope,
@@ -1071,9 +1076,23 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
       },
     } as unknown as WsRpcProtocolClient;
 
-    const { runtime, registry } = yield* makeRpcRuntime(client);
+    const { runtime, registry, supervisor } = yield* makeRpcRuntime(client);
+    const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+    const connect = (summaries: boolean) => {
+      const { environment } = BASE_SERVER_CONFIG;
+      const capabilities = {
+        ...environment.capabilities,
+        issues: true,
+        ...(summaries ? { gitLabIssueSummaries: true } : {}),
+      };
+      const config = { ...BASE_SERVER_CONFIG, environment: { ...environment, capabilities } };
+      return SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...session, initialConfig: Effect.succeed(config) }),
+      );
+    };
+    yield* connect(true);
     const issues = createIssueEnvironmentAtoms(runtime);
-    const otherProject = ProjectId.make("project-wire-efficiency-other");
     const refs = [
       ...["1", "2", "3", "4"].map((key) => [PROJECT_ID, key] as const),
       ...["1", "2"].map((key) => [otherProject, key] as const),
@@ -1089,13 +1108,18 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
     yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
 
     const answers = yield* Effect.forEach(atoms, (atom) => readAtomValue(registry, atom));
-    expect(answers.map((issue) => issue?.key)).toEqual(refs.map((ref) => ref.key));
+    expect(answers.map((issue) => issue?.key ?? null)).toEqual(["1", "2", "3", "4", "1", null]);
     expect(reads.map((read) => [read.projectId, read.keys])).toEqual(
       expect.arrayContaining([
         [PROJECT_ID, ["1", "2", "3", "4"]],
         [otherProject, ["1", "2"]],
       ]),
     );
+    // The sidebar can still be mounted when a reconnect brings back an older server.
+    yield* connect(false);
+    const first = atoms[0]!;
+    registry.refresh(first);
+    expect(yield* readAtomValue(registry, first)).toBeNull();
     return reads.length + detailReads;
   },
 );

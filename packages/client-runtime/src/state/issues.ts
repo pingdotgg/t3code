@@ -47,7 +47,8 @@ class IssueSummaryRequest extends Request.Class<
     supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
   },
   IssueSummary | null,
-  Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
+  | Effect.Error<RpcSession["initialConfig"]>
+  | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
 > {}
 
 type IssueCommentDraft = {
@@ -302,6 +303,16 @@ export function createIssueEnvironmentAtoms<R, E>(
     collectWhile: () => true,
     runAll: Effect.fnUntraced(function* (entries) {
       const { session, supervisor } = entries[0].request;
+      // Mounted badges can reconnect before the sidebar sees the replacement server's config.
+      const config = yield* Effect.exit(session.initialConfig);
+      if (
+        Exit.isFailure(config) ||
+        config.value.environment.capabilities.gitLabIssueSummaries !== true
+      ) {
+        const unavailable = Exit.map(config, () => null);
+        for (const entry of entries) entry.completeUnsafe(unavailable);
+        return;
+      }
       const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
         JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
