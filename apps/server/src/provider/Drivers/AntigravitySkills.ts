@@ -80,18 +80,17 @@ const decodePluginManifest = Schema.decodeUnknownOption(
     }),
   ),
 );
-const decodePluginPreferences = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      plugins: Schema.optional(
-        Schema.Record(
-          Schema.String,
-          Schema.Struct({ enabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
-        ),
+export const AntigravityPluginPreferences = Schema.fromJsonString(
+  Schema.Struct({
+    plugins: Schema.optional(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({ enabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
       ),
-    }),
-  ),
+    ),
+  }),
 );
+const decodePluginPreferences = Schema.decodeUnknownOption(AntigravityPluginPreferences);
 
 export class AntigravitySkillsProbeError extends Schema.TaggedError<AntigravitySkillsProbeError>()(
   "AntigravitySkillsProbeError",
