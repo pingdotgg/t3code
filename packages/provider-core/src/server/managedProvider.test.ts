@@ -386,6 +386,221 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
   );
 
+  it.effect(
+    "retries a failed initial check once after 30 seconds, then backs off to the configured interval",
+    () =>
+      Effect.gen(function* () {
+        const failedSnapshot: ServerProvider = {
+          ...refreshedSnapshot,
+          status: "error",
+          auth: { status: "unknown" },
+          message: "Timed out while checking provider status.",
+        };
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const checkCalls = yield* Ref.make(0);
+            const releaseInitialCheck = yield* Deferred.make<void>();
+            const provider = yield* makeManagedServerProvider<TestSettings>({
+              resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+              getSettings: Effect.succeed({ enabled: true }),
+              streamSettings: Stream.empty,
+              haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+              initialSnapshot: () => Effect.succeed(initialSnapshot),
+              checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
+                Effect.flatMap((count) =>
+                  count === 1
+                    ? Deferred.await(releaseInitialCheck).pipe(Effect.as(failedSnapshot))
+                    : Effect.succeed(refreshedSnapshot),
+                ),
+              ),
+              refreshInterval: "5 minutes",
+            });
+            const firstUpdate = yield* provider.streamChanges.pipe(
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkChild,
+            );
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(releaseInitialCheck, undefined);
+            yield* Fiber.join(firstUpdate);
+            yield* Effect.yieldNow;
+
+            assert.strictEqual((yield* provider.getSnapshot).status, "error");
+            assert.strictEqual(yield* Ref.get(checkCalls), 1);
+
+            yield* TestClock.adjust("29 seconds");
+            assert.strictEqual(yield* Ref.get(checkCalls), 1);
+
+            yield* TestClock.adjust("1 second");
+            assert.strictEqual(yield* Ref.get(checkCalls), 2);
+            assert.strictEqual((yield* provider.getSnapshot).status, "ready");
+
+            yield* TestClock.adjust("4 minutes");
+            assert.strictEqual(yield* Ref.get(checkCalls), 2);
+          }),
+        );
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const checkCalls = yield* Ref.make(0);
+            const releaseInitialCheck = yield* Deferred.make<void>();
+            const provider = yield* makeManagedServerProvider<TestSettings>({
+              resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+              getSettings: Effect.succeed({ enabled: true }),
+              streamSettings: Stream.empty,
+              haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+              initialSnapshot: () => Effect.succeed(initialSnapshot),
+              checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
+                Effect.flatMap((count) =>
+                  count === 1
+                    ? Deferred.await(releaseInitialCheck).pipe(Effect.as(failedSnapshot))
+                    : Effect.succeed(failedSnapshot),
+                ),
+              ),
+              refreshInterval: "5 minutes",
+            });
+            const firstUpdate = yield* provider.streamChanges.pipe(
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkChild,
+            );
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(releaseInitialCheck, undefined);
+            yield* Fiber.join(firstUpdate);
+            yield* Effect.yieldNow;
+
+            yield* TestClock.adjust("30 seconds");
+            assert.strictEqual(yield* Ref.get(checkCalls), 2);
+
+            yield* TestClock.adjust("4 minutes");
+            assert.strictEqual(yield* Ref.get(checkCalls), 2);
+
+            yield* TestClock.adjust("1 minute");
+            assert.strictEqual(yield* Ref.get(checkCalls), 3);
+          }),
+        );
+      }).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
+  it.effect(
+    "cancels the 30-second startup retry when streamed enrichment recovers while keeping deferred periodic rechecks",
+    () =>
+      Effect.gen(function* () {
+        const failedSnapshot: ServerProvider = {
+          ...refreshedSnapshot,
+          status: "error",
+          auth: { status: "unknown" },
+          message: "Timed out while checking provider status.",
+        };
+
+        // Startup failure -> streamed recovery via enrichment cancels the 30s retry,
+        // returns to the full 5m interval, and keeps failure deferral enabled.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const checkCalls = yield* Ref.make(0);
+            const releaseInitialCheck = yield* Deferred.make<void>();
+            const enrichments =
+              yield* Queue.unbounded<(snapshot: ServerProvider) => Effect.Effect<void>>();
+            const provider = yield* makeManagedServerProvider<TestSettings>({
+              resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+              getSettings: Effect.succeed({ enabled: true }),
+              streamSettings: Stream.empty,
+              haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+              initialSnapshot: () => Effect.succeed(initialSnapshot),
+              checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
+                Effect.andThen(Deferred.await(releaseInitialCheck)),
+                Effect.as(failedSnapshot),
+              ),
+              enrichSnapshot: ({ publishSnapshot }) => Queue.offer(enrichments, publishSnapshot),
+              refreshInterval: "5 minutes",
+            });
+            const firstUpdate = yield* provider.streamChanges.pipe(
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkChild,
+            );
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(releaseInitialCheck, undefined);
+            yield* Fiber.join(firstUpdate);
+            const publishEnriched = yield* Queue.take(enrichments);
+            yield* Effect.yieldNow;
+
+            assert.strictEqual((yield* provider.getSnapshot).status, "error");
+            assert.strictEqual(yield* Ref.get(checkCalls), 1);
+
+            // Session start recovers the snapshot through enrichment before the 30s retry fires.
+            yield* TestClock.adjust("10 seconds");
+            yield* publishEnriched(refreshedSnapshot);
+            yield* Effect.yieldNow;
+            assert.strictEqual((yield* provider.getSnapshot).status, "ready");
+
+            // The cancelled 30s startup retry must not run at 30s or before the 5m interval.
+            yield* TestClock.adjust("4 minutes");
+            assert.strictEqual(yield* Ref.get(checkCalls), 1);
+            assert.strictEqual((yield* provider.getSnapshot).status, "ready");
+
+            // The 5m periodic check runs with failure deferral enabled, so one transient error
+            // keeps the recovered snapshot ready instead of overwriting it immediately.
+            yield* TestClock.adjust("1 minute");
+            assert.strictEqual(yield* Ref.get(checkCalls), 2);
+            assert.strictEqual((yield* provider.getSnapshot).status, "ready");
+          }),
+        );
+
+        // Deferred periodic failure over a ready provider must not be cancelled by an unrelated
+        // ready-state enrichment update during the 30s confirmation window.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const checkCalls = yield* Ref.make(0);
+            const releaseInitialCheck = yield* Deferred.make<void>();
+            const enrichments =
+              yield* Queue.unbounded<(snapshot: ServerProvider) => Effect.Effect<void>>();
+            const provider = yield* makeManagedServerProvider<TestSettings>({
+              resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+              getSettings: Effect.succeed({ enabled: true }),
+              streamSettings: Stream.empty,
+              haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+              initialSnapshot: () => Effect.succeed(initialSnapshot),
+              checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
+                Effect.flatMap((count) =>
+                  count === 1
+                    ? Deferred.await(releaseInitialCheck).pipe(Effect.as(refreshedSnapshot))
+                    : Effect.succeed(failedSnapshot),
+                ),
+              ),
+              enrichSnapshot: ({ publishSnapshot }) => Queue.offer(enrichments, publishSnapshot),
+              refreshInterval: "5 minutes",
+            });
+            const firstUpdate = yield* provider.streamChanges.pipe(
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkChild,
+            );
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(releaseInitialCheck, undefined);
+            yield* Fiber.join(firstUpdate);
+            const publishEnriched = yield* Queue.take(enrichments);
+            yield* Effect.yieldNow;
+
+            // 5m periodic check fails transiently and is deferred for 30s.
+            yield* TestClock.adjust("5 minutes");
+            assert.strictEqual(yield* Ref.get(checkCalls), 2);
+            assert.strictEqual((yield* provider.getSnapshot).status, "ready");
+
+            // An unrelated metadata update while ready must not cancel the 30s confirmation check.
+            yield* TestClock.adjust("10 seconds");
+            yield* publishEnriched({ ...refreshedSnapshot, version: "1.0.1" });
+            yield* Effect.yieldNow;
+
+            yield* TestClock.adjust("20 seconds");
+            assert.strictEqual(yield* Ref.get(checkCalls), 3);
+            assert.strictEqual((yield* provider.getSnapshot).status, "error");
+          }),
+        );
+      }).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
   it.effect("reruns the provider check when streamed settings change", () =>
     Effect.scoped(
       Effect.gen(function* () {
