@@ -365,9 +365,21 @@ it.each([{ side: "left" }, { side: "right" }] as const)(
     await mouse("mousePressed", x, y);
     try {
       await mouse("mouseMoved", x, y + 6);
-      await mouse("mouseMoved", edgeX, y + 6);
       await vi.waitFor(
-        () => {
+        () =>
+          expect(document.querySelector('[id^="DndLiveRegion"]')?.textContent).toContain(
+            "Next card one",
+          ),
+        { timeout: 10_000 },
+      );
+      // dnd-kit scrolls only toward a direction it has seen the pointer move since the drag
+      // rendered, so keep nudging toward the edge until it scrolls.
+      const inward = side === "left" ? 2 : -2;
+      let nudge = false;
+      await vi.waitFor(
+        async () => {
+          nudge = !nudge;
+          await mouse("mouseMoved", nudge ? edgeX + inward : edgeX, y + 6);
           if (side === "left") expect(root.scrollLeft).toBeLessThan(initial - 25);
           else expect(root.scrollLeft).toBeGreaterThan(initial + 25);
         },
