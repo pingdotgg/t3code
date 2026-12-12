@@ -41,6 +41,12 @@ const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} o
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
 
+/** Google refused the signed-in account, for example one whose age is not verified. */
+export class AntigravityAccountIneligible extends Schema.TaggedError<AntigravityAccountIneligible>()(
+  "AntigravityAccountIneligible",
+  { detail: Schema.String },
+) {}
+
 const UsageBucket = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),
@@ -281,6 +287,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       lastRead = { token, fingerprint: stored?.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
+    // The ACP agent hides this refusal: it lists only the baseline model and every turn fails.
+    const ineligible = /Eligibility check failed:(.+)/.exec(stderr.text)?.[1]?.trim();
+    if (ineligible) return yield* new AntigravityAccountIneligible({ detail: ineligible });
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
@@ -311,7 +320,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Effect.scoped,
       Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
       Effect.timeout(PROBE_TIMEOUT_MS),
-      Effect.catch(() =>
+      Effect.catchIf(Schema.is(AntigravityAccountIneligible), Effect.fail, () =>
         Effect.map(DateTime.now, (now) =>
           makeUnavailableUsageLimits({
             checkedAt: DateTime.formatIso(now),
