@@ -96,7 +96,7 @@ describe("compareCheckouts", () => {
       });
       write(main, "disjoint.ts", lines(40).replace("line 2\n", "left 2\n"));
       write(other, "disjoint.ts", lines(40).replace("line 35\n", "right 35\n"));
-      // The same edit on both sides merges cleanly but still touches the same lines.
+      // Identical edits need no decision, even when another file conflicts.
       write(main, "same.ts", lines(10).replace("line 5\n", "both 5\n"));
       write(other, "same.ts", lines(10).replace("line 5\n", "both 5\n"));
       write(main, "conflict.ts", lines(10).replace("line 5\n", "left 5\n"));
@@ -109,7 +109,6 @@ describe("compareCheckouts", () => {
       );
       expect(paths).toEqual([
         { path: "conflict.ts", level: "conflict" },
-        { path: "same.ts", level: "overlapping_edits" },
         { path: "disjoint.ts", level: "shared_path" },
       ]);
     }),

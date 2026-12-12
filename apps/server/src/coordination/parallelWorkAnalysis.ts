@@ -5,28 +5,28 @@ import {
 } from "@t3tools/contracts";
 
 export interface ChangedPath {
-  readonly status: string;
+  readonly result: string;
   readonly path: string;
   readonly previousPath?: string;
 }
 
-/** `git diff --name-status -z -M`: `S\0path\0`, or `Rnn\0old\0new\0` for renames and copies. */
-export function parseNameStatus(output: string): ReadonlyArray<ChangedPath> {
+/** Raw Git records include the resulting mode and object, so identical writes need no warning. */
+export function parseRawChanges(output: string): ReadonlyArray<ChangedPath> {
   const records = output.split("\0");
   const changes: ChangedPath[] = [];
-  for (let index = 0; index < records.length; index += 1) {
-    const status = records[index];
-    if (status === undefined || status.length === 0) continue;
-    const first = records[index + 1];
-    if (first === undefined || first.length === 0) break;
+  for (let index = 0; index < records.length;) {
+    const header = records[index++];
+    const first = records[index++];
+    if (!header?.startsWith(":") || !first) break;
+    const [, mode, , oid, status] = header.split(" ");
+    if (!mode || !oid || !status) break;
+    const result = mode + ":" + oid;
     if (status.startsWith("R") || status.startsWith("C")) {
-      const second = records[index + 2];
-      if (second === undefined || second.length === 0) break;
-      changes.push({ status: status[0]!, path: second, previousPath: first });
-      index += 2;
+      const path = records[index++];
+      if (!path) break;
+      changes.push({ result, path, previousPath: first });
     } else {
-      changes.push({ status: status[0]!, path: first });
-      index += 1;
+      changes.push({ result, path: first });
     }
   }
   return changes;

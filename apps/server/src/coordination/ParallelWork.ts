@@ -31,7 +31,7 @@ import {
   classifyPaths,
   highestLevel,
   parseMergeTreeConflicts,
-  parseNameStatus,
+  parseRawChanges,
   parseZeroContextDiff,
   warningFingerprint,
 } from "./parallelWorkAnalysis.ts";
@@ -90,8 +90,8 @@ export const compareCheckouts = Effect.fn("ParallelWork.compareCheckouts")(funct
   const base = baseResult?.exitCode === 0 ? baseResult.stdout.trim() : "";
   if (base === "") return null;
   const changed = (commit: string) =>
-    git("nameStatus", cwd, ["diff", "--name-status", "-z", "-M", base, commit]).pipe(
-      Effect.map((result) => (result?.exitCode === 0 ? parseNameStatus(result.stdout) : null)),
+    git("nameStatus", cwd, ["diff", "--raw", "--no-abbrev", "-z", "-M", base, commit]).pipe(
+      Effect.map((result) => (result?.exitCode === 0 ? parseRawChanges(result.stdout) : null)),
     );
   const leftChanges = yield* changed(leftCommit);
   const rightChanges = yield* changed(rightCommit);
@@ -99,7 +99,11 @@ export const compareCheckouts = Effect.fn("ParallelWork.compareCheckouts")(funct
   const leftOwn = authoredChanges(leftChanges, input.left.authored);
   const rightOwn = authoredChanges(rightChanges, input.right.authored);
   const shared = [...leftOwn.keys()]
-    .filter((path) => rightOwn.has(path))
+    .filter((path) => {
+      const left = leftOwn.get(path)!;
+      const right = rightOwn.get(path);
+      return right !== undefined && (left.path !== right.path || left.result !== right.result);
+    })
     .toSorted()
     .slice(0, MAX_SHARED_PATHS);
   if (shared.length === 0) return null;
@@ -116,6 +120,7 @@ export const compareCheckouts = Effect.fn("ParallelWork.compareCheckouts")(funct
   ];
   const edits = (commit: string, own: ReadonlyMap<string, ChangedPath>) =>
     git("hunks", cwd, [
+      "--literal-pathspecs",
       "diff",
       "-U0",
       "--no-color",
@@ -324,12 +329,24 @@ export const make = Effect.gen(function* () {
         const warnings: ParallelWorkWarning[] = [];
         const byRepository = Map.groupBy(checkouts, (checkout) => checkout.commonDir);
         for (const [commonDir, group] of byRepository) {
+          // Each pair shares the same refs and often the same merge base. Reuse those reads
+          // only within this refresh and Git repository, never across checkpoint updates.
+          const reads = new Map<string, { exitCode: number; stdout: string } | null>();
+          const readOnce: GitRunner = (operation, cwd, args) => {
+            if (operation !== "resolve" && operation !== "nameStatus")
+              return git(operation, cwd, args);
+            const key = args.join("\0");
+            if (reads.has(key)) return Effect.succeed(reads.get(key) ?? null);
+            return git(operation, cwd, args).pipe(
+              Effect.tap((value) => Effect.sync(() => reads.set(key, value))),
+            );
+          };
           const ordered = group.toSorted((a, b) => a.toplevel.localeCompare(b.toplevel));
           for (let i = 0; i < ordered.length; i += 1) {
             for (let j = i + 1; j < ordered.length; j += 1) {
               const left = ordered[i]!;
               const right = ordered[j]!;
-              const paths = yield* compareCheckouts(git, {
+              const paths = yield* compareCheckouts(readOnce, {
                 cwd: left.toplevel,
                 left: { ref: left.latestRef!, authored: left.authored },
                 right: { ref: right.latestRef!, authored: right.authored },
