@@ -16,6 +16,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopStrayAppReaper from "./DesktopStrayAppReaper.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 
@@ -31,6 +32,7 @@ export interface UpdatesHarnessOptions {
   readonly setDisableDifferentialDownload?: Effect.Effect<void>;
   readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
+  readonly reapStrayApps?: Effect.Effect<DesktopStrayAppReaper.StrayAppReapResult>;
   readonly stopBackend?: Effect.Effect<void>;
   readonly startBackend?: Effect.Effect<void>;
   readonly backendDesiredRunning?: boolean;
@@ -150,6 +152,17 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     closeAllTunnels: Effect.sync(() => {
       installSteps.push("closeSshTunnels");
     }),
+  });
+
+  const layerStrayAppReaper = Layer.succeed(DesktopStrayAppReaper.DesktopStrayAppReaper, {
+    reap: Effect.sync(() => {
+      installSteps.push("reapStrayApps");
+    }).pipe(
+      Effect.andThen(
+        options.reapStrayApps ??
+          Effect.succeed({ outcome: "clean" as const, matched: 0, survivors: [], rounds: 1 }),
+      ),
+    ),
   });
 
   let backendDesiredRunning = options.backendDesiredRunning ?? true;
@@ -305,6 +318,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const layer = DesktopUpdates.layer.pipe(
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
+    Layer.provide(layerStrayAppReaper),
     Layer.provideMerge(layerUpdater),
     Layer.provideMerge(layerPowerMonitor),
     Layer.provideMerge(layerWindow),
