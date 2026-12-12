@@ -14,6 +14,7 @@ import {
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -260,7 +261,9 @@ export function createAssetEnvironmentAtoms<R, E>(
     }
     return request(WS_METHODS.assetsCreateUrl, input).pipe(limit.withPermit);
   };
-  const execute = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
+  const execute = Effect.fn("assets.createUrl", { attributes: routineSpan })(function* (
+    input: AssetCreateUrlInput,
+  ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const result = yield* mint(supervisor.target.environmentId, input).pipe(Effect.result);
     if (Result.isSuccess(result)) return result.success;
