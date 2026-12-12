@@ -20,7 +20,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
-import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import { useGlobalVoiceInput, useGlobalVoiceInputSession } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
 const PILL_HEIGHT = 36;
@@ -35,7 +35,7 @@ const MORPH_TIMING = {
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 
 export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
-  const voice = useGlobalVoiceInput();
+  const voice = useGlobalVoiceInputSession();
   const [expanded, setExpanded] = useState(false);
   const resolveMessage = useMessages();
   const presentation = resolveVoiceComposerPresentation(
