@@ -122,7 +122,7 @@ describe("DeliveryAttempts", () => {
         token: "apns-token",
       });
 
-      expect(reclaimed).toBe("claimed");
+      expect(reclaimed).toEqual({ sourceJobId: "job-1", claimedAt: "1970-01-01T00:00:30.000Z" });
       expect(updatedValues[0]?.createdAt).toBe("1970-01-01T00:00:30.000Z");
     }).pipe(
       Effect.provide(

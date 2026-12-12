@@ -620,13 +620,18 @@ const make = Effect.gen(function* () {
   });
 
   // Internal helpers share the enclosing delivery operation's span.
-  const releaseClaim = Effect.fnUntraced(function* (sourceJobId: string) {
-    yield* attempts.releaseSourceJob({ sourceJobId }).pipe(
+  const releaseClaim = Effect.fnUntraced(function* (
+    claim: DeliveryAttempts.DeliverySourceJobClaim,
+  ) {
+    yield* attempts.releaseSourceJob(claim).pipe(
       Effect.catch((error) =>
-        Effect.logWarning("Failed to release APNs delivery claim after retryable failure", {
-          sourceJobId,
-          error,
-        }),
+        Effect.logWarning("Failed to release APNs delivery claim after retryable failure").pipe(
+          Effect.annotateLogs({
+            error: Redacted.make(error, { label: error._tag }),
+            "error.type": error._tag,
+            "relay.delivery.job_id": claim.sourceJobId,
+          }),
+        ),
       ),
     );
   });
@@ -635,21 +640,21 @@ const make = Effect.gen(function* () {
     input: {
       readonly deviceId: string;
       readonly kind: RelayDeliveryKind;
-      readonly sourceJobId: string;
+      readonly claim: DeliveryAttempts.DeliverySourceJobClaim;
     },
     cause: Apns.ApnsError,
   ): Effect.fn.Return<Apns.ApnsDeliveryResult, ApnsDeliveryTransportError> {
     const error = new ApnsDeliveryTransportError({
       deviceId: input.deviceId,
       kind: input.kind,
-      sourceJobId: input.sourceJobId,
+      sourceJobId: input.claim.sourceJobId,
       apnsErrorTag: cause._tag,
       requestStage: cause._tag === "ApnsHttpRequestError" ? cause.stage : null,
       cause,
     });
     yield* logApnsDeliveryTransportError(error);
     if (isTransientApnsTransportError(cause)) {
-      yield* releaseClaim(input.sourceJobId);
+      yield* releaseClaim(input.claim);
       return yield* error;
     }
     return {
@@ -699,15 +704,6 @@ const make = Effect.gen(function* () {
     const aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
-    const handleTransportError = (cause: Apns.ApnsError) =>
-      handleApnsTransportError(
-        {
-          deviceId: input.target.device_id,
-          kind: input.kind,
-          sourceJobId: input.sourceJobId,
-        },
-        cause,
-      );
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: null,
@@ -723,11 +719,16 @@ const make = Effect.gen(function* () {
     if (claim === "in_flight") {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
+    const handleTransportError = (cause: Apns.ApnsError) =>
+      handleApnsTransportError(
+        { deviceId: input.target.device_id, kind: input.kind, claim },
+        cause,
+      );
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
       kind: input.kind,
       token: input.token,
-    }).pipe(Effect.tapError(() => releaseClaim(input.sourceJobId)));
+    }).pipe(Effect.tapError(() => releaseClaim(claim)));
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -801,7 +802,7 @@ const make = Effect.gen(function* () {
         }),
       );
     if (!result.ok && isTransientApnsHttpStatus(result.status)) {
-      yield* releaseClaim(input.sourceJobId);
+      yield* releaseClaim(claim);
       return yield* new ApnsDeliveryTransientError({
         deviceId: input.target.device_id,
         kind: input.kind,
@@ -811,10 +812,8 @@ const make = Effect.gen(function* () {
         apnsId: result.apnsId,
       });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
+    // Save device state before completing: a failed save then retries instead of leaving later
+    // alerts computed from a stale aggregate.
     if (result.ok) {
       yield* liveActivities.markDelivery({
         userId: input.target.user_id,
@@ -831,6 +830,10 @@ const make = Effect.gen(function* () {
         invalidatedAt: iso,
       });
     }
+    yield* attempts.completeSourceJob({
+      sourceJobId: input.sourceJobId,
+      ...deliveryAttemptOutcome(result),
+    });
     return {
       deviceId: input.target.device_id,
       kind: input.kind,
@@ -871,15 +874,6 @@ const make = Effect.gen(function* () {
       token: input.token,
       notification,
     });
-    const handleTransportError = (cause: Apns.ApnsError) =>
-      handleApnsTransportError(
-        {
-          deviceId: input.target.device_id,
-          kind: "push_notification",
-          sourceJobId: input.sourceJobId,
-        },
-        cause,
-      );
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: notification.environmentId,
@@ -898,11 +892,16 @@ const make = Effect.gen(function* () {
     if (claim === "in_flight") {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
+    const handleTransportError = (cause: Apns.ApnsError) =>
+      handleApnsTransportError(
+        { deviceId: input.target.device_id, kind: "push_notification", claim },
+        cause,
+      );
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
       kind: "push_notification",
       token: input.token,
-    }).pipe(Effect.tapError(() => releaseClaim(input.sourceJobId)));
+    }).pipe(Effect.tapError(() => releaseClaim(claim)));
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -961,7 +960,7 @@ const make = Effect.gen(function* () {
         }),
       );
     if (!result.ok && isTransientApnsHttpStatus(result.status)) {
-      yield* releaseClaim(input.sourceJobId);
+      yield* releaseClaim(claim);
       return yield* new ApnsDeliveryTransientError({
         deviceId: input.target.device_id,
         kind: "push_notification",
@@ -971,10 +970,6 @@ const make = Effect.gen(function* () {
         apnsId: result.apnsId,
       });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
     if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
         userId: input.target.user_id,
@@ -983,6 +978,10 @@ const make = Effect.gen(function* () {
         invalidatedAt: DateTime.formatIso(now),
       });
     }
+    yield* attempts.completeSourceJob({
+      sourceJobId: input.sourceJobId,
+      ...deliveryAttemptOutcome(result),
+    });
     return {
       deviceId: input.target.device_id,
       kind: "push_notification" as const,

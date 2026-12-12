@@ -169,6 +169,8 @@ function layerFor(input: {
     request: HttpClientRequest.HttpClientRequest,
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>;
 }) {
+  let claimCount = 0;
+  const currentClaims = new Map<string, string>();
   return ApnsDeliveries.layer.pipe(
     Layer.provideMerge(NodeCryptoLayer.layerMac),
     Layer.provide(ApnsClient.layer),
@@ -225,7 +227,9 @@ function layerFor(input: {
                 return completed ? "completed" : "in_flight";
               }
               input.attempts.push(attempt);
-              return "claimed";
+              const claimedAt = `claim-${(claimCount += 1)}`;
+              currentClaims.set(attempt.sourceJobId, claimedAt);
+              return { sourceJobId: attempt.sourceJobId, claimedAt };
             }),
           completeSourceJob: (completion) =>
             Effect.sync(() => {
@@ -236,8 +240,9 @@ function layerFor(input: {
                 Object.assign(attempt, completion);
               }
             }),
-          releaseSourceJob: ({ sourceJobId }) =>
+          releaseSourceJob: ({ sourceJobId, claimedAt }) =>
             Effect.sync(() => {
+              if (currentClaims.get(sourceJobId) !== claimedAt) return;
               const index = input.attempts.findIndex(
                 (row) =>
                   row.sourceJobId === sourceJobId &&

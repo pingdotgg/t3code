@@ -56,7 +56,13 @@ export interface DeliveryAttemptCompletionInput {
   readonly transportError?: string;
 }
 
-export type DeliverySourceJobClaimResult = "claimed" | "completed" | "in_flight";
+/** Identifies one claim; a reclaim after the lease rewrites `claimedAt`. */
+export interface DeliverySourceJobClaim {
+  readonly sourceJobId: string;
+  readonly claimedAt: string;
+}
+
+export type DeliverySourceJobClaimResult = DeliverySourceJobClaim | "completed" | "in_flight";
 
 export class DeliveryAttempts extends Context.Service<
   DeliveryAttempts,
@@ -67,9 +73,9 @@ export class DeliveryAttempts extends Context.Service<
     readonly completeSourceJob: (
       input: DeliveryAttemptCompletionInput,
     ) => Effect.Effect<void, DeliveryAttemptRecordPersistenceError>;
-    readonly releaseSourceJob: (input: {
-      readonly sourceJobId: string;
-    }) => Effect.Effect<void, DeliveryAttemptRecordPersistenceError>;
+    readonly releaseSourceJob: (
+      claim: DeliverySourceJobClaim,
+    ) => Effect.Effect<void, DeliveryAttemptRecordPersistenceError>;
     /** Delete attempts claimed before the retention period; returns how many were removed. */
     readonly pruneExpired: Effect.Effect<number, DeliveryAttemptRecordPersistenceError>;
   }
@@ -140,7 +146,7 @@ const make = Effect.gen(function* () {
           .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
           .returning({ id: relayDeliveryAttempts.id });
         if (inserted.length > 0) {
-          return "claimed";
+          return { sourceJobId: input.sourceJobId, claimedAt: createdAt };
         }
 
         const existing = yield* db
@@ -186,7 +192,9 @@ const make = Effect.gen(function* () {
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
-        return reclaimed.length > 0 ? "claimed" : "in_flight";
+        return reclaimed.length > 0
+          ? { sourceJobId: input.sourceJobId, claimedAt: createdAt }
+          : "in_flight";
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -238,6 +246,7 @@ const make = Effect.gen(function* () {
         .where(
           and(
             eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
+            eq(relayDeliveryAttempts.createdAt, input.claimedAt),
             isNull(relayDeliveryAttempts.apnsStatus),
             isNull(relayDeliveryAttempts.apnsReason),
             isNull(relayDeliveryAttempts.apnsId),
