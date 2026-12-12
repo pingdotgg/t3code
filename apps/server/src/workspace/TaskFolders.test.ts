@@ -848,12 +848,13 @@ it.live("gives every repository one branch name when one of them already has it"
         newBranch: "feature",
       });
       assert.equal(renamed.branch, "feature-2");
+      yield* run(web, "branch", "fix");
       yield* run(api, "branch", "fix-login");
       assert.deepEqual(
         yield* (yield* TaskFolders.TaskFolders).renameBranch({
           root: taskFolder.root,
           oldBranch: "feature-2",
-          newBranch: "fix-login",
+          newBranch: "fix/login",
         }),
         { branch: "fix-login-2" },
       );

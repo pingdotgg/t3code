@@ -313,7 +313,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       {
         output: "",
         exitCode: 1,
-        turnFailedMessage: "invalid_request_error: bad input at /v1/responses?secret=sentinel",
+        turnFailedMessage: "Quota exceeded at /v1/responses?secret=sentinel",
       },
       (generation) =>
         Effect.gen(function* () {
@@ -324,6 +324,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
               modelSelection: DEFAULT_TEST_MODEL_SELECTION,
             })
             .pipe(Effect.flip);
+          expect(error.detail).toMatch(/quota/i);
           expect(error.detail).not.toContain("sentinel");
           expect(error.reason).toBeUndefined();
         }),
@@ -597,6 +598,7 @@ const PRIMARY_STATES = [
   "exhausted",
   "exhausted model, fallback disabled for project",
   "exhausted, fallback fails transiently",
+  "exhausted, fallback rate limited",
   "rate limited during generation",
   "rate limited, slow fallback",
   "not installed",
@@ -734,7 +736,10 @@ it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primar
           generateThreadTitle: (input) =>
             Effect.gen(function* () {
               calls.push(input.modelSelection);
-              if (primaryState.startsWith("rate limited") && instanceId === primary) {
+              if (
+                primaryState === "exhausted, fallback rate limited" ||
+                (primaryState.startsWith("rate limited") && instanceId === primary)
+              ) {
                 return yield* new TextGenerationError({
                   operation: "generateThreadTitle",
                   reason: "usage_limit",
@@ -811,6 +816,11 @@ it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primar
         projectId,
       })
       .pipe(Effect.exit);
+    if (primaryState === "exhausted, fallback rate limited") {
+      expect(Exit.isFailure(generated)).toBe(true);
+      expect(calls).toEqual([threadDefault]);
+      return;
+    }
     if (primaryState === "exhausted, fallback fails transiently") {
       // The fallback's own error stays retryable for title regeneration.
       expect(Exit.isFailure(generated)).toBe(true);

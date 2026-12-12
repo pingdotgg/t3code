@@ -479,7 +479,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             operation,
             detail: /\b(?:401|403|unauthori[sz]ed|forbidden)\b/i.test(stdoutDetail)
               ? "Codex CLI request was refused as unauthorized."
-              : `Codex CLI command failed with code ${exitCode}.`,
+              : /\bquota\b/i.test(stdoutDetail)
+                ? "Codex CLI request was refused due to quota."
+                : `Codex CLI command failed with code ${exitCode}.`,
             cause: stdoutDetail,
           });
         }

@@ -163,7 +163,6 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((service) => invoke(service, model)),
         ),
       );
-    const exhausted = exhaustedUsageWindow(selected, now, selection.model);
     const afterLimit = Effect.fn("TextGeneration.afterLimit")(function* (
       error: TextGenerationError,
     ) {
@@ -172,14 +171,14 @@ export const make = Effect.gen(function* () {
         Duration.toMillis(namingTimeout) - (DateTime.toEpochMillis(yield* DateTime.now) - now);
       if (remaining <= 0) return yield* error;
       // Keep the quota refusal terminal even when the alternate fails or stalls.
-      // Only a reported window can tell us another model on this instance still has quota.
-      return yield* findFallback(selection, exhausted !== undefined).pipe(
+      // Preflight already checked model-specific windows. A live refusal has no such scope.
+      return yield* findFallback(selection, false).pipe(
         Effect.flatMap((fallback) => (fallback ? run(fallback) : Effect.fail(error))),
         Effect.timeout(remaining),
         Effect.mapError(() => error),
       );
     });
-    if (unusable || exhausted) {
+    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
       selection = (yield* findFallback(selection, true)) ?? selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
