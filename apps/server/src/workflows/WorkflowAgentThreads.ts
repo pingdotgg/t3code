@@ -32,6 +32,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
   isProjectPath,
@@ -220,6 +221,7 @@ const make = Effect.gen(function* () {
               defaultSelection: defaults.defaultModelSelection,
               fallbackSelection: defaults.fallbackModelSelection,
               providers: yield* providers.getProviders,
+              usageLimitSources: yield* UsageLimitSources.currentIfRunning,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
