@@ -16,6 +16,13 @@ export const HTML_RENDER_MAX_HEIGHT = 2000;
 export const HTML_RENDER_MAX_FIT_HEIGHT = 20_000;
 export const HTML_RENDER_MAX_TITLE_LENGTH = 200;
 
+export function htmlRenderTitle(title: string): string {
+  const limited = title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH);
+  // Removing a dangling surrogate can expose trailing whitespace (or another
+  // dangling surrogate). Strip the entire suffix so rereading is idempotent.
+  return limited.replace(/[\s\uD800-\uDBFF]+$/, "") || "HTML";
+}
+
 export interface HtmlRenderReference {
   readonly attachmentId: string;
   readonly title: string;
@@ -65,7 +72,7 @@ export function readHtmlRenderReference(value: unknown): HtmlRenderReference | u
   const measured = readMeasuredHeights(heights);
   return {
     attachmentId,
-    title: title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
+    title: htmlRenderTitle(title),
     height: clampHtmlRenderHeight(height),
     ...(measured === undefined ? {} : { heights: measured }),
   };
