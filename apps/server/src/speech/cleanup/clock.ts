@@ -121,7 +121,11 @@ const timeAnchor = (next: string, following: string) => {
   );
 };
 
-function timeContext(before: string, lead: string, next: string, following: string) {
+function timeContext(
+  before: string,
+  lead: string,
+  [next = "", following = ""]: ReadonlyArray<string>,
+) {
   const bareLead = norm(lead);
   return (
     !NON_TIME_LEADS.includes(bareLead) &&
@@ -143,24 +147,30 @@ function militaryTime(word: string, anchored: boolean) {
     : undefined;
 }
 
+function clockLookahead(words: ReadonlyArray<string>, at: number) {
+  let end = at;
+  while (end < at + 4 && end + 1 < words.length && !endsSentence(words[end]!)) end += 1;
+  return words.slice(at + 1, end + 1);
+}
+
 function clockTimes(words: string[], terms: ProtectedTerms) {
   const read = [...words];
   read.forEach((word, at) => {
-    if (terms.contains(word)) return;
+    if (!/\d/.test(word) || terms.contains(word)) return;
     let lead = read[at - 1] ?? "";
     let beforeLead = read[at - 2] ?? "";
     if (lead !== "" && endsSentence(lead)) {
       lead = "";
       beforeLead = "";
     }
-    const next = read[at + 1] ?? "";
-    const following = read[at + 2] ?? "";
+    const ahead = clockLookahead(read, at);
+    const [next = "", following = ""] = ahead;
     // A preposition alone also introduces addresses, years, multipliers and versions.
     const anchored =
       timeAnchor(next, following) ||
       (RANGE_WORDS.includes(norm(next)) &&
         /^[0-9]{4}$/.test(norm(following)) &&
-        timeAnchor(read[at + 3] ?? "", read[at + 4] ?? ""));
+        timeAnchor(ahead[2] ?? "", ahead[3] ?? ""));
     const meeting = norm(beforeLead) === "meet" && norm(lead) === "at" && next === "";
     if (
       !anchored &&
@@ -170,10 +180,10 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
       !/\d(?:am|pm)\b/i.test(word)
     )
       return;
-    const military = timeContext(beforeLead, lead, next, following)
+    const military = timeContext(beforeLead, lead, ahead)
       ? militaryTime(word, anchored)
       : undefined;
-    const written = military ?? clockTime(beforeLead, lead, word, read.slice(at + 1, at + 4));
+    const written = military ?? clockTime(beforeLead, lead, word, ahead);
     if (written !== undefined) words[at] = written;
   });
 }
@@ -197,8 +207,6 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
     const mm = smallInt(minute);
     const lead = rawWords[i - 1] ?? "";
     const before = rawWords[i - 2] ?? "";
-    const next = rawWords[i + 4] ?? "";
-    const following = rawWords[i + 5] ?? "";
     if (
       ["to", "until", "through"].includes(rawWords[i + 1]!) &&
       /^[0-9]{1,2}$/.test(first) &&
@@ -212,7 +220,7 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
       mm % 5 === 0 &&
       !rawWords.slice(i, i + 4).some((word) => terms.contains(word)) &&
       !endsSentence(lead) &&
-      timeContext(before, lead, next, following)
+      timeContext(before, lead, clockLookahead(rawWords, i + 3))
     ) {
       words[i] = `${first}:00`;
       words[i + 2] = `${second.slice(0, -1)}:${minute}${rawWords[i + 3]!.slice(minute.length)}`;
