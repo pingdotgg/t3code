@@ -53,11 +53,17 @@ export function resolvePendingHandoff(
   }
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
-  const from = projection.runs.findLast(
-    (run) =>
+  // Ordinal, not array position: an update for a run outside a windowed snapshot is appended.
+  let started: ThreadStructure["runs"][number] | undefined;
+  for (const run of projection.runs) {
+    if (
       run.status !== "rolled_back" &&
-      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
-  )?.modelSelection;
+      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)) &&
+      (started === undefined || run.ordinal > started.ordinal)
+    )
+      started = run;
+  }
+  const from = started?.modelSelection;
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);
