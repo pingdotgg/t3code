@@ -516,7 +516,7 @@ describe("IssueDetailPanel", () => {
   });
 
   it("lays a right-to-left issue title out right to left", async () => {
-    setComments([]);
+    setup();
     const title = detail.title;
     (detail as { title: string }).title = "إصلاح تحميل الصور في صفحة الإعدادات (v2)";
     try {

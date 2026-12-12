@@ -236,6 +236,7 @@ describe("threadOutbox pending issue links", () => {
       environmentThreadShells: { threadShellsAtom: shellsAtom },
       threadEnvironment: { startTurn: startTurnCommand, linkIssue: linkIssueCommand },
       undeliveredThreadKeysAtom: Atom.make(new Set<string>()).pipe(Atom.keepAlive),
+      releaseSavedModelPick: () => {},
     }));
     vi.doMock("../ui/uikit.ts", () => ({ alert: () => {} }));
     vi.doMock("./vcs.ts", () => ({ gitEnvironment: {} }));
