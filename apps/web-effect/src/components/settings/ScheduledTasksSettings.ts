@@ -23,7 +23,10 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TimestampFormat } from "@t3tools/contracts/settings";
-import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import {
+  nextLocalHour,
+  scheduleTimeZoneLabel,
+} from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
 import {
   AlarmClock,
@@ -82,6 +85,7 @@ import {
   scheduleLabel,
   TaskDraft,
   taskToDraft,
+  toDateTimeLocalValue,
   webhookDeliveryLabel,
   webhookDeliveryVariant,
   webhookFilterOpChoices,
@@ -707,14 +711,22 @@ export const ScheduledTasksSettings = Html.component({
       },
       SelectedScheduleMode: ($, { mode }) =>
         $.set(
-          updateDraft($.model, (draft) => ({
-            ...draft,
-            scheduleMode: mode,
-            prompt:
-              mode === "webhook" && draft.prompt.trim() === ""
-                ? defaultWebhookPrompt
-                : draft.prompt,
-          })),
+          updateDraft($.model, (draft) => {
+            const suggested =
+              mode === "once" && draft.runAt === "" ? nextLocalHour(Date.now()) : null;
+            return {
+              ...draft,
+              scheduleMode: mode,
+              // Keep the instant too, so an hour that repeats when clocks go back stays exact.
+              ...(suggested === null
+                ? {}
+                : { runAt: toDateTimeLocalValue(suggested), savedRunAt: suggested.toISOString() }),
+              prompt:
+                mode === "webhook" && draft.prompt.trim() === ""
+                  ? defaultWebhookPrompt
+                  : draft.prompt,
+            };
+          }),
         ),
       SelectedWorkspaceMode: ($, { mode }) =>
         $.set(updateDraft($.model, (draft) => ({ ...draft, workspaceMode: mode }))),

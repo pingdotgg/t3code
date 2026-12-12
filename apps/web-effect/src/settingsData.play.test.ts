@@ -3,15 +3,19 @@ import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import { toDateTimeLocalValue } from "./components/settings/DataScheduledTasks.ts";
 
 import { ArchivedSettings } from "./components/settings/ArchivedSettings.ts";
 import { LiveShells } from "./queries/LiveShells.ts";
@@ -285,6 +289,16 @@ it.effect("scheduled tasks create, pause and run", () =>
     yield* play.expect(HtmlLocator.label("Prompt")).toHaveAttribute("dir", "rtl");
     yield* play.type(HtmlLocator.label("Prompt"), "Audit dependencies");
     yield* play.expect(HtmlLocator.label("Prompt")).toHaveAttribute("dir", "ltr");
+    // One-time tasks suggest the next local hour.
+    const pinned = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-12T09:20:00Z"));
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => vi.useFakeTimers({ toFake: ["Date"], now: pinned })),
+      () => play.click(Locator.text("Once")),
+      () => Effect.sync(() => vi.useRealTimers()),
+    );
+    yield* play
+      .expect(HtmlLocator.label("Run on"))
+      .toHaveValue(toDateTimeLocalValue(nextLocalHour(pinned)));
     yield* play.click(Locator.text("Every interval"));
     yield* play.type(HtmlLocator.label("Run every"), "30");
     yield* play.click(Locator.text("Create task"));
