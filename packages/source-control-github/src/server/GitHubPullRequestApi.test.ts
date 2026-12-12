@@ -744,6 +744,101 @@ it.effect(
     }),
 );
 
+it.effect.each([
+  { status: 404, message: "Not Found" },
+  { status: 403, message: "Resource not accessible by integration" },
+])(
+  "hands approval runs the app cannot read to the gh login and revalidates as it ($status)",
+  (refusal) =>
+    Effect.gen(function* () {
+      const restRequests: Array<{ authorization?: string; ifNoneMatch?: string }> = [];
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            const authorization = request.headers["authorization"];
+            const ifNoneMatch = request.headers["if-none-match"];
+            const answer = (body: unknown, status = 200, headers = {}) =>
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(status === 304 ? null : encodeJson(body), {
+                  status,
+                  headers: { "content-type": "application/json", ...headers },
+                }),
+              );
+            if (request.url.endsWith("/graphql")) return answer(heads([7]));
+            restRequests.push({
+              ...(authorization === undefined ? {} : { authorization }),
+              ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
+            });
+            if (authorization === "Bearer app") {
+              return answer({ message: refusal.message }, refusal.status);
+            }
+            return ifNoneMatch === 'W/"runs-personal"'
+              ? answer(null, 304)
+              : answer(workflowRuns([10]), 200, { etag: 'W/"runs-personal"' });
+          }),
+        ),
+      );
+      const credentials = Layer.succeed(
+        GitHubCredentials.GitHubCredentials,
+        GitHubCredentials.GitHubCredentials.of({
+          get: (host) =>
+            Effect.succeed({
+              host,
+              token: Redacted.make("personal"),
+              source: "gh" as const,
+              fingerprint: `${host}:personal`,
+            }),
+          saved: () => Effect.succeedNone,
+          fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
+          invalidate: () => Effect.void,
+        }),
+      );
+      const appSignedIn = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+        enabled: true,
+        token: () => Effect.succeedSome("app"),
+        invalidate: () => Effect.void,
+      });
+      const cli = yield* GitHubPullRequestApi.make.pipe(
+        Effect.provide(
+          GitHubAppAccess.layer.pipe(
+            Layer.provideMerge(GitHubRest.layer),
+            Layer.provideMerge(Layer.mergeAll(credentials, http, appSignedIn)),
+            Layer.provideMerge(GitHubQuota.layer),
+            Layer.provideMerge(SourceControlRateLimit.layer),
+            Layer.merge(TestSourceControlHost.layer()),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      );
+      const read = () =>
+        cli.listWorkflowRunsRequiringApproval({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+          headSha: "abc123",
+          headBranch: "feat/page",
+          headRepositoryOwner: "octocat",
+          isCrossRepository: true,
+        });
+
+      const first = yield* read();
+      const second = yield* read();
+
+      expect(first.map((run) => run.id)).toEqual([10]);
+      expect(second.map((run) => run.id)).toEqual([10]);
+      // The validator belongs to the gh login that served the read, never to the app.
+      expect(restRequests).toEqual([
+        { authorization: "Bearer app" },
+        { authorization: "Bearer personal" },
+        { authorization: "Bearer app" },
+        { authorization: "Bearer personal", ifNoneMatch: 'W/"runs-personal"' },
+      ]);
+    }),
+);
+
 layer("GitHubPullRequestApi.layer", (it) => {
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {

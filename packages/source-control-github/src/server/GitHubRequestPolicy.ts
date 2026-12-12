@@ -304,14 +304,22 @@ function refusedToApp<A>(answer: GitHubAnswer<A>): boolean {
     case "Ok":
       return answer.withheld === true;
     case "Failed":
-      return (
-        answer.status === 403 &&
-        (answer.messages ?? []).some((message) => /not accessible by integration/i.test(message))
-      );
+      return answer.status === 403 && notAccessibleByIntegration(answer.messages);
     default:
       return false;
   }
 }
+
+function notAccessibleByIntegration(messages: ReadonlyArray<string> | undefined): boolean {
+  return (messages ?? []).some((message) => /not accessible by integration/i.test(message));
+}
+
+/** The same refusal as an error, for a request pinned to the app that must hand itself on. */
+export const isAppRefusal = (error: GitHubApiError): boolean =>
+  error._tag === "GitHubApiNotFoundError" ||
+  (error._tag === "GitHubApiResponseError" &&
+    error.status === 403 &&
+    notAccessibleByIntegration(error.githubErrors));
 
 /** @public */
 export const make = Effect.gen(function* () {
