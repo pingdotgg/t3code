@@ -52,7 +52,7 @@ import {
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
+import { FreshSessionRow, ModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -328,36 +328,52 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
+  const note = modelSwitch ? (
+    <ModelSwitchNote environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
+  ) : null;
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
-      {modelSwitch ? (
-        <ModelSwitchRow environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
-      ) : null}
-      <UserMessageContent row={row} />
+      <UserMessageContent row={row} note={note} />
     </>
   );
 }
 
-function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserMessageContent({
+  row,
+  note,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  note: ReactNode;
+}) {
   const ctx = use(TimelineRowCtx);
-  return ctx.workflowOpening?.messageId === row.message.id ? (
-    <WorkflowOpeningBlock
-      opening={ctx.workflowOpening}
-      environmentId={ctx.activeThreadEnvironmentId}
-      onOpenThread={(threadId, intent) =>
-        ctx.onOpenThread(ThreadId.make(threadId), undefined, intent)
-      }
-    />
-  ) : isThreadMoveMessage(row.message) ? (
-    <ThreadMovedRow
-      fromEnvironmentId={row.message.linkedSender?.environmentId ?? null}
-      toEnvironmentId={ctx.activeThreadEnvironmentId}
-    />
-  ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
-    <AutomationMessageRow row={row} />
-  ) : (
-    <UserTimelineRow row={row} />
+  if (
+    ctx.workflowOpening?.messageId !== row.message.id &&
+    !isThreadMoveMessage(row.message) &&
+    resolveUserMessagePresentation(row.message).attribution !== "automation"
+  ) {
+    return <UserTimelineRow row={row} note={note} />;
+  }
+  return (
+    <>
+      {ctx.workflowOpening?.messageId === row.message.id ? (
+        <WorkflowOpeningBlock
+          opening={ctx.workflowOpening}
+          environmentId={ctx.activeThreadEnvironmentId}
+          onOpenThread={(threadId, intent) =>
+            ctx.onOpenThread(ThreadId.make(threadId), undefined, intent)
+          }
+        />
+      ) : isThreadMoveMessage(row.message) ? (
+        <ThreadMovedRow
+          fromEnvironmentId={row.message.linkedSender?.environmentId ?? null}
+          toEnvironmentId={ctx.activeThreadEnvironmentId}
+        />
+      ) : (
+        <AutomationMessageRow row={row} />
+      )}
+      {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
+    </>
   );
 }
 
@@ -564,7 +580,13 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
   );
 }
 
-function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserTimelineRow({
+  row,
+  note,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  note: ReactNode;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
@@ -1260,15 +1282,25 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ) : null}
       </div>
       <UserMessageProjectedStatus row={row} />
-      {!folded || expanded ? (
+      {!folded || expanded || note ? (
         <div
           className={cn(
-            "flex w-full max-w-[80%] justify-end pe-1",
-            floatActions && "@min-[37rem]:hidden",
-            ACTIONS_REVEAL_CLASS_NAME,
+            "flex w-full max-w-[80%] min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1",
+            floatActions && !note && "@min-[37rem]:hidden",
           )}
         >
-          {messageActions}
+          {!folded || expanded ? (
+            <div
+              className={cn(
+                "flex shrink-0 justify-end",
+                floatActions && "@min-[37rem]:hidden",
+                ACTIONS_REVEAL_CLASS_NAME,
+              )}
+            >
+              {messageActions}
+            </div>
+          ) : null}
+          {note}
         </div>
       ) : null}
     </div>
