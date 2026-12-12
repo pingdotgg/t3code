@@ -2038,6 +2038,8 @@ interface ActiveTextSegment {
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
+  // Some snapshot of this message identity was emitted; survives reopening.
+  published?: boolean;
   finalAnswer?: boolean;
 }
 
@@ -4318,6 +4320,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const segment = textStreamFor(context, kind).current;
           if (segment === null) return;
           if (flushOf !== undefined && (segment !== flushOf || !segment.dirty)) return;
+          // Agents send bare newlines between tool calls; such a segment is not a message.
+          if (kind === "assistant" && !segment.published && segment.text.trim().length === 0)
+            return;
           yield* writeTextSegment(context, kind, segment, completed);
         }, textEmissionPermit.withPermit);
 
@@ -4331,6 +4336,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // opens and when it completes.
           const emitsNode = completed || !segment.emitted;
           segment.emitted = true;
+          segment.published = true;
           segment.dirty = false;
           // Read the text in the same step that clears `dirty`. Chunks keep
           // appending while this emission yields; each one marks the segment

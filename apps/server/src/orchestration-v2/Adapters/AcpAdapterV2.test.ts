@@ -1657,6 +1657,142 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.live("does not publish whitespace-only assistant text between tool calls", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-blank-" });
+      const statusPath = path.join(directory, "status.json");
+      const instanceId = ProviderInstanceId.make("acp-test-blank-segments");
+      const threadId = ThreadId.make("thread-acp-blank-segments");
+      const sessionId = "blank-segments-session";
+      const update = (sessionUpdate: Record<string, unknown>) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "session/update",
+          params: { sessionId, update: sessionUpdate },
+        },
+      });
+      const tool = (toolCallId: string) => [
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title: `Run ${toolCallId}`,
+          kind: "execute",
+          status: "in_progress",
+        }),
+        update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }),
+      ];
+      const text = (value: string) =>
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: value } });
+      // Antigravity emits a lone "\n" (later "\n\n\n") each time Gemini pauses for a
+      // background command or subagent wakeup, then resumes with the next tool call.
+      const transcript = yield* decodeAcpReplayTranscript(
+        {
+          provider: ACP_TEST_DRIVER,
+          protocol: "acp.ndjson-jsonrpc",
+          version: "1",
+          scenario: "blank-segments-between-tools",
+          entries: [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            ...tool("tool-1"),
+            text("\n"),
+            ...tool("tool-2"),
+            text("\n\n\n"),
+            ...tool("tool-3"),
+            text("Final answer"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+        } as never,
+        ACP_TEST_DRIVER,
+      );
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeAcpReplayRuntime({
+            transcript,
+            statusPath,
+            scriptPath: yield* bundledReplayAgentPath,
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            fileSystem,
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: directory,
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-blank-segments"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+        }),
+      );
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      const assistantTexts = new Map<string, string>();
+      for (const event of events) {
+        if (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message") {
+          assistantTexts.set(event.turnItem.id, event.turnItem.text);
+        }
+      }
+      assert.deepEqual([...assistantTexts.values()], ["Final answer"]);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.live.each(["details"] as const)(
     "fails the turn on an ACP v2 idle error with %s, settles its open tool, and accepts the next prompt",
     (details) =>
@@ -3142,6 +3278,18 @@ describe("AcpAdapterV2", () => {
       expected: [
         ["assistant_message", "fresh tail"],
         ["reasoning", "Thinking more"],
+      ],
+    },
+    {
+      label: "a published message is replaced with blank text",
+      steps: [
+        answer("answer", "Answer"),
+        thought("thought", "Thinking"),
+        agentMessage("answer", " "),
+      ],
+      expected: [
+        ["assistant_message", " "],
+        ["reasoning", "Thinking"],
       ],
     },
   ] satisfies ReadonlyArray<{
