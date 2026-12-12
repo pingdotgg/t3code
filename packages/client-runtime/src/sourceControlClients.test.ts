@@ -20,6 +20,15 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
     });
   });
 
+  it("reads an Entire trail's change as Entire's on entire.com", () => {
+    expect(parse("https://entire.io/gh/Acme/Web/-/trails/1070/changes/12")).toEqual({
+      host: "entire.com",
+      repository: "gh/acme/web",
+      number: 12,
+    });
+    expect(kindOf("https://entire.com/gh/acme/web/trails/12")).toBe("entire");
+  });
+
   it("reads a GitCafe pull request at its canonical /pull/ path and the older /pulls/ path", () => {
     for (const path of ["pull", "pulls"]) {
       const url = `https://git.cafe/PingDotGG/T3Code/${path}/23897`;
@@ -167,6 +176,12 @@ describe("sourceControlClients.isSameChangeRequest", () => {
 });
 
 describe("sourceControlClients.recognizeRemote", () => {
+  it("recognizes an Entire clone URL as Entire", () => {
+    expect(
+      sourceControlClients.recognizeRemote("entire://github.entire.example/gh/acme/web.git")?.kind,
+    ).toBe("entire");
+  });
+
   it("reads a remote no host claims as an unknown host, and a local path as no host", () => {
     expect(
       sourceControlClients.recognizeRemote("https://self-hosted.example.test:8443/group/repo.git"),
@@ -195,6 +210,7 @@ describe("sourceControlClients repository keys", () => {
       "git@ssh.dev.azure.com:v3/T3Tools/Platform/T3Code",
       "dev.azure.com/t3tools/platform/_git/t3code",
     ],
+    ["entire://aws-us-east-2.entire.io/gh/Acme/Web.git", "entire.com/gh/acme/web"],
   ])("keys %s as %s", (remote, key) => {
     expect(sourceControlClients.repositoryKeyFromRemote(remote)).toBe(key);
   });

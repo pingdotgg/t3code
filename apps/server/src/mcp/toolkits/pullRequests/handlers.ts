@@ -298,7 +298,7 @@ const forgeFailureReason = (
   depth = 0,
 ): { readonly reason?: SourceControlFailureReason } => {
   if (isPullRequestProviderError(error)) {
-    return error.reason === "failed" ? {} : { reason: error.reason };
+    return error.reason === "failed" || error.reason === "conflict" ? {} : { reason: error.reason };
   }
   if (isSourceControlProviderError(error) && error.reason !== undefined) {
     return { reason: error.reason };
