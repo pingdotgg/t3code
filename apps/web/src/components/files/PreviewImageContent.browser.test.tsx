@@ -44,16 +44,18 @@ it("cancels the pending image request when the preview closes", async () => {
   await session.send("Network.enable");
   await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-preview.png" }] });
   try {
-    const preview = <PreviewImageContent src="/pending-preview.png" name="pending-preview.png" />;
+    const preview = () => (
+      <PreviewImageContent src="/pending-preview.png" name="pending-preview.png" />
+    );
     // A render discarded before commit must not keep the same request alive.
     const Pending = lazy(() => Promise.withResolvers<never>().promise);
     await using screen = await render(
       <Suspense fallback={null}>
-        {preview}
+        {preview()}
         <Pending />
       </Suspense>,
     );
-    await screen.rerender(preview);
+    await screen.rerender(preview());
     await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
     const requestId = paused.mock.calls[0]![0].networkId;
     expect(requestId).toBeDefined();
