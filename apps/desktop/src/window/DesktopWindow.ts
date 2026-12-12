@@ -30,6 +30,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  MAC_COMMAND_RESET_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -51,6 +52,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import { makeMacCommandReleaseWatcher } from "./MacCommandRelease.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
@@ -971,10 +973,22 @@ export const make = Effect.gen(function* () {
         });
       });
     }
+    const macCommandRelease =
+      environment.platform === "darwin"
+        ? makeMacCommandReleaseWatcher(
+            () => {
+              if (!window.isDestroyed()) window.webContents.send(MAC_COMMAND_RESET_CHANNEL);
+            },
+            (cause) => runFork(logWindowWarning("could not read macOS Command state", { cause })),
+          )
+        : undefined;
+    if (macCommandRelease) window.on("blur", macCommandRelease.reset);
+
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
+      if (input.type === "keyDown" && input.key === "Meta") macCommandRelease?.start();
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
       window.webContents.setIgnoreMenuShortcuts(
         (environment.platform === "darwin" ? input.meta : input.control) &&
@@ -1119,6 +1133,7 @@ export const make = Effect.gen(function* () {
       },
     );
     window.webContents.on("render-process-gone", (_event, details) => {
+      macCommandRelease?.stop();
       closeThreadPopouts();
       const recoverable =
         details.reason === "crashed" ||
@@ -1214,6 +1229,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      macCommandRelease?.stop();
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
