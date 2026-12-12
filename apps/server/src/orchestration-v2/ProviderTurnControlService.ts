@@ -24,6 +24,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { delegatedCompletionProviderText } from "./delegatedTaskMessage.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -449,7 +450,7 @@ export const layer: Layer.Layer<
                 text: withMessageSenderNote(
                   message,
                   projectComposerContextForProvider({
-                    text: message.text,
+                    text: delegatedCompletionProviderText(loaded.session.value.driver, message),
                     records: message.context?.records ?? [],
                   }),
                 ),

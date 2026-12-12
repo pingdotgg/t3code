@@ -68,6 +68,7 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
+import { delegatedCompletionProviderText } from "./delegatedTaskMessage.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -1744,7 +1745,7 @@ export const layer: Layer.Layer<
       const messageText = withMessageSenderNote(
         providerMessage,
         projectComposerContextForProvider({
-          text: providerMessage.text,
+          text: delegatedCompletionProviderText(session.driver, providerMessage),
           records: providerMessage.context?.records ?? [],
         }),
       );

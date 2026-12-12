@@ -31,6 +31,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { delegatedCompletionProviderText } from "./delegatedTaskMessage.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
@@ -107,6 +108,32 @@ const makeGuard = Effect.fnUntraced(function* () {
 });
 
 describe("ProviderContinuationService", () => {
+  it("points Codex at task_status instead of resending long delegated reports", () => {
+    const report = "Reviewed the change. Findings follow.\n".repeat(40);
+    const taskIds = [NodeId.make("node:task-review"), NodeId.make("node:task-tests")];
+    const text = taskIds
+      .map(
+        (id) =>
+          `Delegated task ${id} (Review) in child thread thread:${id} [completed]:\n${report}`,
+      )
+      .join("\n\n");
+    const wake = {
+      text,
+      delegatedCompletion: { parentRunId: RunId.make("run:parent"), generation: 1, taskIds },
+    };
+    const codexText = delegatedCompletionProviderText(driver, wake);
+    for (const id of taskIds) assert.include(codexText, id);
+    assert.include(codexText, "task_status");
+    assert.notInclude(codexText, "Findings follow");
+    assert.equal(delegatedCompletionProviderText(driver, { text }), text);
+    assert.equal(
+      delegatedCompletionProviderText(ProviderDriverKind.make("claudeAgent"), wake),
+      text,
+    );
+    const short = { ...wake, text: "Both delegated tasks finished." };
+    assert.equal(delegatedCompletionProviderText(driver, short), short.text);
+  });
+
   it.effect("delivers a message_text wake as a real prompt, not a buffered wake", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);
