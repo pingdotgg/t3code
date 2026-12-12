@@ -137,6 +137,45 @@ function threadCreatedEvent(
   });
 }
 
+// A Codex thread that inherited its reasoning effort had no option for a step-down to update,
+// so every later turn sent the effort OpenAI had just rejected.
+it.effect("adds an option the agent changed that the thread only inherited", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const threadEvent = yield* threadCreatedEvent(now);
+    yield* eventSink.write({ events: [threadEvent] });
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: modelSelection.instanceId,
+      threadId: threadEvent.threadId,
+    });
+    const report = (to: string) =>
+      ingestor.ingestNormalized({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId: threadEvent.threadId,
+        event: {
+          type: "thread_model_selection.updated",
+          driver: CODEX_DRIVER,
+          threadId: threadEvent.threadId,
+          instanceId: modelSelection.instanceId,
+          changes: [{ id: "reasoningEffort", to }],
+        },
+      });
+    const [stepped] = yield* report("max");
+    assert.deepEqual(
+      stepped?.event.type === "thread.model-selection-updated"
+        ? stepped.event.payload.modelSelection
+        : null,
+      { ...modelSelection, options: [{ id: "reasoningEffort", value: "max" }] },
+    );
+    // The thread now holds its own effort, like a newer pick, which such a report never replaces.
+    assert.deepEqual(yield* report("high"), []);
+  }).pipe(Effect.provide(makeLayerTest(layerTestEventSink))),
+);
+
 // OpenCode's usage is never polled while healthy, so a reading taken before its limit hit
 // kept routing children to it.
 it.effect("re-reads OpenCode usage after a turn that did not hit a usage limit", () =>
