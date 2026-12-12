@@ -7,7 +7,7 @@ const TRAY_HOST_SERVICE_NAMES = [
   "org.ayatana.indicator.application",
 ] as const;
 
-export function linuxSystemTrayHostIsRegistered(names: ReadonlyArray<string>): boolean {
+function linuxSystemTrayHostIsRegistered(names: ReadonlyArray<string>): boolean {
   return TRAY_HOST_SERVICE_NAMES.some((name) => names.includes(name));
 }
 
