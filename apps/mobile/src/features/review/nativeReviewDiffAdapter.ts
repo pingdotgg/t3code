@@ -1,5 +1,6 @@
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
 import { diffChangeMarker, findDiffExcerpt } from "@t3tools/shared/diffExcerpt";
+import { isFileReviewSectionId } from "@t3tools/shared/reviewCommentFormat";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";
@@ -36,9 +37,17 @@ const LONE_FILE_HEADER =
 export const NATIVE_REVIEW_DIFF_CONTENT_WIDTH = 2_800;
 
 export function buildNativeReviewSnippetRows(
-  comment: Pick<ReviewInlineComment, "id" | "diff" | "fenceLanguage">,
+  comment: Pick<ReviewInlineComment, "id" | "diff" | "fenceLanguage"> & {
+    readonly sectionId?: string;
+  },
 ): NativeReviewDiffRow[] {
-  if ((comment.fenceLanguage ?? "diff") !== "diff" || !comment.diff.trim()) return [];
+  if (
+    (comment.sectionId && isFileReviewSectionId(comment.sectionId)) ||
+    (comment.fenceLanguage ?? "diff") !== "diff" ||
+    !comment.diff.trim()
+  ) {
+    return [];
+  }
   const lines = comment.diff.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
   // A file header is a `--- ` line followed by `+++ `, or one shaped like a header on its own.
   // Any other `--- ` or `+++ ` line is a changed `-- ` or `++ ` line.
@@ -61,7 +70,7 @@ export function reviewCommentDiffText(diff: string): string {
 }
 
 export function buildReviewCommentPatch(comment: ReviewInlineComment): string {
-  if ((comment.fenceLanguage ?? "diff") !== "diff") {
+  if (isFileReviewSectionId(comment.sectionId) || (comment.fenceLanguage ?? "diff") !== "diff") {
     return "";
   }
   if (!comment.diff.trim()) {
