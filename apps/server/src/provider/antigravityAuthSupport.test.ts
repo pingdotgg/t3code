@@ -462,6 +462,33 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
+    "replaces a stray file where a skill directory link belongs",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const configSkills = path.join(userHome, ".gemini", "config", "skills");
+        const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
+        const configLink = path.join(profileDirectory, "config", "skills");
+        const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
+        yield* fs.makeDirectory(configSkills, { recursive: true });
+        yield* fs.makeDirectory(cliSkills, { recursive: true });
+        yield* fs.makeDirectory(path.dirname(configLink), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(cliLink), { recursive: true });
+        // A Cygwin-style fake symlink, as left by tools without native symlink support.
+        yield* fs.writeFileString(configLink, `!<symlink>\uFEFF${configSkills}\0`);
+        yield* fs.writeFileString(cliLink, "");
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(configLink)).toBe(configSkills);
+        expect(yield* fs.readLink(cliLink)).toBe(cliSkills);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
     "links the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {

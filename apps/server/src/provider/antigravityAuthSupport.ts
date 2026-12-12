@@ -353,11 +353,13 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
         // An empty folder or file is the harness's placeholder from a launch without the link
         // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
+        // A file where a folder link belongs is a broken placeholder, such as a Cygwin-style fake symlink.
         Effect.catch((error) =>
           Effect.tryPromise({
             try: async () => {
               const info = await NodeFSP.lstat(link);
-              if (info.isFile() && info.size === 0) return NodeFSP.unlink(link);
+              if (info.isFile() && (info.size === 0 || type !== "file"))
+                return NodeFSP.unlink(link);
               return NodeFSP.rmdir(link);
             },
             catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
