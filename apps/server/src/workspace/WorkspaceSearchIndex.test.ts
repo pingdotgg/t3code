@@ -18,6 +18,41 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it.live("keeps leading file filters in case-insensitive regex searches", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-filters-" });
+    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
+    yield* fileSystem.makeDirectory(path.join(cwd, "other"));
+    yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "src/api.ts"), "fetch('/API/Users')\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/app.ts"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), "HELLO\n");
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (query: string) =>
+      searchIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: true,
+      });
+    const paths = (query: string) =>
+      search(query).pipe(
+        Effect.map((result) => result.matches.map((match) => match.path).toSorted()),
+      );
+
+    expect(yield* paths("src/ hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
+    expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
+    expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
+    expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("answers content searches with git grep while a slow content index builds", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
