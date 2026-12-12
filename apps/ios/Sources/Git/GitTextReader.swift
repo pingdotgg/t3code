@@ -91,7 +91,7 @@ final class GitTextReader: OutputReaderController {
             UIAccessibility.post(notification: .announcement, argument: String(localized: "Updated from the server."))
         }
         updateTitle(offline: workspace != nil && diff?.liveBranch == nil)
-        remember()
+        rememberToolPosition()
     }
 
     func unavailable(_ message: String, reason: String? = nil) {
@@ -110,11 +110,6 @@ final class GitTextReader: OutputReaderController {
         updateTitle(offline: true)
     }
 
-    private func remember() {
-        guard let tools = navigationController as? ThreadTools, tools.topViewController === self else { return }
-        tools.activeSource?.workspace?.rememberTool()
-    }
-
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { resumeUpdates() }
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { resumeUpdates() }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -122,7 +117,7 @@ final class GitTextReader: OutputReaderController {
     }
 
     private func resumeUpdates() {
-        remember()
+        rememberToolPosition()
         diff?.refreshIfNeeded()
     }
 

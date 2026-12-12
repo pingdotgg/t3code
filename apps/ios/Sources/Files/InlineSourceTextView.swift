@@ -322,11 +322,13 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     var readingLocation: (line: Int?, scroll: SourceScroll?) {
         if isEditable, let selectedLine { return (selectedLine, nil) }
-        if let followedSelection, followedSelection.range == selectedRange, let selectedLine {
-            let column = selectedRange.location - lineStart(selectedLine)
+        if followedSelection?.range == selectedRange || (followsMatch && match == selectedRange) {
+            let line = selectedLine
+            let column = selectedRange.location - (line.map(lineStart) ?? 0)
             let x = pannedLink ? columns?.contentOffset.x : nil
-            return (selectedLine, SourceScroll(column: column, distance: followedSelection.distance ?? 0,
-                                                horizontalOffset: x, view: .linked, lineDigest: digest(ofLine: selectedLine)))
+            let distance = followsMatch ? readingPage.height / 3 : followedSelection?.distance ?? 0
+            return (line, SourceScroll(column: column, distance: distance, horizontalOffset: x,
+                                       view: .linked, lineDigest: line.flatMap(digest(ofLine:))))
         }
         guard hasText, let position = sourcePosition else { return (nil, nil) }
         let line = lineStarts.isEmpty ? nil : firstLine(after: position.anchor)

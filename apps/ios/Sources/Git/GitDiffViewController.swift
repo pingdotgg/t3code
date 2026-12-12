@@ -4,7 +4,8 @@ struct GitDiffBookmark: Codable, Sendable {
     struct Position: Codable, Sendable {
         let line: Int
         let deletion: Bool
-        let fraction: CGFloat
+        // A Find result stays centered even if the reader reopens at a different height.
+        let fraction: CGFloat?
     }
 
     struct Text: Codable, Sendable {
@@ -31,7 +32,7 @@ struct GitDiffBookmark: Codable, Sendable {
     var position: Position?
     var horizontalOffset: CGFloat?
 
-    func readingPosition(in files: [GitPatch]) -> (row: Int, fraction: CGFloat)? {
+    func readingPosition(in files: [GitPatch]) -> (row: Int, fraction: CGFloat?)? {
         guard let position, files.count == 1, let file = files.first, !file.isPartial,
               file.path.utf8.elementsEqual((version?.path ?? path).utf8),
               let row = file.lines.firstIndex(where: {
@@ -97,6 +98,12 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         guard let file = files.first else { return saved }
         guard files.count == 1, !file.isPartial, file.path.utf8.elementsEqual((saved.version?.path ?? saved.path).utf8) else { return nil }
         saved.horizontalOffset = columns.contentOffset.x > 0 ? columns.contentOffset.x : nil
+        if let search = columns.search, search.following, let hit = search.hit,
+           file.lines.indices.contains(hit.path.row), let number = file.lines[hit.path.row].number,
+           tableView.rectForRow(at: hit.path).height <= tableView.bounds.inset(by: tableView.adjustedContentInset).height {
+            saved.position = .init(line: number, deletion: file.lines[hit.path.row].kind == .deletion, fraction: nil)
+            return saved
+        }
         saved.position = columns.readingPosition.flatMap { anchor in
             guard file.lines.indices.contains(anchor.index.row),
                   let row = file.lines[anchor.index.row...].first(where: { $0.number != nil }),
@@ -107,9 +114,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     private func rememberDiff() {
-        guard bookmark != nil, let tools = navigationController as? ThreadTools,
-              tools.topViewController === self else { return }
-        tools.activeSource?.workspace?.rememberTool()
+        if bookmark != nil { rememberToolPosition() }
     }
 
     private(set) var task: Task<Void, Never>?
@@ -397,6 +402,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             showText(source, lines: file.lines, title: file.path, revision: revisionLabel, find: true)
         } else {
             columns.find(in: files)
+            columns.search?.onReveal = { [weak self] in self?.rememberDiff() }
         }
     }
 
@@ -1148,9 +1154,10 @@ final class DiffColumns: CodeColumns {
         return nil
     }
 
-    func restore(_ index: IndexPath, fraction: CGFloat) {
-        table.scrollToRow(at: index, at: .top, animated: false)
+    func restore(_ index: IndexPath, fraction: CGFloat?) {
+        table.scrollToRow(at: index, at: fraction == nil ? .middle : .top, animated: false)
         table.layoutIfNeeded()
+        guard let fraction else { return }
         let bottom = table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom
         let offset = table.rectForRow(at: index).height * fraction
         table.contentOffset.y += min(offset, max(0, bottom - table.contentOffset.y))

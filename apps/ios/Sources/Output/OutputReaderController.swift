@@ -295,6 +295,7 @@ class OutputReaderController: UIViewController, UITextViewDelegate {
         view.addSubview(viewport)
         view.addSubview(find)
         text.searchBar = find
+        find.onReveal = { [weak self] in self?.rememberToolPosition() }
         viewport.translatesAutoresizingMaskIntoConstraints = false
         // Before the view joins a window, the keyboard guide has no position.
         let fill = viewport.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)

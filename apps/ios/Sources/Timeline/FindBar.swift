@@ -20,6 +20,7 @@ class FindBar: UIView, UITextFieldDelegate {
     }
     var showsPart: Bool { false }
     var onVisibilityChange: ((Bool) -> Void)?
+    var onReveal: (() -> Void)?
 
     static func configure(_ field: UITextField, placeholder: String) {
         field.textColor = .appText

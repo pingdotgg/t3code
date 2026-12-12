@@ -217,6 +217,7 @@ final class ToolFindBar: FindBar {
         if let matches, matches.count > 0 {
             let result = matches[current]
             text.showMatch(result, follow: revealResult)
+            if revealResult { onReveal?() }
             part = matchDetail?(result) ?? parts?.title(at: result.location)
         }
         showCount(index: current + 1, total: matches?.count ?? 0, part: part, searching: searching != nil)

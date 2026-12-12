@@ -20,6 +20,11 @@ extension UIViewController {
         return nil
     }
 
+    func rememberToolPosition() {
+        guard let tools = navigationController as? ThreadTools, tools.topViewController === self else { return }
+        tools.activeSource?.workspace?.rememberTool()
+    }
+
     func presentWorkspaceSheet(_ root: UIViewController, completion: (() -> Void)? = nil) {
         let navigation = HorizontalNavigation(rootViewController: root)
         if root is PaneTextForm { navigation.sheetPresentationController?.detents = [.medium(), .large()] }

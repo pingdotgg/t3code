@@ -139,6 +139,9 @@ final class GitDiffFind: FindBar {
         if let hit { columns?.cell(at: hit.path)?.showMatch(nil) }
         hit = text.hit(matches[current])
         if let hit { columns?.cell(at: hit.path)?.showMatch(hit.range) }
-        if following { columns?.revealMatch() }
+        if following, hit != nil {
+            columns?.revealMatch()
+            onReveal?()
+        }
     }
 }

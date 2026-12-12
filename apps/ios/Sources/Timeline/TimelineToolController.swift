@@ -218,15 +218,10 @@ final class TimelineToolController: OutputReaderController {
         pause()
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { rememberOutput() }
-    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { rememberOutput() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { rememberToolPosition() }
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { rememberToolPosition() }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { rememberOutput() }
-    }
-
-    private func rememberOutput() {
-        guard let tools = navigationController as? ThreadTools, tools.topViewController === self else { return }
-        tools.activeSource?.workspace?.rememberTool()
+        if !decelerate { rememberToolPosition() }
     }
 
     override func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {

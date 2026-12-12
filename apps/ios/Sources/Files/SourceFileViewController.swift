@@ -415,6 +415,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         view.addSubview(search)
         text.searchBar = search
         search.replacementOwner = self
+        search.onReveal = { [weak self] in self?.rememberToolPosition() }
         search.onReplacementError = { [weak self] message in
             // A replacement error must leave any recovery or conflict notice available.
             guard let self else { return }
@@ -1694,7 +1695,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func finishedReadingScroll() {
         text.rememberReadingPosition()
-        (navigationController as? ThreadTools)?.activeSource?.workspace?.rememberTool()
+        rememberToolPosition()
         if needsRecovery { persist() }
         refreshChangedFile()
     }
