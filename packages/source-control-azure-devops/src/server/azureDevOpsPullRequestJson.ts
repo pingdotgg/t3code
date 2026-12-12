@@ -13,7 +13,10 @@ import type {
   PullRequestLabel,
   PullRequestMergeMethod,
   PullRequestMergeability,
+  PullRequestOverviewThread,
+  PullRequestReviewThread,
   PullRequestState,
+  PullRequestThreadComment,
 } from "@t3tools/contracts";
 import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
@@ -77,11 +80,23 @@ const RawPullRequestSchema = Schema.Struct({
   ),
 });
 
+const RawFilePositionSchema = Schema.optional(
+  Schema.NullOr(Schema.Struct({ line: Schema.optional(Schema.NullOr(Schema.Int)) })),
+);
+
 const RawThreadSchema = Schema.Struct({
   id: Schema.Int,
   isDeleted: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  status: Schema.optional(Schema.NullOr(Schema.String)),
   threadContext: Schema.optional(
-    Schema.NullOr(Schema.Struct({ filePath: Schema.optional(Schema.NullOr(Schema.String)) })),
+    Schema.NullOr(
+      Schema.Struct({
+        filePath: Schema.optional(Schema.NullOr(Schema.String)),
+        /** `right` is the file after the change and `left` the file before it. */
+        rightFileStart: RawFilePositionSchema,
+        leftFileStart: RawFilePositionSchema,
+      }),
+    ),
   ),
   comments: Schema.optional(
     Schema.NullOr(
@@ -349,20 +364,51 @@ export function decodeLabelsJson(
   );
 }
 
+/** The statuses Azure closes a thread with. `active` and `pending` leave it open. */
+const RESOLVED_THREAD_STATUSES = new Set(["fixed", "wontfix", "closed", "bydesign"]);
+/** A thread without one of these (`unknown` or none) has no status to resolve. */
+const THREAD_STATUSES = new Set(["active", "pending", ...RESOLVED_THREAD_STATUSES]);
+
+export interface AzureDevOpsThreads {
+  readonly comments: ReadonlyArray<PullRequestComment>;
+  readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
+  readonly overviewThreads: ReadonlyArray<PullRequestOverviewThread>;
+}
+
+/** A thread with neither end on a line is pinned to the file as a whole. */
+function toThreadAnchor(
+  context: Schema.Schema.Type<typeof RawThreadSchema>["threadContext"],
+): Pick<PullRequestReviewThread, "line" | "side"> {
+  const right = context?.rightFileStart?.line ?? 0;
+  if (right > 0) return { line: right, side: "right" };
+  const left = context?.leftFileStart?.line ?? 0;
+  if (left > 0) return { line: left, side: "left" };
+  return { line: null, side: "right" };
+}
+
+/**
+ * Every remark in order, and each file thread once more as a whole for the diff. Azure states a
+ * file thread's line on the push named in `trackedTo`; read without one, the line is wherever the
+ * thread was written, which a later push may have moved, so it keeps no line.
+ */
 export function decodeThreadsJson(
   raw: string,
-): Result.Result<ReadonlyArray<PullRequestComment>, DecodeFailure> {
+  trackedTo?: number,
+): Result.Result<AzureDevOpsThreads, DecodeFailure> {
   const decoded = decodeThreadPage(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
   const comments: PullRequestComment[] = [];
+  const reviewThreads: PullRequestReviewThread[] = [];
+  const overviewThreads: PullRequestOverviewThread[] = [];
   for (const entry of decoded.success.value) {
     const decodedThread = decodeThreadEntry(entry);
     if (Exit.isFailure(decodedThread)) continue;
     const thread = decodedThread.value;
     if (thread.isDeleted === true) continue;
     const path = toRepositoryPath(thread.threadContext?.filePath);
+    const threadComments: PullRequestThreadComment[] = [];
     for (const comment of thread.comments ?? []) {
       const publishedDate = trimmed(comment.publishedDate);
       if (
@@ -373,21 +419,54 @@ export function decodeThreadsJson(
       ) {
         continue;
       }
-      comments.push({
+      const remark = {
         id: `${thread.id}:${comment.id ?? 0}`,
-        kind: path === null ? "issue-comment" : "review-comment",
         author: toActor(comment.author),
         body: comment.content ?? "",
         createdAt: publishedDate,
         url: null,
+      };
+      threadComments.push(remark);
+      comments.push({
+        ...remark,
+        kind: path === null ? "issue-comment" : "review-comment",
         path,
         reviewState: null,
       });
     }
+    if (threadComments.length === 0) continue;
+    const status = thread.status?.trim().toLowerCase() ?? "";
+    const isResolved = RESOLVED_THREAD_STATUSES.has(status);
+    if (path === null) {
+      if (!THREAD_STATUSES.has(status)) continue;
+      overviewThreads.push({
+        id: String(thread.id),
+        path: null,
+        line: null,
+        side: "right",
+        isResolved,
+        isOutdated: false,
+        comments: threadComments,
+      });
+      continue;
+    }
+    reviewThreads.push({
+      id: String(thread.id),
+      path,
+      ...(trackedTo !== undefined
+        ? toThreadAnchor(thread.threadContext)
+        : { line: null, side: "right" as const }),
+      isResolved,
+      // Azure states no such thing about a thread, so each is shown against the line it names.
+      isOutdated: false,
+      comments: threadComments,
+    });
   }
-  return Result.succeed(
-    comments.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
-  );
+  return Result.succeed({
+    comments: comments.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
+    reviewThreads,
+    overviewThreads,
+  });
 }
 
 type RawPolicyEvaluation = typeof RawPolicyEvaluationSchema.Type;
