@@ -168,6 +168,10 @@ describe("ANSI-C byte escapes", () => {
     ["bash -c $'caf\\xc3\\xa9 --version'", "café", "café --version"],
     ["bash -c $'caf\\303\\251 --version'", "café", "café --version"],
     ["bash -c $'echo \\xef\\xbb\\xbfhi'", "echo", "echo \uFEFFhi"],
+    ["bash -c $'caf\\u00e9 --version'", "caf\u00E9", "caf\u00E9 --version"],
+    ["bash -c $'git\\u0020status'", "git", "git status"],
+    ["bash -c $'\\U0001F600 x'", "\uD83D\uDE00", "\uD83D\uDE00 x"],
+    ["bash -c $'echo \\UFFFFFFFF'", "echo", "echo \\UFFFFFFFF"],
   ])("decodes %j as UTF-8", (input, program, display) => {
     expect([commandProgramName(input), commandDisplayText(input)]).toEqual([program, display]);
   });
