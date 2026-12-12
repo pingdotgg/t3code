@@ -322,6 +322,7 @@ function accumulateRecord(
 
 export interface AggregateResult {
   readonly buckets: readonly UsageBucket[];
+  readonly sourceSessionCounts: ReadonlyMap<string, ReadonlyMap<string, number>>;
   readonly duplicatesDropped: number;
   readonly outOfWindow: number;
 }
@@ -410,6 +411,7 @@ interface Contribution {
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
   readonly #seen = new Map<string, Contribution>();
+  readonly #supersededKeys = new Set<string>();
   readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
@@ -441,6 +443,15 @@ export class UsageAggregator {
   }
 
   add(input: UsageRecord, sourcePath?: string): boolean {
+    // A completed fallback replaces provisional snapshots even when its serving model is filtered out.
+    if (input.supersedesDedupeKey !== undefined) {
+      this.#supersededKeys.add(input.supersedesDedupeKey);
+      if (this.#seen.delete(input.supersedesDedupeKey)) this.#duplicatesDropped += 1;
+    }
+    if (input.dedupeKey !== null && this.#supersededKeys.has(input.dedupeKey)) {
+      this.#duplicatesDropped += 1;
+      return false;
+    }
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
@@ -465,7 +476,6 @@ export class UsageAggregator {
     }
     // Keyed usage is counted in finish(), once all its copies are merged.
     if (record.dedupeKey === null) this.#accumulate(bucket, record);
-    if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
     return true;
   }
 
@@ -536,6 +546,7 @@ export class UsageAggregator {
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
+    if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
     accumulateRecord(bucket, record, this.#options.rates, this.#options.priceOverrides);
   }
 
@@ -601,13 +612,27 @@ export class UsageAggregator {
       if (bucket !== null) this.#accumulate(bucket, record);
     }
     this.#seen.clear();
+    this.#supersededKeys.clear();
     const buckets: UsageBucket[] = [];
+    const sourceSessions = new Map<string, Map<string, Set<string>>>();
     for (const [key, bucket] of this.#buckets) {
+      if (bucket.records === 0) continue;
       const [day = "", hourStart = "", provider = ""] = key.split("\u0000", 3);
       const modelStart = day.length + hourStart.length + provider.length + 3;
       const sourceSeparator = key.lastIndexOf("\u0000");
       const model = key.slice(modelStart, sourceSeparator);
       const sourcePath = key.slice(sourceSeparator + 1);
+      let providerSources = sourceSessions.get(provider);
+      if (providerSources === undefined) {
+        providerSources = new Map();
+        sourceSessions.set(provider, providerSources);
+      }
+      let sessions = providerSources.get(sourcePath);
+      if (sessions === undefined) {
+        sessions = new Set();
+        providerSources.set(sourcePath, sessions);
+      }
+      for (const sessionId of bucket.sessions) sessions.add(sessionId);
       const category = bucket.categoryCostUsd;
       const fastCostUsd = roundUsd(bucket.fastCostUsd);
       const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
@@ -651,6 +676,12 @@ export class UsageAggregator {
 
     return {
       buckets,
+      sourceSessionCounts: new Map(
+        [...sourceSessions].map(([provider, paths]) => [
+          provider,
+          new Map([...paths].map(([path, sessions]) => [path, sessions.size])),
+        ]),
+      ),
       duplicatesDropped: this.#duplicatesDropped,
       outOfWindow: this.#outOfWindow,
     };
