@@ -12,11 +12,13 @@ export type ImageWorkerTask =
       mimeType: string;
       quality: number;
     }
-  | { kind: "fit"; file: Blob; mimeType: string; quality: number };
+  | { kind: "fit"; file: Blob; mimeType: string; quality: number }
+  | { kind: "decode"; file: Blob };
 
 export interface ImageWorkerResults {
   encode: Blob | null;
   fit: { blob: Blob; imageSize: ImageSize } | null;
+  decode: boolean;
 }
 
 export type ImageWorkerResponse =
@@ -44,6 +46,11 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
       return encodeBitmap(task);
     case "fit":
       return fitImageToMaxEdge(task.file, task.mimeType, task.quality, encodeCanvasOnThisThread);
+    case "decode":
+      return createImageBitmap(task.file).then(
+        (bitmap) => (bitmap.close(), true),
+        () => false,
+      );
   }
 }
 

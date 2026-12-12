@@ -40,4 +40,24 @@ describe("prepareImageForAttachment", () => {
       }
     },
   );
+
+  it("rejects a PNG whose header reads but whose data fails to decode, as apps/web (#53877)", async () => {
+    vi.stubGlobal("createImageBitmap", async () => {
+      throw new Error("The source image could not be decoded.");
+    });
+    try {
+      // A PNG signature and IHDR for 800x600, cut off before any image data.
+      const header = new Uint8Array([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0,
+        0x03, 0x20, 0, 0, 0x02, 0x58, 8, 6, 0, 0, 0,
+      ]);
+      const truncated = new File([header], "shot.png", { type: "image/png" });
+      assert.deepStrictEqual(await prepareImageForAttachment(truncated, 10 * 1024 * 1024), {
+        ok: false,
+        reason: "unreadable",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
