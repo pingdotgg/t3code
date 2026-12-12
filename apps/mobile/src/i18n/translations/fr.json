@@ -14194,5 +14194,6 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "280d8b28ae234677": "Microsoft reçoit le texte lu via cet environnement. Aucune clé API n’est requise."
 }

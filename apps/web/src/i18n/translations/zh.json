@@ -21843,5 +21843,12 @@
   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
   "4dfea773d58f15a8": ["输入：", ["tokens"]],
   "a9de1f058a7e1f55": ["输出：", ["tokens"]],
-  "eaf3beb8101eccd9": "未选择任何选项"
+  "eaf3beb8101eccd9": "未选择任何选项",
+  "280d8b28ae234677": "通过此环境朗读的文本会发送给 Microsoft。无需 API 密钥。",
+  "906e30ea45609468": [
+    ["provider"],
+    "，通过 ",
+    ["environment"],
+    ". 通过此环境朗读的文本会发送给 Microsoft。无需 API 密钥。"
+  ]
 }

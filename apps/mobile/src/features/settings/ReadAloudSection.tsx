@@ -43,6 +43,43 @@ import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "../read-aloud/playback";
 import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 
+function EdgeChoice({
+  environmentId,
+  selected,
+  onPress,
+}: {
+  environmentId: EnvironmentId;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const gt = useGT();
+  const prepared = Option.getOrNull(usePreparedConnection(environmentId));
+  const [supportedConnection, setSupportedConnection] = useState<typeof prepared>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Older servers reject the Edge catalog request.
+  useEffect(() => {
+    if (!prepared) return;
+    const abort = new AbortController();
+    void runSpeech(getSpeechSynthesisModels(prepared, "edge"), abort.signal).then(
+      () => {
+        if (!abort.signal.aborted) setSupportedConnection(prepared);
+      },
+      () => {
+        if (!abort.signal.aborted) setSupportedConnection(null);
+      },
+    );
+    return () => abort.abort();
+  }, [prepared]);
+  if (!prepared || supportedConnection !== prepared) return null;
+  return (
+    <ListChoiceRow
+      label={READ_ALOUD_LABELS.edge}
+      description={gt`Microsoft receives the text played through this environment. No API key is required.`}
+      selected={selected}
+      onPress={onPress}
+    />
+  );
+}
+
 export function ReadAloudSection() {
   const gt = useGT();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
@@ -121,7 +158,7 @@ export function ReadAloudSection() {
     if (!prepared || settings.provider === "system" || settings.provider === "off") return;
     const abort = new AbortController();
     const keys =
-      settings.provider === "local"
+      settings.provider === "local" || settings.provider === "edge"
         ? null
         : runSpeech(getCloudSpeechKeys(prepared), abort.signal).catch(() => null);
     void Promise.all([
@@ -550,6 +587,23 @@ export function ReadAloudSection() {
                     key={environment.environmentId}
                     title={gt`Cloud via ${{ environment: environment.label }}`}
                   >
+                    <EdgeChoice
+                      key="edge"
+                      environmentId={environment.environmentId}
+                      selected={
+                        settings.provider === "edge" &&
+                        settings.environmentId === environment.environmentId
+                      }
+                      onPress={() => {
+                        change({
+                          provider: "edge",
+                          environmentId: environment.environmentId,
+                          model: "",
+                          voice: "",
+                        });
+                        setSheet(null);
+                      }}
+                    />
                     {CloudSpeechSynthesisProvider.literals.map((provider) => (
                       <ListChoiceRow
                         key={provider}

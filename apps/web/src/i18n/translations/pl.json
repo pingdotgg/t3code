@@ -25072,5 +25072,12 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "280d8b28ae234677": "Microsoft otrzymuje tekst odczytywany za pośrednictwem tego środowiska. Klucz API nie jest wymagany.",
+  "906e30ea45609468": [
+    ["provider"],
+    " przez ",
+    ["environment"],
+    ". Microsoft otrzymuje tekst odczytywany za pośrednictwem tego środowiska. Klucz API nie jest wymagany."
+  ]
 }

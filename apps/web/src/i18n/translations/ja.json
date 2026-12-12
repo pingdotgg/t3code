@@ -22387,5 +22387,12 @@
   "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
   "4dfea773d58f15a8": ["入力: ", ["tokens"]],
   "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
-  "eaf3beb8101eccd9": "選択なし"
+  "eaf3beb8101eccd9": "選択なし",
+  "280d8b28ae234677": "この環境で読み上げるテキストは Microsoft に送信されます。API キーは不要です。",
+  "906e30ea45609468": [
+    ["provider"],
+    " 経由 ",
+    ["environment"],
+    ". この環境で読み上げるテキストは Microsoft に送信されます。API キーは不要です。"
+  ]
 }

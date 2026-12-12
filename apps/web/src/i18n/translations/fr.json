@@ -23533,5 +23533,12 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "280d8b28ae234677": "Microsoft reçoit le texte lu via cet environnement. Aucune clé API n’est requise.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". Microsoft reçoit le texte lu via cet environnement. Aucune clé API n’est requise."
+  ]
 }
