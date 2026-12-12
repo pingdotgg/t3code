@@ -180,6 +180,14 @@ function extractTriggerAccessibility(
   return acc;
 }
 
+export function hasVisibleMenuActions(actions: ReadonlyArray<MenuAction>): boolean {
+  return actions.some((action) => {
+    if (action.attributes?.hidden) return false;
+    if (action.subactions !== undefined) return hasVisibleMenuActions(action.subactions);
+    return true;
+  });
+}
+
 export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
   const [anchor, setAnchor] = useState<AnchorSnapshot | null>(null);
@@ -222,6 +230,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   }
 
   const open = () => {
+    if (!hasVisibleMenuActions(props.actions)) return;
     anchorNode?.measureInWindow((x, y, width, height) => {
       setAnchor({ x, y, width, height, keyboardWasVisible: keyboardVisible });
     });
