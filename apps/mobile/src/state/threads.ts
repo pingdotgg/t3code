@@ -14,6 +14,10 @@ import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { msg } from "gt-react-native";
+import { m } from "../i18n/messages";
+import * as Dialog from "../components/ui/Dialog";
+import { orchestrationEnvironment } from "./orchestration";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -40,6 +44,18 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
+  ({ environmentId, message, retry }) =>
+    Dialog.confirm({
+      title: m(msg("Threads")),
+      message,
+      confirmText: m(msg("Retry")),
+      onConfirm: async () => {
+        await retry();
+        appAtomRegistry.refresh(
+          orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }),
+        );
+      },
+    }),
 );
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(

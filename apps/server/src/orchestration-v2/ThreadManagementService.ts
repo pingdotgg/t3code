@@ -63,6 +63,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -579,6 +580,18 @@ export interface ThreadManagementServiceShape {
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  readonly cascadeSubagentLifecycle: (input: {
+    readonly effectId: string;
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly operation: "thread.archive" | "thread.unarchive";
+    readonly sideChat?: EffectOutbox.EmbeddedSideChatCascade | undefined;
+  }) => Effect.Effect<
+    void,
+    | Orchestrator.OrchestratorV2Error
+    | CommandReceiptStore.CommandReceiptStoreV2Error
+    | EffectOutbox.EffectOutboxError
+  >;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
@@ -860,7 +873,38 @@ const make = Effect.gen(function* () {
     ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
+      Effect.tap((result) => cascadeBeforeReply(result)),
     );
+
+  // Clients read archive snapshots as soon as this returns; the outbox effect only backs it up.
+  const cascadeBeforeReply = Effect.fn("ThreadManagementService.cascadeBeforeReply")(function* (
+    result: Orchestrator.OrchestratorV2DispatchResult,
+  ) {
+    if (!result.subagentCascades?.length) return;
+    const [, failures] = yield* Effect.partition(
+      result.subagentCascades,
+      ({ id, commandId, threadId, request }) =>
+        cascadeSubagentLifecycle({
+          effectId: id,
+          commandId,
+          threadId,
+          operation: request.operation,
+          sideChat: request.sideChat,
+        }).pipe(
+          Effect.provideService(DispatchModeLimit, request.limit),
+          Effect.mapError(
+            (cause) =>
+              new Orchestrator.OrchestratorCascadePendingError({
+                commandId,
+                commandType: request.operation,
+                sequence: result.sequence,
+                cause,
+              }),
+          ),
+        ),
+    );
+    if (failures[0]) return yield* failures[0];
+  });
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
     input,
@@ -2125,6 +2169,128 @@ const make = Effect.gen(function* () {
     if (failures[0] !== undefined) return yield* failures[0];
   });
 
+  const cascadeSubagentLifecycle: ThreadManagementServiceShape["cascadeSubagentLifecycle"] =
+    Effect.fn("ThreadManagementService.cascadeSubagentLifecycle")(function* (input) {
+      const { sideChat } = input;
+      if (input.operation === "thread.unarchive" && sideChat && !sideChat.archiveCommandId) return;
+      const receipt = Option.getOrUndefined(yield* receipts.getByCommandId(input.commandId));
+      if (receipt?.status !== "accepted") return;
+      const source = {
+        threadId: receipt.threadId,
+        cutoff: sideChat?.cutoff ?? receipt.resultSequence,
+        embeddingParentId: sideChat?.parentThreadId,
+      };
+      // Only immutable accepted ancestors are shared within this walk. Every target's
+      // current lifecycle receipt is still read under its own lock.
+      const archiveReceipts = new Map<CommandId, CommandReceiptStore.CommandReceiptV2>();
+      const dispatchChild = Effect.fn("ThreadManagementService.dispatchCascadeChild")(function* (
+        threadId: ThreadId,
+        baseId: CommandId,
+        path: ReadonlyArray<ThreadId>,
+        parentArchiveCommandId: CommandId,
+      ) {
+        const limit = CommandReceiptStore.cascadeCommandIdLimit;
+        for (let retry = 0; retry <= limit; retry++) {
+          // A caller can reserve every predictable suffix before the source commits.
+          const commandId =
+            retry === limit
+              ? CommandId.make(`${baseId}:source:${receipt.resultSequence}`)
+              : CommandReceiptStore.cascadeCommandIdAt(baseId, retry);
+          const result = yield* orchestrator
+            .dispatch({ type: input.operation, commandId, threadId })
+            .pipe(
+              Effect.tap(cascadeBeforeReply),
+              Effect.provideService(EffectOutbox.SubagentCascade, {
+                source,
+                path,
+                parentArchiveCommandId,
+                archiveReceipts,
+              }),
+              Effect.catchTags({
+                OrchestratorThreadAboveModeLimitError: () => Effect.undefined,
+              }),
+            );
+          if (result === undefined) return;
+          if (!result.cascadeIdOccupied)
+            return result.replayed || result.storedEvents.length > 0 ? commandId : null;
+        }
+        return yield* new Orchestrator.OrchestratorDispatchError({
+          commandId: baseId,
+          commandType: input.operation,
+          cause: `All ${limit + 1} subagent lifecycle command IDs were occupied or rejected.`,
+        });
+      });
+
+      const visit: (
+        thread: { readonly id: ThreadId; readonly projectId?: ProjectId },
+        parentCommandId: CommandId,
+        path: ReadonlyArray<ThreadId>,
+        parentArchiveCommandId: CommandId,
+      ) => ReturnType<ThreadManagementServiceShape["cascadeSubagentLifecycle"]> = Effect.fn(
+        "ThreadManagementService.visitSubagentCascade",
+      )(function* (thread, parentCommandId, path, parentArchiveCommandId) {
+        const baseId =
+          path.length === 0
+            ? parentCommandId
+            : CommandId.make(`${parentCommandId}:subagent:${thread.id}`);
+        // `null` when the child kept its own state; the walk still reaches its subagents.
+        const ownCommandId =
+          path.length === 0
+            ? baseId
+            : yield* dispatchChild(thread.id, baseId, path, parentArchiveCommandId);
+        if (ownCommandId === undefined) return;
+        const descend = Effect.gen(function* () {
+          // A deleted or moved thread, one above the caller's limit or a newer choice keeps its subtree.
+          const limit = yield* DispatchModeLimit;
+          const current = (yield* orchestrator.getThreadRecords(thread.id, [])).thread;
+          if (path.length > 0 && current.projectId !== thread.projectId) return;
+          if (path.length === 0 && sideChat) {
+            if (
+              current.lineage.sideChat !== true ||
+              current.lineage.parentThreadId !== sideChat.parentThreadId
+            )
+              return;
+            const { thread: parent } = yield* orchestrator.getThreadRecords(
+              sideChat.parentThreadId,
+              [],
+            );
+            if (limit && exceededDispatchModeLimit(limit, parent)) return;
+            if (current.projectId !== parent.projectId || current.projectId !== sideChat.projectId)
+              return;
+          }
+          if (limit && exceededDispatchModeLimit(limit, current)) return;
+          if (current.deletedAt !== null) return;
+          const latest = yield* receipts.getLatestLifecycle(thread.id, [
+            "thread.archive",
+            "thread.unarchive",
+          ]);
+          if (
+            CommandReceiptStore.supersedesCascade(latest, source.cutoff, ownCommandId ?? undefined)
+          )
+            return;
+          const archiveCommandId =
+            input.operation === "thread.archive" &&
+            latest?.commandType === "thread.archive" &&
+            latest.commandId === ownCommandId
+              ? ownCommandId
+              : parentArchiveCommandId;
+          const children = yield* orchestrator.getSubagentChildThreads(thread.id);
+          const [, failures] = yield* Effect.partition(children, (child) =>
+            visit(child, ownCommandId ?? baseId, [...path, child.id], archiveCommandId),
+          );
+          // Finish healthy siblings before reporting a failure to the durable worker.
+          if (failures[0] !== undefined) return yield* failures[0];
+        });
+        yield* path.length === 0 ? descend : threadDispatch.withLock(thread.id, descend);
+      });
+      const walk = orchestrator.deliverSubagentCascade(
+        input.effectId,
+        input.threadId,
+        visit({ id: input.threadId }, input.commandId, [], input.commandId),
+      );
+      yield* sideChat === undefined ? walk : threadDispatch.withLock(sideChat.parentThreadId, walk);
+    });
+
   return ThreadManagementService.of({
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
@@ -2229,6 +2395,7 @@ const make = Effect.gen(function* () {
     settleThread,
     interruptThread,
     stopDelegatedTasks,
+    cascadeSubagentLifecycle,
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,

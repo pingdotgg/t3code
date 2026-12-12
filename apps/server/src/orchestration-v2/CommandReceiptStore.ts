@@ -31,9 +31,19 @@ export class CommandReceiptStoreReadError extends Schema.TaggedError<CommandRece
   }
 }
 
+class CommandReceiptStoreLifecycleError extends Schema.TaggedError<CommandReceiptStoreLifecycleError>()(
+  "CommandReceiptStoreLifecycleError",
+  { threadId: ThreadId, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Failed to read orchestration V2 lifecycle receipt for thread ${this.threadId}.`;
+  }
+}
+
 export const CommandReceiptStoreV2Error = Schema.Union([
   CommandReceiptStoreWriteError,
   CommandReceiptStoreReadError,
+  CommandReceiptStoreLifecycleError,
 ]);
 export type CommandReceiptStoreV2Error = typeof CommandReceiptStoreV2Error.Type;
 
@@ -48,6 +58,7 @@ export const CommandReceiptV2 = Schema.Struct({
   resultSequence: NonNegativeInt,
   status: CommandReceiptV2Status,
   error: Schema.NullOr(Schema.String),
+  archiveSourceCommandId: Schema.optional(CommandId),
 });
 export type CommandReceiptV2 = typeof CommandReceiptV2.Type;
 
@@ -62,15 +73,22 @@ export const ProjectCommandReceiptV2 = Schema.Struct({
 });
 export type ProjectCommandReceiptV2 = typeof ProjectCommandReceiptV2.Type;
 
-type AnyCommandReceiptV2 = CommandReceiptV2 | ProjectCommandReceiptV2;
+export type AnyCommandReceiptV2 = CommandReceiptV2 | ProjectCommandReceiptV2;
 
 export interface CommandReceiptStoreV2Shape {
+  readonly getLatestLifecycle: (
+    threadId: ThreadId,
+    commandTypes?: ReadonlyArray<OrchestrationCommandReceipts.LifecycleCommandType>,
+  ) => Effect.Effect<CommandReceiptV2 | null, CommandReceiptStoreV2Error>;
   readonly insertIfAbsent: (
     receipt: AnyCommandReceiptV2,
   ) => Effect.Effect<boolean, CommandReceiptStoreV2Error>;
   readonly upsert: (
     receipt: AnyCommandReceiptV2,
   ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
+  readonly getAnyByCommandId: (
+    commandId: CommandId,
+  ) => Effect.Effect<Option.Option<AnyCommandReceiptV2>, CommandReceiptStoreV2Error>;
   /** None for project command ids. */
   readonly getByCommandId: (
     commandId: CommandId,
@@ -108,6 +126,23 @@ function fromApplicationReceipt(receipt: OrchestrationCommandReceipts.Orchestrat
     resultSequence: receipt.resultSequence,
     status: receipt.status,
     error: receipt.error,
+    ...(receipt.archiveSourceCommandId == null
+      ? {}
+      : { archiveSourceCommandId: receipt.archiveSourceCommandId }),
+  });
+}
+
+function fromProjectApplicationReceipt(
+  receipt: OrchestrationCommandReceipts.OrchestrationCommandReceipt,
+) {
+  return decodeProjectReceipt({
+    commandId: receipt.commandId,
+    projectId: receipt.aggregateId,
+    commandType: receipt.commandType,
+    acceptedAt: receipt.acceptedAt,
+    resultSequence: receipt.resultSequence,
+    status: receipt.status,
+    error: receipt.error,
   });
 }
 
@@ -118,7 +153,11 @@ function toApplicationReceipt(
     commandId: receipt.commandId,
     ...("projectId" in receipt
       ? { aggregateKind: "project" as const, aggregateId: receipt.projectId }
-      : { aggregateKind: "thread" as const, aggregateId: receipt.threadId }),
+      : {
+          aggregateKind: "thread" as const,
+          aggregateId: receipt.threadId,
+          archiveSourceCommandId: receipt.archiveSourceCommandId,
+        }),
     commandType: receipt.commandType,
     acceptedAt: DateTime.formatIso(receipt.acceptedAt),
     resultSequence: receipt.resultSequence,
@@ -137,6 +176,15 @@ const layerBase: Layer.Layer<
     const receipts = yield* OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository;
 
     return CommandReceiptStoreV2.of({
+      getLatestLifecycle: Effect.fn("CommandReceiptStore.getLatestLifecycle")(
+        (threadId, commandTypes) =>
+          receipts.getLatestLifecycle({ threadId, commandTypes }).pipe(
+            Effect.flatMap((receipt) =>
+              Option.isSome(receipt) ? fromApplicationReceipt(receipt.value) : Effect.succeed(null),
+            ),
+            Effect.mapError((cause) => new CommandReceiptStoreLifecycleError({ threadId, cause })),
+          ),
+      ),
       insertIfAbsent: (receipt) =>
         receipts.insertIfAbsent(toApplicationReceipt(receipt)).pipe(
           Effect.mapError(
@@ -157,6 +205,19 @@ const layerBase: Layer.Layer<
               }),
           ),
         ),
+      getAnyByCommandId: Effect.fn("CommandReceiptStore.getAnyByCommandId")((commandId) =>
+        receipts.getByCommandId({ commandId }).pipe(
+          Effect.flatMap((receipt) => {
+            if (Option.isNone(receipt)) return Effect.succeedNone;
+            const decode: Effect.Effect<AnyCommandReceiptV2, Schema.SchemaError> =
+              receipt.value.aggregateKind === "project"
+                ? fromProjectApplicationReceipt(receipt.value)
+                : fromApplicationReceipt(receipt.value);
+            return decode.pipe(Effect.asSome);
+          }),
+          Effect.mapError((cause) => new CommandReceiptStoreReadError({ commandId, cause })),
+        ),
+      ),
       getByCommandId: (commandId) =>
         receipts.getByCommandId({ commandId }).pipe(
           Effect.flatMap(
@@ -181,15 +242,7 @@ const layerBase: Layer.Layer<
           Effect.flatMap((receipt) =>
             Option.isNone(receipt) || receipt.value.aggregateKind !== "project"
               ? Effect.succeedNone
-              : decodeProjectReceipt({
-                  commandId: receipt.value.commandId,
-                  projectId: receipt.value.aggregateId,
-                  commandType: receipt.value.commandType,
-                  acceptedAt: receipt.value.acceptedAt,
-                  resultSequence: receipt.value.resultSequence,
-                  status: receipt.value.status,
-                  error: receipt.value.error,
-                }).pipe(Effect.asSome),
+              : fromProjectApplicationReceipt(receipt.value).pipe(Effect.asSome),
           ),
           Effect.mapError((cause) => new CommandReceiptStoreReadError({ commandId, cause })),
         ),
@@ -200,3 +253,72 @@ const layerBase: Layer.Layer<
 export const layer = layerBase.pipe(Layer.provide(OrchestrationCommandReceipts.layer));
 
 export const layerFromApplicationReceipts = layerBase;
+
+export const sideChatLifecycleCommandId = (commandId: CommandId, threadId: ThreadId) =>
+  CommandId.make(`${commandId}:side-chat:${threadId}`);
+
+export const cascadeCommandIdLimit = 32;
+
+export const cascadeCommandIdAt = (base: CommandId, retry: number) =>
+  retry === 0 ? base : CommandId.make(`${base}:retry:${retry}`);
+
+/** A lifecycle choice made after the cascade's source command, other than `ownCommandId`. */
+export const supersedesCascade = (
+  latest: CommandReceiptV2 | null,
+  cutoff: number,
+  ownCommandId?: CommandId,
+) => latest !== null && latest.resultSequence > cutoff && latest.commandId !== ownCommandId;
+
+/** Whether a cascade from an archive of `rootThreadId`, along `path`, archived this thread. */
+export const archivedByCascade = Effect.fn("CommandReceiptStore.archivedByCascade")(function* (
+  receipts: CommandReceiptStoreV2Shape,
+  latest: CommandReceiptV2 | null,
+  rootThreadId: ThreadId,
+  path: ReadonlyArray<ThreadId>,
+  embeddingParentId?: ThreadId,
+  cache?: Map<CommandId, CommandReceiptV2>,
+) {
+  if (latest?.commandType !== "thread.archive") return false;
+  let archive = latest;
+  let depth = path.length;
+  while (depth > 0 && archive.archiveSourceCommandId !== undefined) {
+    if (archive.archiveSourceCommandId === archive.commandId) return false;
+    const source =
+      cache?.get(archive.archiveSourceCommandId) ??
+      Option.getOrUndefined(yield* receipts.getByCommandId(archive.archiveSourceCommandId));
+    if (
+      source?.status !== "accepted" ||
+      source.commandType !== "thread.archive" ||
+      source.resultSequence > archive.resultSequence
+    )
+      return false;
+    cache?.set(source.commandId, source);
+    // A cascade can pass through an already archived thread without claiming its archive.
+    const ancestor =
+      source.threadId === rootThreadId
+        ? 0
+        : depth < 2
+          ? -1
+          : path.lastIndexOf(source.threadId, depth - 2) + 1;
+    if (ancestor <= 0 && source.threadId !== rootThreadId) return false;
+    depth = ancestor;
+    archive = source;
+  }
+  if (depth !== 0) return false;
+  if (embeddingParentId === undefined) return true;
+  // A second parent archive can overtake an unfinished restore. The earlier side-chat
+  // archive still owns this descendant only if the same embedding parent took it.
+  const ownerId = archive.archiveSourceCommandId;
+  if (ownerId === undefined || ownerId === archive.commandId) return false;
+  const owner =
+    cache?.get(ownerId) ?? Option.getOrUndefined(yield* receipts.getByCommandId(ownerId));
+  if (
+    owner?.status !== "accepted" ||
+    owner.commandType !== "thread.archive" ||
+    owner.threadId !== embeddingParentId ||
+    owner.resultSequence !== archive.resultSequence
+  )
+    return false;
+  cache?.set(ownerId, owner);
+  return true;
+});

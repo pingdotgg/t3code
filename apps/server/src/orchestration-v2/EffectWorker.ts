@@ -31,6 +31,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
@@ -728,6 +729,26 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "subagent-threads.cascade":
+            return threads
+              .cascadeSubagentLifecycle({
+                effectId: effect.id,
+                commandId: effect.commandId,
+                threadId: effect.threadId,
+                operation: effect.request.operation,
+                sideChat: effect.request.sideChat,
+              })
+              .pipe(
+                Effect.provideService(DispatchModeLimit, effect.request.limit),
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "thread-title.generate":
             return threadTitleRegeneration
               .execute({
@@ -851,12 +872,15 @@ export const layerWithOptions = (
       const executor = yield* OrchestrationEffectExecutorV2;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
-      const wasCancelled = (effectId: string) =>
+      const settledElsewhere = (effectId: string) =>
         outbox.get(effectId).pipe(
           Effect.map(
             Option.match({
               onNone: () => false,
-              onSome: (effect) => effect.status === "cancelled",
+              onSome: (effect) =>
+                effect.status === "cancelled" ||
+                (effect.request.type === "subagent-threads.cascade" &&
+                  effect.status === "succeeded"),
             }),
           ),
         );
@@ -978,7 +1002,7 @@ export const layerWithOptions = (
               Duration.millis(Math.max(0, claimedAt - eligibleAt)),
             );
             // Recheck durable cancellation after registering the Deferred; cancellation may have committed after claim.
-            if (yield* wasCancelled(effect.id)) {
+            if (yield* settledElsewhere(effect.id)) {
               yield* outbox.clearCancellation(effect.id);
               return true;
             }
@@ -999,7 +1023,7 @@ export const layerWithOptions = (
             return yield* Effect.gen(function* () {
               const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
               if (!completed) {
-                if (yield* wasCancelled(effect.id)) return true;
+                if (yield* settledElsewhere(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({
                   operation: "complete",
                   effectId: effect.id,
@@ -1037,7 +1061,7 @@ export const layerWithOptions = (
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
-            if (yield* wasCancelled(effect.id)) return true;
+            if (yield* settledElsewhere(effect.id)) return true;
             return yield* new OrchestrationEffectWorkerError({
               operation: "reschedule",
               effectId: effect.id,

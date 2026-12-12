@@ -13,7 +13,10 @@ import {
   ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
+  ProviderInteractionMode,
+  ProjectId,
   RunId,
+  RuntimeMode,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -31,7 +34,31 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import type { CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import { forkParked } from "../serverActivation.ts";
+
+const EmbeddedSideChatCascade = Schema.Struct({
+  parentThreadId: ThreadId,
+  projectId: ProjectId,
+  cutoff: Schema.optional(NonNegativeInt),
+  archiveCommandId: Schema.optional(CommandId),
+});
+export type EmbeddedSideChatCascade = typeof EmbeddedSideChatCascade.Type;
+
+/** Set while a cascade dispatches a descendant's lifecycle command. */
+export const SubagentCascade = Context.Reference<
+  | {
+      readonly source: {
+        readonly threadId: ThreadId;
+        readonly cutoff: number;
+        readonly embeddingParentId?: ThreadId | undefined;
+      };
+      readonly path: ReadonlyArray<ThreadId>;
+      readonly parentArchiveCommandId: CommandId;
+      readonly archiveReceipts?: Map<CommandId, CommandReceiptV2>;
+    }
+  | undefined
+>("t3/orchestration-v2/SubagentCascade", { defaultValue: () => undefined });
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
@@ -134,6 +161,14 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("thread-content.purge"),
   }),
   Schema.Struct({
+    type: Schema.Literal("subagent-threads.cascade"),
+    operation: Schema.Literals(["thread.archive", "thread.unarchive"]),
+    sideChat: Schema.optional(EmbeddedSideChatCascade),
+    limit: Schema.optional(
+      Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+    ),
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread-title.generate"),
     kind: Schema.Union([
       Schema.Struct({ type: Schema.Literal("initial"), messageId: MessageId }),
@@ -157,6 +192,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "preview.cleanup",
   "attachment.cleanup",
   "thread-content.purge",
+  "subagent-threads.cascade",
   "thread-title.generate",
   "delegated-tasks.stop",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -206,6 +242,13 @@ export interface PendingOrchestrationEffectV2 {
   readonly request: OrchestrationEffectRequestV2;
   readonly availableAt?: DateTime.Utc;
 }
+
+export type SubagentCascadeEffect = PendingOrchestrationEffectV2 & {
+  readonly request: Extract<
+    OrchestrationEffectRequestV2,
+    { readonly type: "subagent-threads.cascade" }
+  >;
+};
 
 export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
   "EffectOutboxError",
@@ -269,10 +312,12 @@ export interface EffectOutboxV2Shape {
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
-  readonly succeed: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-  }) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly succeed: (
+    input: { readonly effectId: string } & (
+      | { readonly workerId: string }
+      | { readonly cascade: true }
+    ),
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly retry: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -467,7 +512,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 ${nowIso},
                 ${nowIso}
               )
-              ON CONFLICT(effect_id) DO NOTHING
+              ${
+                effect.request.type === "subagent-threads.cascade"
+                  ? sql``
+                  : sql`ON CONFLICT(effect_id) DO NOTHING`
+              }
             `,
             { concurrency: 1, discard: true },
           );
@@ -578,7 +627,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               updated_at = ${now},
               last_error = ${reason}
             WHERE thread_id IN ${sql.in(targetThreadIds)}
-              AND status IN ('pending', 'running')
+              AND (status IN ('pending', 'running')
+                OR (status = 'failed' AND effect_type = 'subagent-threads.cascade'))
               AND effect_type IN ${sql.in(effectTypes)}
             RETURNING effect_id
           `;
@@ -634,9 +684,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             lease_owner = NULL,
             available_at = ${now},
             updated_at = ${now},
+            attempt_count = CASE WHEN status = 'failed' THEN 0 ELSE attempt_count END,
+            completed_at = NULL,
             last_error = 'Requeued after the previous server process ended.'
-          WHERE status = 'running'
-            AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
+          WHERE (status = 'running'
+            AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)})
+            OR (status = 'failed' AND effect_type = 'subagent-threads.cascade')
           RETURNING effect_id
         `;
         if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);
@@ -727,7 +780,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       ),
       succeed: Effect.fn("EffectOutbox.succeed")(
-        function* ({ effectId, workerId }) {
+        function* (input) {
+          const { effectId } = input;
+          // Foreground delivery and replay hold the same source lock as a claimed cascade.
+          const eligible =
+            "workerId" in input
+              ? sql`status = 'running' AND lease_owner = ${input.workerId}`
+              : sql`effect_type = 'subagent-threads.cascade' AND status IN ('pending', 'running', 'failed')`;
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -737,9 +796,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               completed_at = ${now},
               updated_at = ${now},
               last_error = NULL
-            WHERE effect_id = ${effectId}
-              AND status = 'running'
-              AND lease_owner = ${workerId}
+            WHERE effect_id = ${effectId} AND ${eligible}
             RETURNING effect_id
           `;
           if (rows.length === 1) {

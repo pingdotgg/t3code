@@ -19,6 +19,11 @@ import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3too
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { msg } from "gt-react";
+import { m } from "../i18n/messages";
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { orchestrationEnvironment } from "./orchestration";
 import { environmentCatalog } from "../connection/catalog";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -39,6 +44,26 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
+  ({ environmentId, message, retry }) => {
+    const id = toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: m(msg("Subagents")),
+        description: message,
+        timeout: 0,
+        actionProps: {
+          children: m(msg("Retry")),
+          onClick: async () => {
+            toastManager.close(id);
+            await retry();
+            appAtomRegistry.refresh(
+              orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }),
+            );
+          },
+        },
+      }),
+    );
+  },
 );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;

@@ -2733,8 +2733,14 @@ export const layerWsRpc = (
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
-                    const detail = userFacingDispatchErrorMessage(cause);
+                    const pending = cause._tag === "OrchestratorCascadePendingError";
+                    const detail = pending
+                      ? [cause.message, userFacingDispatchErrorMessage(cause.cause)]
+                          .filter(Boolean)
+                          .join(" ")
+                      : userFacingDispatchErrorMessage(cause);
                     return new OrchestrationV2DispatchCommandError({
+                      ...(pending ? { pendingCascade: { sequence: cause.sequence } } : {}),
                       commandId: command.commandId,
                       commandType: command.type,
                       message: detail ?? "Failed to dispatch orchestration V2 command",
