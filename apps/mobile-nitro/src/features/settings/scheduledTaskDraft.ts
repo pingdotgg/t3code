@@ -298,7 +298,11 @@ export function rebaseDraftOnTask(
     }
   }
   // An untouched thread follows a binding made meanwhile; keeping null would save as an unbind.
-  if (draft.threadId === before.threadId && rebased.projectId === task.projectId) {
+  if (
+    draft.threadId === before.threadId &&
+    draft.threadMode !== "new_thread" &&
+    rebased.projectId === task.projectId
+  ) {
     rebased.threadId = task.threadId;
   }
   return rebased as ScheduledTaskDraft;

@@ -322,12 +322,15 @@ function FormField(props: {
   readonly multiline?: boolean;
 }) {
   const theme = useTheme();
+  // The input keeps its mounted text, so remount it when a live update rebases the draft.
+  const rebasedAt = useAtomValue(scheduledTaskEditorAtom)?.draft.task?.updatedAt;
   return (
     <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={14} color={theme.secondary}>
         {props.label}
       </Text>
       <TextInput
+        key={rebasedAt}
         defaultValue={props.defaultValue}
         placeholder={props.placeholder ?? ""}
         multiline={props.multiline === true}
