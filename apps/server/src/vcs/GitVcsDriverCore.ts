@@ -207,6 +207,20 @@ const STATUS_UPSTREAM_REFRESH_ENV = Object.freeze({
   SSH_ASKPASS_REQUIRE: "never",
 } satisfies NodeJS.ProcessEnv);
 const DEFAULT_BASE_BRANCH_CANDIDATES = ["main", "master"] as const;
+// A fork checkout calls the repository it merges into `upstream` (`gh repo fork` does). Either
+// remote's copy of a base branch can be stale, so comparisons use the one nearest to the branch and
+// prefer upstream on a tie.
+const comparisonRemotes = (remoteNames: ReadonlyArray<string>, primaryRemote: string | null) =>
+  primaryRemote === null
+    ? []
+    : primaryRemote !== "upstream" && remoteNames.includes("upstream")
+      ? ["upstream", primaryRemote]
+      : [primaryRemote];
+interface BaseBranch {
+  readonly baseRef: string;
+  readonly comparisonRef: string;
+  readonly otherCopy?: BaseBranch | undefined;
+}
 const GIT_LIST_BRANCHES_DEFAULT_LIMIT = 100;
 const NON_REPOSITORY_STATUS_DETAILS = Object.freeze<GitVcsDriver.GitStatusDetails>({
   isRepo: false,
@@ -3301,13 +3315,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return null;
       }),
     );
+    const remotes =
+      primaryRemoteName === null
+        ? []
+        : comparisonRemotes(
+            yield* listRemoteNames(cwd).pipe(
+              Effect.orElseSucceed(() => {
+                if (trace) trace.degraded = true;
+                return [];
+              }),
+            ),
+            primaryRemoteName,
+          );
     const candidates = [
       Effect.succeed(configuredBaseBranch),
-      primaryRemoteName === null
-        ? Effect.succeed(null)
-        : resolveDefaultBranchName(cwd, primaryRemoteName),
+      ...remotes.map((remoteName) => resolveDefaultBranchName(cwd, remoteName)),
       ...DEFAULT_BASE_BRANCH_CANDIDATES.map(Effect.succeed),
     ];
+    const findRemoteCopy = Effect.fnUntraced(function* (refName: string) {
+      const [copy, otherCopy] = (yield* Effect.filter(remotes, (remoteName) =>
+        remoteBranchExists({ cwd, remoteName, refName }),
+      )).map((remoteName) => ({
+        baseRef: `${remoteName}/${refName}`,
+        comparisonRef: `refs/remotes/${remoteName}/${refName}`,
+      }));
+      return copy === undefined ? null : { ...copy, otherCopy };
+    });
 
     for (const readCandidate of candidates) {
       const candidate = yield* readCandidate;
@@ -3332,37 +3365,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const trackedRemoteBase = yield* resolveTrackedRemoteBaseRef(cwd, refName);
           if (trackedRemoteBase !== null) return trackedRemoteBase;
           if (trace) trace.dependsOnRemoteOfCurrent = false;
-          if (
-            primaryRemoteName &&
-            (yield* remoteBranchExists({
-              cwd,
-              remoteName: primaryRemoteName,
-              refName: normalizedCandidate,
-            }))
-          ) {
+          const remoteCopy = yield* findRemoteCopy(normalizedCandidate);
+          if (remoteCopy !== null) {
             if (trace) trace.dependsOnRemoteOfCurrent = true;
-            return {
-              baseRef: `${primaryRemoteName}/${normalizedCandidate}`,
-              comparisonRef: `refs/remotes/${primaryRemoteName}/${normalizedCandidate}`,
-            };
+            return remoteCopy;
           }
         }
         continue;
       }
 
-      if (
-        primaryRemoteName &&
-        (yield* remoteBranchExists({
-          cwd,
-          remoteName: primaryRemoteName,
-          refName: normalizedCandidate,
-        }))
-      ) {
-        return {
-          baseRef: `${primaryRemoteName}/${normalizedCandidate}`,
-          comparisonRef: `refs/remotes/${primaryRemoteName}/${normalizedCandidate}`,
-        };
-      }
+      const remoteCopy = yield* findRemoteCopy(normalizedCandidate);
+      if (remoteCopy !== null) return remoteCopy;
 
       if (yield* branchExists(cwd, normalizedCandidate)) {
         return {
@@ -3375,10 +3388,48 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return null;
   });
 
-  // Base selection reads config, which refs exist and each remote's HEAD target, never where a ref
-  // points, so commits and fetches keep the stamp. packed-refs names are re-read only when the file
-  // changes (repack, packed delete); a loose ref shadowing a packed one adds no name. Reftable keeps
-  // no names in files, so its table list's stat stands in for them.
+  const isOtherCopyNearer = Effect.fnUntraced(function* (
+    cwd: string,
+    head: string,
+    copy: string,
+    otherCopy: string,
+  ) {
+    const [distance, otherDistance] = yield* Effect.forEach(
+      [copy, otherCopy],
+      (ref) =>
+        executeGit(
+          "GitVcsDriver.isOtherCopyNearer",
+          cwd,
+          ["rev-list", "--count", "--end-of-options", `${ref}..${head}`],
+          { allowNonZeroExit: true },
+        ).pipe(
+          Effect.map((result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : Infinity)),
+        ),
+      { concurrency: 2 },
+    );
+    return otherDistance! < distance!;
+  });
+  const pickNearestCopy = Effect.fnUntraced(function* (
+    cwd: string,
+    refName: string,
+    base: BaseBranch | null,
+  ) {
+    const otherCopy = base?.otherCopy;
+    if (!base || !otherCopy) return base;
+    return (yield* isOtherCopyNearer(
+      cwd,
+      `refs/heads/${refName}`,
+      base.comparisonRef,
+      otherCopy.comparisonRef,
+    ))
+      ? otherCopy
+      : base;
+  });
+
+  // Cached base selection never reads where a ref points (pickNearestCopy does that afterwards), so
+  // commits and fetches keep the stamp. packed-refs names are re-read only when the file changes
+  // (repack, packed delete); a loose ref shadowing a packed one adds no name. Reftable keeps no
+  // names in files, so its table list's stat stands in for them.
   const packedRefNames = new Map<
     string,
     { readonly token: string; readonly hash: string; readonly names: ReadonlySet<string> }
@@ -3517,7 +3568,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (Option.isSome(cached)) {
         const inputsStamp = yield* readCurrentBaseBranchInputsStamp(cwd);
         if (inputsStamp !== null && inputsStamp === cached.value.inputsStamp) {
-          return cached.value.base;
+          return yield* pickNearestCopy(cwd, refName, cached.value.base);
         }
         yield* Cache.invalidate(baseBranchCache, cacheKey);
       }
@@ -3532,7 +3583,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           entry,
         );
       }
-      return entry.base;
+      return yield* pickNearestCopy(cwd, refName, entry.base);
     },
   );
 
@@ -3779,6 +3830,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const headRef = branch === null ? null : `refs/heads/${branch}`;
       const primaryRemote = remoteNames.includes("origin") ? "origin" : (remoteNames[0] ?? null);
       const primaryHead = primaryRemote === null ? null : `refs/remotes/${primaryRemote}/HEAD`;
+      const baseRemotes = comparisonRemotes(remoteNames, primaryRemote);
       const upstreamRemote = branchConfig.get(`${branchPrefix}remote`);
       const mergeRef = branchConfig.get(`${branchPrefix}merge`);
       const expectedUpstream =
@@ -3789,12 +3841,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : undefined;
       const candidates = DEFAULT_BASE_BRANCH_CANDIDATES.flatMap((name) => [
         `refs/heads/${name}`,
-        ...(primaryRemote === null ? [] : [`refs/remotes/${primaryRemote}/${name}`]),
+        ...baseRemotes.map((remote) => `refs/remotes/${remote}/${name}`),
       ]);
       const refsRequested = new Set(
         [
           headRef,
           primaryHead,
+          ...baseRemotes.map((remote) => `refs/remotes/${remote}/HEAD`),
           "refs/remotes/origin/HEAD",
           expectedUpstream,
           explicitBase,
@@ -3873,12 +3926,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? parseDefaultBranchFromRemoteHeadRef(row.symref, remote)
           : yield* resolveDefaultBranchName(cwd, remote);
       });
-      const primaryDefault = primaryRemote === null ? null : yield* readDefault(primaryRemote);
+      const remoteDefaults = yield* Effect.forEach(baseRemotes, (remote) =>
+        readDefault(remote).pipe(Effect.map((name) => [remote, name] as const)),
+      );
       if (
-        primaryDefault?.startsWith("origin/") ||
-        (primaryRemote !== null && primaryDefault?.startsWith(`${primaryRemote}/`))
+        remoteDefaults.some(
+          ([remote, name]) => name?.startsWith("origin/") || name?.startsWith(`${remote}/`),
+        )
       )
         return null;
+      const primaryDefault =
+        remoteDefaults.find(([remote]) => remote === primaryRemote)?.[1] ?? null;
       const defaultBranch =
         primaryRemote === null || primaryRemote === "origin"
           ? primaryDefault
@@ -3901,9 +3959,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const counts = /^(?:ahead (\d+))?(?:, )?(?:behind (\d+))?$/.exec(tracking);
       if (upstreamRef !== null && counts === null) return null;
       const needsRemoteBase = upstreamRef === null || !isDefaultBranch;
+      const baseNames = [
+        ...remoteDefaults.map(([, name]) => name),
+        ...DEFAULT_BASE_BRANCH_CANDIDATES,
+      ];
       const baseFor = Effect.fnUntraced(function* (allowCurrent: boolean) {
         if (branch === null || headOid === null) return null;
-        for (const name of [primaryDefault, ...DEFAULT_BASE_BRANCH_CANDIDATES]) {
+        for (const name of baseNames) {
           if (name === null || (name === branch && !allowCurrent)) continue;
           if (
             name === branch &&
@@ -3913,14 +3975,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             const commit = yield* readRefOid(head.upstream);
             if (commit !== null) return [head.upstream, commit] as const;
           }
-          if (primaryRemote !== null) {
-            const remote = `refs/remotes/${primaryRemote}/${name}`;
+          const copies: Array<readonly [ref: string, commit: string]> = [];
+          for (const [remoteName, remoteDefault] of remoteDefaults) {
+            const remote = `refs/remotes/${remoteName}/${name}`;
             const remoteHead =
-              name === primaryDefault
-                ? byName.get(`refs/remotes/${primaryRemote}/HEAD`)
-                : undefined;
+              name === remoteDefault ? byName.get(`refs/remotes/${remoteName}/HEAD`) : undefined;
             const commit = remoteHead?.commit ?? (yield* readRefOid(remote));
-            if (commit !== null) return [remote, commit] as const;
+            if (commit !== null) copies.push([remote, commit]);
+          }
+          const [copy, otherCopy] = copies;
+          if (copy !== undefined) {
+            return otherCopy !== undefined &&
+              otherCopy[1] !== copy[1] &&
+              (yield* isOtherCopyNearer(cwd, headOid, copy[1], otherCopy[1]))
+              ? otherCopy
+              : copy;
           }
           if (name !== branch) {
             const local = `refs/heads/${name}`;
@@ -3947,10 +4016,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           branch,
           { allowRemoteOfCurrent: true },
           trace,
-        );
+        ).pipe(Effect.flatMap((base) => pickNearestCopy(cwd, branch, base)));
         const remote =
           needsRemoteBase && trace.dependsOnRemoteOfCurrent
-            ? yield* findBaseBranchForNoUpstream(cwd, branch, undefined, trace)
+            ? yield* findBaseBranchForNoUpstream(cwd, branch, undefined, trace).pipe(
+                Effect.flatMap((base) => pickNearestCopy(cwd, branch, base)),
+              )
             : selected;
         const selectedOid = selected === null ? null : yield* readRefOid(selected.comparisonRef);
         if (trace.degraded || (selected !== null && selectedOid === null)) return null;
@@ -3959,7 +4030,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         remoteBase = needsRemoteBase ? (remote?.comparisonRef ?? null) : null;
       } else {
         localBase = yield* baseFor(true);
-        remoteBase = needsRemoteBase ? ((yield* baseFor(false))?.[0] ?? null) : null;
+        const otherBase = baseNames.some((name) => name === branch)
+          ? yield* baseFor(false)
+          : localBase;
+        remoteBase = needsRemoteBase ? (otherBase?.[0] ?? null) : null;
       }
       const stamp = yield* encodeStatusInputs([
         gitDir,
