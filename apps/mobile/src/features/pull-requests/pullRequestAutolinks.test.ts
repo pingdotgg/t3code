@@ -1,6 +1,8 @@
+import { splitPullRequestBody } from "@t3tools/client-runtime/pull-request-markdown";
 import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import { describe, expect, it } from "vite-plus/test";
 
+import { markdownReferenceDefinitions } from "../../lib/markdownDocument";
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 
 const github = changeRequestReferenceAutolinker({
@@ -37,5 +39,17 @@ describe("nativePullRequestMarkdown", () => {
     );
     const marker = native.markdown.lastIndexOf("[ ]");
     expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
+  });
+
+  it("expands GitHub emoji in a full reference link's label but not its identifier", () => {
+    const [segment] = splitPullRequestBody(
+      "[:rocket:][:tada:] [:+1:] [:+1:][]\n\n[:tada:]: https://example.org\n[:+1:]: https://x.dev",
+      markdownReferenceDefinitions,
+    );
+    expect(segment?.kind).toBe("markdown");
+    const text = segment?.kind === "markdown" ? segment.text : "";
+    expect(nativePullRequestMarkdown(text, github, true).markdown).toBe(
+      "[🚀][:tada:] [:+1:] [:+1:][]\n\n[:tada:]: https://example.org\n[:+1:]: https://x.dev",
+    );
   });
 });
