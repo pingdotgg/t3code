@@ -24508,5 +24508,11 @@
   "9bcd5d376f71671d": "Cet onglet de navigateur se trouve dans la fenêtre principale",
   "8d5cae422ef84b98": "Revenir à la fenêtre principale pour voir le navigateur",
   "33f48a29f21532b7": "Fil : détacher dans une fenêtre",
-  "4d8fc9313e363b2d": "Ouvrez un fil dans sa propre fenêtre, depuis le menu de son titre ou par un clic droit."
+  "4d8fc9313e363b2d": "Ouvrez un fil dans sa propre fenêtre, depuis le menu de son titre ou par un clic droit.",
+  "00965e5fc25107db": ["Interrompre (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Monter",
+  "020d18c320e5dd3f": "Descendre",
+  "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
+  "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]]
 }

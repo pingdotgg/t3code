@@ -392,7 +392,9 @@ export function AddEnvironmentDialog({
         aria-pressed={selected}
         className={cn(
           "group flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left",
-          selected ? "border-ring surface-selected" : "border-border hover:surface-ghost-hover",
+          selected
+            ? "border-ring surface-selected forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:-outline-offset-4"
+            : "border-border hover:surface-ghost-hover",
         )}
         disabled={isAddingSavedBackend}
         onClick={() => {
