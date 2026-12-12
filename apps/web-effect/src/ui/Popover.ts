@@ -1,6 +1,6 @@
 import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { Popover as KitPopover, type PopoverEvents } from "effect/ui/kit";
+import { Dismissal, Popover as KitPopover, type PopoverEvents } from "effect/ui/kit";
 
 import {
   POPUP_SURFACE,
@@ -91,3 +91,10 @@ export const Description = <M>(h: Html.H<M>, popover: Pick<PopoverParts, "descri
       .attr("data-slot", "popover-description")
       .class(mergeClasses("text-xs text-muted-foreground")),
   );
+
+/**
+ * A press outside a popup's content and outside `insideSelector`, such as the field it completes,
+ * for a popup that is not its trigger's. Mount it on an element inside the popup.
+ */
+export const TrackOutsidePress = (insideSelector: string) =>
+  Dismissal.TrackDismissal({ insideSelector, reasons: ["outside-press"] });

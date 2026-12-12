@@ -1,7 +1,8 @@
-import { Component, UiSchema } from "effect/ui";
+import { Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import type { PullRequestReferenceCandidate } from "@t3tools/contracts";
 import {
+  debouncedPullRequestCompletionSearch,
   detectPullRequestComposerTrigger,
   insertPullRequestCompletion,
   pullRequestCompletionKey,
@@ -9,9 +10,11 @@ import {
   type PullRequestCompletion,
 } from "@t3tools/shared/pullRequestComposerTrigger";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg, type M } from "gt-i18n";
 import { CircleCheck, CircleDot } from "lucide";
 
@@ -25,6 +28,7 @@ import { PullRequestCompletionScope } from "./pullRequestRef.ts";
 import { ActorAvatar, PullRequestStateGlyph, pullRequestStateTone } from "./presentation.ts";
 
 const COMPLETION_SUGGESTION_LIMIT = 8;
+const COMPLETION_SEARCH_DEBOUNCE = "200 millis";
 
 const Props = Schema.Struct({
   /** The textarea's id, which the suggestion list is placed against. */
@@ -48,17 +52,24 @@ export type PullRequestMarkdownTextareaEvents = typeof PullRequestMarkdownTextar
 const Message = UiSchema.TaggedEnum({
   ChangedText: { value: Schema.String, caret: Schema.NullOr(Schema.Number) },
   MovedCaret: { caret: Schema.NullOr(Schema.Number) },
+  FocusedBox: {},
+  BlurredBox: {},
   DismissedList: {},
   HighlightedCompletion: { query: Schema.String, index: Schema.Number },
   PickedCompletion: { token: Schema.String },
   PressedSend: {},
   PressedOption: {},
+  SettledSearchKey: { key: Schema.NullOr(Schema.String) },
 });
 
 const Model = Schema.Struct({
   caret: Schema.NullOr(Schema.Number),
+  /** The caret as the box lost focus, which it has again when focus comes back. */
+  blurredCaret: Schema.NullOr(Schema.Number),
   dismissedAt: Schema.NullOr(Schema.Number),
   highlight: Schema.Struct({ query: Schema.String, index: Schema.Number }),
+  /** apps/web's debounced completion key: what was typed once typing paused. */
+  sentKey: Schema.NullOr(Schema.String),
 });
 
 const TextareaRef = Html.ref("PullRequestMarkdownTextarea", "textarea");
@@ -95,33 +106,46 @@ const PullRequestMarkdownTextareaBase = Html.component({
   events: PullRequestMarkdownTextareaEvents,
   reads: { i18n: I18n },
   queries: {
+    // As apps/web, a new sigil asks the host for its unsearched list at once, which narrows to
+    // what is typed; what was typed is searched once typing pauses.
     completions: {
       query: SearchPullRequestCompletions,
-      debounce: "200 millis",
       args: ({ props, model }) => {
         const trigger = triggerOf(props, model);
-        const key = pullRequestCompletionKey(trigger);
-        return props.scope === null || trigger === null || key === null
+        return props.scope === null || trigger === null
           ? undefined
           : {
               environmentId: props.scope.environmentId,
               projectId: props.scope.projectId,
               sigil: trigger.sigil,
-              query: key.slice(trigger.sigil.length),
+              query: debouncedPullRequestCompletionSearch(trigger, model.sentKey) ?? "",
             };
       },
     },
   },
 }).make({
-  init: () => ({ caret: null, dismissedAt: null, highlight: { query: "", index: 0 } }),
+  init: () => ({
+    caret: null,
+    blurredCaret: null,
+    dismissedAt: null,
+    highlight: { query: "", index: 0 },
+    sentKey: null,
+  }),
   update: {
     ChangedText: ($, { value, caret }) =>
       $.evolve({ caret, dismissedAt: null }).emit(
         PullRequestMarkdownTextareaEvents.ChangedValue({ value }),
       ),
     MovedCaret: ($, { caret }) => $.evolve({ caret }),
+    // apps/web reads the caret on focus, so a mention the list was not dismissed for lists again.
+    FocusedBox: ($) => $.evolve({ caret: $.model.caret ?? $.model.blurredCaret }),
+    BlurredBox: ($) => $.evolve({ caret: null, blurredCaret: $.model.caret }),
     DismissedList: ($) => {
-      const trigger = triggerOf($.props, $.model);
+      // A press outside can arrive after the blur it caused.
+      const trigger = triggerOf($.props, {
+        ...$.model,
+        caret: $.model.caret ?? $.model.blurredCaret,
+      });
       return trigger === null ? $ : $.evolve({ dismissedAt: trigger.rangeStart });
     },
     HighlightedCompletion: ($, highlight) => $.evolve({ highlight }),
@@ -135,12 +159,28 @@ const PullRequestMarkdownTextareaBase = Html.component({
     },
     PressedSend: ($) => $.emit(PullRequestMarkdownTextareaEvents.PressedSend()),
     PressedOption: ($) => $,
+    SettledSearchKey: ($, { key }) => $.evolve({ sentKey: key }),
+  },
+  subscriptions: ({ props, model }) => {
+    const key = pullRequestCompletionKey(triggerOf(props, model));
+    return [
+      key !== model.sentKey &&
+        Subscription.make("completionSearchKey", key, (typed) =>
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(COMPLETION_SEARCH_DEBOUNCE),
+              Message.SettledSearchKey({ key: typed }),
+            ),
+          ),
+        ),
+    ];
   },
   view: (h, model) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
     const trigger = triggerOf(props, model);
     const read = h.queries.completions;
+    const settling = pullRequestCompletionKey(trigger) !== model.sentKey;
     const options = Option.getOrNull(AsyncResult.value(read));
     const candidates = pullRequestCompletions(trigger, options, COMPLETION_SUGGESTION_LIMIT);
     const activeIndex =
@@ -178,7 +218,8 @@ const PullRequestMarkdownTextareaBase = Html.component({
       .on("selectionchange", ({ selectionStart, selectionEnd }) =>
         Message.MovedCaret({ caret: selectionStart === selectionEnd ? selectionStart : null }),
       )
-      .on("blur", () => Message.MovedCaret({ caret: null }))
+      .on("focus", () => Message.FocusedBox())
+      .on("blur", () => Message.BlurredBox())
       .on(
         "keydown",
         (press) => {
@@ -230,57 +271,67 @@ const PullRequestMarkdownTextareaBase = Html.component({
                 kind === "reference" ? "w-md max-w-[calc(100vw-2rem)]" : "w-xs",
               ),
               children: [
-                candidates.length > 0
-                  ? h.div
-                      .attr("id", listId)
-                      .attr("role", "listbox")
-                      .attr("aria-label", m(EMPTY_STATE[kind].label))
-                      .children(
-                        candidates.map((completion, index) =>
-                          h.div
-                            .key(completion.token)
-                            .attr("id", optionId(index))
-                            .attr("role", "option")
-                            .attr("aria-selected", index === activeIndex ? "true" : "false")
-                            .class(
-                              mergeClasses(
-                                "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                                index === activeIndex
-                                  ? "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-                                  : "",
-                              ),
-                            )
-                            .on("pointermove", () =>
-                              index === activeIndex
-                                ? undefined
-                                : Message.HighlightedCompletion({
-                                    query: trigger?.query ?? "",
-                                    index,
-                                  }),
-                            )
-                            // Keeps focus, and the caret, in the textarea.
-                            .on("mousedown", () => Message.PressedOption(), {
-                              preventDefault: true,
-                            })
-                            .on("click", () =>
-                              Message.PickedCompletion({ token: completion.token }),
-                            )
-                            .children(CompletionRow(h, completion, m)),
-                        ),
-                      )
-                  : h.p
-                      .class("px-1 text-xs text-muted-foreground")
-                      .children(
-                        m(
-                          EMPTY_STATE[kind][
-                            read.waiting || AsyncResult.isInitial(read)
-                              ? "pending"
-                              : AsyncResult.isFailure(read)
-                                ? "failed"
-                                : "none"
-                          ],
-                        ),
-                      ),
+                h.div
+                  .class("contents")
+                  // apps/web closes the list on a press outside it, but not on one in the box.
+                  .onMount(
+                    Popover.TrackOutsidePress(`[id="${props.id}"]`).pipe(
+                      Mount.map(() => Message.DismissedList()),
+                    ),
+                  )
+                  .children(
+                    candidates.length > 0
+                      ? h.div
+                          .attr("id", listId)
+                          .attr("role", "listbox")
+                          .attr("aria-label", m(EMPTY_STATE[kind].label))
+                          .children(
+                            candidates.map((completion, index) =>
+                              h.div
+                                .key(completion.token)
+                                .attr("id", optionId(index))
+                                .attr("role", "option")
+                                .attr("aria-selected", index === activeIndex ? "true" : "false")
+                                .class(
+                                  mergeClasses(
+                                    "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
+                                    index === activeIndex
+                                      ? "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+                                      : "",
+                                  ),
+                                )
+                                .on("pointermove", () =>
+                                  index === activeIndex
+                                    ? undefined
+                                    : Message.HighlightedCompletion({
+                                        query: trigger?.query ?? "",
+                                        index,
+                                      }),
+                                )
+                                // Keeps focus, and the caret, in the textarea.
+                                .on("mousedown", () => Message.PressedOption(), {
+                                  preventDefault: true,
+                                })
+                                .on("click", () =>
+                                  Message.PickedCompletion({ token: completion.token }),
+                                )
+                                .children(CompletionRow(h, completion, m)),
+                            ),
+                          )
+                      : h.p
+                          .class("px-1 text-xs text-muted-foreground")
+                          .children(
+                            m(
+                              EMPTY_STATE[kind][
+                                settling || read.waiting || AsyncResult.isInitial(read)
+                                  ? "pending"
+                                  : AsyncResult.isFailure(read)
+                                    ? "failed"
+                                    : "none"
+                              ],
+                            ),
+                          ),
+                  ),
               ],
             }),
           ),
