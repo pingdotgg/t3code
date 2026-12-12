@@ -9,6 +9,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
+import { createScrollSlop, createWheelDrag, type DeviceScroll } from "./deviceScroll.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
@@ -165,6 +166,7 @@ const IOS_MSG_TOUCH = 0x03;
 const IOS_MSG_BUTTON = 0x04;
 const IOS_MSG_KEY = 0x06;
 const IOS_MSG_ORIENTATION = 0x07;
+const IOS_MSG_SCROLL = 0x0b;
 const IOS_TAG_SCREEN_CONFIG = 0x82;
 const IOS_TAG_INPUT_ADMITTED = 0x83;
 
@@ -322,6 +324,8 @@ export interface DeviceStreamClient {
   readonly setMjpegImage: (image: HTMLImageElement | null) => void;
   /** Normalized 0..1 coordinates in the displayed frame. */
   readonly sendTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
+  /** Native on iOS; Android has no scroll input, so it plays as a finger drag. */
+  readonly sendScroll: (scroll: DeviceScroll) => void;
   readonly sendKey: (event: KeyboardEvent, phase: "down" | "up") => void;
   /** Android only: iOS input is HID key codes, which cannot carry arbitrary text. */
   readonly sendText: (text: string) => void;
@@ -1398,6 +1402,8 @@ export function createDeviceStreamClient(
 
   const stop = () => {
     if (stopped) return;
+    wheelDrag.cancel();
+    scrollSlop.cancel();
     stopped = true;
     generation++;
     videoGeneration++;
@@ -1435,6 +1441,10 @@ export function createDeviceStreamClient(
     )
       socket.send(payload);
   };
+  // Its own pointer keeps a wheel drag from colliding with a drag on the screen.
+  const wheelDrag = createWheelDrag((action, { x, y }) =>
+    send(JSON.stringify({ type: "touch", action, x, y, pointerId: 1 })),
+  );
 
   const rawPoint = (x: number, y: number) => {
     // serve-sim streams the raw framebuffer; rotated devices need input
@@ -1451,6 +1461,17 @@ export function createDeviceStreamClient(
         return { x, y };
     }
   };
+  const scrollSlop = createScrollSlop((scroll) => {
+    const origin = rawPoint(0, 0);
+    const delta = rawPoint(scroll.dx, scroll.dy);
+    send(
+      taggedJson(IOS_MSG_SCROLL, {
+        dx: delta.x - origin.x,
+        dy: delta.y - origin.y,
+        ...rawPoint(scroll.x, scroll.y),
+      }),
+    );
+  });
 
   return {
     start,
@@ -1493,6 +1514,7 @@ export function createDeviceStreamClient(
       const action = phase === "begin" ? "down" : phase === "move" ? "move" : "up";
       send(JSON.stringify({ type: "touch", action, x, y }));
     },
+    sendScroll: (scroll) => (avcc ? scrollSlop.scroll(scroll) : wheelDrag.scroll(scroll)),
     sendKey: (event, phase) => {
       if (avcc) {
         const usage = hidUsageForCode(event.code);

@@ -665,6 +665,10 @@
       "types": "./src/device/phoneViewer.ts",
       "default": "./src/device/phoneViewer.ts"
     },
+    "./device/scroll": {
+      "types": "./src/device/deviceScroll.ts",
+      "default": "./src/device/deviceScroll.ts"
+    },
     "./device/phone-interaction": {
       "types": "./src/device/phoneInteraction.ts",
       "default": "./src/device/phoneInteraction.ts"

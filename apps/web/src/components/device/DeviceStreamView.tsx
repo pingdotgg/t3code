@@ -23,6 +23,7 @@ import {
   type DeviceStreamSession,
   IDLE_DEVICE_STREAM_STATE,
 } from "./deviceStreamSession";
+import { deviceWheelScroll, type DeviceScroll } from "@t3tools/client-runtime/device/scroll";
 import type { DeviceHardwareButton, DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
 
@@ -221,6 +222,44 @@ export function DeviceStreamView(props: {
     return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
   };
 
+  // A finger swipe on a touchscreen reaches the page as wheel events, like a trackpad scroll.
+  const bindWheelScroll = (node: HTMLDivElement | null) => {
+    if (!node || !client) return;
+    let pending: DeviceScroll | null = null;
+    let frame: number | null = null;
+    // One scroll per frame keeps a 120 Hz trackpad from flooding the device's input queue.
+    const flush = () => {
+      frame = null;
+      if (pending) client.sendScroll(pending);
+      pending = null;
+    };
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || activePointer.current !== null) return;
+      const rect = node.getBoundingClientRect();
+      const scroll = deviceWheelScroll({
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        width: rect.width,
+        height: rect.height,
+        x: (event.clientX - rect.left) / rect.width,
+        y: (event.clientY - rect.top) / rect.height,
+      });
+      if (!scroll) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pending = pending
+        ? { ...scroll, dx: pending.dx + scroll.dx, dy: pending.dy + scroll.dy }
+        : scroll;
+      if (frame === null) frame = requestAnimationFrame(flush);
+    };
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      node.removeEventListener("wheel", wheel);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  };
+
   const endPointer = (event: React.PointerEvent<HTMLElement>) => {
     const pointer = activePointer.current;
     if (pointer?.id !== event.pointerId) return;
@@ -354,6 +393,7 @@ export function DeviceStreamView(props: {
         }}
       >
         <div
+          ref={bindWheelScroll}
           className={cn("relative select-none", showPhone && "invisible pointer-events-none")}
           style={{ width: frame.width, height: frame.height }}
           onPointerDown={(event) => {
