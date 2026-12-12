@@ -1,5 +1,8 @@
 import type { PreviewAnnotationContextRecord, TerminalContextRecord } from "@t3tools/contracts";
-import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import {
+  isFileQuoteReviewComment,
+  isUserAuthoredReviewComment,
+} from "@t3tools/shared/reviewCommentFormat";
 import type { Html } from "effect/ui/html";
 import { msg, part, plural, type M } from "gt-i18n";
 import { Terminal } from "lucide";
@@ -40,7 +43,9 @@ export const contextDetailsLabel = (details: ContextDetails, m: M) =>
   details._tag === "Terminal"
     ? m(msg`Terminal excerpt, ${{ label: details.label }}`)
     : details._tag === "ReviewComment"
-      ? m(msg`Review comment, ${{ label: details.label }}`)
+      ? isFileQuoteReviewComment(details.comment)
+        ? m(msg`File excerpt, ${{ label: details.label }}`)
+        : m(msg`Review comment, ${{ label: details.label }}`)
       : m(msg`Preview annotation, ${{ label: details.label }}`);
 
 /** apps/web's previewAnnotationTooltip: the page, the comment, then what it marks. */

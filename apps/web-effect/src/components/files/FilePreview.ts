@@ -42,6 +42,7 @@ import {
   Eye,
   FolderTree,
   MessageCircle,
+  Quote,
   SquareArrowOutUpRight,
   Table2,
   TextWrap,
@@ -104,10 +105,12 @@ import { FileSaves, FileSaveStatus } from "./fileSaves.ts";
 import {
   FILE_CONTENT_ATTRIBUTE,
   FILE_CONTENT_FOCUS_ATTRIBUTE,
+  FILE_SELECTION_TOOLBAR_ATTRIBUTE,
   fileCommentSlot,
   FocusFileCommentField,
   RenderEditableFile,
 } from "./editableFile.ts";
+import { PlaceSelectionToolbar, SelectionPlacement } from "../../lib/selectionToolbar.ts";
 import {
   COMMENT_ANNOTATION_ATTRIBUTE,
   DiffsContainer,
@@ -198,6 +201,12 @@ export const FilePreviewModel = Schema.Struct({
   readRevision: Schema.NullOr(Schema.String),
   /** The shown image's file revision: a new one reloads it, the same one keeps it loaded. */
   imageRevision: Schema.NullOr(Schema.String),
+  /** apps/web's FileSelectionToolbar: the lines a text selection covers, and where it sits. */
+  textSelection: Schema.NullOr(
+    Schema.Struct({ start: Schema.Number, end: Schema.Number, placement: SelectionPlacement }),
+  ),
+  /** Bumped to clear the editor's selection once its toolbar acted on it. */
+  clearTextSelection: Schema.Number,
   /** Bumped by each Cmd/Ctrl+F the rendered Markdown takes, which opens its find. */
   findRequest: Schema.Number,
 });
@@ -232,9 +241,15 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   RequestedCloseTooltip: { id: Schema.String },
   ResizedExplorer: { width: Schema.Number },
   SelectedCommentLines: { start: Schema.Number, end: Schema.Number },
+  SelectedFileText: { start: Schema.Number, end: Schema.Number, placement: SelectionPlacement },
+  ClearedFileText: {},
+  PressedQuoteSelection: {},
+  PressedCommentSelection: {},
   UpdatedComment: { text: Schema.String },
   PressedCancelComment: {},
   SubmittedComment: {},
+  /** apps/web's draft Quote: the lines go to the composer, with the comment if one was written. */
+  PressedQuoteComment: {},
   PressedRemoveComment: { id: Schema.String },
   EditedFile: {
     contents: Schema.String,
@@ -715,6 +730,67 @@ const fileCommentGroupView = (
       ),
     );
 
+/** apps/web's FileSelectionToolbar: Quote and Comment beside a text selection in the file. */
+const fileSelectionToolbar = (h: Html.H<FilePreviewMessage>, m: M, placement: SelectionPlacement) =>
+  h.div
+    .key("file-selection-toolbar")
+    .attr("role", "toolbar")
+    .attr("aria-label", m(msg("Selection actions")))
+    .attr(FILE_SELECTION_TOOLBAR_ATTRIBUTE, "")
+    .class(
+      "fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg",
+    )
+    .onMount(PlaceSelectionToolbar({ placement, actions: "quote:comment" }))
+    // A press would collapse the selection before its click acts on it.
+    .on("pointerdown", () => undefined, { preventDefault: "always" })
+    .on(
+      "keydown",
+      ({ key, composing }) =>
+        key === "Escape" && !composing ? FilePreviewMessage.ClearedFileText() : undefined,
+      { preventDefault: true },
+    )
+    .children(
+      Button(h, {
+        size: "sm",
+        variant: "ghost",
+        onPress: FilePreviewMessage.PressedQuoteSelection(),
+      })
+        .attr("aria-label", m(msg("Quote selection in composer")))
+        .children(
+          LucideIcon(h, Quote).attr("aria-hidden", "true"),
+          m(msg({ context: "verb, quotes selected code into the prompt" })`Quote`),
+        ),
+      Button(h, {
+        size: "sm",
+        variant: "ghost",
+        onPress: FilePreviewMessage.PressedCommentSelection(),
+      })
+        .attr("aria-label", m(msg("Comment on selection")))
+        .children(
+          LucideIcon(h, MessageCircle).attr("aria-hidden", "true"),
+          m(msg({ context: "verb, adds a comment on selected code" })`Comment`),
+        ),
+    );
+
+/** The draft as a review comment; a Quote takes it without a comment, a Comment needs one. */
+const draftReviewComment = (
+  props: FilePreviewProps,
+  draft: typeof CommentDraft.Type | null,
+  contents: string | undefined,
+  taken: ReadonlyArray<{ readonly id: string }>,
+  allowEmpty: boolean,
+) =>
+  draft === null || contents === undefined || (!allowEmpty && draft.text.trim().length === 0)
+    ? null
+    : buildFileReviewComment({
+        id: fileCommentId(props.relativePath, draft, taken),
+        filePath: props.relativePath,
+        startLine: draft.start,
+        endLine: draft.end,
+        text: draft.text,
+        contents,
+      });
+
 /** apps/web's DiffCommentAnnotation draft: ⌘/Ctrl+Enter comments, Escape cancels. */
 const fileCommentDraftView = (
   h: Html.H<FilePreviewMessage>,
@@ -765,6 +841,14 @@ const fileCommentDraftView = (
           size: "xs",
           onPress: FilePreviewMessage.PressedCancelComment(),
         }).children(m(msg("Cancel"))),
+        Button(h, {
+          size: "xs",
+          variant: "outline",
+          onPress: FilePreviewMessage.PressedQuoteComment(),
+        }).children(
+          LucideIcon(h, Quote, { size: 12 }).attr("class", "size-3"),
+          m(msg({ context: "verb, quotes selected code into the prompt" })`Quote`),
+        ),
         Button(h, {
           size: "xs",
           onPress: FilePreviewMessage.SubmittedComment(),
@@ -850,6 +934,8 @@ export const FilePreviewNoDeps = Html.component({
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
       readRevision: $.props.workspaceRevision ?? null,
       imageRevision: null,
+      textSelection: null,
+      clearTextSelection: 0,
       findRequest: 0,
     });
     return previewKindOf($.props.relativePath) !== "text" ||
@@ -1004,25 +1090,70 @@ export const FilePreviewNoDeps = Html.component({
       }),
     PressedToggleExplorer: ($) => $.emit(FilePreviewEvents.RequestedToggleExplorer()),
     SelectedCommentLines: ($, { start, end }) =>
-      $.evolve({ commentDraft: { start, end, text: "" } }),
+      $.evolve({ commentDraft: { start, end, text: "" }, textSelection: null }),
+    SelectedFileText: ($, selection) => $.evolve({ textSelection: selection }),
+    ClearedFileText: ($) =>
+      $.model.textSelection === null ? $ : $.evolve({ textSelection: null }),
+    // apps/web's quoteSelectedRange: the lines go to the composer as a file excerpt.
+    PressedQuoteSelection: ($) => {
+      const selection = $.model.textSelection;
+      const comment =
+        selection === null
+          ? null
+          : draftReviewComment(
+              $.props,
+              { start: selection.start, end: selection.end, text: "" },
+              $.model.edited ?? fileOf($.queries.file)?.contents,
+              $.reads.reviewComments,
+              true,
+            );
+      return comment === null
+        ? $
+        : $.evolve({
+            textSelection: null,
+            clearTextSelection: (request) => request + 1,
+          }).run(AddReviewComment.make({ key: reviewKeyOf($.props), comment }));
+    },
+    // apps/web's commentSelectedRange: a draft opens on the selected lines.
+    PressedCommentSelection: ($) => {
+      const selection = $.model.textSelection;
+      return selection === null
+        ? $
+        : $.evolve({
+            textSelection: null,
+            commentDraft: { start: selection.start, end: selection.end, text: "" },
+          });
+    },
     UpdatedComment: ($, { text }) =>
       $.evolve({ commentDraft: (draft) => (draft === null ? null : { ...draft, text }) }),
     PressedCancelComment: ($) => $.evolve({ commentDraft: null }),
     SubmittedComment: ($) => {
-      const draft = $.model.commentDraft;
-      const contents = $.model.edited ?? fileOf($.queries.file)?.contents;
-      if (draft === null || draft.text.trim().length === 0 || contents === undefined) return $;
-      const comment = buildFileReviewComment({
-        id: fileCommentId($.props.relativePath, draft, $.reads.reviewComments),
-        filePath: $.props.relativePath,
-        startLine: draft.start,
-        endLine: draft.end,
-        text: draft.text,
-        contents,
-      });
-      return $.evolve({ commentDraft: null }).run(
-        AddReviewComment.make({ key: reviewKeyOf($.props), comment }),
+      const comment = draftReviewComment(
+        $.props,
+        $.model.commentDraft,
+        $.model.edited ?? fileOf($.queries.file)?.contents,
+        $.reads.reviewComments,
+        false,
       );
+      return comment === null
+        ? $
+        : $.evolve({ commentDraft: null }).run(
+            AddReviewComment.make({ key: reviewKeyOf($.props), comment }),
+          );
+    },
+    PressedQuoteComment: ($) => {
+      const comment = draftReviewComment(
+        $.props,
+        $.model.commentDraft,
+        $.model.edited ?? fileOf($.queries.file)?.contents,
+        $.reads.reviewComments,
+        true,
+      );
+      return comment === null
+        ? $
+        : $.evolve({ commentDraft: null }).run(
+            AddReviewComment.make({ key: reviewKeyOf($.props), comment }),
+          );
     },
     PressedRemoveComment: ($, { id }) =>
       $.run(RemoveReviewComment.make({ key: reviewKeyOf($.props), id })),
@@ -1746,21 +1877,39 @@ export const FilePreviewNoDeps = Html.component({
                                             ? null
                                             : { start: draft.start, end: draft.end },
                                         editable: writable && !file.truncated,
+                                        ...(model.clearTextSelection > 0
+                                          ? { clearTextSelection: model.clearTextSelection }
+                                          : {}),
                                       }).pipe(
-                                        Mount.map((output) =>
-                                          output._tag === "Edited"
-                                            ? FilePreviewMessage.EditedFile({
+                                        Mount.map((output) => {
+                                          switch (output._tag) {
+                                            case "Edited":
+                                              return FilePreviewMessage.EditedFile({
                                                 contents: output.contents,
                                                 lines: output.lines,
-                                              })
-                                            : FilePreviewMessage.SelectedCommentLines({
+                                              });
+                                            case "SelectedLines":
+                                              return FilePreviewMessage.SelectedCommentLines({
                                                 start: output.start,
                                                 end: output.end,
-                                              }),
-                                        ),
+                                              });
+                                            case "SelectedText":
+                                              return FilePreviewMessage.SelectedFileText({
+                                                start: output.start,
+                                                end: output.end,
+                                                placement: output.placement,
+                                              });
+                                            case "ClearedText":
+                                              return FilePreviewMessage.ClearedFileText();
+                                          }
+                                        }),
                                       ),
                                     )
                                     .children(commentViews),
+                                  model.textSelection !== null &&
+                                    props.commentable &&
+                                    draft === null &&
+                                    fileSelectionToolbar(h, m, model.textSelection.placement),
                                 );
 
     return h.div

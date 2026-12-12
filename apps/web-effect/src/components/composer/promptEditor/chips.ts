@@ -74,6 +74,8 @@ export interface PromptEditorRecord {
   readonly machine?: EnvironmentMachineKind | undefined;
   /** The accessible name of a chip whose press shows its details, as apps/web's ContextChipPopover. */
   readonly details?: string | undefined;
+  /** apps/web's file excerpt chip: quoted file lines, drawn with the quote glyph. */
+  readonly quote?: boolean | undefined;
   /** apps/web's PullRequestChip: the pull request a press opens and a rest shows the card of. */
   readonly pullRequest?: PullRequestContextMetadata | undefined;
   /** apps/web's ThreadContextChip: the thread a rest shows the card of. */
@@ -375,7 +377,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     if (record?.pullRequest !== undefined)
       return drawPullRequest(record.pullRequest, contextId, label, m);
     if (record?.details !== undefined)
-      return drawDetails(record.details, kind, contextId, label, m);
+      return drawDetails(record.details, kind, contextId, label, m, record.quote === true);
     // apps/web's ImageChipButton and FileChip: an attachment's chip is its name in the text's own
     // color, and opens it.
     const opens = record !== undefined && size !== null && (kind === "image" || kind === "file");
@@ -556,13 +558,17 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     contextId: string,
     label: string,
     m: ReturnType<typeof messagesFor>,
+    quote: boolean,
   ): HTMLElement {
     const chip = chipShell("button", kind);
     // Stable across redraws, so an open popover keeps its anchor.
     const anchorId = `composer-context-details-${contextId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
     chip.id = anchorId;
     chip.setAttribute("aria-label", m(msg`${{ label: details }}. Show details`));
-    chip.append(icon(CONTEXT_ICON[kind] ?? FileIcon), el("span", `${CHIP_LABEL} max-w-72`, label));
+    chip.append(
+      icon(quote ? Quote : (CONTEXT_ICON[kind] ?? FileIcon)),
+      el("span", `${CHIP_LABEL} max-w-72`, label),
+    );
     chip.addEventListener("click", () =>
       context.emit({ _tag: "PressedContextDetails", contextId, anchorId }),
     );

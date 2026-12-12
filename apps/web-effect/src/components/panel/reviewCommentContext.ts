@@ -16,6 +16,10 @@ import {
   findDiffExcerpt,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
+import {
+  FILE_COMMENT_SECTION_TITLE,
+  resolveReviewCommentSectionTitle,
+} from "@t3tools/shared/reviewCommentFormat";
 import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
 
@@ -69,11 +73,16 @@ export function buildFileReviewComment(input: {
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
   // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
   const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
+  const sectionId = `file:${input.filePath}`;
   return {
     id: input.id,
-    sectionId: `file:${input.filePath}`,
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the record sent to the agent
-    sectionTitle: "File comment",
+    sectionId,
+    // apps/web: a quote with no comment is a "File excerpt".
+    sectionTitle: resolveReviewCommentSectionTitle({
+      sectionId,
+      sectionTitle: FILE_COMMENT_SECTION_TITLE,
+      text: input.text.trim(),
+    }),
     filePath: input.filePath,
     startIndex: startLine - 1,
     endIndex: endLine - 1,
@@ -497,6 +506,7 @@ export const reviewCommentContextRecord = (
 /** apps/web's reviewCommentSectionText: a stored `sectionTitle` for display. */
 export function reviewCommentSectionText(sectionTitle: string, m: M): string {
   if (sectionTitle === "File comment") return m(msg("File comment"));
+  if (sectionTitle === "File excerpt") return m(msg("File excerpt"));
   if (sectionTitle === "Review guide") return m(msg("Review guide"));
   const number = /^PR #(\d+) review$/u.exec(sectionTitle)?.[1];
   return number === undefined ? sectionTitle : m(msg`PR #${{ number }} review`);

@@ -28,12 +28,8 @@ import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
 } from "../../lib/assistantTextSelection.ts";
-import {
-  isSelectionRectVisible,
-  observeSelectionActions,
-  resolveSelectionToolbarMaxWidth,
-  resolveSelectionToolbarPosition,
-} from "../../lib/selectionActions.ts";
+import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions.ts";
+import { PlaceSelectionToolbar, SelectionPlacement } from "../../lib/selectionToolbar.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LucideIcon, Toast } from "../../ui/index.ts";
@@ -230,25 +226,6 @@ export const HighlightFindMatches = Mount.make(
       return Component.noop;
     }),
 );
-
-const SelectionBox = Schema.Struct({
-  left: Schema.Number,
-  top: Schema.Number,
-  right: Schema.Number,
-  bottom: Schema.Number,
-});
-
-/**
- * Where a selection's toolbar goes: the timeline's visible box, the selection's top and bottom, and
- * the message's left edge, so every selection in one message shows its actions in one column.
- */
-const SelectionPlacement = Schema.Struct({
-  bounds: SelectionBox,
-  selectionTop: Schema.Number,
-  selectionBottom: Schema.Number,
-  anchorLeft: Schema.Number,
-});
-type SelectionPlacement = typeof SelectionPlacement.Type;
 
 /** What the selection watcher reports: a citable selection and where its toolbar goes, or none. */
 export const CiteSelectionReport = UiSchema.TaggedEnum({
@@ -481,34 +458,6 @@ export const WatchCiteSelection = Mount.makeStream(
  * apps/web AssistantSelectionToolbar's layout effect: places the toolbar above the selection at the
  * message's edge, measured with the actions it shows, which wrap in a narrow timeline.
  */
-const PlaceSelectionToolbar = Mount.make(
-  "PlaceSelectionToolbar",
-  { args: { placement: SelectionPlacement, actions: Schema.String } },
-  (node: HTMLElement, initial, changes) =>
-    Effect.gen(function* () {
-      const place = ({ placement }: { readonly placement: SelectionPlacement }) => {
-        const view = node.ownerDocument.defaultView ?? window;
-        const viewport = { width: view.innerWidth, height: view.innerHeight };
-        // Set before measuring: wrapped actions change the height, and an earlier position near
-        // the right edge would wrap them sooner.
-        node.style.left = "0px";
-        node.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: placement.bounds, viewport })}px`;
-        const position = resolveSelectionToolbarPosition({
-          bounds: placement.bounds,
-          selection: { top: placement.selectionTop, bottom: placement.selectionBottom },
-          anchorLeft: placement.anchorLeft,
-          size: { width: node.offsetWidth, height: node.offsetHeight },
-          viewport,
-        });
-        node.style.left = `${position.x}px`;
-        node.style.top = `${position.y}px`;
-      };
-      place(initial);
-      yield* Stream.runForEach(changes, (next) => Effect.sync(() => place(next)));
-      return Component.noop;
-    }),
-);
-
 export const CiteSelectionMessage = UiSchema.TaggedEnum({
   Reported: { report: CiteSelectionReport },
   PressedCite: {},

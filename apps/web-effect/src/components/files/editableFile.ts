@@ -6,6 +6,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Component, Mount } from "effect/ui";
 
+import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions.ts";
+import type { SelectionPlacement } from "../../lib/selectionToolbar.ts";
+
 import {
   COMMENT_ANNOTATION_ATTRIBUTE,
   DIFF_SURFACE_CSS,
@@ -75,7 +78,64 @@ export type EditableFileOutput =
       /** Where each comment's line went, as the editor moved it with the text. */
       readonly lines: ReadonlyArray<{ readonly id: string; readonly lineNumber: number }>;
     }
-  | { readonly _tag: "SelectedLines"; readonly start: number; readonly end: number };
+  | { readonly _tag: "SelectedLines"; readonly start: number; readonly end: number }
+  /** apps/web's FileSelectionToolbar: text selected across these lines, and where its toolbar goes. */
+  | {
+      readonly _tag: "SelectedText";
+      readonly start: number;
+      readonly end: number;
+      readonly placement: SelectionPlacement;
+    }
+  | { readonly _tag: "ClearedText" };
+
+/** The toolbar a text selection shows; a press on it keeps the selection it acts on. */
+export const FILE_SELECTION_TOOLBAR_ATTRIBUTE = "data-file-selection-toolbar";
+
+type EditorPosition = { readonly line: number; readonly character: number };
+
+/**
+ * apps/web's resolveEditorSelectedLineRange: the 1-based lines the non-collapsed selections
+ * cover. One that ends at column 0 of a later line covers through the previous line's break.
+ */
+export function editorSelectedLineRange(
+  selections:
+    | ReadonlyArray<{ readonly start: EditorPosition; readonly end: EditorPosition }>
+    | undefined,
+  lineCount: number,
+): { readonly start: number; readonly end: number } | null {
+  if (!selections || selections.length === 0 || lineCount <= 0) return null;
+  let min = Number.POSITIVE_INFINITY;
+  let max = 0;
+  for (const selection of selections) {
+    const reversed =
+      selection.start.line > selection.end.line ||
+      (selection.start.line === selection.end.line &&
+        selection.start.character > selection.end.character);
+    const from = reversed ? selection.end : selection.start;
+    const to = reversed ? selection.start : selection.end;
+    if (from.line === to.line && from.character === to.character) continue;
+    const startLine = Math.max(1, Math.min(lineCount, from.line + 1));
+    const rawEnd = to.line > from.line && to.character === 0 ? to.line : to.line + 1;
+    const endLine = Math.max(startLine, Math.min(lineCount, rawEnd));
+    min = Math.min(min, startLine);
+    max = Math.max(max, endLine);
+  }
+  return max >= min ? { start: min, end: max } : null;
+}
+
+/** apps/web's resolveVisibleSelectionPlacement: the visible part of the selection's boxes. */
+const visiblePlacement = (bounds: DOMRect, rects: ReadonlyArray<DOMRect>) => {
+  const visible = rects.filter(
+    (rect) => (rect.width > 0 || rect.height > 0) && isSelectionRectVisible(rect, [bounds]),
+  );
+  if (visible.length === 0) return null;
+  return {
+    bounds: { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom },
+    selectionTop: Math.min(...visible.map((rect) => rect.top)),
+    selectionBottom: Math.max(...visible.map((rect) => rect.bottom)),
+    anchorLeft: Math.max(bounds.left, Math.min(...visible.map((rect) => rect.left))),
+  };
+};
 
 type CommentGroup = { readonly ids: ReadonlyArray<string> };
 type FileEditor = Editor<"file", CommentGroup, undefined>;
@@ -114,6 +174,8 @@ export const RenderEditableFile = Mount.makeStream(
       markers: Schema.optionalKey(
         Schema.Array(Schema.Struct({ line: Schema.Number, message: Schema.String })),
       ),
+      /** Bumped to clear the text selection after its toolbar quoted it. */
+      clearTextSelection: Schema.optionalKey(Schema.Number),
     },
   },
   (node: HTMLElement, initial, changes) =>
@@ -224,6 +286,45 @@ export const RenderEditableFile = Mount.makeStream(
           Queue.offerUnsafe(queue, { _tag: "SelectedLines", start, end });
         };
 
+        // apps/web's FileSelectionToolbar: a text selection in a commentable file offers Quote and
+        // Comment beside it.
+        const scroller = node.parentElement ?? node;
+        let reported = "";
+        const report = (output: EditableFileOutput) => {
+          const key = JSON.stringify(output);
+          if (key === reported) return;
+          reported = key;
+          Queue.offerUnsafe(queue, output);
+        };
+        const clearText = () => report({ _tag: "ClearedText" });
+        const reportText = () => {
+          const root = node.shadowRoot;
+          const range =
+            editor === null || !current.commentable || current.drafting !== null || root === null
+              ? null
+              : editorSelectedLineRange(
+                  editor.getViewState().selections,
+                  text.split(/\r\n|\r|\n/).length,
+                );
+          if (range === null || root === null) return clearText();
+          const bounds = scroller.getBoundingClientRect();
+          const lineRects = [...root.querySelectorAll<HTMLElement>("[data-line]")]
+            .filter((row) => {
+              const line = Number(row.dataset["line"]);
+              return line >= range.start && line <= range.end;
+            })
+            .map((row) => row.getBoundingClientRect());
+          const placement =
+            visiblePlacement(
+              bounds,
+              [...root.querySelectorAll<HTMLElement>("[data-selection-range]")].map((element) =>
+                element.getBoundingClientRect(),
+              ),
+            ) ?? visiblePlacement(bounds, lineRects);
+          if (placement === null) return clearText();
+          report({ _tag: "SelectedText", ...range, placement });
+        };
+
         const optionsOf = (args: typeof initial): FileOptions<CommentGroup, undefined> => {
           const { name, themes } = diffThemesFor(diffs, args.theme);
           renderedTheme = name;
@@ -284,6 +385,17 @@ export const RenderEditableFile = Mount.makeStream(
         const draw = (args: typeof initial) => {
           const previous = current;
           current = args;
+          // apps/web's beginComment: a draft takes the selection's place.
+          if (previous.drafting === null && args.drafting !== null) {
+            editor?.setSelections([]);
+            editor?.blur();
+            clearText();
+          }
+          if ((previous.clearTextSelection ?? 0) !== (args.clearTextSelection ?? 0)) {
+            editor?.setSelections([]);
+            node.ownerDocument.getSelection()?.removeAllRanges();
+            clearText();
+          }
           if (markersReady && JSON.stringify(previous.markers) !== JSON.stringify(args.markers)) {
             editor?.setMarkers(markersOf(args.markers));
           }
@@ -323,8 +435,13 @@ export const RenderEditableFile = Mount.makeStream(
           const active = node.shadowRoot?.activeElement;
           if (active instanceof HTMLElement) active.blur();
         };
+        const toolbar = () =>
+          node.ownerDocument.querySelector<HTMLElement>(`[${FILE_SELECTION_TOOLBAR_ATTRIBUTE}]`);
         const onPointerDown = (event: PointerEvent) => {
-          if (current.drafting !== null || event.composedPath().includes(node)) return;
+          const path = event.composedPath();
+          if (current.drafting !== null || path.includes(node)) return;
+          const actions = toolbar();
+          if (actions !== null && path.includes(actions)) return;
           dismiss();
         };
         const onKeyDown = (event: KeyboardEvent) => {
@@ -352,6 +469,39 @@ export const RenderEditableFile = Mount.makeStream(
           }
         };
 
+        const selectionActions = observeSelectionActions({
+          element: scroller,
+          getActionElement: toolbar,
+          restoreAfterScroll: true,
+          immediateMultiClick: true,
+          onSelection: reportText,
+          onDismiss: clearText,
+        });
+        // Pierre's editor moves its selection on Shift+Arrow, Select All and Escape without a
+        // selectionchange.
+        const onSelectionKey = (event: KeyboardEvent) => {
+          if (event.isComposing || event.keyCode === 229) return;
+          if (event.key === "Escape") {
+            selectionActions.cancel();
+            clearText();
+            return;
+          }
+          selectionActions.selectionChanged();
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            node.addEventListener("keydown", onSelectionKey);
+            node.addEventListener("keyup", onSelectionKey);
+            document.addEventListener("selectionchange", selectionActions.selectionChanged);
+          }),
+          () =>
+            Effect.sync(() => {
+              node.removeEventListener("keydown", onSelectionKey);
+              node.removeEventListener("keyup", onSelectionKey);
+              document.removeEventListener("selectionchange", selectionActions.selectionChanged);
+              selectionActions.dispose();
+            }),
+        );
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             document.addEventListener("pointerdown", onPointerDown, true);

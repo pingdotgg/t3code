@@ -125,7 +125,10 @@ import {
 } from "../../lib/time.ts";
 import { middleTruncateName } from "../../lib/attachmentName.ts";
 import { MountPierreDiff, RenderReviewDiff } from "../../lib/pierreDiff.ts";
-import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import {
+  isFileQuoteReviewComment,
+  isUserAuthoredReviewComment,
+} from "@t3tools/shared/reviewCommentFormat";
 import {
   buildReviewCommentRenderablePatch,
   formatReviewCommentFence,
@@ -384,6 +387,8 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   MeasuredMessageBody: { tall: Schema.Boolean },
   PressedOpenAutomation: { taskId: ScheduledTaskId },
   ClosedChipPopover: {},
+  /** apps/web FileQuoteCard: the card under a message opens the quote's details. */
+  PressedFileQuote: { contextId: Schema.String },
   ChangedAppFullscreen: { fullscreen: Schema.Boolean },
   PressedViewedImage: LightboxGallery.fields,
   LoadedToolIcon: { src: Schema.String },
@@ -866,7 +871,75 @@ function annotationPopover(
   });
 }
 
-const reviewLabel = (m: M, chip: ContextChip) => m(msg`Review comment, ${{ label: chip.label }}`);
+const reviewLabel = (m: M, chip: ContextChip) =>
+  chip.review !== null && isFileQuote(chip.review)
+    ? m(msg`File excerpt, ${{ label: chip.label }}`)
+    : m(msg`Review comment, ${{ label: chip.label }}`);
+
+/** apps/web isFileQuoteReviewComment: file lines quoted without a comment, not a pull request. */
+const isFileQuote = (review: NonNullable<ContextChip["review"]>) =>
+  review.pullRequest === undefined && isFileQuoteReviewComment(review);
+
+const fileQuoteAnchorId = (rowId: string, contextId: string) =>
+  `file-quote-${rowId}-${contextId}`.replace(/[^\w-]/g, "_");
+
+/**
+ * apps/web splitUserMessageFileQuotes: a file quote leaves the message's text and shows as a card
+ * under it, with the space after it when nothing else separates the text around it.
+ */
+function splitFileQuotes(text: string, contextById: ReadonlyMap<string, ContextChip>) {
+  const quotes: Array<ContextChip & { readonly review: NonNullable<ContextChip["review"]> }> = [];
+  let body = "";
+  let cursor = 0;
+  for (const reference of collectComposerContextReferences(text)) {
+    const chip = contextById.get(reference.contextId);
+    if (chip?.kind !== "review-comment" || chip.review === null || !isFileQuote(chip.review)) {
+      continue;
+    }
+    quotes.push({ ...chip, review: chip.review });
+    body += text.slice(cursor, reference.start);
+    cursor = reference.end;
+    if (text[cursor] === " " && (body === "" || body.endsWith(" "))) cursor++;
+  }
+  return { text: body + text.slice(cursor), quotes };
+}
+
+/** apps/web FileQuoteCard: the quote's place and its first two lines, numbered. */
+function fileQuoteCard(
+  h: H,
+  m: M,
+  rowId: string,
+  chip: ContextChip & { readonly review: NonNullable<ContextChip["review"]> },
+) {
+  const first = Number(/^L(\d+)/u.exec(chip.review.rangeLabel)?.[1]) || 1;
+  const lines = chip.review.diff.split(/\r?\n/, 2);
+  return PlainButton(h, { onPress: TimelineRowMessage.PressedFileQuote({ contextId: chip.id }) })
+    .key(`file-quote:${chip.id}`)
+    .attr("id", fileQuoteAnchorId(rowId, chip.id))
+    .attr("data-file-quote", "true")
+    .attr("aria-label", m(msg`${{ label: reviewLabel(m, chip) }}. Show details`))
+    .class(
+      "block w-full min-w-0 cursor-pointer rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50",
+    )
+    .children(
+      h.span
+        .attr("dir", "auto")
+        .class("block truncate text-xs font-medium text-foreground/80")
+        .children(chip.label),
+      h.span
+        .attr("dir", "ltr")
+        .class("mt-0.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-left font-mono text-xs")
+        .children(
+          h.span
+            .attr("aria-hidden", "true")
+            .class("whitespace-pre text-right tabular-nums opacity-80 select-none")
+            .children(lines.map((_, offset) => String(first + offset)).join("\n")),
+          h.span
+            .class("min-w-0 opacity-90 saturate-65 *:block *:min-h-lh *:truncate *:whitespace-pre")
+            .children(lines.map((line, offset) => h.span.key(String(offset)).children(line))),
+        ),
+    );
+}
 
 /** A sent review comment the card shows, not a pull request named as a whole. */
 const reviewOf = (chip: ContextChip) =>
@@ -1138,6 +1211,7 @@ function renderUserMessage(
     ? m(msg`Automation`)
     : (row.sender ?? m(msg({ context: "sender of a message from another agent" })`Agent`));
   const contextById = new Map(row.context.map((chip) => [chip.id, chip]));
+  const fileQuotes = splitFileQuotes(row.text, contextById);
   const attachmentOf = (contextId: string) => {
     const chip = contextById.get(contextId);
     return (chip?.kind === "file" || chip?.kind === "image") && chip.attachmentId !== null
@@ -1679,7 +1753,7 @@ function renderUserMessage(
               // apps/web CollapsibleUserMessageBody.
               !fileCardsOnly &&
                 !audioOnly &&
-                row.text.trim().length > 0 &&
+                (fileQuotes.text.trim().length > 0 || fileQuotes.quotes.length > 0) &&
                 (collapsed
                   ? h.div.onMount(
                       revealOnFindMatch(
@@ -1704,13 +1778,16 @@ function renderUserMessage(
                           Mount.map((tall) => TimelineRowMessage.MeasuredMessageBody({ tall })),
                         ),
                       )
+                      .class(fileQuotes.quotes.length > 0 ? "flex min-w-0 flex-col gap-2.5" : "")
                       .children(
-                        markdown(h, row.text, props, {
-                          className: "text-message-foreground user-message-markdown",
-                          findText: true,
-                          userMessage: true,
-                          contextChips,
-                        }),
+                        fileQuotes.text.trim().length > 0 &&
+                          markdown(h, fileQuotes.text, props, {
+                            className: "text-message-foreground user-message-markdown",
+                            findText: true,
+                            userMessage: true,
+                            contextChips,
+                          }),
+                        fileQuotes.quotes.map((chip) => fileQuoteCard(h, m, row.id, chip)),
                       ),
                   ),
               canCollapse &&
@@ -4814,6 +4891,10 @@ const timelineRowCommonUpdate = defineCommonUpdate({
   MeasuredMessageBody: ($, { tall }) =>
     $.model.bodyTall === tall ? $ : $.evolve({ bodyTall: tall }),
   ClosedChipPopover: ($) => $.evolve({ chipPopover: null }),
+  PressedFileQuote: ($, { contextId }) =>
+    $.evolve({
+      chipPopover: { contextId, anchorId: fileQuoteAnchorId($.props.row.id, contextId) },
+    }),
   PressedOpenAutomation: ($, { taskId }) =>
     $.emit(TimelineRowEvents.RequestedOpenAutomation({ taskId })),
   EmittedMcpApp: ($, { event }) =>

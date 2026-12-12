@@ -1083,6 +1083,49 @@ describe("TimelineRow sent review comment", () => {
     }),
   );
 
+  it.effect(
+    "a file excerpt shows as a card of its first lines under the message, as apps/web (#52099)",
+    () =>
+      Effect.gen(function* () {
+        const row = sentComment({
+          sectionId: "file:src/retry.ts",
+          diff: "const retries = 3;\nconst delay = 10;\nconst cap = 100;",
+        });
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: {
+            ...row,
+            text: "Please check [retry.ts L5 to L7](t3-context://v1/review-comment/review-comment_patch)",
+            context: row.context.map((chip) => ({
+              ...chip,
+              label: "retry.ts L5 to L7",
+              review:
+                chip.review === null
+                  ? null
+                  : {
+                      ...chip.review,
+                      rangeLabel: "L5 to L7",
+                      text: "",
+                      sectionTitle: "File excerpt",
+                    },
+            })),
+          },
+        });
+        const card = HtmlLocator.role("button", {
+          name: "File excerpt, retry.ts L5 to L7. Show details",
+        });
+        s.expectMount(MeasureTallEnoughToFold({}))
+          .expect(Locator.inside(card, Locator.text("const delay = 10;")))
+          .toExist()
+          .expect(Locator.inside(card, Locator.text("5\n6")))
+          .toExist()
+          // Only the first two lines show; the card opens the rest.
+          .expect(Locator.text("const cap = 100;"))
+          .toBeAbsent();
+        s.click(card).expect(Locator.text("File excerpt · L5 to L7")).toExist();
+      }),
+  );
+
   it.effect("a pull request chip opens its pull request, as apps/web's PullRequestChip", () =>
     Effect.gen(function* () {
       const url = "https://github.com/pingdotgg/t3code/pull/142";

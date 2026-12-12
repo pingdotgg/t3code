@@ -6,6 +6,9 @@ import { Menu, MenuEvents } from "effect/ui/kit";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+
+import { PlaceSelectionToolbar } from "../../lib/selectionToolbar.ts";
 
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
@@ -191,6 +194,100 @@ it.effect("file comments sit under their lines, follow edits above them, and eac
     assert.deepStrictEqual(argsOf(RemoveReviewComment.name), { key, id: "saved-1" });
     s.resolve(RemoveReviewComment, Component.noop);
   }),
+);
+
+it.effect(
+  "a draft's Quote puts the lines in the composer as a file excerpt, as apps/web (#52099)",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-quote");
+      const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
+      const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
+      s.shared(DraftReviewComments, [])
+        .loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+        .loaded("remoteEditors", [])
+        .loaded("writeAccess", true)
+        .loaded("file", {
+          relativePath: props.relativePath,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+          binary: false,
+        });
+      s.mounted(RenderEditableFile, { _tag: "SelectedLines", start: 2, end: 3 }).expectMount(
+        FocusFileCommentField({}),
+      );
+      // Quote takes the lines with no comment, which Comment would refuse.
+      s.expect(HtmlLocator.role("button", { name: "Comment" })).toBeDisabled();
+      s.click(HtmlLocator.role("button", { name: "Quote" }));
+      const issued = s.pending.find(
+        ({ command }) => command.name === AddReviewComment.name,
+      )?.command;
+      const args = issued !== undefined && "args" in issued ? issued.args : undefined;
+      assert.deepInclude(Predicate.hasProperty(args, "comment") ? args.comment : {}, {
+        sectionTitle: "File excerpt",
+        rangeLabel: "L2 to L3",
+        text: "",
+        diff: "const b = 2;\nconst c = 3;",
+      });
+      s.resolve(AddReviewComment, Component.noop);
+      s.expect(HtmlLocator.label("Comment on lines L2 to L3")).toBeAbsent();
+    }),
+);
+
+it.effect(
+  "selected file text offers Quote and Comment beside it, as apps/web's FileSelectionToolbar (#52099)",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-select");
+      const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
+      const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
+      s.shared(DraftReviewComments, [])
+        .loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+        .loaded("remoteEditors", [])
+        .loaded("writeAccess", true)
+        .loaded("file", {
+          relativePath: props.relativePath,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+          binary: false,
+        });
+      const placement = {
+        bounds: { left: 0, top: 0, right: 600, bottom: 400 },
+        selectionTop: 20,
+        selectionBottom: 40,
+        anchorLeft: 10,
+      };
+      const toolbar = HtmlLocator.role("toolbar", { name: "Selection actions" });
+      s.mounted(RenderEditableFile, { _tag: "SelectedText", start: 1, end: 2, placement });
+      s.expectMount(PlaceSelectionToolbar({ placement, actions: "quote:comment" }));
+      s.expect(
+        Locator.inside(toolbar, HtmlLocator.role("button", { name: "Comment on selection" })),
+      ).toExist();
+      s.click(HtmlLocator.role("button", { name: "Quote selection in composer" }));
+      const issued = s.pending.find(
+        ({ command }) => command.name === AddReviewComment.name,
+      )?.command;
+      const args = issued !== undefined && "args" in issued ? issued.args : undefined;
+      assert.deepInclude(Predicate.hasProperty(args, "comment") ? args.comment : {}, {
+        sectionTitle: "File excerpt",
+        rangeLabel: "L1 to L2",
+        diff: "const a = 1;\nconst b = 2;",
+      });
+      s.resolve(AddReviewComment, Component.noop);
+      s.expect(toolbar).toBeAbsent();
+
+      // Comment opens a draft on the selected lines instead.
+      s.mounted(RenderEditableFile, { _tag: "SelectedText", start: 3, end: 3, placement });
+      s.expectMount(PlaceSelectionToolbar({ placement, actions: "quote:comment" }));
+      s.click(HtmlLocator.role("button", { name: "Comment on selection" }));
+      s.expectMount(FocusFileCommentField({}));
+      s.expect(HtmlLocator.label("Comment on lines L3")).toExist();
+      s.expect(toolbar).toBeAbsent();
+    }),
 );
 
 it.effect(

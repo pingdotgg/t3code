@@ -131,6 +131,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { asText, localeOf, messagesFor, storedMessages } from "../i18n/messages.ts";
 import {
   isHeicImageFile,
@@ -2174,6 +2175,9 @@ export const promptEditorRecords = (
             : record.label,
       previewUrl: null,
       ...(details === null ? {} : { details: contextDetailsLabel(details, messagesFor(locale)) }),
+      ...(details?._tag === "ReviewComment" && isFileQuoteReviewComment(details.comment)
+        ? { quote: true }
+        : {}),
     };
   }),
 ];
@@ -2440,6 +2444,7 @@ const promptEditorArgs = (
         title: `${reviewCommentContextLabel(comment, m)}\n\n${comment.text}`,
         previewUrl: null,
         ...(details === null ? {} : { details: contextDetailsLabel(details, m) }),
+        ...(details !== null && isFileQuoteReviewComment(comment) ? { quote: true } : {}),
         ...(comment.pullRequest === undefined ? {} : { pullRequest: comment.pullRequest }),
       };
     }),
