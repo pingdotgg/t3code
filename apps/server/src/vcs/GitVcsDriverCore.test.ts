@@ -1771,113 +1771,126 @@ it.effect("filters worktree validation with matchPath while keeping full checks 
   ),
 );
 
-it.effect("marks routine probe spans on readConfigValue and worktree validation only", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.realPath(yield* makeTmpDir());
-      const checkout = path.join(root, "checkout");
-      const fallback = path.join(root, "fallback");
-      const metadata = path.join(root, "metadata");
-      const adminDir = path.join(metadata, "worktrees", "fallback");
-      for (const folder of [checkout, fallback]) {
-        yield* fs.makeDirectory(folder);
-      }
-      yield* fs.makeDirectory(adminDir, { recursive: true });
-      yield* fs.writeFileString(path.join(adminDir, "gitdir"), `${path.join(fallback, ".git")}\n`);
+it.effect(
+  "marks routine probe spans on readConfigValue, resolveDefaultBranchName, and worktree validation only",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* makeTmpDir());
+        const checkout = path.join(root, "checkout");
+        const fallback = path.join(root, "fallback");
+        const metadata = path.join(root, "metadata");
+        const adminDir = path.join(metadata, "worktrees", "fallback");
+        for (const folder of [checkout, fallback]) {
+          yield* fs.makeDirectory(folder);
+        }
+        yield* fs.makeDirectory(adminDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(adminDir, "gitdir"),
+          `${path.join(fallback, ".git")}\n`,
+        );
 
-      const spawner = ChildProcessSpawner.make((command) => {
-        if (!ChildProcess.isStandardCommand(command)) {
-          return Effect.die("expected a standard Git command");
-        }
-        if (command.args.includes("worktree")) {
-          return Effect.succeed(
-            makeSuccessfulHandle(
-              [`worktree ${checkout}\0detached`, `worktree ${fallback}\0detached`].join("\0\0") +
-                "\0\0",
-            ),
-          );
-        }
-        if (command.args.includes("--is-inside-work-tree")) {
-          const cwd = command.options.cwd;
-          if (cwd === checkout) {
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) {
+            return Effect.die("expected a standard Git command");
+          }
+          if (command.args.includes("worktree")) {
             return Effect.succeed(
-              makeSuccessfulHandle(`false\ntrue\n${checkout}\n${metadata}\n${metadata}\n`),
+              makeSuccessfulHandle(
+                [`worktree ${checkout}\0detached`, `worktree ${fallback}\0detached`].join("\0\0") +
+                  "\0\0",
+              ),
             );
           }
-          return Effect.succeed(makeSuccessfulHandle(`false\ntrue\n${fallback}\n`));
-        }
-        if (command.args.includes("--git-common-dir")) {
-          return Effect.succeed(makeSuccessfulHandle(`${metadata}\n`));
-        }
-        if (command.args.includes("--absolute-git-dir")) {
-          return Effect.succeed(makeSuccessfulHandle(`${adminDir}\n`));
-        }
-        if (command.args.includes("config")) {
-          return Effect.succeed(makeSuccessfulHandle("Alice\n"));
-        }
-        if (command.args.includes("status")) {
-          return Effect.succeed(makeSuccessfulHandle(""));
-        }
-        return Effect.die(`unexpected Git command: ${command.args.join(" ")}`);
-      });
-
-      const ended: Array<Tracer.NativeSpan> = [];
-      const tracer = Tracer.make({
-        span: (options) => {
-          const span = new Tracer.NativeSpan(options);
-          const end = span.end.bind(span);
-          span.end = (endTime, exit) => {
-            end(endTime, exit);
-            ended.push(span);
-          };
-          return span;
-        },
-      });
-
-      const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
-
-      yield* Effect.gen(function* () {
-        assert.deepEqual(yield* driver.listWorktreePaths(checkout), [checkout, fallback]);
-        assert.equal(yield* driver.readConfigValue(checkout, "user.name"), "Alice");
-        yield* driver.execute({
-          operation: "GitVcsDriver.testNonRoutine",
-          cwd: checkout,
-          args: ["status"],
+          if (command.args.includes("--is-inside-work-tree")) {
+            const cwd = command.options.cwd;
+            if (cwd === checkout) {
+              return Effect.succeed(
+                makeSuccessfulHandle(`false\ntrue\n${checkout}\n${metadata}\n${metadata}\n`),
+              );
+            }
+            return Effect.succeed(makeSuccessfulHandle(`false\ntrue\n${fallback}\n`));
+          }
+          if (command.args.includes("--git-common-dir")) {
+            return Effect.succeed(makeSuccessfulHandle(`${metadata}\n`));
+          }
+          if (command.args.includes("--absolute-git-dir")) {
+            return Effect.succeed(makeSuccessfulHandle(`${adminDir}\n`));
+          }
+          if (command.args.includes("config")) {
+            return Effect.succeed(makeSuccessfulHandle("Alice\n"));
+          }
+          if (command.args.includes("rev-parse")) {
+            return Effect.succeed(makeSuccessfulHandle("refs/remotes/origin/main\n"));
+          }
+          if (command.args.includes("status")) {
+            return Effect.succeed(makeSuccessfulHandle(""));
+          }
+          return Effect.die(`unexpected Git command: ${command.args.join(" ")}`);
         });
-      }).pipe(Effect.withTracer(tracer));
 
-      const byOperation = (operation: string) =>
-        ended.filter((span) => span.attributes.get("git.operation") === operation);
+        const ended: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              ended.push(span);
+            };
+            return span;
+          },
+        });
 
-      const validateSpans = byOperation("GitVcsDriver.validateWorktreePath");
-      assert.equal(validateSpans.length, 3);
-      assert.isTrue(
-        validateSpans.every((span) => span.attributes.get("t3.trace.routine") === true),
-      );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
 
-      const validateGitDirSpans = byOperation("GitVcsDriver.validateWorktreePath.gitDir");
-      assert.equal(validateGitDirSpans.length, 1);
-      assert.equal(validateGitDirSpans[0]?.attributes.get("t3.trace.routine"), true);
+        yield* Effect.gen(function* () {
+          assert.deepEqual(yield* driver.listWorktreePaths(checkout), [checkout, fallback]);
+          assert.equal(yield* driver.readConfigValue(checkout, "user.name"), "Alice");
+          assert.equal(yield* driver.resolveDefaultBranchName(checkout, "origin"), "main");
+          yield* driver.execute({
+            operation: "GitVcsDriver.testNonRoutine",
+            cwd: checkout,
+            args: ["status"],
+          });
+        }).pipe(Effect.withTracer(tracer));
 
-      const readConfigSpans = byOperation("GitVcsDriver.readConfigValue");
-      assert.equal(readConfigSpans.length, 1);
-      assert.equal(readConfigSpans[0]?.attributes.get("t3.trace.routine"), true);
+        const byOperation = (operation: string) =>
+          ended.filter((span) => span.attributes.get("git.operation") === operation);
 
-      const plainSpans = byOperation("GitVcsDriver.testNonRoutine");
-      assert.equal(plainSpans.length, 1);
-      assert.equal(plainSpans[0]?.attributes.get("t3.trace.routine"), undefined);
-    }),
-  ).pipe(
-    Effect.provide(
-      layerServerConfig.pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        const validateSpans = byOperation("GitVcsDriver.validateWorktreePath");
+        assert.equal(validateSpans.length, 3);
+        assert.isTrue(
+          validateSpans.every((span) => span.attributes.get("t3.trace.routine") === true),
+        );
+
+        const validateGitDirSpans = byOperation("GitVcsDriver.validateWorktreePath.gitDir");
+        assert.equal(validateGitDirSpans.length, 1);
+        assert.equal(validateGitDirSpans[0]?.attributes.get("t3.trace.routine"), true);
+
+        const readConfigSpans = byOperation("GitVcsDriver.readConfigValue");
+        assert.equal(readConfigSpans.length, 1);
+        assert.equal(readConfigSpans[0]?.attributes.get("t3.trace.routine"), true);
+
+        const resolveDefaultBranchSpans = byOperation("GitVcsDriver.resolveDefaultBranchName");
+        assert.equal(resolveDefaultBranchSpans.length, 1);
+        assert.equal(resolveDefaultBranchSpans[0]?.attributes.get("t3.trace.routine"), true);
+
+        const plainSpans = byOperation("GitVcsDriver.testNonRoutine");
+        assert.equal(plainSpans.length, 1);
+        assert.equal(plainSpans[0]?.attributes.get("t3.trace.routine"), undefined);
+      }),
+    ).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
       ),
     ),
-  ),
 );
 
 it.effect("reads worktrees from git that rejects worktree list -z", () =>

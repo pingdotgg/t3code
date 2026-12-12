@@ -364,32 +364,35 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    currentBranch: Effect.fn("GitWorkflowService.currentBranch")(function* (cwd) {
-      if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
-        return null;
-      }
-      const result = yield* git.execute({
-        operation: "GitWorkflowService.currentBranch",
-        cwd,
-        args: ["symbolic-ref", "--quiet", "HEAD"],
-        allowNonZeroExit: true,
-        timeoutMs: 5_000,
-      });
-      if (result.exitCode === 0) {
-        return trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null;
-      }
-      if (result.exitCode === 1) return null;
-      return yield* new GitCommandError({
-        operation: "GitWorkflowService.currentBranch",
-        command: "git symbolic-ref",
-        cwd,
-        argumentCount: 3,
-        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
-        stdoutLength: result.stdout.length,
-        stderrLength: result.stderr.length,
-        detail: "Failed to read the checked-out branch.",
-      });
-    }),
+    currentBranch: Effect.fn("GitWorkflowService.currentBranch", { attributes: routineSpan })(
+      function* (cwd) {
+        if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
+          return null;
+        }
+        const result = yield* git.execute({
+          operation: "GitWorkflowService.currentBranch",
+          cwd,
+          args: ["symbolic-ref", "--quiet", "HEAD"],
+          allowNonZeroExit: true,
+          timeoutMs: 5_000,
+          routine: true,
+        });
+        if (result.exitCode === 0) {
+          return trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null;
+        }
+        if (result.exitCode === 1) return null;
+        return yield* new GitCommandError({
+          operation: "GitWorkflowService.currentBranch",
+          command: "git symbolic-ref",
+          cwd,
+          argumentCount: 3,
+          ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+          stdoutLength: result.stdout.length,
+          stderrLength: result.stderr.length,
+          detail: "Failed to read the checked-out branch.",
+        });
+      },
+    ),
     upstreamDivergence: Effect.fn("GitWorkflowService.upstreamDivergence")(function* (cwd) {
       const details = yield* git.statusDetailsRemote(cwd, { refreshUpstream: false });
       return details.hasUpstream && details.branch !== null
