@@ -247,7 +247,7 @@
   "82410ee7e0b0a43f": "Keine Adresse, die ein anderer Rechner erreichen kann",
   "16dce40186d05bc8": [
     ["target"],
-    " kann nicht zurückverknüpfen: Verknüpfte Umgebungen sind dort aus."
+    " kann keine Rückverknüpfung herstellen. Die Funktion „Verknüpfte Umgebungen“ ist dort deaktiviert."
   ],
   "84ba1ade86e347d3": [
     ["target"],
@@ -285,7 +285,7 @@
     ["via"],
     " braucht möglicherweise ein Update, bevor es verknüpfte Threads lesen kann."
   ],
-  "7e59fcb08a09e02e": ["Verknüpfte Umgebungen ist auf ", ["via"], " deaktiviert"],
+  "7e59fcb08a09e02e": ["Die Funktion „Verknüpfte Umgebungen“ ist auf ", ["via"], " deaktiviert"],
   "568fddcf0fabb55d": [
     "Aktiviere es in den Einstellungen → Labs von ",
     ["via"],
@@ -421,14 +421,14 @@
       }
     ]
   ],
-  "ff4b7df4c8768bb9": [["names"], " hat mit „Daumen hoch“ reagiert"],
-  "08c7ad8e62cb1049": [["names"], " hat mit „Daumen runter“ reagiert"],
-  "c576ae38108ad78e": [["names"], " hat mit „Lachen“ reagiert"],
-  "28b1dbe7f0bc5e45": [["names"], " hat mit „Hurra“ reagiert"],
-  "1d9e702fc079d8e7": [["names"], " hat mit „Verwirrt“ reagiert"],
-  "6202b53c1fd879cc": [["names"], " hat mit „Herz“ reagiert"],
-  "3b19d691f2c79ea8": [["names"], " hat mit „Rakete“ reagiert"],
-  "b54f5b24c2e54e66": [["names"], " hat mit „Augen“ reagiert"],
+  "ff4b7df4c8768bb9": ["Mit „Daumen hoch“ reagiert: ", ["names"]],
+  "08c7ad8e62cb1049": ["Mit „Daumen runter“ reagiert: ", ["names"]],
+  "c576ae38108ad78e": ["Mit „Lachen“ reagiert: ", ["names"]],
+  "28b1dbe7f0bc5e45": ["Mit „Hurra“ reagiert: ", ["names"]],
+  "1d9e702fc079d8e7": ["Mit „Verwirrt“ reagiert: ", ["names"]],
+  "6202b53c1fd879cc": ["Mit „Herz“ reagiert: ", ["names"]],
+  "3b19d691f2c79ea8": ["Mit „Rakete“ reagiert: ", ["names"]],
+  "b54f5b24c2e54e66": ["Mit „Augen“ reagiert: ", ["names"]],
   "282ea8ade30077e7": "Du",
   "f9365a94ba556723": [
     [
@@ -800,8 +800,8 @@
       "count",
       "plural",
       {
-        "one": ["Umlenkung mit ", ["count"], " eingereihten Nachricht angefordert"],
-        "other": ["Umlenkung mit ", ["count"], " eingereihten Nachrichten angefordert"]
+        "one": ["Nachsteuerung mit ", ["count"], " eingereihten Nachricht angefordert"],
+        "other": ["Nachsteuerung mit ", ["count"], " eingereihten Nachrichten angefordert"]
       }
     ]
   ],
@@ -810,8 +810,8 @@
       "count",
       "plural",
       {
-        "one": ["Versucht, mit ", ["count"], " eingereihten Nachricht umzulenken"],
-        "other": ["Versucht, mit ", ["count"], " eingereihten Nachrichten umzulenken"]
+        "one": ["Versucht, mit ", ["count"], " eingereihten Nachricht nachzusteuern"],
+        "other": ["Versucht, mit ", ["count"], " eingereihten Nachrichten nachzusteuern"]
       }
     ]
   ],
@@ -2998,9 +2998,9 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
+  "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf dem zugehörigen Rechner erneut.",
   "8589743dd6d95593": "Der T3-Connect-Tunnel der Umgebung wird noch eingerichtet.",
-  "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
+  "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf dem betreffenden Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
   "0185144978496216": [
     "Das Relay hat die Verbindungsanfrage der Umgebung abgelehnt (",
     ["reason"],
@@ -3029,7 +3029,7 @@
   "9d908d3bc33e3492": [
     "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
     ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen T3-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
+    " verwalteten Tunneln. Hebe die Verknüpfung einer Umgebung auf oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen T3-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
     ["pro"],
     " an, Premier auf ",
     ["premier"],
@@ -3038,7 +3038,7 @@
   "393dd3ea657c1ffd": [
     "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
     ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung, um einen freizugeben."
+    " verwalteten Tunneln. Hebe die Verknüpfung einer Umgebung auf, um einen freizugeben."
   ],
   "0711643f9d3fb731": "Das Relay hat einen abgelaufenen Nachweis zum Veröffentlichen von Agentenaktivität abgelehnt.",
   "57a2b2f0a8bbe64e": [
@@ -3049,7 +3049,7 @@
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
-  "9aaa21da01497d8d": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte T3 Code auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
+  "9aaa21da01497d8d": "Die Umgebung war längere Zeit offline. Daher wurde ihr T3-Connect-Tunnel entfernt. Starte T3 Code dort und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
   "2047a3b7ca77f365": "Der DPoP-Nachweisschlüssel des Relays konnte nicht geladen werden.",
   "9516251633488486": "Zeitüberschreitung beim Austausch des DPoP-Zugriffstokens des Relays.",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
@@ -5116,12 +5116,12 @@
       "status",
       "select",
       {
-        "completed": "Umlenkung mit einer eingereihten Nachricht angefordert",
-        "declined": "Umlenken mit einer eingereihten Nachricht abgelehnt",
-        "failed": "Umlenken mit einer eingereihten Nachricht fehlgeschlagen",
-        "inProgress": "Lenkt mit einer eingereihten Nachricht um",
-        "other": "Lenkt mit einer eingereihten Nachricht um",
-        "stopped": "Umlenken mit einer eingereihten Nachricht abgebrochen"
+        "completed": "Nachsteuerung mit einer eingereihten Nachricht angefordert",
+        "declined": "Nachsteuern mit einer eingereihten Nachricht abgelehnt",
+        "failed": "Nachsteuern mit einer eingereihten Nachricht fehlgeschlagen",
+        "inProgress": "Steuert mit einer eingereihten Nachricht nach",
+        "other": "Steuert mit einer eingereihten Nachricht nach",
+        "stopped": "Nachsteuern mit einer eingereihten Nachricht abgebrochen"
       }
     ]
   ],
@@ -5794,7 +5794,7 @@
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
-    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. T3 fordert keine Datenspeicherung an; dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
+    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. T3 fordert OpenRouter auf, keine Daten zu speichern. Dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
   ],
   "3dddfb8a85fbfab9": [
     "Wenn du stoppst, sendet ",
@@ -5882,7 +5882,7 @@
   "ecc34acb8b61856f": "Eingereihte Nachricht bearbeiten",
   "744a9a7c84032115": "Eingereihte Ausführung abbrechen",
   "27bfc2c26d0daab6": "Eingereihte Ausführung neu anordnen",
-  "041b79d69a47936f": "Mit einer eingereihten Nachricht umlenken",
+  "041b79d69a47936f": "Mit einer eingereihten Nachricht nachsteuern",
   "042daad18931b56a": "Offene Fragen auflisten",
   "b1aa1415f4b1aef4": "Offene Fragen lesen",
   "76f2993bccd14fef": "Offene Fragen beantworten",
@@ -7603,8 +7603,9 @@
     " scheinen noch veraltet zu sein. Details findest du in den Anbietereinstellungen."
   ],
   "ba9fd08b4b063516": [
+    "Aktualisierung fehlgeschlagen: ",
     ["providers"],
-    " konnten nicht aktualisiert werden. Details findest du in den Anbietereinstellungen."
+    ". Details findest du in den Anbietereinstellungen."
   ],
   "3f3fb8081d9b9948": "Aktualisierung fehlgeschlagen.",
   "7785c646ab28ec28": "Anbieter-Updates konnten nicht geprüft werden",
@@ -7890,16 +7891,16 @@
   ],
   "bb3c0629dd10fa7b": "Update-Befehl konnte nicht kopiert werden",
   "1b9a7ec8537ef018": [
-    "Die T3-Code-Desktop-App aktualisieren, auf der ",
+    "Die T3-Code-Desktop-App aktualisieren, in der ",
     ["serverLabel"],
-    " läuft? Sie wird auf diesem Rechner geschlossen und neu gestartet."
+    " läuft? Die App wird auf dem betreffenden Rechner geschlossen und neu gestartet."
   ],
   "791034d8f578b489": "Update-Befehl kopieren",
   "e57d9acafee56822": "Neustart-Befehl kopieren",
   "bbcecf4812943489": "Aktualisieren",
   "0f653542ff9c0cae": [["action"], " für ", ["serverLabel"]],
   "f8725d62bc72896d": "Wechsle den Kanal unter Info → Update-Kanal",
-  "048a22fa4de22f96": "Aktualisiere die Desktop-App auf diesem Rechner, um diesen Server zu aktualisieren.",
+  "048a22fa4de22f96": "Aktualisiere die Desktop-App auf dem Rechner, auf dem dieser Server läuft.",
   "8df5e79b235d946a": ["Wird neu erzeugt… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Titel neu erzeugen (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Loslösen (", ["count"], ")"],
@@ -8313,11 +8314,7 @@
     [
       "term",
       "select",
-      {
-        "cr": "Änderungsanfrage Entwurf",
-        "mr": "MR Entwurf",
-        "other": "PR Entwurf"
-      }
+      { "cr": "Änderungsanfrage-Entwurf", "mr": "MR-Entwurf", "other": "PR-Entwurf" }
     ]
   ],
   "aa0228a72764ac78": [
@@ -8970,7 +8967,7 @@
     ["description"],
     " Führe stattdessen ",
     ["command"],
-    " in einem Terminal auf diesem Rechner aus."
+    " dort in einem Terminal aus."
   ],
   "540d71acaee1e158": "T3 Code konnte keinen neuen Thread öffnen.",
   "6e01e12de3f3f856": "Dieser Rechner kann keine Threads ohne Projekt starten.",
@@ -9492,7 +9489,7 @@
   "16dc67f5429d8bae": "Hintergrundarbeit",
   "cd4d7b3556bc9fdf": "Das eingefügte Bild ist noch nicht vollständig kopiert. Füge es gleich noch einmal ein.",
   "3a630343c380cc91": "Terminal-Ausgabe kann nicht zu einer Antwort auf eine Frage hinzugefügt werden.",
-  "f18898795b277134": "Beantworte oder verwirf zuerst die Frage und füge sie dann zum Chat hinzu.",
+  "f18898795b277134": "Beantworte oder verwirf zuerst die Frage und füge dann die Terminalausgabe zum Chat hinzu.",
   "8178a60ae9696668": "Aktualisiere diesen Server, um Dateien mit Antworten auf Fragen zu senden",
   "ed9c6eb7c5321dcf": "Hänge die unterbrochene Datei erneut an oder entferne sie",
   "9c1fd8d1616cfe23": "Hänge die unterbrochenen Dateien erneut an oder entferne sie",
@@ -9505,7 +9502,7 @@
   "ea6854b703167275": "Der Snapshot ist noch nicht bereit zum Kopieren.",
   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
   "3711f35d0ee40449": "Angehängter Kontext wird noch in diese Nachricht übernommen.",
-  "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
+  "1d6c2422201ab3f4": "Sende die Nachricht erneut, sobald der angehängte Kontext geladen ist.",
   "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
   "4735b9b3b4d00deb": "Antwort auf",
   "10f20fe7ed18a8e2": "Antwort abbrechen",
@@ -9689,7 +9686,7 @@
   "6e389393e0a32fda": "Deine nächste Nachricht startet eine neue Sitzung",
   "e037b5138d879a2a": "Der Agent sieht frühere Nachrichten in diesem Thread nicht.",
   "47d48991411b7be7": "Aktuelle Sitzung behalten",
-  "fb0ed973eddc882d": "Zum Abbrechen bearbeiten oder Esc drücken",
+  "fb0ed973eddc882d": "Zum Abbrechen die Nachricht bearbeiten oder Esc drücken",
   "00a790e096f9fa31": [
     [
       "count",
@@ -9734,27 +9731,27 @@
   "1c536540feb64924": "Nachricht in der Warteschlange aktualisieren",
   "1649ccefd902d891": "Komprimieren und senden",
   "cafb1572aed1f86a": "Nachricht einreihen",
-  "5021defe00a6ff4a": "Nachricht zum Umlenken senden",
+  "5021defe00a6ff4a": "Nachricht zum Nachsteuern senden",
   "e192542627d83ad6": "Nachricht senden",
   "dfbb301a7642e809": "Umgebung getrennt",
   "a8ecaafbda7d8e05": "Nachricht in der Warteschlange wird aktualisiert",
   "14d579e8d08575cc": "Nachricht wird gesendet",
   "3faf4beb96e42f0d": [
-    "Klicken zum Umlenken, ",
+    "Klicken zum Nachsteuern, ",
     ["modifier"],
     "-Klick oder ",
     ["shortcut"],
     " zum Einreihen"
   ],
-  "4af9786a4a690041": ["Klicken zum Umlenken, ", ["modifier"], "-Klick zum Einreihen"],
+  "4af9786a4a690041": ["Klicken zum Nachsteuern, ", ["modifier"], "-Klick zum Einreihen"],
   "1d299a360bcea728": [
     "Klicken zum Einreihen, ",
     ["modifier"],
     "-Klick oder ",
     ["shortcut"],
-    " zum Umlenken"
+    " zum Nachsteuern"
   ],
-  "6535a3ef7ba9a4f6": ["Klicken zum Einreihen, ", ["modifier"], "-Klick zum Umlenken"],
+  "6535a3ef7ba9a4f6": ["Klicken zum Einreihen, ", ["modifier"], "-Klick zum Nachsteuern"],
   "5bd30d8401172eb3": [["tokens"], " Tokens Verlauf zusammenfassen, dann senden"],
   "b0ddc339e97e7f96": [["tokens"], " Tokens Verlauf vor dem Senden komprimieren"],
   "5f76b92791b4a117": ["Beim nächsten Senden bleiben alle ", ["tokens"], " Tokens erhalten."],
@@ -10000,7 +9997,7 @@
   "426f839dd0edd25a": "Verknüpfung prüfen…",
   "d6ea3e6e3cae3dbb": "Rechner verknüpfen",
   "9244ee7f89e09a0a": [["targetName"], " verknüpfen"],
-  "36493e9b3a8ee7a1": "Agenten hier können dann dort Threads starten, ihnen Nachrichten senden und auf sie warten. Widerrufe das unter Freigabe & Zugriff auf diesem Rechner.",
+  "36493e9b3a8ee7a1": "Agenten in dieser Umgebung können dann dort Threads starten, ihnen Nachrichten senden und auf sie warten. Du kannst die Verknüpfung dort unter „Freigabe & Zugriff“ widerrufen.",
   "746aed20f0de2083": "Rechner",
   "c01870a0f6e931c1": "Zugriff",
   "d2a1bf41151c3ed6": "Code einfügen",
@@ -10222,7 +10219,7 @@
     },
     " Tokens"
   ],
-  "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
+  "5e304d3afa0b58f1": "Durch Nachsteuern abgebrochen",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
   "6be60e9733a1cef6": "Aus Favoriten entfernen",
@@ -11048,11 +11045,11 @@
   "a15d535be88d2ed9": "Der Snapshot ist zu groß zum Kopieren.",
   "dfcaa7a8efd41b6e": "Du",
   "62ded9fcbceb5b7b": [["name"], " (Gast)"],
-  "2f61fd8d7d7dc60d": "Wartet darauf, dass der Agent dies liest. Er liest Umlenkungen zwischen Schritten, nachdem ein laufender Befehl beendet ist.",
-  "90005ecaf617a07c": "Zuerst eingereiht, dann zum Umlenken der aktiven Runde vorgezogen",
-  "ad7ed8b0d622f0f2": "Hat die aktive Runde umgelenkt",
-  "5661986afecc9e5e": "Umlenkung · wartet darauf, gelesen zu werden",
-  "7aed2deab99c1f43": "Umlenkung",
+  "2f61fd8d7d7dc60d": "Wartet darauf, dass der Agent dies liest. Er liest Nachsteuerungen zwischen Schritten, nachdem ein laufender Befehl beendet ist.",
+  "90005ecaf617a07c": "Zuerst eingereiht, dann zum Nachsteuern in der aktiven Runde vorgezogen",
+  "ad7ed8b0d622f0f2": "In der aktiven Runde nachgesteuert",
+  "5661986afecc9e5e": "Nachsteuerung · wartet darauf, gelesen zu werden",
+  "7aed2deab99c1f43": "Nachsteuerung",
   "6e597eeb80483dda": "Ab hier bearbeiten",
   "5b30ae788fdc4fd0": "Wird gesendet…",
   "835b802a3c6cb7ef": [
@@ -11547,8 +11544,9 @@
   ],
   "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
   "0fcedfe017ea763a": [
+    "Nicht wiederhergestellt: ",
     ["names"],
-    " konnte nicht wiederhergestellt werden: Das Eingabefeld hat sein Limit von ",
+    ". Das Eingabefeld hat sein Limit von ",
     ["limit"],
     " Anhängen erreicht."
   ],
@@ -11592,12 +11590,12 @@
   "062584d739230c90": [
     "Der Agent dieses Rechners kann „",
     ["title"],
-    "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu seinem Rechner."
+    "“ nicht lesen. Entferne den angehängten Thread oder wechsle zum Senden zurück zu dessen Rechner."
   ],
   "c23bff417172c50d": [
     "Der Agent dieses Rechners kann „",
     ["title"],
-    "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu ",
+    "“ nicht lesen. Entferne den angehängten Thread oder wechsle zum Senden zurück zu ",
     ["owner"],
     "."
   ],
@@ -11630,7 +11628,7 @@
   "170a65c89426fe11": "Thread konnte nicht gestartet werden",
   "c88afa0588d3f7a7": "Entwurf öffnen",
   "5df7a0256a6d139b": "Stelle diesen Prompt wieder her, nachdem die Frage des Agenten beantwortet ist.",
-  "5608ecc50b01947d": "Abgelegte Rechner können nicht in eine Antwort",
+  "5608ecc50b01947d": "Abgelegte Rechner können nicht in eine Antwort übernommen werden",
   "ef4cb923bcc27e45": "Abgelegte Dateien gehören zu einer anderen Umgebung",
   "accf62d0df299c53": "Stelle diesen Prompt in der Umgebung wieder her, die seine Dateien erhalten hat.",
   "3a642798c6a63f6d": "Abgelegte Thread-Erwähnungen gehören zu einer anderen Umgebung",
@@ -11639,10 +11637,11 @@
   "ba7c2c6a906261d5": "Wiederhergestellter Prompt erscheint möglicherweise wieder in der Ablage",
   "8cab6f88570418eb": "Der Browserspeicher hat die Aktualisierung abgelehnt, daher könnte dieser Eintrag nach dem Neuladen noch da sein.",
   "441e8d3f2548ab3f": [
+    "Größenlimit der Ablage beim Speichern dieses Prompts überschritten: ",
     ["names"],
-    " hat beim Speichern dieses Prompts das Größenlimit der Ablage überschritten."
+    "."
   ],
-  "a66519f411a1aaa2": [["names"], " konnte beim Speichern dieses Prompts nicht gelesen werden."],
+  "a66519f411a1aaa2": ["Beim Speichern dieses Prompts nicht lesbar: ", ["names"], "."],
   "94a6d98710d5c49a": [
     ["names"],
     ": Abgelegte Dateien werden 24 Stunden lang aufbewahrt, und dieser Upload ist abgelaufen. Hänge die Datei erneut an."
@@ -11650,11 +11649,11 @@
   "742ce4cd7cd769fd": "Einige Anhänge wurden nicht wiederhergestellt",
   "6ca648b265e746d8": "Ablage-Eintrag kommt möglicherweise zurück",
   "989a6088ad746efc": "Der Browserspeicher hat das Löschen abgelehnt, daher könnte dieser Prompt nach dem Neuladen wieder erscheinen.",
-  "b345a9b725d6628f": "Lege erneut ab, sobald der Chip aufgelöst ist.",
+  "b345a9b725d6628f": "Lege den Prompt erneut ab, sobald der angehängte Kontext geladen ist.",
   "eb62502ae9bd9efb": "Ein eingefügtes Bild wird noch komprimiert.",
   "007822d7fd32df98": "Lege erneut ab, sobald die Komprimierung abgeschlossen ist.",
   "6b1b95bae924cf54": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst",
-  "890633db902ad836": "Hänge abgelegte Dateien erneut an oder entferne sie, bevor du ablegst",
+  "890633db902ad836": "Hänge die hineingezogenen Dateien erneut an oder entferne sie, bevor du den Prompt ablegst",
   "1b44d2ecd47e4eed": "Warte auf die Datei-Uploads, bevor du diesen Prompt ablegst",
   "26fefa51882ff187": "Ablage ist voll",
   "0e6ea265f6e3b68d": [
@@ -14525,8 +14524,8 @@
   "2039a182936c952f": "Vor dem letzten Push geschrieben.",
   "89fe22755a8eca0f": "Dieser Leitfaden konnte nicht neu geschrieben werden. Prüfe das Modell für Review-Leitfäden unter Einstellungen → Versionskontrolle.",
   "d951ede18d88ab8c": "Neu schreiben",
-  "7adad5c4beaec7e8": [["names"], " konnte nicht hinzugefügt werden"],
-  "105c3b2b04dec440": [["names"], " konnte nicht entfernt werden"],
+  "7adad5c4beaec7e8": ["Hinzufügen fehlgeschlagen: ", ["names"]],
+  "105c3b2b04dec440": ["Entfernen fehlgeschlagen: ", ["names"]],
   "afc6809ede6abcbb": "Der Host hat es abgelehnt. Prüfe, ob du Triage-Zugriff auf dieses Repository hast.",
   "a8e2fb1d8b82f103": "Zum Ändern von Labels ist Triage-Zugriff auf dieses Repository nötig",
   "4ffd62e969e2e7f8": "Dieses Repository hat keine Labels.",
@@ -14699,7 +14698,7 @@
     ["error"]
   ],
   "79a016978deafdfc": "Es passen mehr Personen, als der Host zurückgegeben hat. Tippe weiter, um einzugrenzen.",
-  "44b65fb5f641b6fd": [["logins"], " konnte nicht um ein Review gebeten werden"],
+  "44b65fb5f641b6fd": ["Review-Anfrage an ", ["logins"], " fehlgeschlagen"],
   "c81c997e722aef52": ["Die Review-Anfrage an ", ["logins"], " konnte nicht zurückgezogen werden"],
   "52cc62b0f93983f8": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff auf dieses Repository hast und diese Personen noch Zugriff darauf haben.",
   "012ee99f555bf037": "Review anfordern",
@@ -15316,7 +15315,7 @@
   ],
   "3050b8972fc460c8": ["Aktionen für #", ["number"]],
   "37cf0f199f9afac1": "Beobachtung beenden",
-  "7d81dfc4935197f7": "Auf Änderungen beobachten",
+  "7d81dfc4935197f7": "Änderungen beobachten",
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
@@ -15737,7 +15736,7 @@
   "063bcb497a48e505": [
     "Erstelle auf ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    " unter Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create` einen Kopplungscode und gib ihn hier ein."
   ],
   "b8202934a70c3f04": "Eine weitere Umgebung mit diesem Client koppeln.",
   "6376c778fad07067": "Gib einen Backend-Host und einen Kopplungscode ein.",
@@ -17130,7 +17129,7 @@
   "61f6d6b3d5470ca7": "Aus",
   "f72516a40690ca9b": "Verknüpfungen werden geladen…",
   "d3f32dede5097df3": "Verknüpfungen konnten nicht geladen werden",
-  "f35cf967407cad8c": "Verknüpfte Umgebungen sind aus",
+  "f35cf967407cad8c": "Die Funktion „Verknüpfte Umgebungen“ ist deaktiviert",
   "106b99257587dee9": "Verknüpfungen von hier nicht lesbar",
   "eea985e0ba09609c": [
     [
@@ -17327,7 +17326,7 @@
   "7db68e9926f245ec": "Pull Requests in T3 Code öffnen auf Standard zurücksetzen",
   "90aa1603550454ad": "Pull Requests in T3 Code öffnen",
   "62017ef7b25bf4cd": "Geräteeinstellungen nicht in allen Umgebungen gespeichert",
-  "1fa14cc049b3d8bc": [["environments"], " konnte nicht aktualisiert werden."],
+  "1fa14cc049b3d8bc": ["Aktualisierung fehlgeschlagen: ", ["environments"], "."],
   "b54d5742ca89d371": "Aktualisieren",
   "7d9ac56125829eb1": "Versionen prüfen",
   "5be9c337d69e3d16": "Gerätezugriff für Agenten",
@@ -17432,7 +17431,7 @@
   "f5293dc1049d47c1": "Eingabefeld",
   "356ea4cc1804d63c": "Vorschau & Diff",
   "4b286598d9c558e5": "Sonstiges",
-  "4a8e8711b4bc9801": "Eingabefeld: Gegenteilige Aktion (Einreihen oder Umlenken)",
+  "4a8e8711b4bc9801": "Eingabefeld: Gegenteilige Aktion (Einreihen oder Nachsteuern)",
   "e576e5296c0e150a": "Eingabefeld: Im Hintergrund starten",
   "306462f7543ee037": "Eingabefeld: Senden und neuen Thread starten",
   "bc2de252931791fe": "Eingabefeld: Senden und zum nächsten Thread wechseln",
@@ -17617,7 +17616,7 @@
     ". Eine Alpha-Version, die sich ändern oder kaputtgehen kann. T3 Code installiert Simlock nie."
   ],
   "3836976622328d61": "Was Agenten von hier dort tun dürfen",
-  "b20c269e7ad96f42": "Ein Agent bekommt dort nie mehr Zugriff als sein eigener Modus hier. Unterhalb von Vollzugriff kann er nur Threads ändern, die diese Verknüpfung gestartet hat, nicht die eigenen Threads, Projekte oder Einstellungen dieses Rechners.",
+  "b20c269e7ad96f42": "Ein Agent bekommt dort nie mehr Zugriff als sein eigener Modus hier. Unterhalb von Vollzugriff kann er nur Threads ändern, die diese Verknüpfung gestartet hat, nicht die eigenen Threads, Projekte oder Einstellungen des anderen Rechners.",
   "3aea27773d2ebc38": "Andere Adresse…",
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
@@ -17738,7 +17737,7 @@
   ],
   "135dc50eb50cd920": "Verknüpfung konnte nicht vergessen werden",
   "130e51beb6cf5aad": "Umgebung verknüpfen",
-  "122c3e355699e69d": "Agenten hier können dort dann Threads starten, ihnen Nachrichten senden und auf sie warten. Sie erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ dieser Umgebung und kann dort widerrufen werden.",
+  "122c3e355699e69d": "Agenten in dieser Umgebung können dann dort Threads starten, ihnen Nachrichten senden und auf sie warten. Die Verknüpfung erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ der anderen Umgebung und kann dort widerrufen werden.",
   "dc9a0b68d101e904": "Bereits verknüpft. Erneutes Verknüpfen verlängert sie mit dem gewählten Zugriff.",
   "9920fdb274a59504": "Bevorzugen",
   "ca272a649715dd4d": "Normal",
@@ -18345,7 +18344,7 @@
   "69e76525c4ea77a0": ["Argument ", ["number"], " entfernen"],
   "deb8ed2903a131cd": "Argument hinzufügen",
   "3b21cf1c0ea2f677": "Gib einen gültigen Wert ein. Er wurde nicht gespeichert.",
-  "9d724d24906767b7": "Seine gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Binärpfads, werden entfernt.",
+  "9d724d24906767b7": "Die gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Binärpfads, werden entfernt.",
   "b43d4173a5e01eb9": "Primäres Gerät",
   "d1e5de2eda5d830b": "Lokales Gerät",
   "e7b9b5e4a3ea91e6": "Remote-Gerät",
@@ -19181,25 +19180,25 @@
   "5330d83faeb09d76": "Skills im Slash-Menü auf Standard zurücksetzen",
   "35e215c75ee4d42c": "Folgenachrichten",
   "1f17a69cfdc736ab": [
-    "Folgenachrichten einreihen, während der Agent läuft, oder die aktuelle Runde umlenken. Drücke ",
+    "Folgenachrichten einreihen, während der Agent läuft, oder in der aktuellen Runde nachsteuern. Drücke ",
     ["modifier"],
     " + Enter bei einzeiligen Prompts oder ",
     ["modifier"],
     " + Shift + Enter bei mehrzeiligen Prompts, um für eine Nachricht das Gegenteil zu tun."
   ],
   "c799dfbe897ec20c": [
-    "Folgenachrichten einreihen, während der Agent läuft, oder die aktuelle Runde umlenken. Drücke ",
+    "Folgenachrichten einreihen, während der Agent läuft, oder in der aktuellen Runde nachsteuern. Drücke ",
     ["modifier"],
     " + Shift + Enter, um für eine Nachricht das Gegenteil zu tun."
   ],
   "8c117d69555d4a8d": [
-    "Folgenachrichten einreihen, während der Agent läuft, oder die aktuelle Runde umlenken. Drücke ",
+    "Folgenachrichten einreihen, während der Agent läuft, oder in der aktuellen Runde nachsteuern. Drücke ",
     ["modifier"],
     " + Enter, um für eine Nachricht das Gegenteil zu tun."
   ],
   "37efd4f10442a105": "Verhalten bei Folgenachrichten auf Standard zurücksetzen",
   "a30cf22729b62ba6": "Einreihen",
-  "e8b66ff2206124b3": "Umlenken",
+  "e8b66ff2206124b3": "Nachsteuern",
   "1559fec0d1a30de3": "Subagenten und Nebenchats",
   "0b70e2dcdd9de738": [
     "Wo ein Klick einen Subagenten, einen Nebenchat oder einen Thread in einer verknüpften Umgebung öffnet. ",
@@ -19298,7 +19297,7 @@
   "72c7fda6ae301e6d": "Systemstandard folgt der Sprache deines Browsers oder Betriebssystems.",
   "b9ebecdb8db71466": "Systemstandard folgt dem Uhrzeitformat deines Browsers oder Betriebssystems.",
   "62f8a7774dc1ffb7": "Einreihen",
-  "c711b55bc1500f08": "Umlenken",
+  "c711b55bc1500f08": "Nachsteuern",
   "e79128045796685d": "Seitenleiste",
   "d81dc62319ba223e": "Hauptansicht",
   "54139af0114a2729": "Rot & Grün (Standard)",
@@ -19740,7 +19739,7 @@
   "3cc32df61355aeb3": "Speichern und abschließen",
   "065d4e8c98bf7fd1": "Hilfsprogramm neu installieren",
   "96f626130ea0ccc5": "Aufnahme erfordert Aufmerksamkeit. Geh zurück, um den Zugriff zu prüfen.",
-  "435b1ca4e061c17d": "Dieser Schritt konnte nicht abgeschlossen werden. Versuch es erneut oder sieh unter „Erweitert“ nach Hilfe.",
+  "435b1ca4e061c17d": "Dieser Schritt konnte nicht abgeschlossen werden. Versuche es erneut oder suche unter „Erweitert“ nach Hilfe.",
   "cb2d986e3d65b30a": "In T3 Code enthalten. Kein Download nötig.",
   "e67452f247cc5272": "Erweiterung deaktivieren",
   "199401965e68b97b": "Aufnahme-Hilfsprogramm entfernen",
@@ -20286,7 +20285,7 @@
   "d359c0e820b71a1f": "Traces-Endpunkt",
   "e3c9ceb7fbf1f7e7": "Metriken-Endpunkt",
   "92331a279d905231": "Logs-Endpunkt",
-  "a6fb4a7a5e002875": "Durch Umgebung festgelegt",
+  "a6fb4a7a5e002875": "Durch eine Umgebungsvariable festgelegt",
   "f0381bc9a7b934d9": "Durch Desktop festgelegt",
   "af08214326726066": "Aus",
   "c27287920a7628e6": ["Verbunden · ", ["ms"], " ms"],
@@ -20799,7 +20798,11 @@
   ],
   "6809d46f90948c8f": "Versionen werden geprüft…",
   "9009d3dd5fa62bb6": ["Wechsel zu ", ["label"], " nicht möglich"],
-  "c92ee2b4eb62994b": ["Diese App hat nichts heruntergeladen, weder ", ["version"], " noch neuer."],
+  "c92ee2b4eb62994b": [
+    "Diese App hat nichts heruntergeladen, weder ",
+    ["version"],
+    " noch eine neuere Version."
+  ],
   "f33eefd0ed491c5f": [
     "Diese App hat ",
     ["downloaded"],
@@ -20840,7 +20843,7 @@
   "b04636a77e7686a9": "Empfohlen",
   "2f66d69eba48ff4c": "Schneller",
   "f354124cf85736d0": "Genauer",
-  "d6680863aecd5aad": "Ausgewogene Genauigkeit und Geschwindigkeit für deine ausgewählten Sprachen in Handys Referenz-Benchmarks.",
+  "d6680863aecd5aad": "Ausgewogene Genauigkeit und Geschwindigkeit für deine ausgewählten Sprachen in den Referenz-Benchmarks von Handy.",
   "99c5bc662e896a52": "Schneller als „Empfohlen“ auf dieser Referenz-Hardware, mit brauchbarer Genauigkeit.",
   "56f4cf580fe3fccc": "Höhere Genauigkeit bei längerer Referenz-Verarbeitungszeit für deine ausgewählten Sprachen.",
   "1f78b910c2f0f606": "Streaming",
@@ -20908,9 +20911,9 @@
   "4d8e39af5dac3ee2": "Alle Sprachen",
   "49948e775d2c43a0": ["Diese Umgebung kann kein Audio transkribieren: ", ["reason"], "."],
   "5dfc522fe7e3f728": [
-    "Noten und Sekunden pro 30 s beruhen auf Handys Referenz-",
+    "Noten und Sekunden pro 30 s beruhen auf der Referenz-",
     ["tier"],
-    ", nicht auf deiner Hardware. Wähle Sprachen aus, um ausgewogene Empfehlungen zu erhalten."
+    " von Handy, nicht auf deiner Hardware. Wähle Sprachen aus, um ausgewogene Empfehlungen zu erhalten."
   ],
   "09239b357ef4f844": ["Nach Sprache filtern: ", ["languagesLabel"]],
   "8718916fbebbc891": "Sprachen durchsuchen",
@@ -21262,7 +21265,7 @@
   "4a474a930795b92a": "befehlsmenü dollar $ slash /",
   "6f260bda07e34519": "eingabefeld rich text tiptap fett kursiv markdown formatiert wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return befehl strg ctrl mehrzeilig prompt neue zeile eingabefeld",
-  "f4746c09bca05263": "warteschlange einreihen umlenken laufende runde senden standardverhalten eingabefeld",
+  "f4746c09bca05263": "warteschlange einreihen nachsteuern laufende runde senden standardverhalten eingabefeld",
   "638e14382e89a758": "subagent nebenchat verknüpfter thread klick rechte leiste seitenleiste hauptansicht befehl strg mittelklick",
   "dc537c6650e2c7b3": "installierte cli versionen neuer verfügbar codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "fortsetzen laufende aktive unterbrochene arbeit neustart rechner absturz desktop update automatisch",
@@ -21788,7 +21791,7 @@
   "3d9a2f6b9c114039": "Anbieter",
   "f4baf8deafbb227d": "Übersprungen",
   "f938bb483eb3d189": "startet zuletzt neu",
-  "c7a96a282279387e": "T3 Code auf diesem Rechner aktualisieren",
+  "c7a96a282279387e": "T3 Code dort aktualisieren",
   "4a537961b4c9ed6d": "nicht verbunden",
   "b65827a0bb2842d9": "erfordert manuelles Update",
   "034c3b83bc55849a": ["im Kanal ", ["channel"]],
@@ -21841,8 +21844,8 @@
   "95e8a42009e3e264": "Diese App kann nicht wechseln: ihr Server ist nicht verbunden, daher kann ihre Datenbank nicht geprüft werden.",
   "87bfe43f232120be": ["führe dort `", ["command"], "` aus"],
   "57b3e781016d3dff": "verwendet einen Vorschau-Build",
-  "c046472a4d7893f5": "Update-Kanal auf diesem Rechner ändern",
-  "a939bb5278f574b8": "stelle die Mac-App auf diesem Mac um",
+  "c046472a4d7893f5": "Update-Kanal dort ändern",
+  "a939bb5278f574b8": "stelle dort die Mac-App um",
   "b901380bbc18e512": "<1 Min.",
   "b3ca03ce18aecae6": ["Neustart in ", ["seconds"], " s"],
   "6b03a76101be7b38": [["done"], " von ", ["total"], " aktualisiert"],
@@ -22133,8 +22136,8 @@
   ],
   "6977df3fb154ad9c": [["remaining"], " % übrig · ", ["timeLeft"], " % des Zeitfensters übrig"],
   "b7d2b3e87fd73e81": [["remaining"], " % übrig"],
-  "8916271b7399914a": ["Zurückgesetzt ", ["resetsAt"], " · ", ["resetsIn"]],
-  "655e5ff47f47156c": ["Zurückgesetzt ", ["resetsAt"]],
+  "8916271b7399914a": ["Nächste Zurücksetzung: ", ["resetsAt"], " · ", ["resetsIn"]],
+  "655e5ff47f47156c": ["Nächste Zurücksetzung: ", ["resetsAt"]],
   "c517732cc9303a51": "Wird verwendet…",
   "59e6cdf357f52c19": "Die Linie zeigt, wo gleichmäßiger Verbrauch läge.",
   "82f94ffdb2c10992": "Ein Reset-Guthaben verwenden?",

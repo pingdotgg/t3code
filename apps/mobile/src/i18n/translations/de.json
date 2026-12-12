@@ -351,20 +351,17 @@
     ["device"],
     " hat sich über ",
     ["product"],
-    " verbunden. Warst du das nicht, entferne es in T3 Code auf diesem Computer unter Einstellungen → Zugriff."
+    " verbunden. Warst du das nicht, entferne das Gerät in T3 Code auf dem betroffenen Computer unter Einstellungen → Zugriff."
   ],
   "c8b9648b261cadc6": [
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " Gerät hat"],
-        "other": [["count"], " Geräte haben"]
-      }
+      { "one": [["count"], " Gerät hat"], "other": [["count"], " Geräte haben"] }
     ],
     " sich über ",
     ["product"],
-    " verbunden. Warst du das nicht, entferne sie in T3 Code auf diesem Computer unter Einstellungen → Zugriff."
+    " verbunden. Warst du das nicht, entferne sie in T3 Code auf dem betroffenen Computer unter Einstellungen → Zugriff."
   ],
   "264a434905bff2fe": [
     ["device"],
@@ -1236,8 +1233,8 @@
   "52e32ff8e57a6026": "Verbinde dich erneut, um Labels zu ändern.",
   "4e71c7ebffc1a640": "Dieser Anbieter unterstützt das Ändern von Labels nicht.",
   "d3ea21118ce2b4eb": "Zum Ändern von Labels ist Triage-Zugriff auf dieses Repository nötig.",
-  "8786836c2f461f77": [["labels"], " konnte nicht hinzugefügt werden"],
-  "6e92f493282cda43": [["labels"], " konnte nicht entfernt werden"],
+  "8786836c2f461f77": ["Hinzufügen fehlgeschlagen: ", ["labels"]],
+  "6e92f493282cda43": ["Entfernen fehlgeschlagen: ", ["labels"]],
   "08908de40cc47c2d": "Labels werden geladen",
   "ab5a84914ebe86c8": "Dieses Repository hat keine Labels",
   "862d00ab76b04937": "Erstelle Labels beim Anbieter, um sie hier zu nutzen.",
@@ -2521,7 +2518,7 @@
   "79f104850584367f": "Neue Threads im zuletzt auf diesem Gerät verwendeten Projekt starten.",
   "0dba4d3b48f689c8": "Einreihen",
   "956651298f452ba0": "Deine Nachricht wartet und wird nach der aktuellen Runde ausgeführt.",
-  "e36ec1053d6d6d48": "Umlenken",
+  "e36ec1053d6d6d48": "Nachsteuern",
   "4f45df35356752d3": "Deine Nachricht erreicht den Agenten sofort und ändert, woran er arbeitet.",
   "c6b68b5251170cac": "Während der Agent läuft",
   "d0d51de28c6c1199": "Langes Drücken auf Senden, das einmalig die andere Option verwendet, ist noch nicht verfügbar.",
@@ -2907,7 +2904,7 @@
   "009cca2f3dd7fb4d": "Chat",
   "4089d455429d86eb": "folgenachrichten",
   "b20b211e83d282ce": "warteschlange",
-  "70e10e8240b25752": "umlenken",
+  "70e10e8240b25752": "nachsteuern",
   "29af836a9813fd87": "während der agent läuft",
   "fabf341453338782": "Tastatur",
   "962bf4b27886035b": "eingabetaste",
@@ -3115,7 +3112,7 @@
   "52d8225fa570dd7e": "Same height",
   "1ae0f59f32d82ff4": "Auf Standard zurücksetzen",
   "808b3a9d2407bcf3": "Kabelgebunden",
-  "d9c969ed5c516772": "Sonstige kabelgebundene",
+  "d9c969ed5c516772": "Sonstige kabelgebundene Geräte",
   "dd198a3086d4d527": "Headsets und USB-Mikrofone, die hier nicht aufgeführt sind",
   "ad363313c369fced": "Bluetooth",
   "056a1fc91fc59885": "Sonstige Bluetooth-Geräte",
@@ -3544,7 +3541,7 @@
   "ffc390b5a7237de4": "Nur eine Sitzung, die hier den Zugriff verwaltet, kann darauf antworten.",
   "d6ea3e6e3cae3dbb": "Rechner verknüpfen",
   "9244ee7f89e09a0a": [["targetName"], " verknüpfen"],
-  "350edad33c86b52c": "Agenten hier können dort dann Threads starten, ihnen Nachrichten senden und auf sie warten. Sie erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ dieses Rechners und kann dort widerrufen werden.",
+  "350edad33c86b52c": "Agenten in dieser Umgebung können dann dort Threads starten, ihnen Nachrichten senden und auf sie warten. Die Verknüpfung erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ des anderen Rechners und kann dort widerrufen werden.",
   "837cdfe6ad84966f": "Diese Adresse prüfen",
   "10264c12d025db14": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
   "3aea27773d2ebc38": "Andere Adresse…",
@@ -3566,7 +3563,7 @@
     ["targetName"],
     ": Einstellungen → Freigabe & Zugriff → Autorisierte Clients → Link erstellen, und füge dann den Code hier ein."
   ],
-  "90b84919bd5cb1a2": "Ein Agent von hier bekommt dort ebenfalls nie mehr als seinen eigenen Modus hier. Threads, die er dort startet, können die eigenen Threads, Projekte oder Einstellungen dieser Umgebung nicht ändern.",
+  "90b84919bd5cb1a2": "Ein Agent von hier bekommt dort ebenfalls nie mehr als seinen eigenen Modus hier. Threads, die er dort startet, können die eigenen Threads, Projekte oder Einstellungen der anderen Umgebung nicht ändern.",
   "39b198b273068df8": "Wird verknüpft…",
   "27c5912abdd81aef": "Diesen Link verwenden",
   "b99a1372e730f8ce": "Verknüpfen",
@@ -3803,7 +3800,7 @@
   ],
   "7160327ea6c0726c": "Im Browser öffnen",
   "37cf0f199f9afac1": "Beobachtung beenden",
-  "7d81dfc4935197f7": "Auf Änderungen beobachten",
+  "7d81dfc4935197f7": "Änderungen beobachten",
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "3891abbe6d922b98": "Verknüpfung mit Thread lösen",
   "4f605ca23f5b9a99": "Beobachten konnte nicht geändert werden",
@@ -3971,10 +3968,10 @@
   "9f2c6d51d49ab51c": "Der Berechtigungsmodus des Nebenchats konnte nicht festgelegt werden.",
   "ca4a81232e0343af": "Die Nachricht des Nebenchats konnte nicht gesendet werden.",
   "f79e35cb72c72980": "Einreihen",
-  "106be1e8dc6f2be8": "Umlenken",
+  "106be1e8dc6f2be8": "Nachsteuern",
   "c09ec4b564598a2f": "Neu starten",
   "ea582287833b8fde": "Einreihen",
-  "0f9ee33c83dbc5da": "Jetzt umlenken",
+  "0f9ee33c83dbc5da": "Jetzt nachsteuern",
   "ddc0929c7efc970d": "Runde neu starten",
   "3b22f02b2bbd49c2": "Nach der aktuellen Runde ausführen",
   "6522a7e905640488": "Unterbrechen, was der Agent gerade tut",
@@ -3994,7 +3991,7 @@
     ["message"],
     " Führe stattdessen ",
     ["command"],
-    " in einem Terminal auf diesem Rechner aus."
+    " dort in einem Terminal aus."
   ],
   "53aa3165c34a2082": "Befehl kopieren",
   "6e01e12de3f3f856": "Dieser Rechner kann keine Threads ohne Projekt starten.",
@@ -4691,7 +4688,7 @@
   "82410ee7e0b0a43f": "Keine Adresse, die ein anderer Rechner erreichen kann",
   "16dce40186d05bc8": [
     ["target"],
-    " kann nicht zurückverknüpfen: Verknüpfte Umgebungen sind dort aus."
+    " kann keine Rückverknüpfung herstellen. Die Funktion „Verknüpfte Umgebungen“ ist dort deaktiviert."
   ],
   "84ba1ade86e347d3": [
     ["target"],
@@ -4729,7 +4726,7 @@
     ["via"],
     " braucht möglicherweise ein Update, bevor es verknüpfte Threads lesen kann."
   ],
-  "7e59fcb08a09e02e": ["Verknüpfte Umgebungen ist auf ", ["via"], " deaktiviert"],
+  "7e59fcb08a09e02e": ["Die Funktion „Verknüpfte Umgebungen“ ist auf ", ["via"], " deaktiviert"],
   "568fddcf0fabb55d": [
     "Aktiviere es in den Einstellungen → Labs von ",
     ["via"],
@@ -4864,14 +4861,14 @@
       }
     ]
   ],
-  "ff4b7df4c8768bb9": [["names"], " hat mit „Daumen hoch“ reagiert"],
-  "08c7ad8e62cb1049": [["names"], " hat mit „Daumen runter“ reagiert"],
-  "c576ae38108ad78e": [["names"], " hat mit „Lachen“ reagiert"],
-  "28b1dbe7f0bc5e45": [["names"], " hat mit „Hurra“ reagiert"],
-  "1d9e702fc079d8e7": [["names"], " hat mit „Verwirrt“ reagiert"],
-  "6202b53c1fd879cc": [["names"], " hat mit „Herz“ reagiert"],
-  "3b19d691f2c79ea8": [["names"], " hat mit „Rakete“ reagiert"],
-  "b54f5b24c2e54e66": [["names"], " hat mit „Augen“ reagiert"],
+  "ff4b7df4c8768bb9": ["Mit „Daumen hoch“ reagiert: ", ["names"]],
+  "08c7ad8e62cb1049": ["Mit „Daumen runter“ reagiert: ", ["names"]],
+  "c576ae38108ad78e": ["Mit „Lachen“ reagiert: ", ["names"]],
+  "28b1dbe7f0bc5e45": ["Mit „Hurra“ reagiert: ", ["names"]],
+  "1d9e702fc079d8e7": ["Mit „Verwirrt“ reagiert: ", ["names"]],
+  "6202b53c1fd879cc": ["Mit „Herz“ reagiert: ", ["names"]],
+  "3b19d691f2c79ea8": ["Mit „Rakete“ reagiert: ", ["names"]],
+  "b54f5b24c2e54e66": ["Mit „Augen“ reagiert: ", ["names"]],
   "282ea8ade30077e7": "Du",
   "f9365a94ba556723": [
     [
@@ -5233,8 +5230,8 @@
       "count",
       "plural",
       {
-        "one": ["Umlenkung mit ", ["count"], " eingereihten Nachricht angefordert"],
-        "other": ["Umlenkung mit ", ["count"], " eingereihten Nachrichten angefordert"]
+        "one": ["Nachsteuerung mit ", ["count"], " eingereihten Nachricht angefordert"],
+        "other": ["Nachsteuerung mit ", ["count"], " eingereihten Nachrichten angefordert"]
       }
     ]
   ],
@@ -5243,8 +5240,8 @@
       "count",
       "plural",
       {
-        "one": ["Versucht, mit ", ["count"], " eingereihten Nachricht umzulenken"],
-        "other": ["Versucht, mit ", ["count"], " eingereihten Nachrichten umzulenken"]
+        "one": ["Versucht, mit ", ["count"], " eingereihten Nachricht nachzusteuern"],
+        "other": ["Versucht, mit ", ["count"], " eingereihten Nachrichten nachzusteuern"]
       }
     ]
   ],
@@ -7421,9 +7418,9 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
+  "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf dem zugehörigen Rechner erneut.",
   "8589743dd6d95593": "Der T3-Connect-Tunnel der Umgebung wird noch eingerichtet.",
-  "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
+  "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf dem betreffenden Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
   "0185144978496216": [
     "Das Relay hat die Verbindungsanfrage der Umgebung abgelehnt (",
     ["reason"],
@@ -7452,7 +7449,7 @@
   "9d908d3bc33e3492": [
     "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
     ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen T3-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
+    " verwalteten Tunneln. Hebe die Verknüpfung einer Umgebung auf oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen T3-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
     ["pro"],
     " an, Premier auf ",
     ["premier"],
@@ -7461,7 +7458,7 @@
   "393dd3ea657c1ffd": [
     "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
     ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung, um einen freizugeben."
+    " verwalteten Tunneln. Hebe die Verknüpfung einer Umgebung auf, um einen freizugeben."
   ],
   "0711643f9d3fb731": "Das Relay hat einen abgelaufenen Nachweis zum Veröffentlichen von Agentenaktivität abgelehnt.",
   "57a2b2f0a8bbe64e": [
@@ -7472,7 +7469,7 @@
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
-  "9aaa21da01497d8d": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte T3 Code auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
+  "9aaa21da01497d8d": "Die Umgebung war längere Zeit offline. Daher wurde ihr T3-Connect-Tunnel entfernt. Starte T3 Code dort und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
   "2047a3b7ca77f365": "Der DPoP-Nachweisschlüssel des Relays konnte nicht geladen werden.",
   "9516251633488486": "Zeitüberschreitung beim Austausch des DPoP-Zugriffstokens des Relays.",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
@@ -9508,12 +9505,12 @@
       "status",
       "select",
       {
-        "completed": "Umlenkung mit einer eingereihten Nachricht angefordert",
-        "declined": "Umlenken mit einer eingereihten Nachricht abgelehnt",
-        "failed": "Umlenken mit einer eingereihten Nachricht fehlgeschlagen",
-        "inProgress": "Lenkt mit einer eingereihten Nachricht um",
-        "other": "Lenkt mit einer eingereihten Nachricht um",
-        "stopped": "Umlenken mit einer eingereihten Nachricht abgebrochen"
+        "completed": "Nachsteuerung mit einer eingereihten Nachricht angefordert",
+        "declined": "Nachsteuern mit einer eingereihten Nachricht abgelehnt",
+        "failed": "Nachsteuern mit einer eingereihten Nachricht fehlgeschlagen",
+        "inProgress": "Steuert mit einer eingereihten Nachricht nach",
+        "other": "Steuert mit einer eingereihten Nachricht nach",
+        "stopped": "Nachsteuern mit einer eingereihten Nachricht abgebrochen"
       }
     ]
   ],
@@ -10167,7 +10164,7 @@
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
-    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. T3 fordert keine Datenspeicherung an; dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
+    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. T3 fordert OpenRouter auf, keine Daten zu speichern. Dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
   ],
   "3dddfb8a85fbfab9": [
     "Wenn du stoppst, sendet ",
@@ -10255,7 +10252,7 @@
   "ecc34acb8b61856f": "Eingereihte Nachricht bearbeiten",
   "744a9a7c84032115": "Eingereihte Ausführung abbrechen",
   "27bfc2c26d0daab6": "Eingereihte Ausführung neu anordnen",
-  "041b79d69a47936f": "Mit einer eingereihten Nachricht umlenken",
+  "041b79d69a47936f": "Mit einer eingereihten Nachricht nachsteuern",
   "042daad18931b56a": "Offene Fragen auflisten",
   "b1aa1415f4b1aef4": "Offene Fragen lesen",
   "76f2993bccd14fef": "Offene Fragen beantworten",
@@ -11162,7 +11159,7 @@
   "063bcb497a48e505": [
     "Erstelle auf ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    " unter Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create` einen Kopplungscode und gib ihn hier ein."
   ],
   "7faad0b047fe4aa9": "QR-Code scannen",
   "5aecefdf7630f733": "Zum Scannen tippen",
@@ -11973,7 +11970,7 @@
     ["version"],
     " installieren. ",
     ["product"],
-    " startet auf diesem Rechner neu und verbindet sich wieder. Laufende Threads können unterbrochen werden."
+    " startet dort neu und verbindet sich wieder. Laufende Threads können unterbrochen werden."
   ],
   "97dc8d17b7903d75": "Aktualisieren",
   "29ae57a173db626e": "Noch keine neuere Version verfügbar.",
@@ -12404,7 +12401,7 @@
   "d9209e3f3cade31a": [["title"], " neu laden"],
   "12f0890f800baa7a": "Seite nicht verfügbar",
   "481373fbd4042755": "Nur eine Sitzung, die hier den Zugriff verwaltet, kann darauf antworten.",
-  "a5df4321e1820773": "Agenten hier können dort dann Threads starten, ihnen Nachrichten senden und auf sie warten. Sie erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ dieses Rechners und kann dort widerrufen werden.",
+  "a5df4321e1820773": "Agenten in dieser Umgebung können dann dort Threads starten, ihnen Nachrichten senden und auf sie warten. Die Verknüpfung erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ des anderen Rechners und kann dort widerrufen werden.",
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
   "890d9af4a3637219": [
@@ -12432,7 +12429,7 @@
     },
     ": Einstellungen → Freigabe & Zugriff → Autorisierte Clients → Link erstellen, und füge den Code dann hier ein."
   ],
-  "f4df93b2da86737f": "Ein Agent von hier bekommt dort ebenfalls nie mehr als seinen eigenen Modus hier. Threads, die er dort startet, können die eigenen Threads, Projekte oder Einstellungen dieser Umgebung nicht ändern.",
+  "f4df93b2da86737f": "Ein Agent von hier bekommt dort ebenfalls nie mehr als seinen eigenen Modus hier. Threads, die er dort startet, können die eigenen Threads, Projekte oder Einstellungen der anderen Umgebung nicht ändern.",
   "b82fac2740308147": [
     [
       "term",
@@ -13119,11 +13116,11 @@
       }
     ]
   ],
-  "5661986afecc9e5e": "Umlenkung · wartet darauf, gelesen zu werden",
-  "270bc6ec122a3a2f": "Umlenkung wartet darauf, dass der Agent sie nach Ende des laufenden Befehls liest",
-  "f79d0bbc0cdc88f6": "Umlenkung",
-  "ad7ed8b0d622f0f2": "Hat die aktive Runde umgelenkt",
-  "90005ecaf617a07c": "Zuerst eingereiht, dann zum Umlenken der aktiven Runde vorgezogen",
+  "5661986afecc9e5e": "Nachsteuerung · wartet darauf, gelesen zu werden",
+  "270bc6ec122a3a2f": "Nachsteuerung wartet darauf, dass der Agent sie nach Ende des laufenden Befehls liest",
+  "f79d0bbc0cdc88f6": "Nachsteuerung",
+  "ad7ed8b0d622f0f2": "In der aktiven Runde nachgesteuert",
+  "90005ecaf617a07c": "Zuerst eingereiht, dann zum Nachsteuern in der aktiven Runde vorgezogen",
   "94e2249f07c5618b": "Details zur Worktree-Einrichtung",
   "f4863adc6ba72b82": "Setup-Skript",
   "573cc24c455d486e": [
@@ -13237,14 +13234,7 @@
     },
     " % übrig"
   ],
-  "1d5449700a1a967e": [
-    "Zurückgesetzt",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "1d5449700a1a967e": ["Wird am ", { "i": 1, "v": "v" }, " zurückgesetzt"],
   "d0c561575b60fb4c": [
     "Gleichmäßiges Tempo: ",
     {
