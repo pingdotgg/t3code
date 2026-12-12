@@ -44,6 +44,30 @@ function readHostSystemLocale(): string | null {
 
 const timestampLocale = resolveTimestampLocale(readHostSystemLocale());
 
+/**
+ * Intl takes date patterns from the language, but macOS writes an override region's numeric
+ * dates in that region's own patterns (English in Germany: 04.05.26), so numeric dates use them.
+ */
+function resolveNumericLocale(locale: string | undefined): string | undefined {
+  if (!locale) return locale;
+  try {
+    const current = new Intl.Locale(locale);
+    if (!current.region) return locale;
+    const regional = new Intl.Locale(`und-${current.region}`).maximize();
+    if (regional.language === current.language) return locale;
+    const { calendar, numberingSystem } = new Intl.DateTimeFormat(locale).resolvedOptions();
+    return new Intl.Locale(`${regional.language}-${current.region}`, {
+      calendar,
+      numberingSystem,
+      ...(current.hourCycle ? { hourCycle: current.hourCycle } : {}),
+    }).toString();
+  } catch {
+    return locale;
+  }
+}
+
+const numericLocale = resolveNumericLocale(timestampLocale);
+
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
 type WeekdayIndex = (typeof WEEKDAY_INDEXES)[number];
 
@@ -224,11 +248,11 @@ const numericDateWithYearOptions: Intl.DateTimeFormatOptions = {
   ...numericDateOptions,
   year: "numeric",
 };
-const numericDateFormatter = new Intl.DateTimeFormat(timestampLocale, {
+const numericDateFormatter = new Intl.DateTimeFormat(numericLocale, {
   ...numericDateOptions,
   timeZone: "UTC",
 });
-const numericDateWithYearFormatter = new Intl.DateTimeFormat(timestampLocale, {
+const numericDateWithYearFormatter = new Intl.DateTimeFormat(numericLocale, {
   ...numericDateWithYearOptions,
   timeZone: "UTC",
 });
@@ -262,7 +286,7 @@ function formatNumericDate(date: Date, sameYear: boolean, timeZone: string | und
       wallClockAsUtc(date),
     );
   }
-  return new Intl.DateTimeFormat(timestampLocale, {
+  return new Intl.DateTimeFormat(numericLocale, {
     ...(sameYear ? numericDateOptions : numericDateWithYearOptions),
     timeZone,
   }).format(date);
