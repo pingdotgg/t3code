@@ -1,4 +1,5 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import { directMessage } from "../agentBridge/directMessage.ts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -1395,6 +1396,21 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const bridgeSenderVerified =
+        session.driver === "agentBridge" &&
+        message.senderThreadId !== undefined &&
+        message.linkedSender === undefined &&
+        (yield* projectionStore.getThreadRecords(message.senderThreadId, []).pipe(
+          Effect.map(
+            ({ thread }) =>
+              thread.projectId === projection.thread.projectId &&
+              !thread.linkOrigin &&
+              !thread.delegatedFrom &&
+              !thread.deletedAt &&
+              !thread.archivedAt,
+          ),
+          Effect.orElseSucceed(() => false),
+        ));
       const messageText = withMessageSenderNote(
         providerMessage,
         projectComposerContextForProvider({
@@ -2840,6 +2856,10 @@ export const layer: Layer.Layer<
           attachments: providerMessage.attachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,
+          ...(session.driver === "agentBridge"
+            ? { bridgeSenderVerified, ...directMessage(message) }
+            : {}),
+          ...(message.author === undefined ? {} : { author: message.author }),
           ...(message.scheduledTaskId === undefined
             ? {}
             : { scheduledTaskId: message.scheduledTaskId }),

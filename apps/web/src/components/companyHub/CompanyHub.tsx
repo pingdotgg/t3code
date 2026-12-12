@@ -48,6 +48,7 @@ import {
 import { CompanyInboxSection } from "./CompanyInboxSection";
 import { CompanyOutboxSection } from "./CompanyOutboxSection";
 import { CompanyRoutinesSection } from "./CompanyRoutinesSection";
+import { MuseCompanySection } from "./MuseCompanySection";
 import { CompanyTeamSection } from "./CompanyTeamSection";
 import { CompanyActivitySection } from "./CompanyActivitySection";
 import { CompanyPeopleSection } from "./CompanyPeopleSection";
@@ -104,6 +105,7 @@ export function CompanyHub({ group }: { group: SidebarProjectSnapshot }) {
       {canReadChannels ? (
         <CompanyTeamSection environmentId={primary.environmentId} projectId={primary.id} />
       ) : null}
+      <MuseCompanySection environmentId={primary.environmentId} projectId={primary.id} />
       <CompanyRoutinesSection environmentId={primary.environmentId} projectId={primary.id} />
       <AgentLanes
         group={group}

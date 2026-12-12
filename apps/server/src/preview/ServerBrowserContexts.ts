@@ -287,6 +287,31 @@ export class ServerBrowserContexts {
     );
   }
 
+  async launchWebsiteSnapshot(directory: string) {
+    if (this.closing) throw new Error("The preview browser is closed.");
+    const { executable, ...options } = await this.launchOptions();
+    const { chromium } = loadPlaywright();
+    return this.launch(executable, (executablePath) =>
+      chromium.launchPersistentContext(directory, {
+        ...options,
+        executablePath,
+        // Website traffic is brokered by the host. Keep Chromium's speculative DNS
+        // lookups and non-proxied WebRTC traffic off the network as well.
+        args: [
+          ...options.args,
+          "--host-resolver-rules=MAP * ~NOTFOUND",
+          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ],
+        offline: true,
+        javaScriptEnabled: false,
+        serviceWorkers: "block",
+        acceptDownloads: false,
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor: 2,
+      }),
+    );
+  }
+
   async scratchPage() {
     if (this.closing) throw new Error("The preview browser is closed.");
     const context = await this.sharedContext();

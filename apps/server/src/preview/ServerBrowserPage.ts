@@ -129,7 +129,7 @@ const refsFor = (page: Page) => {
   return state;
 };
 
-const targetLocator = (
+export const targetLocator = (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
 ): Locator | null => {
@@ -809,6 +809,25 @@ export const snapshot = (input: SnapshotInput) =>
 
 export const snapshotMetadata = (input: SnapshotInput) =>
   runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
+
+// Read-only website sessions discard the whole page after each snapshot. Retain only
+// ordinary link destinations, never an element handle that could dispatch site code.
+export const snapshotLinks = async (page: Page, tree: string) => {
+  const links = new Map<string, string>();
+  const refs = Array.from(tree.matchAll(/^\s*- link\b[^\n]*?\[ref=([^\]]+)\]/gm)).slice(0, 64);
+  const anchors = page.locator('a[href]:not([download]):is(:not([target]),[target="_self"])');
+  await Promise.all(
+    refs.map(async ([, ref]) => {
+      const native = pageRefs.get(page)?.refs.get(ref!);
+      if (!native) return;
+      const anchor = page.locator(`aria-ref=${native}`).and(anchors);
+      if ((await anchor.count()) !== 1) return;
+      const href = await anchor.getAttribute("href", { timeout: 500 }).catch(() => null);
+      if (href && href.length <= 4096) links.set(`aria-ref=${ref}`, href);
+    }),
+  );
+  return links;
+};
 
 /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
 export const click = async (

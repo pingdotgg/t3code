@@ -1,7 +1,8 @@
 import { T } from "gt-react";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { AppLinks } from "./PinnedApps";
+import type { BrowserPinnedApp, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { parseUrl } from "@t3tools/shared/url";
-import { Globe, History, RadioTower } from "lucide-react";
+import { Globe, History, LayoutGrid, RadioTower } from "lucide-react";
 
 import type { BrowserHistoryEntry } from "~/browserHistoryStore";
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
@@ -12,6 +13,8 @@ import { PreviewRecentUrlCard } from "./PreviewRecentUrlCard";
 import { useDiscoveredLocalServers } from "./useDiscoveredLocalServers";
 
 interface Props {
+  apps: readonly BrowserPinnedApp[];
+  onOpenApp: (url: string) => void;
   threadRef: ScopedThreadRef;
   environmentId: EnvironmentId;
   configuredUrls?: ReadonlyArray<string> | undefined;
@@ -21,6 +24,8 @@ interface Props {
 }
 
 export function PreviewEmptyState({
+  apps,
+  onOpenApp,
   threadRef,
   environmentId,
   configuredUrls,
@@ -34,7 +39,7 @@ export function PreviewEmptyState({
   });
   const recents = recentEntries.filter((entry) => parseUrl(entry.url) !== null).slice(0, 8);
 
-  if (servers.length === 0 && recents.length === 0) {
+  if (!apps.length && servers.length === 0 && recents.length === 0) {
     return (
       <Empty>
         <EmptyMedia variant="icon">
@@ -56,6 +61,19 @@ export function PreviewEmptyState({
   return (
     <div className="scrollbar-gutter-both flex h-full min-h-0 overflow-y-auto px-5 py-8">
       <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+        {apps.length > 0 ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LayoutGrid className="size-4 shrink-0" />
+              <h2 className="font-medium">
+                <T>Pinned apps</T>
+              </h2>
+            </div>
+            <DiscoveryList>
+              <AppLinks threadRef={threadRef} apps={apps} onOpen={onOpenApp} />
+            </DiscoveryList>
+          </div>
+        ) : null}
         {recents.length > 0 ? (
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">

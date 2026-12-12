@@ -1,102 +1,25 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  MessageId,
   ProjectId,
-  ProviderInstanceId,
+  MessageId,
   ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
-import { makeAgentBridgeAdapterV2 } from "@t3tools/provider-agent-bridge/testing";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 
+import { createAttachmentId } from "../../attachmentStore.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
-import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 
-const instanceId = ProviderInstanceId.make("museBot");
-const threadId = ThreadId.make("thread:agent-bridge");
-
-const harness = Effect.fn("agentBridgeHarness")(function* (name: string) {
-  const cwd = yield* checkpointWorkspace(name);
-  const hub = yield* AgentBridgeHub.AgentBridgeHub;
-  const registry = ProviderAdapterRegistry.layerFromAdaptersEffect(
-    makeAgentBridgeAdapterV2({ instanceId }).pipe(Effect.map((adapter) => [adapter])),
-  ).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-        IdAllocator.layer,
-        Layer.succeed(AgentBridgeHub.AgentBridgeHub, hub),
-      ),
-    ),
-  );
-  return {
-    hub,
-    layer: ProviderReplayHarness.layerWithRegistry({ name }, registry, {
-      runEffectWorker: false,
-    }),
-    start: Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create"),
-        threadId,
-        projectId: ProjectId.make("project:agent-bridge"),
-        title: "Bridge task",
-        modelSelection: { instanceId, model: "default" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: cwd,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const running = yield* watch(
-        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-      );
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("first"),
-        threadId,
-        messageId: MessageId.make("message:first"),
-        text: "Draft the launch post",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* worker.drain();
-      yield* Fiber.join(running);
-      return (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
-    }),
-  };
-});
-
-const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
-    orchestrator.streamDomainEvents.pipe(
-      Stream.filter(predicate),
-      Stream.take(1),
-      Stream.runDrain,
-      Effect.forkScoped,
-    ),
-  );
+import { harness, instanceId, threadId, watch } from "../testkit/AgentBridgeHarness.ts";
 
 it.effect("delivers user messages to the bridge once and completes on a finishing reply", () =>
   Effect.scoped(
@@ -105,7 +28,7 @@ it.effect("delivers user messages to the bridge once and completes on a finishin
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const runId = yield* start;
+        const runId = yield* start();
 
         const first = yield* hub.takeInbox(instanceId);
         assert.deepEqual(
@@ -179,6 +102,53 @@ it.effect("delivers user messages to the bridge once and completes on a finishin
   ).pipe(Effect.provide(AgentBridgeHub.layer)),
 );
 
+it.effect(
+  "routes two outstanding tasks to their original threads even when replies arrive in reverse order",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { hub, layer, start } = yield* harness("agent-bridge-overlap");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const second = ThreadId.make("thread:second");
+          const firstRun = yield* start(threadId, "Task A");
+          const secondRun = yield* start(second, "Task B");
+          const inbox = yield* hub.takeInbox(instanceId);
+          assert.sameDeepMembers(
+            inbox.map((task) => [task.threadId, task.messages.map((message) => message.text)]),
+            [
+              [threadId, ["Task A"]],
+              [second, ["Task B"]],
+            ],
+          );
+          for (const [id, runId, text] of [
+            [second, secondRun, "Result B"],
+            [threadId, firstRun, "Result A"],
+          ] as const) {
+            const settled = yield* watch(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === runId &&
+                event.payload.status === "completed",
+            );
+            yield* hub.reply({ instanceId, threadId: id, text, done: true });
+            yield* Fiber.join(settled);
+            yield* worker.drain();
+            const projection = yield* orchestrator.getThreadProjection(id);
+            assert.deepEqual(
+              projection.messages
+                .filter((message) => message.role === "assistant")
+                .map((message) => message.text),
+              [text],
+            );
+          }
+          assert.deepEqual(yield* hub.takeInbox(instanceId), []);
+        }).pipe(Effect.provide(layer));
+      }),
+    ).pipe(Effect.provide(AgentBridgeHub.layer)),
+);
+
 it.effect("refuses a reply after the user stops the task", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -186,7 +156,7 @@ it.effect("refuses a reply after the user stops the task", () =>
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const runId = yield* start;
+        const runId = yield* start();
         const interrupted = yield* watch(
           (event) =>
             event.type === "provider-turn.updated" && event.payload.status === "interrupted",
@@ -220,7 +190,7 @@ it.effect("answers a shared conversation's turn with preloaded replies, not the 
         const answered = yield* watch(
           (event) => event.type === "run.updated" && event.payload.status === "completed",
         );
-        yield* start;
+        yield* start();
         yield* Fiber.join(answered);
         yield* worker.drain();
 
@@ -249,7 +219,7 @@ it.effect(
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          const runId = yield* start;
+          const runId = yield* start();
           yield* hub.takeInbox(instanceId);
 
           const shown = yield* watch(
@@ -316,37 +286,104 @@ it.effect(
     ).pipe(Effect.provide(AgentBridgeHub.layer)),
 );
 
+function makeStoredTurn() {
+  const json = Schema.fromJsonString(AgentBridgeHub.AgentBridgeHubState);
+  let saved: string | undefined;
+  const store: AgentBridgeHub.AgentBridgeHubStore = {
+    load: Effect.suspend(() =>
+      saved === undefined ? Effect.undefined : Schema.decodeEffect(json)(saved).pipe(Effect.orDie),
+    ),
+    save: (state) =>
+      Effect.gen(function* () {
+        saved = yield* Schema.encodeEffect(json)(state).pipe(Effect.orDie);
+      }),
+  };
+  const shown: Array<string> = [];
+  const turn = (providerTurnId: string, messageId: string): AgentBridgeHub.AgentBridgeTurn => ({
+    instanceId,
+    threadId,
+    providerTurnId: ProviderTurnId.make(providerTurnId),
+    message: {
+      messageId: MessageId.make(messageId),
+      text: "Draft the launch post",
+      attachmentNames: [],
+      createdAt: DateTime.makeUnsafe("2026-11-01T00:00:00Z"),
+    },
+    reply: () => Effect.void,
+    requestApproval: ({ action }) =>
+      Effect.sync(() => {
+        shown.push(action);
+        return RuntimeRequestId.make(`request:${shown.length}`);
+      }),
+  });
+
+  return { store, shown, turn };
+}
+
+it.effect.each(["crash", "detach"])(
+  "keeps picked-up work separate from new follow-ups after %s",
+  (shutdown) =>
+    Effect.gen(function* () {
+      const { store, turn } = makeStoredTurn();
+      yield* Effect.gen(function* () {
+        const hub = yield* AgentBridgeHub.AgentBridgeHub;
+        const first = turn("turn:1", "message:first");
+        yield* hub.open(first);
+        assert.lengthOf(yield* hub.takeInbox(instanceId), 1);
+        yield* hub.steer({ ...first, message: turn("turn:1", "message:second").message });
+        if (shutdown === "detach") yield* hub.detach(first);
+      }).pipe(Effect.provide(AgentBridgeHub.layerWithStore(store)));
+
+      yield* Effect.gen(function* () {
+        const hub = yield* AgentBridgeHub.AgentBridgeHub;
+        yield* hub.open(
+          turn("turn:2", `${AgentBridgeHub.AGENT_BRIDGE_RESUME_MESSAGE_PREFIX}${threadId}`),
+        );
+        const tasks = yield* hub.takeInbox(instanceId);
+        assert.deepEqual(
+          tasks.flatMap((task) => task.messages.map((m) => m.messageId)),
+          ["message:second"],
+        );
+        assert.isTrue(
+          (yield* hub.reply({ instanceId, threadId, text: "Compared", done: true })).completed,
+        );
+        assert.deepEqual(yield* hub.takeInbox(instanceId), []);
+      }).pipe(Effect.provide(AgentBridgeHub.layerWithStore(store)));
+    }),
+);
+
+it.effect("retains the original pickup time and labels a stale delivery after restart", () =>
+  Effect.gen(function* () {
+    const { store, turn } = makeStoredTurn();
+    yield* Effect.gen(function* () {
+      const hub = yield* AgentBridgeHub.AgentBridgeHub;
+      yield* hub.open(turn("turn:1", "message:first"));
+      yield* hub.takeInbox(instanceId);
+    }).pipe(Effect.provide(AgentBridgeHub.layerWithStore(store)));
+    yield* TestClock.adjust(
+      Duration.subtract(AgentBridgeHub.AGENT_BRIDGE_REDELIVER_AFTER, Duration.seconds(1)),
+    );
+    yield* Effect.gen(function* () {
+      const hub = yield* AgentBridgeHub.AgentBridgeHub;
+      yield* hub.open(
+        turn("turn:2", `${AgentBridgeHub.AGENT_BRIDGE_RESUME_MESSAGE_PREFIX}${threadId}`),
+      );
+      assert.deepEqual(yield* hub.takeInbox(instanceId), []);
+      yield* TestClock.adjust("1 second");
+      const tasks = yield* hub.takeInbox(instanceId);
+      assert.deepEqual(
+        tasks.map((task) => [task.redelivered, task.messages.map((m) => m.messageId)]),
+        [[true, ["message:first"]]],
+      );
+    }).pipe(Effect.provide(AgentBridgeHub.layerWithStore(store)));
+  }),
+);
+
 it.effect(
   "keeps a task cut off by a restart and reopens it with its unread messages and approvals",
   () =>
     Effect.gen(function* () {
-      let saved: AgentBridgeHub.AgentBridgeHubState | undefined;
-      const store: AgentBridgeHub.AgentBridgeHubStore = {
-        load: Effect.sync(() => saved),
-        save: (state) =>
-          Effect.sync(() => {
-            saved = state;
-          }),
-      };
-      const shown: Array<string> = [];
-      const turn = (providerTurnId: string, messageId: string): AgentBridgeHub.AgentBridgeTurn => ({
-        instanceId,
-        threadId,
-        providerTurnId: ProviderTurnId.make(providerTurnId),
-        message: {
-          messageId: MessageId.make(messageId),
-          text: "Draft the launch post",
-          attachmentNames: [],
-          createdAt: DateTime.makeUnsafe("2026-11-01T00:00:00Z"),
-        },
-        reply: () => Effect.void,
-        requestApproval: ({ action }) =>
-          Effect.sync(() => {
-            shown.push(action);
-            return RuntimeRequestId.make(`request:${shown.length}`);
-          }),
-      });
-
+      const { store, shown, turn } = makeStoredTurn();
       yield* Effect.gen(function* () {
         const hub = yield* AgentBridgeHub.AgentBridgeHub;
         yield* hub.open(turn("turn:1", "message:first"));
@@ -406,4 +443,164 @@ it.effect("hands a collected message back when the agent never writes back on it
     yield* TestClock.adjust(AgentBridgeHub.AGENT_BRIDGE_REDELIVER_AFTER);
     assert.deepEqual(yield* inbox, []);
   }).pipe(Effect.provide(AgentBridgeHub.layer)),
+);
+
+it.effect("sends a direct personal turn without opening a shared inbox task", () =>
+  Effect.gen(function* () {
+    const base = yield* AgentBridgeHub.AgentBridgeHub;
+    const sent: string[] = [];
+    const direct = AgentBridgeHub.AgentBridgeHub.of({
+      ...base,
+      direct: {
+        instanceId,
+        projectId: "project:agent-bridge",
+        request: (id, text) =>
+          Effect.sync(() => {
+            assert.equal(id, threadId);
+            sent.push(text);
+            return "433";
+          }),
+      },
+    });
+    const { layer, start } = yield* harness("agent-bridge-direct").pipe(
+      Effect.provideService(AgentBridgeHub.AgentBridgeHub, direct),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settled = yield* watch(
+        (event) => event.type === "run.updated" && event.payload.status === "completed",
+      );
+      yield* start(threadId, "127 plus 306");
+      yield* Fiber.join(settled);
+      assert.deepEqual(sent, ["127 plus 306"]);
+      assert.deepEqual(yield* base.takeInbox(instanceId), []);
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        projection.messages.filter((m) => m.role === "assistant").map((m) => m.text),
+        ["433"],
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(AgentBridgeHub.layer)),
+);
+
+it.effect.each([true, false])(
+  "enforces the originating company for an agent sending a file (same company %s)",
+  (same) =>
+    Effect.gen(function* () {
+      const parent = ThreadId.make("thread:sender");
+      const base = yield* AgentBridgeHub.AgentBridgeHub;
+      const sent: AgentBridgeHub.DirectTask[] = [];
+      const file = {
+        type: "file" as const,
+        id: createAttachmentId(parent, "txt")!,
+        name: "example.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+      };
+      const hub = AgentBridgeHub.AgentBridgeHub.of({
+        ...base,
+        direct: {
+          instanceId,
+          projectId: "personal",
+          companies: { get: () => Effect.succeed(null), change: () => Effect.void },
+          request: (_id, _text, task) =>
+            Effect.sync(() => {
+              sent.push(task);
+              return "answer";
+            }),
+        },
+      });
+      const { layer } = yield* harness("agent-bridge-company-" + same).pipe(
+        Effect.provideService(AgentBridgeHub.AgentBridgeHub, hub),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        for (const id of [parent, threadId]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            threadId: id,
+            commandId: CommandId.make("create:" + id),
+            projectId: ProjectId.make(id === parent && !same ? "other" : "company"),
+            title: "test",
+            modelSelection: { instanceId, model: "default" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        const settled = yield* watch(
+          (event) =>
+            event.type === "run.updated" && ["completed", "failed"].includes(event.payload.status),
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send-file"),
+          threadId,
+          messageId: MessageId.make("agent-msg"),
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: parent,
+          text: "Read it",
+          attachments: [file],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+        yield* Fiber.join(settled);
+        assert.lengthOf(sent, same ? 1 : 0);
+        if (same) {
+          assert.equal(sent[0]?.attachmentThreadId, parent);
+          assert.deepEqual(sent[0]?.attachments, [file]);
+        }
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(AgentBridgeHub.layer)),
+);
+
+it.effect("changes the waiting notice to collected only when MCP takes the task", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { hub, layer, start } = yield* harness("agent-bridge-wake");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const see = (message: string) =>
+          watch(
+            (event) =>
+              event.type === "turn-item.updated" &&
+              event.payload.type === "system_notice" &&
+              event.payload.message === message,
+          );
+        const waiting = yield* see("Waiting");
+        yield* start();
+        yield* Fiber.join(waiting);
+        const collected = yield* see("Collected");
+        yield* hub.takeInbox(instanceId);
+        yield* Fiber.join(collected);
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          projection.turnItems.flatMap((item) =>
+            item.type === "system_notice" ? [item.message] : [],
+          ),
+          ["Collected"],
+        );
+        assert.equal(projection.runs[0]?.status, "running");
+        assert.isFalse(projection.messages.some((m) => m.role === "assistant"));
+        const settled = yield* watch(
+          (event) => event.type === "run.updated" && event.payload.status === "completed",
+        );
+        yield* hub.reply({ threadId, instanceId, text: "Done", done: true });
+        yield* Fiber.join(settled);
+      }).pipe(Effect.provide(layer));
+    }),
+  ).pipe(
+    Effect.provide(
+      AgentBridgeHub.layerWithStore({
+        load: Effect.undefined,
+        save: () => Effect.void,
+        wake: { instanceId, send: Effect.succeed("Waiting"), collected: "Collected" },
+      }),
+    ),
+  ),
 );

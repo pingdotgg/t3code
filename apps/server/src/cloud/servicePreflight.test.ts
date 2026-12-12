@@ -60,11 +60,25 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const db = new NodeSqlite.DatabaseSync(databasePath);
       db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
       const insert = db.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
-      for (const [id, name] of migrationManifest) insert.run(id, name);
+
       const preflight = () =>
         runServicePreflight({ databasePath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
 
+      for (const [id, name] of migrationManifest) {
+        if (id === 130) {
+          insert.run(id, "MuseBridge");
+          expect(preflight().status).toBe("ready");
+          db.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 130");
+        }
+        insert.run(id, name);
+      }
       expect(preflight().status).toBe("ready");
+      db.exec("CREATE TABLE t4_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
+      db.exec("INSERT INTO t4_sql_migrations VALUES (1, 'MuseBridge')");
+      expect(preflight().status).toBe("ready");
+      db.exec("INSERT INTO t4_sql_migrations VALUES (2, 'FutureT4')");
+      expect(preflight().status).toBe("blocked");
+      db.exec("DELETE FROM t4_sql_migrations WHERE migration_id = 2");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
 
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(

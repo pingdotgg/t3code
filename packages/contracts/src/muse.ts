@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /**
  * Weston's Muse agent has no inbound API, so T4 keeps a queue Muse polls over HTTP
@@ -94,3 +94,34 @@ export type MuseBridgeTokenIssued = typeof MuseBridgeTokenIssued.Type;
 export class MuseBridgeError extends Schema.TaggedError<MuseBridgeError>()("MuseBridgeError", {
   message: Schema.String,
 }) {}
+
+export const MuseCompanyMode = Schema.Literals(["off", "automatic", "review"]);
+export const MuseCompanyGrant = Schema.Struct({
+  projectId: ProjectId,
+  mode: MuseCompanyMode,
+  files: Schema.Boolean,
+});
+export type MuseCompanyGrant = typeof MuseCompanyGrant.Type;
+export const MuseCompanyAction = Schema.Union([
+  Schema.TaggedStruct("configure", { ...MuseCompanyGrant.fields, revision: Schema.String }),
+  Schema.TaggedStruct("decide", {
+    projectId: ProjectId,
+    reviewId: Schema.String,
+    share: Schema.Boolean,
+  }),
+]);
+export type MuseCompanyAction = typeof MuseCompanyAction.Type;
+export const MuseCompanyAccess = Schema.Struct({
+  ...MuseCompanyGrant.fields,
+  revision: Schema.String,
+  active: Schema.Number,
+  reviews: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      threadId: ThreadId,
+      title: Schema.String,
+      text: Schema.String,
+    }),
+  ),
+});
+export type MuseCompanyAccess = typeof MuseCompanyAccess.Type;

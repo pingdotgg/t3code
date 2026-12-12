@@ -140,7 +140,8 @@ import Migration0126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
 import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
 import Migration0128 from "./Migrations/128_RunRestartContinuationIndex.ts";
 import Migration0129 from "./Migrations/129_PendingSettleScripts.ts";
-import Migration0130 from "./Migrations/130_MuseBridge.ts";
+import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
+import { hasPendingT4Migrations, runT4Migrations } from "./T4Migrations.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -273,7 +274,7 @@ const migrationEntries = [
   [127, "ScheduledRunPromptIndex", Migration0127],
   [128, "RunRestartContinuationIndex", Migration0128],
   [129, "PendingSettleScripts", Migration0129],
-  [130, "MuseBridge", Migration0130],
+  [130, "CleanMessageSearchIndex", Migration0130],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -303,6 +304,8 @@ export function skippedV2Migrations(
     )
       return [];
     const recordedName = recordedNames.get(id);
+    // Only the original T4 head can be reconciled without skipping later upstream work.
+    if (id === 130 && latestRecordedId === 130 && recordedName === "MuseBridge") return [];
     return recordedName === name ? [] : [`${id}_${name} (recorded: ${recordedName ?? "nothing"})`];
   });
 }
@@ -341,14 +344,20 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
   if (tables.length === 0) return true;
-  const rows = yield* sql<{ readonly latestId: number | null; readonly previewRows: number }>`
+  const rows = yield* sql<{
+    readonly latestId: number | null;
+    readonly previewRows: number;
+    readonly legacyMuse: number;
+  }>`
     SELECT
       MAX(migration_id) AS latestId,
-      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows
+      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows,
+      SUM(name = 'MuseBridge' AND migration_id = 130) AS legacyMuse
     FROM effect_sql_migrations
   `;
   const row = rows[0];
-  return (row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0;
+  if ((row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0) return true;
+  return (row?.legacyMuse ?? 0) > 0 || (yield* hasPendingT4Migrations());
 });
 
 const run = Migrator.make({});
@@ -379,9 +388,13 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     ledger.length === 0
       ? []
       : yield* sql<{
-          readonly id: number | null;
-        }>`SELECT MAX(migration_id) AS id FROM effect_sql_migrations`;
-  const latestRecordedId = latest?.id ?? 0;
+          readonly id: number;
+          readonly name: string;
+        }>`SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id DESC LIMIT 1`;
+  const includesT4 = toMigrationInclusive === undefined || toMigrationInclusive >= 130;
+  const legacyMuse = includesT4 && latest?.id === 130 && latest.name === "MuseBridge";
+  const latestRecordedId = legacyMuse ? 129 : (latest?.id ?? 0);
+  const applyT4 = includesT4 && hasPending && (yield* hasPendingT4Migrations());
   const pending = migrationEntries.filter(
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
@@ -404,12 +417,29 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
           }),
         );
       }
-      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      const migrate = run({ loader: makeMigrationLoader(id) });
+      // Relocate the legacy marker and run real upstream search maintenance atomically.
+      if (legacyMuse && id === 130) {
+        const applied = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            if (applyT4) yield* runT4Migrations;
+            yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 130 AND name = 'MuseBridge'`;
+            return yield* migrate;
+          }),
+        );
+        executedMigrations.push(...applied);
+      } else {
+        executedMigrations.push(...(yield* migrate));
+      }
+    }
+    if (applyT4 && !legacyMuse) {
+      yield* runT4Migrations;
     }
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  if (applyT4) migrations.push("T4");
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));

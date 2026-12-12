@@ -49,8 +49,8 @@ Resolution rules:
   - Shared core files: prefer the upstream side for branding/i18n and framework code.
   - T4 feature modules (companyBrain, companyChannels, muse, connectors, agentBridge):
     keep the T4 side.
-  - Renumber T4-only migrations past upstream's head, then update the import and
-    entry in apps/server/src/persistence/Migrations.ts.
+  - Preserve upstream migration IDs. Register T4-only changes separately in
+    apps/server/src/persistence/T4Migrations.ts and test both histories.
   - After resolving: git -C $SYNC_WORKTREE add -A && git -C $SYNC_WORKTREE rerere
     && git -C $SYNC_WORKTREE commit, then run vp run check:changed from that worktree.
 EOF

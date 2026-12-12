@@ -19,6 +19,7 @@ const PRESENTATION = {
 export const agentBridgeSnapshot = Effect.fn("agentBridgeSnapshot")(function* (input: {
   readonly settings: AgentBridgeSettings;
   readonly agentName: string;
+  readonly direct?: boolean;
   readonly lastSeenAt: DateTime.Utc | undefined;
 }): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -40,15 +41,21 @@ export const agentBridgeSnapshot = Effect.fn("agentBridgeSnapshot")(function* (i
         installed: true,
         version: null,
         auth: { status: "unknown" },
-        ...(input.lastSeenAt === undefined
+        ...(input.direct
           ? {
-              status: "warning",
-              message: `Waiting for ${input.agentName} to connect. Messages wait until it checks in.`,
-            }
-          : {
               status: "ready",
-              message: `${input.agentName} answers new messages when it checks in.`,
-            }),
+              message:
+                "Personal connection configured. Keep the dedicated browser signed in and check Muse for approvals.",
+            }
+          : input.lastSeenAt === undefined
+            ? {
+                status: "warning",
+                message: `Waiting for ${input.agentName} to connect. Messages wait until it checks in.`,
+              }
+            : {
+                status: "ready",
+                message: `${input.agentName} answers new messages when it checks in.`,
+              }),
       },
     }),
     ...(input.lastSeenAt === undefined

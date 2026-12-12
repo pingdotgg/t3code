@@ -23,6 +23,7 @@ import * as CompanyChannels from "./companyChannels/CompanyChannels.ts";
 import * as Connectors from "./connectors/Connectors.ts";
 import * as PolicyKernelService from "./t4/policy/PolicyKernelService.ts";
 import * as WebsiteAccessService from "./t4/websiteAccess/WebsiteAccessService.ts";
+import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import * as MuseBridge from "./muse/MuseBridge.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -1529,6 +1530,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  museCompanies?: AgentBridgeHub.CompanyAccess,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -3067,6 +3069,18 @@ export const layerWsRpc = (
           museBridge.thread(threadId).pipe(Effect.mapError(toMuseBridgeError)),
         [WS_METHODS.museSend]: (input) =>
           museBridge.send(input).pipe(Effect.mapError(toMuseBridgeError)),
+        [WS_METHODS.museCompanyGet]: ({ projectId }) =>
+          currentMemberId === undefined && museCompanies
+            ? museCompanies.get(projectId)
+            : Effect.succeed(null),
+        [WS_METHODS.museCompanyChange]: (input) =>
+          currentMemberId === undefined && museCompanies
+            ? museCompanies.change(input)
+            : Effect.fail(
+                new MuseBridgeError({
+                  message: "Only the owner of a connected Muse account can change access.",
+                }),
+              ),
         [WS_METHODS.museBridgeTokenStatus]: () =>
           museBridge.tokenStatus.pipe(Effect.mapError(toMuseBridgeError)),
         [WS_METHODS.museBridgeTokenIssue]: () =>
@@ -4231,6 +4245,7 @@ export const layer = Layer.unwrap(
     const connectors = yield* Connectors.Connectors;
     const policyKernel = yield* PolicyKernelService.PolicyKernelService;
     const websiteAccess = yield* WebsiteAccessService.WebsiteAccessService;
+    const bridge = yield* Effect.serviceOption(AgentBridgeHub.AgentBridgeHub);
     const museBridge = yield* MuseBridge.MuseBridge;
     const companyBrain = yield* CompanyBrain.CompanyBrain;
     const companyBrainSource = yield* CompanyBrainSource.CompanyBrainSource;
@@ -4309,6 +4324,7 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              Option.getOrUndefined(bridge)?.direct?.companies,
             )
               .pipe(
                 Layer.provideMerge(RpcSerialization.layerJson),

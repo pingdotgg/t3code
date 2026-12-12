@@ -54,12 +54,16 @@ const toPublic = ({ secret: _secret, ...credential }: StoredCredential): Browser
 
 const loginKey = (origin: string, username: string) => `${origin}\u0000${username}`;
 
-const managerKey = (secret: StoredCredential["secret"]) =>
-  secret.type === "stored"
-    ? undefined
-    : secret.type === "one_password"
-      ? secret.reference
-      : secret.itemId;
+// A manager item can be repurposed. A previously selected id must still name the same login.
+const managerKey = ({
+  secret,
+  origin,
+  username,
+}: Pick<StoredCredential, "secret" | "origin" | "username">) => {
+  if (secret.type === "stored") return undefined;
+  const reference = secret.type === "one_password" ? secret.reference : secret.itemId;
+  return `${reference}\u0000${loginKey(origin, username)}`;
+};
 
 // `bw get` ends its output with a newline that is not part of the password.
 const withoutTrailingNewline = (value: string) => value.replace(/\r?\n$/, "");
@@ -345,13 +349,12 @@ const make = Effect.gen(function* () {
       return yield* modify((current) =>
         Effect.gen(function* () {
           const previousIds = new Map(
-            current.flatMap((credential) => {
-              const key = credential.source === manager ? managerKey(credential.secret) : undefined;
-              return key === undefined ? [] : [[key, credential.id] as const];
-            }),
+            current
+              .filter((credential) => credential.source === manager)
+              .map((credential) => [managerKey(credential), credential.id]),
           );
           const added = yield* Effect.forEach(logins, (login) =>
-            newId(previousIds.get(managerKey(login.secret) ?? "")).pipe(
+            newId(previousIds.get(managerKey(login))).pipe(
               Effect.map((id): StoredCredential => ({
                 id,
                 origin: login.origin,
@@ -467,6 +470,13 @@ const make = Effect.gen(function* () {
     if (!credentialMatchesUrl(credential.origin, url)) return yield* failWith("origin_mismatch");
     if (field === "username") return credential.username;
     const password = yield* readPassword(credential.secret);
+    // A manager prompt can stay open while the user removes or resyncs this login.
+    if (
+      credential.secret.type !== "stored" &&
+      !(yield* load).some((item) => item.id === credentialId)
+    ) {
+      return yield* failWith("not_found");
+    }
     if (password.length === 0) return yield* failWith("manager_failed");
     return password;
   });

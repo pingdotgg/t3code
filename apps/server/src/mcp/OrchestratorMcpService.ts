@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type ChatAttachment,
   companyFieldsOf,
   ProviderDriverKind,
   type RunId,
@@ -90,6 +91,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { AgentBridgeHub } from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
+import { selectMuseAttachments } from "../agentBridge/directMessage.ts";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1465,6 +1468,7 @@ function timelineItemsWithinBudget(
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
+  const bridge = Option.getOrUndefined(yield* Effect.serviceOption(AgentBridgeHub));
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -3063,6 +3067,11 @@ const make = Effect.gen(function* () {
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
+        if (input.museAttachmentNames)
+          return yield* failure(
+            "invalid_request",
+            "Muse attachments must stay in the current environment.",
+          );
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
@@ -3192,6 +3201,38 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
         };
       }
+      let museAttachments: readonly ChatAttachment[] | undefined;
+      if (input.museAttachmentNames && !isRetryOfAcceptedDelegation) {
+        const direct = bridge?.direct;
+        if (
+          !direct?.companies ||
+          target.modelSelection.instanceId !== direct.instanceId ||
+          parent.thread.linkOrigin ||
+          parent.thread.delegatedFrom ||
+          parent.thread.archivedAt ||
+          parent.thread.deletedAt
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "Choose a local company thread and the personal Muse provider to share attachments.",
+          );
+        }
+        const access = yield* direct.companies.get(parent.thread.projectId);
+        if (!access?.files || access.mode === "off")
+          return yield* failure(
+            "invalid_request",
+            "File sharing with Muse is off for this company.",
+          );
+        const { messages } = yield* loadThreadRecords(scope.thread.threadId, ["messages"], {
+          messageIds: [parentRun.userMessageId],
+        });
+        museAttachments = selectMuseAttachments(messages[0], input.museAttachmentNames);
+        if (!museAttachments)
+          return yield* failure(
+            "invalid_request",
+            "Choose unique file names attached to the user message starting this run.",
+          );
+      }
       const parentNodeId = parentRun.rootNodeId;
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
@@ -3210,6 +3251,7 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
+              ...(museAttachments ? { museAttachments } : {}),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,

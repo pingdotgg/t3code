@@ -143,6 +143,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Muse acts as its owner, so talking to it is as privileged as driving an agent.
   [WS_METHODS.museCreateThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.museSend]: AuthOrchestrationOperateScope,
+  [WS_METHODS.museCompanyChange]: AuthAccessWriteScope,
   [WS_METHODS.museBridgeTokenIssue]: AuthSettingsWriteScope,
   [WS_METHODS.museBridgeTokenRevoke]: AuthSettingsWriteScope,
   // Listing stays off this map: the query atom cannot call a guarded method, and the

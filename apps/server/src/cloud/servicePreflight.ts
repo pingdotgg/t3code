@@ -58,14 +58,23 @@ export function runServicePreflight(input: {
     };
   }
 
-  const recorded = recordedMigrations(input.databasePath);
-  if (recorded === null) {
+  const history = recordedMigrations(input.databasePath);
+  if (history === null) {
     return {
       status: "blocked",
       version,
       reason: `Could not read this database to confirm t3@${version} supports it.`,
     };
   }
+  if (!history.supportedT4) {
+    return {
+      status: "blocked",
+      version,
+      reason:
+        "This build does not support the recorded T4 migration history. Keep the build that wrote this database.",
+    };
+  }
+  const recorded = history.upstream;
   const newer = recorded
     .filter(({ id }) => id > BUILD_MIGRATION_HEAD)
     .map(({ id, name }) => `${id}_${name}`);
