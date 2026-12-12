@@ -57,6 +57,42 @@ describe("Spec: Provider turn startup", () => {
     );
   });
 
+  it.effect.each([
+    { failureClass: "unknown", supportsResumeTurn: true, expected: "prompt" },
+    { failureClass: "unknown", supportsResumeTurn: false, expected: "prompt" },
+    { failureClass: "usage_limit", supportsResumeTurn: true, expected: "native" },
+  ] as const)(
+    "resumes a failed turn ($failureClass, native=$supportsResumeTurn -> $expected)",
+    ({ failureClass, supportsResumeTurn, expected }) => {
+      const thread = Thread.ref(`resume-failed-${failureClass}-${String(supportsResumeTurn)}`);
+      return Story.make({
+        name: `resume-failed-${failureClass}-${String(supportsResumeTurn)}`,
+        providers: { codex: { supportsResumeTurn } },
+      })(
+        Story.runningTurn(thread, "Original request"),
+        Story.emit(
+          Provider.turnFailed(thread, {
+            class: failureClass,
+            message:
+              failureClass === "usage_limit"
+                ? "Plan limit reached."
+                : "The provider event stream closed unexpectedly.",
+          }),
+        ),
+        Story.runs(thread, ["failed"]),
+        Story.when(Thread.continue(thread)),
+        expected === "native"
+          ? [
+              Story.call(Provider.resumeTurn, { threadId: thread }),
+              Story.succeed(Provider.resumeTurn),
+              Story.emit(Provider.turnRunning(thread)),
+            ]
+          : Story.turnStarts(thread, "Continue where you left off."),
+        Story.runs(thread, ["failed", "running"]),
+      );
+    },
+  );
+
   it.effect("uses the new steering instruction when a manual continuation is restarted", () => {
     const thread = Thread.ref("steered-continuation");
     return story(

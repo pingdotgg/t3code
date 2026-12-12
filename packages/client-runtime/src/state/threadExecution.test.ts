@@ -1,4 +1,5 @@
 import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   TurnItemId,
   NodeId,
   MessageId,
@@ -25,6 +26,7 @@ import {
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
   presentRunStop,
+  providerGoalControls,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
 
@@ -250,6 +252,67 @@ describe("thread execution presentation", () => {
     expect(deriveResumableRunId(providerError, deriveThreadRuntime(providerError))).toBeNull();
   });
 
+  it("offers Resume after a mid-stream disconnect, but not for workspace preparation failures", () => {
+    const failed = {
+      ...run("stream-closed", 1, "failed"),
+      rootNodeId: NodeId.make("root"),
+      completedAt: now,
+    };
+    const errorItem = (failure: {
+      readonly class: "unknown" | "transport_error";
+      readonly code: string | null;
+    }) => ({
+      id: TurnItemId.make("stream-closed-error"),
+      threadId: v2Projection.thread.id,
+      runId: failed.id,
+      nodeId: failed.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Provider error",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        ...failure,
+        message:
+          "The provider event stream closed unexpectedly. Retry the turn; if it keeps failing, check the provider and server logs.",
+        retryable: null,
+      },
+    });
+    const streamClosed = {
+      ...v2Projection,
+      runs: [failed],
+      turnItems: [errorItem({ class: "unknown", code: null })],
+    };
+    expect(deriveResumableRunId(streamClosed, deriveThreadRuntime(streamClosed))).toBe(failed.id);
+
+    const transportError = {
+      ...v2Projection,
+      runs: [failed],
+      turnItems: [errorItem({ class: "transport_error", code: null })],
+    };
+    expect(deriveResumableRunId(transportError, deriveThreadRuntime(transportError))).toBe(
+      failed.id,
+    );
+
+    const workspacePrep = {
+      ...v2Projection,
+      runs: [failed],
+      turnItems: [
+        errorItem({
+          class: "unknown",
+          code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+        }),
+      ],
+    };
+    expect(deriveResumableRunId(workspacePrep, deriveThreadRuntime(workspacePrep))).toBeNull();
+  });
+
   it("keeps live activity attached to an executing run when a newer run is queued", () => {
     const runningRun = run("run-running", 1, "running");
     const queuedRun = run("run-queued", 2, "queued");
@@ -456,5 +519,48 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
     );
+  });
+});
+
+describe("providerGoalControls", () => {
+  const activeGoal = { objective: "Ship the feature", status: "active" as const };
+  const completeGoal = { objective: "Ship the feature", status: "complete" as const };
+
+  it("offers Resume for an active goal once the thread is idle on supporting providers", () => {
+    expect(
+      providerGoalControls({
+        goal: activeGoal,
+        driver: ProviderDriverKind.make("codex"),
+        busy: false,
+      }),
+    ).toEqual({ canClear: true, canResume: true });
+    expect(
+      providerGoalControls({
+        goal: activeGoal,
+        driver: ProviderDriverKind.make("codex"),
+        busy: true,
+      }),
+    ).toEqual({ canClear: true, canResume: false });
+    expect(
+      providerGoalControls({
+        goal: activeGoal,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        busy: false,
+      }),
+    ).toEqual({ canClear: true, canResume: false });
+    expect(
+      providerGoalControls({
+        goal: activeGoal,
+        driver: ProviderDriverKind.make("antigravity"),
+        busy: false,
+      }),
+    ).toEqual({ canClear: false, canResume: false });
+    expect(
+      providerGoalControls({
+        goal: completeGoal,
+        driver: ProviderDriverKind.make("codex"),
+        busy: false,
+      }),
+    ).toEqual({ canClear: true, canResume: false });
   });
 });

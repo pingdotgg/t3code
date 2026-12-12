@@ -1,7 +1,8 @@
-import type {
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -42,6 +43,21 @@ export function latestRootProviderFailureItem(
     }
   }
   return latest;
+}
+
+/**
+ * A failed run Resume may continue: a usage limit, or a turn cut off by a dropped provider
+ * connection. Workspace preparation has its own Retry, and rejected requests would fail again.
+ */
+export function failedRunIsResumable(failure: OrchestrationV2ProviderFailure | null): boolean {
+  if (failure === null || failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) {
+    return false;
+  }
+  return (
+    failure.class === "usage_limit" ||
+    failure.class === "transport_error" ||
+    failure.class === "unknown"
+  );
 }
 
 export function threadErrorSummary(

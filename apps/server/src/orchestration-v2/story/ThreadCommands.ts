@@ -180,13 +180,13 @@ export const Thread = {
 
   continue: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: "resume last interrupted run",
+    label: "resume last stopped run",
     threadId,
     build: Effect.fn("Story.Thread.continue")(function* (ctx, tid) {
       const { runs } = yield* projectionOf(ctx.orchestrator, tid);
       const source = yield* orFail(
-        runs.findLast((run) => run.status === "interrupted"),
-        `Thread.continue: ${tid} has no interrupted run`,
+        runs.findLast((run) => run.status === "interrupted" || run.status === "failed"),
+        `Thread.continue: ${tid} has no interrupted or failed run`,
       );
       return {
         ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
