@@ -15,6 +15,7 @@ import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+import { htmlRenderStateKey, readHtmlRenderState } from "~/htmlRenderStateStore";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -426,9 +427,13 @@ describe("HtmlRenderDocument", () => {
           // Pages echo the state they apply; the host must not bounce it back.
           parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
             params: { state: event.data.params.state } }, "*");
+        } else if (event.data?.ping !== undefined) {
+          parent.postMessage({ pong: event.data.ping }, "*");
         } else if (event.data === "type") {
-          parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
-            params: { state: '{"name":"Grace"}' } }, "*");
+          for (const name of ["Grace", "Hopper"]) {
+            parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/state-changed",
+              params: { state: JSON.stringify({ name }) } }, "*");
+          }
         }
       });
       parent.postMessage({ ready: true }, "*");
@@ -446,7 +451,8 @@ describe("HtmlRenderDocument", () => {
     );
     const fullscreen = (screen.getByTitle("Fullscreen").element() as HTMLIFrameElement)
       .contentWindow;
-    views.set((screen.getByTitle("Inline").element() as HTMLIFrameElement).contentWindow, "inline");
+    const inline = (screen.getByTitle("Inline").element() as HTMLIFrameElement).contentWindow;
+    views.set(inline, "inline");
     views.set(fullscreen, "fullscreen");
     await vi.waitFor(() => {
       expect(reported).toHaveBeenCalledWith("inline", { ready: true });
@@ -454,8 +460,19 @@ describe("HtmlRenderDocument", () => {
     });
     fullscreen?.postMessage("type", "*");
     await vi.waitFor(() =>
-      expect(reported).toHaveBeenCalledWith("inline", { restored: '{"name":"Grace"}' }),
+      expect(reported).toHaveBeenCalledWith("inline", { restored: '{"name":"Hopper"}' }),
     );
+    // Round trips through both pages drain any echo still bouncing between them.
+    for (const round of [1, 2, 3]) {
+      inline?.postMessage({ ping: round }, "*");
+      fullscreen?.postMessage({ ping: round }, "*");
+      await vi.waitFor(() => {
+        expect(reported).toHaveBeenCalledWith("inline", { pong: round });
+        expect(reported).toHaveBeenCalledWith("fullscreen", { pong: round });
+      });
+    }
+    expect(readHtmlRenderState(htmlRenderStateKey(threadRef, "shared"))).toBe('{"name":"Hopper"}');
+    expect(reported.mock.calls.filter(([, data]) => "restored" in data)).toHaveLength(2);
     expect(reported).not.toHaveBeenCalledWith(
       "fullscreen",
       expect.objectContaining({ restored: expect.anything() }),
