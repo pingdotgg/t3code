@@ -182,6 +182,13 @@ export function resolveMobileFontId(
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 
+/** apps/mobile's reviewDefaultSection: the diff a thread without its own pick opens on. */
+export const ReviewDefaultSection = Schema.Literals([
+  "branch-range",
+  "working-tree",
+  "latest-turn",
+]);
+
 /** apps/mobile's composerEnterBehavior: what Return does in the composer with a hardware keyboard. */
 export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
 export type ComposerEnterBehavior = typeof ComposerEnterBehavior.Type;
@@ -255,6 +262,7 @@ const Preferences = Schema.Struct({
   /** Android-only: `null` defaults to One UI on Samsung, Material elsewhere. */
   androidNavigationStyle: Schema.NullOr(AndroidNavigationStyle),
   followUpBehavior: FollowUpBehavior,
+  reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
@@ -310,6 +318,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   terminalFontSize: null,
   androidNavigationStyle: null,
   followUpBehavior: "steer",
+  reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
@@ -404,6 +413,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       FollowUpBehavior,
       record.followUpBehavior,
       DEFAULT_PREFERENCES.followUpBehavior,
+    ),
+    reviewDefaultSection: fieldOr(
+      ReviewDefaultSection,
+      record.reviewDefaultSection,
+      DEFAULT_PREFERENCES.reviewDefaultSection,
     ),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,
