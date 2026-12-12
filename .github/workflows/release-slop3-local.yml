@@ -1,8 +1,9 @@
 name: Release slop3 (fast)
 
-# The whole S3 Code release (server darwin-arm64 + linux-arm64, desktop, iOS to TestFlight)
-# on one of the team's self-hosted Macs, with warm caches and no EAS:
-# scripts/release-local/release.sh. Unlike release-slop3.yml it does not build linux-x64.
+# The whole S3 Code release (server darwin-arm64 + linux-arm64 + linux-x64, desktop, iOS to
+# TestFlight): macOS, linux-arm64 and iOS build on one of the team's self-hosted Macs with warm
+# caches and no EAS (scripts/release-local/release.sh), while linux-x64 builds in parallel on
+# GitHub's ubuntu-24.04 runner so sandboxes and x64 Linux servers stay on the latest release.
 # Only people with write access can start it. Nothing else may use the `slop3-release` label:
 # the runners receive the signing keys. Runner setup: docs/operations/s3-fast-release.md.
 on:
@@ -17,7 +18,7 @@ on:
         type: boolean
         default: false
 
-# contents: write lets the job's token push the s3-v* tag.
+# contents: write lets the publish job's token push the s3-v* tag.
 permissions:
   contents: write
 
@@ -26,12 +27,117 @@ concurrency:
   group: release-slop3
   cancel-in-progress: false
 
+env:
+  FEED_URL: https://downloads.bpafreereceipts.com/desktop
+  R2_ENDPOINT: https://b5aee1c353221df69792dd8e28af2b1e.r2.cloudflarestorage.com
+  R2_BUCKET_PREFIX: s3://slop3-downloads/desktop
+
 jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: apps/desktop/package.json
+          sparse-checkout-cone-mode: false
+
+      - id: version
+        name: Resolve the next S3 version
+        run: |
+          set -euo pipefail
+          base="$(jq -r .version apps/desktop/package.json)"
+          # The highest counter on this base among the feed (what clients compare
+          # against) and the s3-v* tags. No release on this base yet starts at 1.
+          feed="$(curl -fsS "$FEED_URL/latest-mac.yml" | sed -nE "s#^version: *${base//./\\.}-s3\.([0-9]+)\$#\1#p" || true)"
+          tags="$(git ls-remote --tags origin "refs/tags/s3-v${base}-s3.*" | sed -nE 's#.*-s3\.([0-9]+)$#\1#p')"
+          last="$(printf '%s\n%s\n' "$feed" "$tags" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
+          version="${base}-s3.$(( ${last:-0} + 1 ))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "### Releasing slop3 $version (upstream $base)" >> "$GITHUB_STEP_SUMMARY"
+
+  server-linux-x64:
+    name: Server linux-x64
+    needs: [version]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Write client config
+        run: cp .env.example .env
+
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Build resource monitor
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Build server and web client
+        run: vp run --filter t3 build
+
+      - name: Apply web client branding
+        run: node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+
+      - name: Build CLI single-executable
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Stage resource monitor for the CLI archive
+        run: |
+          set -euo pipefail
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/linux-x64"
+          mkdir -p "$target_dir"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$target_dir/"
+
+      - name: Install patchelf
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      - name: Build CLI archive
+        run: |
+          node scripts/build-cli-archive.ts \
+            --platform linux \
+            --arch x64 \
+            --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$VERSION"
+
+      - name: Upload CLI archive
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-linux-x64
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   release:
-    name: Release
+    name: Release (macOS, linux-arm64, iOS)
+    needs: [version]
     # The runners are registered with only this label (no default `self-hosted`).
     runs-on: slop3-release
     timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -55,7 +161,6 @@ jobs:
           SLOP3_IOS_PROFILES: ${{ secrets.SLOP3_IOS_PROFILES }}
           S3_DOWNLOADS_ACCESS_KEY_ID: ${{ secrets.S3_DOWNLOADS_ACCESS_KEY_ID }}
           S3_DOWNLOADS_SECRET_ACCESS_KEY: ${{ secrets.S3_DOWNLOADS_SECRET_ACCESS_KEY }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
@@ -79,25 +184,123 @@ jobs:
             echo "export AWS_ACCESS_KEY_ID='$S3_DOWNLOADS_ACCESS_KEY_ID'"
             echo "export AWS_SECRET_ACCESS_KEY='$S3_DOWNLOADS_SECRET_ACCESS_KEY'"
             echo "export AWS_DEFAULT_REGION=auto AWS_EC2_METADATA_DISABLED=true"
-            echo "export R2_ENDPOINT=https://b5aee1c353221df69792dd8e28af2b1e.r2.cloudflarestorage.com"
+            echo "export R2_ENDPOINT=$R2_ENDPOINT"
             echo "unset AWS_PROFILE AWS_SESSION_TOKEN"
           } > "$d/r2env.sh"
-          printf '%s' "$GITHUB_TOKEN" > "$d/github-token"
           echo "ASC_KEY_ID=$APPLE_API_KEY_ID" >> "$GITHUB_ENV"
 
-      - name: Release
+      - name: Build and stage
         shell: bash
         env:
           IOS: ${{ inputs.ios }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          args=(--ref "$GITHUB_SHA")
+          set -euo pipefail
+          args=(--ref "$GITHUB_SHA" --version "$VERSION" --stage-only --publish-meta-dir "$RUNNER_TEMP/publish-meta")
           if [ "$IOS" != "true" ]; then args+=(--no-ios); fi
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           scripts/release-local/release.sh "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/release.log"
-          grep -E '^\S*\[[0-9:]+\]|Desktop:|iOS:' "$RUNNER_TEMP/release.log" | sed 's/\x1b\[[0-9;]*m//g; s/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          { grep -E '^\S*\[[0-9:]+\]|Desktop:|iOS:' "$RUNNER_TEMP/release.log" || true; } | sed 's/\x1b\[[0-9;]*m//g; s/^/    /' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload publish metadata
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-publish-meta
+          path: ${{ runner.temp }}/publish-meta/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
       - name: Remove secrets
         if: always()
         shell: bash
         run: rm -rf "$RUNNER_TEMP/slop3-release-secrets"
+
+  publish:
+    name: Publish to the release feed
+    needs: [version, server-linux-x64, release]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.S3_DOWNLOADS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_DOWNLOADS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_RETRY_MODE: adaptive
+      AWS_MAX_ATTEMPTS: "10"
+    steps:
+      - name: Download linux-x64 CLI archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-linux-x64
+          path: cli
+
+      - name: Download Mac publish metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-publish-meta
+          path: meta
+
+      - name: Combine CLI checksums
+        run: |
+          set -euo pipefail
+          (cd cli && sha256sum t3-*) > cli/SHA256SUMS.x64
+          cat meta/SHA256SUMS.local cli/SHA256SUMS.x64 | LC_ALL=C sort -k2 > cli/SHA256SUMS
+          cat cli/SHA256SUMS
+
+      # Server archives and installers first, every latest*.yml last, so no client
+      # or server ever reads a feed that names a version whose files are missing.
+      - name: Publish
+        run: |
+          set -euo pipefail
+          put() { aws s3 cp "$1" "$R2_BUCKET_PREFIX/$2" --endpoint-url "$R2_ENDPOINT" --only-show-errors "${@:3}"; }
+          for f in cli/t3-*; do
+            put "$f" "v$VERSION/$(basename "$f")"
+          done
+          put cli/SHA256SUMS "v$VERSION/SHA256SUMS"
+          dmg_name="$(cat meta/desktop-dmg-name)"
+          aws s3 cp "$R2_BUCKET_PREFIX/$dmg_name" "$R2_BUCKET_PREFIX/slop3-latest-arm64.dmg" \
+            --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          released="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+          for feed in latest-linux.yml latest-linux-arm64.yml; do
+            printf "version: %s\nfiles: []\nreleaseDate: '%s'\n" "$VERSION" "$released" > "$feed"
+            put "$feed" "$feed" --cache-control no-cache --content-type text/yaml
+          done
+          put meta/latest-mac.yml latest-mac.yml --cache-control no-cache --content-type text/yaml
+
+      - name: Check the published feed
+        run: |
+          set -euo pipefail
+          for feed in latest-mac.yml latest-linux.yml latest-linux-arm64.yml; do
+            curl -fsS "$FEED_URL/$feed" | grep -qx "version: $VERSION"
+          done
+          sums="$(curl -fsS "$FEED_URL/v$VERSION/SHA256SUMS")"
+          printf '%s\n' "$sums"
+          for key in darwin-arm64 linux-arm64 linux-x64; do
+            printf '%s\n' "$sums" | grep -q "t3-${VERSION}-${key}\.tar\.gz$"
+          done
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: repo
+          sparse-checkout: .github
+
+      # Best effort: GitHub refuses a tag from GITHUB_TOKEN on a commit that changes
+      # workflows (no `workflows` permission). The feed is the record that matters,
+      # and the next version reads it too.
+      - name: Tag the release
+        continue-on-error: true
+        working-directory: repo
+        env:
+          TAG: s3-v${{ needs.version.outputs.version }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          {
+            echo "Published $VERSION to $FEED_URL"
+            echo "- Desktop: $FEED_URL/slop3-latest-arm64.dmg"
+            echo "- Server: \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.sh | sh\`"
+          } >> "$GITHUB_STEP_SUMMARY"

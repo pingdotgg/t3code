@@ -7,22 +7,31 @@
 # installers next, every latest*.yml last, and tags the commit s3-v<version>.
 #
 # Usage: scripts/release-local/release.sh [--dry-run] [--no-ios] [--ref <git ref>]
-#   --dry-run  build and sign everything, but publish, upload and tag nothing.
+#          [--version <version>] [--stage-only --publish-meta-dir <dir>]
+#   --dry-run           build and sign everything, but publish, upload and tag nothing.
+#   --version <ver>     build this exact release version instead of resolving the next one.
+#   --stage-only        upload immutable versioned artifacts to R2 and write publish metadata
+#                       for a downstream publish step (used by release-slop3-local.yml to merge
+#                       the linux-x64 archive before updating latest*.yml).
 #
 # Builds origin/main (or --ref) in its own clone under ~/Library/Caches/slop3-release (or
 # $SLOP3_RELEASE_WORKTREE), so no checkout of yours is touched and caches stay warm.
 # Secrets are read from $SLOP3_RELEASE_SECRETS (default ~/.config/slop3-release). The
 # "Release slop3 (fast)" workflow writes that folder from the repo's Actions secrets on each run;
 # docs/operations/s3-fast-release.md lists the files.
-# linux-x64 is not built: servers on x64 Linux keep their last version until a CI release.
+# Running this script standalone on a Mac skips linux-x64 (latest-linux.yml is left alone);
+# the "Release slop3 (fast)" workflow builds linux-x64 in parallel on ubuntu-24.04.
 set -euo pipefail
 
-DRY_RUN=0 IOS=1 REF=origin/main
+DRY_RUN=0 IOS=1 REF=origin/main EXPLICIT_VERSION="" STAGE_ONLY=0 PUBLISH_META_DIR=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --no-ios) IOS=0 ;;
     --ref) REF="$2"; shift ;;
+    --version) EXPLICIT_VERSION="$2"; shift ;;
+    --stage-only) STAGE_ONLY=1 ;;
+    --publish-meta-dir) PUBLISH_META_DIR="$2"; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -47,6 +56,9 @@ for f in devid.key devid.pem slop3-desktop.provisionprofile "AuthKey_$ASC_KEY_ID
   [ -f "$SECRETS/$f" ] || die "missing $SECRETS/$f"
 done
 docker info >/dev/null 2>&1 || die "Docker is not running"
+if [ $STAGE_ONLY = 1 ] && [ -z "$PUBLISH_META_DIR" ]; then
+  die "--stage-only requires --publish-meta-dir"
+fi
 if [ $DRY_RUN = 0 ]; then
   # Fail now, not after the builds, if the upload keys cannot reach the bucket.
   (. "$SECRETS/r2env.sh" && aws s3 ls "$R2_BUCKET_PREFIX/latest-mac.yml" --endpoint-url "$R2_ENDPOINT" >/dev/null) \
@@ -77,12 +89,16 @@ vp install >/dev/null
 
 # --- Version ------------------------------------------------------------------------------
 # As in release-slop3.yml: upstream's version plus one more than the highest S3 counter on
-# the feed or the s3-v* tags.
-BASE="$(jq -r .version apps/desktop/package.json)"
-ON_FEED="$(curl -fsS "$FEED_URL/latest-mac.yml" | sed -nE "s#^version: *${BASE//./\\.}-s3\.([0-9]+)\$#\1#p" || true)"
-ON_TAGS="$(git ls-remote --tags origin "refs/tags/s3-v${BASE}-s3.*" | sed -nE 's#.*-s3\.([0-9]+)$#\1#p')"
-LAST="$(printf '%s\n%s\n' "$ON_FEED" "$ON_TAGS" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
-VERSION="${BASE}-s3.$(( ${LAST:-0} + 1 ))"
+# the feed or the s3-v* tags (unless --version was passed by the calling workflow).
+if [ -n "$EXPLICIT_VERSION" ]; then
+  VERSION="$EXPLICIT_VERSION"
+else
+  BASE="$(jq -r .version apps/desktop/package.json)"
+  ON_FEED="$(curl -fsS "$FEED_URL/latest-mac.yml" | sed -nE "s#^version: *${BASE//./\\.}-s3\.([0-9]+)\$#\1#p" || true)"
+  ON_TAGS="$(git ls-remote --tags origin "refs/tags/s3-v${BASE}-s3.*" | sed -nE 's#.*-s3\.([0-9]+)$#\1#p')"
+  LAST="$(printf '%s\n%s\n' "$ON_FEED" "$ON_TAGS" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
+  VERSION="${BASE}-s3.$(( ${LAST:-0} + 1 ))"
+fi
 node scripts/update-release-package-versions.ts "$VERSION" >/dev/null
 
 OUT="$HOME/slop3-release-out/$VERSION"
@@ -267,6 +283,25 @@ fi
 . "$SECRETS/r2env.sh"
 export AWS_RETRY_MODE=adaptive AWS_MAX_ATTEMPTS=10
 put() { aws s3 cp "$1" "$R2_BUCKET_PREFIX/$2" --endpoint-url "$R2_ENDPOINT" --only-show-errors "${@:3}"; }
+if [ $STAGE_ONLY = 1 ]; then
+  log "Staging $VERSION artifacts to $FEED_URL"
+  for f in "$OUT"/cli/t3-*; do put "$f" "v$VERSION/$(basename "$f")"; done
+  for f in "$OUT"/desktop/*-arm64.zip "$OUT"/desktop/*-arm64.zip.blockmap "$OUT"/desktop/*-arm64.dmg "$OUT"/desktop/*-arm64.dmg.blockmap; do
+    put "$f" "$(basename "$f")"
+  done
+  dmg_files=("$OUT"/desktop/*-arm64.dmg)
+  [ "${#dmg_files[@]}" -eq 1 ] || die "expected one arm64 dmg in $OUT/desktop"
+  mkdir -p "$PUBLISH_META_DIR"
+  cp "$OUT/cli/SHA256SUMS" "$PUBLISH_META_DIR/SHA256SUMS.local"
+  cp "$OUT/desktop/latest-mac.yml" "$PUBLISH_META_DIR/latest-mac.yml"
+  printf '%s\n' "$(basename "${dmg_files[0]}")" > "$PUBLISH_META_DIR/desktop-dmg-name"
+  log "Staged S3 Code $VERSION in $(( (SECONDS - START) / 60 ))m$(( (SECONDS - START) % 60 ))s"
+  if [ $IOS = 1 ]; then
+    echo "  iOS: build $IOS_BUILD uploaded; TestFlight processes it in a few minutes"
+  fi
+  exit 0
+fi
+
 log "Publishing $VERSION to $FEED_URL"
 for f in "$OUT"/cli/*; do put "$f" "v$VERSION/$(basename "$f")"; done
 for f in "$OUT"/desktop/*-arm64.zip "$OUT"/desktop/*-arm64.zip.blockmap "$OUT"/desktop/*-arm64.dmg "$OUT"/desktop/*-arm64.dmg.blockmap; do

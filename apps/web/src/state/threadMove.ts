@@ -64,7 +64,11 @@ import {
   waitForSandboxProvidersSettled,
   wakeExistingSandboxEnvironment,
 } from "./sandbox";
-import { readEnvironmentScope, readPreparedConnection } from "./session";
+import {
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+  readPreparedConnection,
+} from "./session";
 import { readCanMoveThreads, threadHandoffEnvironment } from "./threadHandoff";
 import {
   IDLE_THREAD_MOVE_STATE,
@@ -226,6 +230,36 @@ function readSourceThreadDetails(threadRef: ScopedThreadRef) {
   return { detail, shell, projectId, modelSelection, project };
 }
 
+function assertEnvironmentSupportsThreadMove(
+  environmentId: EnvironmentId,
+  preferredLabel?: string,
+): void {
+  const environment = readEnvironment(environmentId);
+  const label = preferredLabel?.trim() || environment?.label?.trim() || "";
+  if (!environment || environment.connection.phase !== "connected" || !environment.serverConfig) {
+    throw new Error(
+      label
+        ? m(msg`Connect to ${{ environment: label }} to move threads.`)
+        : m(msg("Connect to this environment to move threads.")),
+    );
+  }
+  if (!offersClientThreadHandoff(environment.serverConfig)) {
+    const version = environment.serverConfig.environment.serverVersion;
+    if (label) {
+      throw new Error(
+        version
+          ? m(msg`Update ${{ environment: label }} (${{ version }}) to move threads.`)
+          : m(msg`Update ${{ environment: label }} to move threads.`),
+      );
+    }
+    throw new Error(
+      version
+        ? m(msg`Update this environment (${{ version }}) to move threads.`)
+        : m(msg("Update this environment to move threads.")),
+    );
+  }
+}
+
 async function runTransferPipeline(input: {
   readonly threadRef: ScopedThreadRef;
   readonly targetEnvironmentId: EnvironmentId;
@@ -255,10 +289,8 @@ async function runTransferPipeline(input: {
 
   try {
     throwIfAborted(signal);
-    const targetEnvironment = readEnvironment(targetEnvironmentId);
-    if (targetEnvironment && !offersClientThreadHandoff(targetEnvironment.serverConfig)) {
-      throw new Error(m(msg("Update this environment to move threads.")));
-    }
+    assertEnvironmentSupportsThreadMove(threadRef.environmentId);
+    assertEnvironmentSupportsThreadMove(targetEnvironmentId, targetLabel);
     updateThreadMoveState(threadKey, (previous) => ({
       ...previous,
       phase: "exporting",
@@ -946,6 +978,12 @@ export function readQuickThreadMoveActions(threadRef: ScopedThreadRef): QuickThr
     });
   }
 
+  const sourceSleepState = isDeletedSandboxEnvironment(threadRef.environmentId)
+    ? "deleted"
+    : sourcePresentation?.connection.phase === "connected"
+      ? "awake"
+      : "asleep";
+
   const targets = resolveActiveThreadMoveTargets({
     isServerThread: true,
     environmentId: threadRef.environmentId,
@@ -955,14 +993,16 @@ export function readQuickThreadMoveActions(threadRef: ScopedThreadRef): QuickThr
     hasRunningSubagents: detail?.subagents.some((sub) => sub.completedAt === null) ?? false,
     handoff: shell.handoff,
     linkOrigin: shell.linkOrigin,
-    canOperateSource: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-    sourceSupportsClientHandoff: offersClientThreadHandoff(sourcePresentation?.serverConfig),
+    canOperateSource:
+      isSandboxSource && sourceSleepState === "asleep"
+        ? !readEnvironmentScopeDenied(threadRef.environmentId, AuthOrchestrationOperateScope)
+        : readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+    sourceSupportsClientHandoff:
+      sourcePresentation?.serverConfig != null
+        ? offersClientThreadHandoff(sourcePresentation.serverConfig)
+        : null,
     isSandboxEnvironment: isSandboxSource,
-    sandboxSleepState: isDeletedSandboxEnvironment(threadRef.environmentId)
-      ? "deleted"
-      : sourcePresentation?.connection.phase === "connected"
-        ? "awake"
-        : "asleep",
+    sandboxSleepState: sourceSleepState,
     isGitRepo: project !== null,
     sandboxHostEnvironmentId: sandboxHostEnvId,
     sandboxHostConnected: sandboxHostPresentation?.connection.phase === "connected",

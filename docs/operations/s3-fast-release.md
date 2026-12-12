@@ -1,10 +1,12 @@
 # S3 fast release
 
 "Release slop3 (fast)" (`.github/workflows/release-slop3-local.yml`) ships a whole S3 Code
-release from one of the team's Macs instead of GitHub's runners and EAS: the darwin-arm64 and
-linux-arm64 server archives, the notarized desktop app, and the iOS app to TestFlight. It runs
-`scripts/release-local/release.sh`, which builds all of it in parallel and publishes to the feed in
-the same order as `release-slop3.yml`. A warm release takes about 6 minutes.
+release without GitHub's macOS runners or EAS: the darwin-arm64 and linux-arm64 server archives,
+the notarized desktop app, and the iOS app to TestFlight build in parallel on one of the team's
+Macs (`scripts/release-local/release.sh`), while the linux-x64 server archive builds in parallel
+on GitHub's `ubuntu-24.04` runner. Once both finish, `publish` combines `SHA256SUMS` and updates
+`latest-linux.yml`, `latest-linux-arm64.yml`, and `latest-mac.yml` in the same order as
+`release-slop3.yml`. A warm release takes about 6 minutes.
 
 ## Releasing
 
@@ -14,9 +16,9 @@ signs without publishing; `-f ios=false` skips iOS). Anyone with write access ca
 shares a concurrency group with `release-slop3.yml`, so releases run one at a time and never take
 the same `-s3.N`.
 
-It does not build linux-x64. `latest-linux.yml` is left alone, but desktop and mobile clients
-read `latest-mac.yml` and offer servers that version, so an x64 Linux server can be offered a
-version with no archive. Use `release-slop3.yml` when x64 servers need the release.
+Running `scripts/release-local/release.sh` directly from a Mac (outside the workflow) skips
+linux-x64 and leaves `latest-linux.yml` alone; use the workflow when x64 Linux servers or
+sandboxes need the release.
 
 ## Adding a runner
 

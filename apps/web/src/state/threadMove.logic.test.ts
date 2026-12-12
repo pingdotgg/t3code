@@ -229,4 +229,42 @@ describe("resolveActiveThreadMoveTargets", () => {
     expect(targets.newSandbox).toBeNull();
     expect(targets.environments).toEqual([]);
   });
+
+  it("allows moving a sleeping sandbox before its server config loads and prioritizes deleted state", () => {
+    const sleepingTargets = resolveActiveThreadMoveTargets({
+      ...baseInput(),
+      environmentId: sandboxEnvId,
+      isSandboxEnvironment: true,
+      sandboxSleepState: "asleep",
+      sourceSupportsClientHandoff: null,
+      availableEnvironments: [macCandidate],
+    });
+    expect(sleepingTargets.sourceBlockedReason).toBeNull();
+    expect(sleepingTargets.environments[0]?.disabledReason).toBeNull();
+
+    expect(
+      resolveActiveThreadMoveTargets({
+        ...baseInput(),
+        environmentId: sandboxEnvId,
+        isSandboxEnvironment: true,
+        sandboxSleepState: "deleted",
+        sourceSupportsClientHandoff: null,
+        availableEnvironments: [macCandidate],
+      }).environments[0]?.disabledReason,
+    ).toBe("This sandbox has been deleted.");
+
+    expect(
+      resolveActiveThreadMoveTargets({
+        ...baseInput(),
+        sourceSupportsClientHandoff: null,
+      }).newSandbox?.disabledReason,
+    ).toBe("Connect to this environment to move threads.");
+
+    expect(
+      resolveActiveThreadMoveTargets({
+        ...baseInput(),
+        sourceSupportsClientHandoff: false,
+      }).newSandbox?.disabledReason,
+    ).toBe("Update this environment to move threads.");
+  });
 });

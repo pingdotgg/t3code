@@ -501,6 +501,7 @@ import { assetEnvironment } from "../state/assets";
 import {
   readEnvironmentScope,
   readPreparedConnection,
+  useEnvironmentScopeDenied,
   useEnvironmentsWithScope,
   usePreparedConnection,
 } from "../state/session";
@@ -680,6 +681,10 @@ export default function ChatView(props: ChatViewProps) {
   const embedded = parentPanel !== undefined;
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const operateThreadDenied = useEnvironmentScopeDenied(
+    environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
@@ -3406,8 +3411,14 @@ export default function ChatView(props: ChatViewProps) {
         serverProjection?.subagents.some((subagent) => subagent.completedAt === null) ?? false,
       handoff: activeThreadShell?.handoff,
       linkOrigin: activeThreadShell?.linkOrigin,
-      canOperateSource: canOperateThread,
-      sourceSupportsClientHandoff: offersClientThreadHandoff(activeEnvironment?.serverConfig),
+      canOperateSource:
+        isActiveSandboxEnvironment && activeSandboxSleepState === "asleep"
+          ? !operateThreadDenied
+          : canOperateThread,
+      sourceSupportsClientHandoff:
+        activeEnvironment?.serverConfig != null
+          ? offersClientThreadHandoff(activeEnvironment.serverConfig)
+          : null,
       isSandboxEnvironment: isActiveSandboxEnvironment,
       sandboxSleepState: activeSandboxSleepState,
       isGitRepo: activeProject !== null && isGitRepo,

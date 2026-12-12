@@ -118,7 +118,8 @@ export interface ResolveActiveThreadMoveTargetsInput {
   readonly handoff: OrchestrationV2ThreadHandoff | null | undefined;
   readonly linkOrigin: OrchestrationV2LinkOrigin | null | undefined;
   readonly canOperateSource: boolean;
-  readonly sourceSupportsClientHandoff: boolean;
+  /** `null` while the source environment's server config has not been received yet. */
+  readonly sourceSupportsClientHandoff: boolean | null;
   readonly isSandboxEnvironment: boolean;
   readonly sandboxSleepState: SandboxSleepState | null | undefined;
   readonly isGitRepo: boolean;
@@ -147,9 +148,15 @@ export function resolveActiveThreadMoveTargets(
     };
   }
 
+  const sleepingSourceSandbox = input.isSandboxEnvironment && input.sandboxSleepState === "asleep";
+
   let sourceBlockedReason: string | null = null;
-  if (!input.sourceSupportsClientHandoff) {
+  if (input.sandboxSleepState === "deleted") {
+    sourceBlockedReason = resolve(msg("This sandbox has been deleted."));
+  } else if (input.sourceSupportsClientHandoff === false) {
     sourceBlockedReason = resolve(msg("Update this environment to move threads."));
+  } else if (input.sourceSupportsClientHandoff === null && !sleepingSourceSandbox) {
+    sourceBlockedReason = resolve(msg("Connect to this environment to move threads."));
   } else if (!input.canOperateSource) {
     sourceBlockedReason = resolve(msg("This connection cannot move threads."));
   } else if (input.isArchived) {
@@ -162,8 +169,6 @@ export function resolveActiveThreadMoveTargets(
     input.handoff?.state === "departed"
   ) {
     sourceBlockedReason = resolve(msg("This thread has already been moved."));
-  } else if (input.sandboxSleepState === "deleted") {
-    sourceBlockedReason = resolve(msg("This sandbox has been deleted."));
   } else if (input.isRunning) {
     sourceBlockedReason = resolve(msg("Stop the active run before moving this thread."));
   } else if (input.hasRunningSubagents) {

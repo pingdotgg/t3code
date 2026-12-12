@@ -89,7 +89,7 @@ gh workflow run release-slop3-local.yml -R colechristini/t3code --ref main -f io
 ```
 
 - `ios=true` only when files under `apps/mobile` changed since the newest `s3-v*` tag: each iOS build goes to TestFlight.
-- The release runs on the team's self-hosted Macs ([s3-fast-release.md](s3-fast-release.md)), not GitHub's macOS runners, which often fail to pick up the job. It does not build linux-x64; that is expected.
+- The release builds macOS, linux-arm64 and iOS on the team's self-hosted Macs ([s3-fast-release.md](s3-fast-release.md)), not GitHub's macOS runners, which often fail to pick up the job, and builds linux-x64 in parallel on `ubuntu-24.04`.
 - Wait for the run (`gh run watch <id> --exit-status`). When it succeeds, `https://downloads.bpafreereceipts.com/desktop/latest-mac.yml` names the new version.
 - When it fails on something the merge caused, fix it, check again, push, and start one more run. A second failure, or a failure that is not the merge's (a runner, a signing or upload step, a run that sits queued for an hour because no runner is online), is for a person: leave it, and do not change the workflow or its runners to get past it.
 - Delete the remote branch `sync/upstream` after a successful push to `main`, and close its pull request if one is open.
