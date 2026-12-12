@@ -8372,6 +8372,10 @@ describe("AcpAdapterV2", () => {
         readonly status: "in_progress" | "completed";
         readonly rawInput?: unknown;
         readonly _meta?: { readonly is_mcp_tool_call: boolean };
+        readonly content?: ReadonlyArray<{
+          readonly type: "terminal";
+          readonly terminalId: string;
+        }>;
       }) =>
         sessionUpdate!({
           ...sessionRef,
@@ -8391,21 +8395,47 @@ describe("AcpAdapterV2", () => {
       yield* toolCall({ toolCallId: "call-build", status: "completed" });
       assert.isFalse(yield* blocksHandoff, "a finished command no longer blocks handoff");
 
-      const { terminalId } = yield* createTerminal!(
-        { ...sessionRef, command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] },
-        { requestId: "wire-retention-terminal-create", method: "terminal/create" },
-      );
-      assert.isTrue(yield* blocksHandoff, "a handoff must not kill a running client terminal");
-      yield* killTerminal!(
-        { ...sessionRef, terminalId },
-        { requestId: "wire-retention-terminal-kill", method: "terminal/kill" },
-      );
-      yield* waitForTerminalExit!(
-        { ...sessionRef, terminalId },
-        { requestId: "wire-retention-terminal-wait", method: "terminal/wait_for_exit" },
-      );
-      assert.isFalse(yield* blocksHandoff, "an exited terminal no longer blocks handoff");
       yield* toolCall({ ...handoffCall, status: "completed" });
+
+      const idle = ["-e", "setInterval(() => {}, 1000)"];
+      const startTerminal = (name: string, args: ReadonlyArray<string>) =>
+        createTerminal!(
+          { ...sessionRef, command: process.execPath, args: [...args] },
+          { requestId: `wire-retention-${name}-create`, method: "terminal/create" },
+        );
+      const endTerminal = Effect.fnUntraced(function* (name: string, terminalId: string) {
+        yield* killTerminal!(
+          { ...sessionRef, terminalId },
+          { requestId: `wire-retention-${name}-kill`, method: "terminal/kill" },
+        );
+        yield* waitForTerminalExit!(
+          { ...sessionRef, terminalId },
+          { requestId: `wire-retention-${name}-wait`, method: "terminal/wait_for_exit" },
+        );
+      });
+      // Without T3's MCP tools the agent makes the handoff call from a client terminal, which
+      // stays live until the call returns, and reports it only as a command in that terminal.
+      const handoffTerminal = yield* startTerminal("handoff", [
+        ...idle,
+        "acp-mcp-call",
+        "t3_worktree_handoff",
+        '{"branch":"handoff-example"}',
+      ]);
+      const terminalHandoffCall = {
+        toolCallId: "call-terminal-handoff",
+        content: [{ type: "terminal" as const, terminalId: handoffTerminal.terminalId }],
+      };
+      yield* toolCall({ ...terminalHandoffCall, status: "in_progress" });
+      assert.isFalse(
+        yield* blocksHandoff,
+        "the terminal making the handoff call must not block it",
+      );
+      const buildTerminal = yield* startTerminal("build", idle);
+      assert.isTrue(yield* blocksHandoff, "a handoff must not kill an unrelated client terminal");
+      yield* endTerminal("build", buildTerminal.terminalId);
+      assert.isFalse(yield* blocksHandoff, "an exited terminal no longer blocks handoff");
+      yield* endTerminal("handoff", handoffTerminal.terminalId);
+      yield* toolCall({ ...terminalHandoffCall, status: "completed" });
 
       assert.isDefined(reportForegroundWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });

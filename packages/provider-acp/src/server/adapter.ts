@@ -97,6 +97,7 @@ import {
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
+  extractAcpMcpFallbackCallIdentity,
   extractMcpToolCallIdentity,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
@@ -113,6 +114,7 @@ import {
   type AcpPlanUpdate,
   type AcpAgentTerminalState,
   type AcpSessionModeState,
+  type AcpMcpToolCallIdentity,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
 import {
@@ -12995,13 +12997,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }),
         );
 
-        const isWorktreeHandoffCall = (tool: AcpToolCallState) => {
-          const identity = extractMcpToolCallIdentity(tool);
-          return (
-            identity !== undefined &&
-            resolveT3McpToolId(`${identity.server}.${identity.tool}`) === "t3_worktree_handoff"
-          );
-        };
+        const isWorktreeHandoff = (identity: AcpMcpToolCallIdentity | undefined) =>
+          identity !== undefined &&
+          resolveT3McpToolId(`${identity.server}.${identity.tool}`) === "t3_worktree_handoff";
         // `releasedByOpenTurn`: the open turn asked for the release (worktree handoff), so its
         // own prompt and that call are not work to wait for. What else it runs still is.
         const pendingBackgroundWork = Effect.fnUntraced(function* (releasedByOpenTurn: boolean) {
@@ -13017,12 +13015,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             // Closing the session kills T3's terminals and the agent's process scope, and with
             // them any command still running, whether or not the flavor tracks it past the prompt.
-            if (clientTerminals?.hasLiveTerminals() === true) return true;
+            // An agent without T3's MCP tools makes the handoff call from a terminal, which
+            // stays live until the call returns; that terminal and its tool call are the caller.
+            if (
+              clientTerminals
+                ?.liveCommandLines()
+                .some((command) => !isWorktreeHandoff(extractAcpMcpFallbackCallIdentity(command)))
+            )
+              return true;
             for (const tool of caller.tools.values()) {
               if (
                 toolStatus(tool.status) === "running" &&
                 (tool.kind === "execute" || flavor.toolOutlivesPrompt?.(tool) === true) &&
-                !isWorktreeHandoffCall(tool)
+                !isWorktreeHandoff(
+                  extractMcpToolCallIdentity(tool, {
+                    embeddedTerminalCommands: embeddedTerminalCommands(
+                      caller.nativeThreadId,
+                      tool.toolCallId,
+                    ),
+                  }),
+                )
               )
                 return true;
             }

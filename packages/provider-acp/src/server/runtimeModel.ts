@@ -1324,16 +1324,23 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const match = ACP_MCP_FALLBACK_CALL.exec(command);
-    if (match?.[1] !== undefined) {
-      const input = acpMcpFallbackInput(match[2]);
-      return unwrapT3ToolCallProxy(
-        { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },
-        input,
-      );
-    }
+    const identity = extractAcpMcpFallbackCallIdentity(command);
+    if (identity !== undefined) return identity;
   }
   return undefined;
+}
+
+/** The T3 MCP call a command line makes through the `acp-mcp-call` terminal fallback. */
+export function extractAcpMcpFallbackCallIdentity(
+  command: string,
+): AcpMcpToolCallIdentity | undefined {
+  const match = ACP_MCP_FALLBACK_CALL.exec(command);
+  if (match?.[1] === undefined) return undefined;
+  const input = acpMcpFallbackInput(match[2]);
+  return unwrapT3ToolCallProxy(
+    { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },
+    input,
+  );
 }
 
 /** Capture IDs before resolveEmbeddedTerminalContent replaces them with text, to recover commands later. */
