@@ -109,6 +109,8 @@ export class ProcessOutputLimitError extends Schema.TaggedError<ProcessOutputLim
 export class ProcessReadError extends Schema.TaggedError<ProcessReadError>()("ProcessReadError", {
   ...ProcessInvocationFields,
   stream: Schema.Literals(["stdout", "stderr", "exitCode"]),
+  // Deliberate Safe-values exception (DeviceBootError.diagnostics pattern): the tail surfaces host
+  // setup failures like dyld load errors in the UI. Capped and whitespace-normalized in `message`.
   stderr: Schema.optional(Schema.String),
   cause: Schema.Defect(),
 }) {

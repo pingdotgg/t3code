@@ -101,6 +101,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
           ),
           Effect.mapError(
             (error) =>
+              // Detail is the bounded ProcessReadError message (see the Safe-values exception there).
               new ServerNpmReleaseError({
                 reason: `npm could not complete the lookup: ${error.message}`,
               }),
