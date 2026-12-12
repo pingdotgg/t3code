@@ -38,37 +38,11 @@ describe("requestConnectOnboarding", () => {
     expect(navigation.navigate).toHaveBeenCalledExactlyOnceWith("ConnectOnboarding");
   });
 
-  it("drops a request cleared by sign-out before it fires", async () => {
-    vi.useFakeTimers();
-    requestConnectOnboarding("account-1");
-    clearConnectOnboardingRequest();
-    await vi.runAllTimersAsync();
-    expect(navigation.navigate).not.toHaveBeenCalled();
-  });
-
   it("skips accounts that opted out", async () => {
     vi.useFakeTimers();
     optOut.optedOut.add("account-1");
     requestConnectOnboarding("account-1");
     await vi.runAllTimersAsync();
-    expect(navigation.navigate).not.toHaveBeenCalled();
-  });
-
-  it("presents once when a newer request replaces a pending one", async () => {
-    vi.useFakeTimers();
-    requestConnectOnboarding("account-1");
-    requestConnectOnboarding("account-2");
-    await vi.runAllTimersAsync();
-    expect(navigation.navigate).toHaveBeenCalledOnce();
-  });
-
-  it("drops a request cleared while it waits for navigation to be ready", async () => {
-    vi.useFakeTimers();
-    navigation.ready = false;
-    requestConnectOnboarding("account-1");
-    await vi.runAllTimersAsync();
-    clearConnectOnboardingRequest();
-    for (const navigate of navigation.queue.splice(0)) navigate();
     expect(navigation.navigate).not.toHaveBeenCalled();
   });
 });

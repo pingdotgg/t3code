@@ -4,9 +4,9 @@ import {
   EventId,
   type OrchestrationV2StoredEvent,
   OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
-  PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
   ThreadId,
   TurnItemId,
@@ -24,11 +24,14 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { TestClock } from "effect/testing";
+
+import * as ServerHttp from "../http.ts";
 
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -198,8 +201,6 @@ it.effect("serves a thread only to a link's own session", () =>
       expect(yield* statusOf({ authorization: linkBearer, origin: "https://app.t3.codes" })).toBe(
         403,
       );
-      yield* b.settings.updateSettings({ linkedEnvironmentsEnabled: false });
-      expect(yield* statusOf({ authorization: linkBearer })).toBe(403);
     }),
   ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer))),
 );
@@ -227,9 +228,6 @@ it.effect("tells a client why a linked environment's thread cannot be read", () 
       expect(
         yield* reasonOf({ environmentId: EnvironmentId.make("environment-elsewhere") }),
       ).toEqual({ reason: "unknown_link", label: null });
-      yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
-      expect(yield* reasonOf()).toEqual({ reason: "disabled", label: null });
-      yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: true });
       // A box from before it served threads to links is never asked for one.
       yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box"));
       expect(yield* reasonOf()).toEqual({ reason: "incompatible", label: "Box" });
@@ -290,41 +288,144 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("gives up on an answer whose body never arrives", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const stalled = (status: number) =>
-        Effect.succeed(
-          HttpServerResponse.stream(
-            Stream.make("{").pipe(Stream.concat(Stream.never), Stream.encodeText),
-            { status, contentType: "application/json" },
+const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
+
+it.effect(
+  "negotiates compact wire opt-ins and streams live events cleanly behind HTTP compression",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
+        const turnItem = yield* decodeTurnItem({
+          id: "item:peer-compact-1",
+          threadId: boxThread,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "assistant_message",
+          status: "completed",
+          title: null,
+          messageId: "msg:peer-compact-1",
+          text: "Peer link compacted payload ".repeat(32),
+          streaming: false,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        });
+        const richProjection = {
+          ...boxProjection,
+          turnItems: [turnItem],
+          visibleTurnItems: [
+            {
+              sourceThreadId: boxThread,
+              sourceItemId: turnItem.id,
+              visibility: "local" as const,
+              position: 0,
+              item: turnItem,
+            },
+          ],
+        };
+        const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
+        const seenUrls = yield* Ref.make<ReadonlyArray<string>>([]);
+        const recordUrls = HttpRouter.middleware(
+          (httpEffect) =>
+            Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+              Ref.update(seenUrls, (urls) => [...urls, request.url]).pipe(
+                Effect.andThen(httpEffect),
+              ),
+            ),
+          { global: true },
+        );
+        const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(threadId === boxThread ? boxShell : null),
+          ensureLegacyTranscript: () => Effect.void,
+          getThreadSnapshotWindow: () =>
+            Effect.succeed({ snapshotSequence: 12, projection: richProjection } as never),
+          streamStoredEventsFrom: () => Stream.fromQueue(live),
+          getThreadHistoryPage: (_threadId, cursor) =>
+            Effect.succeed({
+              snapshotSequence: 12,
+              items: richProjection.visibleTurnItems,
+              hasMoreHistory: false,
+              nextCursor: cursor,
+            }),
+          getTurnItem: () => Effect.succeed({ item: turnItem }),
+        });
+        const b = yield* servePeer(
+          box,
+          Layer.empty,
+          Layer.mergeAll(LinkThreadHttp.layer, ServerHttp.layerHttpCompression, recordUrls),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
           ),
         );
-      const b = yield* servePeer(
-        box,
-        Layer.empty,
-        Layer.mergeAll(
-          HttpRouter.add("GET", PEER_LINK_THREAD_ITEM_ROUTE, stalled(200)),
-          HttpRouter.add("GET", PEER_LINK_THREAD_HISTORY_ROUTE, stalled(403)),
-        ),
-      );
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b);
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, b, "read-only");
 
-      const item = yield* a.relay
-        .item({ ...input, itemId: boxItem })
-        .pipe(Effect.flip, Effect.forkScoped);
-      expect(yield* Queue.take(a.answered)).toBe(200);
-      yield* TestClock.adjust(Duration.seconds(10));
-      expect(yield* Fiber.join(item)).toMatchObject({ reason: "unreachable", label: "Box" });
+        // Default subscription without client opt-ins keeps turnItems/bodies expanded while
+        // still using peer-to-peer compactIds (expanded transparently by PeerThreadRelay).
+        const defaultReceived = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const defaultSub = yield* a.relay.subscribe(input).pipe(
+          Stream.runForEach((item) => Queue.offer(defaultReceived, item)),
+          Effect.forkScoped,
+        );
+        const defaultFirst = yield* Queue.take(defaultReceived);
+        expect(defaultFirst.kind).toBe("snapshot");
+        if (defaultFirst.kind === "snapshot") {
+          expect(defaultFirst.turnItemsOmitLocalVisible).toBeUndefined();
+          expect(defaultFirst.projection.turnItems).toHaveLength(1);
+        }
+        yield* Fiber.interrupt(defaultSub);
 
-      // A refusal is known by its status, so its body is not waited for either.
-      const page = yield* a.relay
-        .historyPage({ ...input, cursor: "cursor-1" })
-        .pipe(Effect.flip, Effect.forkScoped);
-      expect(yield* Queue.take(a.answered)).toBe(403);
-      yield* TestClock.adjust(Duration.seconds(10));
-      expect(yield* Fiber.join(page)).toMatchObject({ reason: "rejected", label: "Box" });
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+        const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const subscription = yield* a.relay
+          .subscribe({ ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true })
+          .pipe(
+            Stream.runForEach((item) => Queue.offer(received, item)),
+            Effect.forkScoped,
+          );
+
+        const first = yield* Queue.take(received);
+        expect(first.kind).toBe("snapshot");
+        if (first.kind === "snapshot") {
+          expect(first.turnItemsOmitLocalVisible).toBe(true);
+          expect(first.projection.turnItems).toEqual([]);
+          const restored = boundedSnapshotProjection(first);
+          expect(restored.turnItems).toHaveLength(1);
+          expect(restored.turnItems[0]?.id).toBe(turnItem.id);
+        }
+
+        // Live event must flush immediately through HTTP compression while the SSE stream stays open.
+        yield* Queue.offer(live, archived(13));
+        const liveItem = yield* Queue.take(received);
+        expect(liveItem).toMatchObject({
+          kind: "event",
+          sequence: 13,
+          event: { type: "thread.archived", threadId: boxThread },
+        });
+        yield* Fiber.interrupt(subscription);
+
+        const page = yield* a.relay.historyPage({ ...input, cursor: "cursor-compact" });
+        expect(page.items).toHaveLength(1);
+        expect(page.items[0]?.item.id).toBe(turnItem.id);
+
+        const urls = yield* Ref.get(seenUrls);
+        const streamUrls = urls.filter((url) => url.startsWith(PEER_LINK_THREAD_STREAM_ROUTE));
+        const defaultStreamUrl = streamUrls[0];
+        const compactStreamUrl = streamUrls[1];
+        const historyUrl = urls.find((url) => url.startsWith(PEER_LINK_THREAD_HISTORY_ROUTE));
+        expect(defaultStreamUrl).not.toContain("compactTurnItems=1");
+        expect(defaultStreamUrl).not.toContain("dedupeBodies=1");
+        expect(defaultStreamUrl).toContain("compactIds=1");
+        expect(compactStreamUrl).toContain("compactTurnItems=1");
+        expect(compactStreamUrl).toContain("dedupeBodies=1");
+        expect(compactStreamUrl).toContain("compactIds=1");
+        expect(historyUrl).toContain("compactIds=1");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

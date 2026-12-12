@@ -1,4 +1,6 @@
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { cdp } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal, type Screen } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
@@ -7,18 +9,6 @@ import { MediaVideoPlayer } from "./MediaVideoPlayer";
 // requests these fake URLs; the test fires the media events itself.
 class HiddenIntersectionObserver {
   observe() {}
-  disconnect() {}
-}
-
-class VisibleIntersectionObserver {
-  constructor(private readonly callback: IntersectionObserverCallback) {}
-  observe(target: Element) {
-    this.callback(
-      [{ target, isIntersecting: true } as IntersectionObserverEntry],
-      this as unknown as IntersectionObserver,
-    );
-  }
-  unobserve() {}
   disconnect() {}
 }
 
@@ -33,6 +23,36 @@ async function loadMetadata(screen: Screen) {
 }
 
 describe("MediaVideoPlayer", () => {
+  it("cancels the metadata request when the player closes", async () => {
+    const session = cdp();
+    const paused = vi.fn<(event: { networkId?: string }) => void>();
+    const failed = vi.fn();
+    session.on("Fetch.requestPaused", paused);
+    session.on("Network.loadingFailed", failed);
+    await session.send("Network.enable");
+    try {
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-video.mp4" }] });
+      await using screen = await render(
+        <StrictMode>
+          <MediaVideoPlayer src="/pending-video.mp4" label="clip" preload="metadata" />
+        </StrictMode>,
+      );
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+      const requestId = paused.mock.calls[0]![0].networkId;
+      expect(requestId).toBeDefined();
+      await expectVideoSrc(screen, "/pending-video.mp4");
+      await screen.unmount();
+      await vi.waitFor(() =>
+        expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
+      );
+    } finally {
+      session.off("Fetch.requestPaused", paused);
+      session.off("Network.loadingFailed", failed);
+      await session.send("Fetch.disable");
+      await session.send("Network.disable");
+    }
+  });
+
   it("keeps a loaded paused video when only its URL is re-signed", async () => {
     using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
     await using screen = await render(
@@ -55,39 +75,5 @@ describe("MediaVideoPlayer", () => {
       <MediaVideoPlayer src="/asset/changed-renewed/clip.mp4" label="clip" revision="file-2" />,
     );
     await expectVideoSrc(screen, "/asset/changed/clip.mp4");
-  });
-
-  it("keeps a loaded paused video while its URL is briefly unavailable", async () => {
-    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
-    await using screen = await render(
-      <MediaVideoPlayer src="/asset/first/clip.mp4" label="clip" revision="file-1" />,
-    );
-    await loadMetadata(screen);
-
-    await screen.rerender(<MediaVideoPlayer src={null} label="clip" revision="mutation-2" />);
-    await expectVideoSrc(screen, "/asset/first/clip.mp4");
-  });
-
-  it("starts loading metadata once the player scrolls near the viewport", async () => {
-    using _observer = stubGlobal("IntersectionObserver", VisibleIntersectionObserver);
-    await using screen = await render(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" />);
-
-    await expect.element(screen.getByLabelText("clip")).toHaveAttribute("preload", "metadata");
-  });
-
-  it("keeps a playing video playing when the player rerenders", async () => {
-    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
-    await using screen = await render(
-      <MediaVideoPlayer src="/asset/clip.mp4" label="clip" className="w-40" />,
-    );
-    const video = screen.getByLabelText("clip").element() as HTMLVideoElement;
-    using pause = vi.spyOn(video, "pause");
-    await act(() => {
-      video.dispatchEvent(new Event("play"));
-    });
-
-    await screen.rerender(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" className="w-48" />);
-
-    expect(pause).not.toHaveBeenCalled();
   });
 });

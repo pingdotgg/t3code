@@ -1,20 +1,24 @@
 import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   resolveToolCallDiffTarget,
+  selectThreadDiffPanelSelection,
   selectThreadGitRepositoryPath,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
-import { withNewFilesFolded } from "./lib/diffCollapse";
 
 describe("diffPanelStore", () => {
+  const previousTurnId = RunId.make("previous");
+  const latestTurnId = RunId.make("latest");
+
   beforeEach(() => {
     useDiffPanelStore.setState({
       byThreadKey: {},
+      defaultScope: "branch",
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
@@ -45,19 +49,23 @@ describe("diffPanelStore", () => {
     });
   });
 
-  it("keeps Unicode whitespace at the edges of a picked base branch", () => {
+  it("persists only when reconciliation replaces a missing turn", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
     const store = useDiffPanelStore.getState();
-    store.selectBranchBaseRef(ref, "feat\u00a0");
-    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toEqual({
-      kind: "branch",
-      baseRef: "feat\u00a0",
+    store.selectTurn(ref, previousTurnId, "src/app.ts");
+    const { storage } = useDiffPanelStore.persist.getOptions();
+    using persistWrite = vi.spyOn(storage!, "setItem");
+
+    store.reconcileTurnSelection(ref, [latestTurnId, previousTurnId]);
+    expect(persistWrite).not.toHaveBeenCalled();
+
+    store.reconcileTurnSelection(ref, [latestTurnId]);
+    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toMatchObject({
+      kind: "turn",
+      turnId: latestTurnId,
+      filePath: "src/app.ts",
     });
-    store.selectBranchBaseRef(ref, " \t");
-    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toEqual({
-      kind: "branch",
-      baseRef: null,
-    });
+    expect(persistWrite).toHaveBeenCalledOnce();
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {
@@ -106,22 +114,6 @@ describe("diffPanelStore", () => {
     expect(resolveToolCallDiffTarget(target, [])).toBe(target);
   });
 
-  it("folds only files that appear after a fold change when the default collapses", () => {
-    const scopeKey = "environment-1:thread-1:branch";
-    const { updateCollapsedFileKeys } = useDiffPanelSessionStore.getState();
-    updateCollapsedFileKeys(scopeKey, ["a.ts"], new Set(), () => new Set(["a.ts"]));
-    updateCollapsedFileKeys(scopeKey, ["a.ts"], new Set(), () => new Set());
-
-    const session = useDiffPanelSessionStore.getState();
-    expect(
-      withNewFilesFolded(
-        session.collapsedFileKeysByScopeKey[scopeKey],
-        session.knownFileKeysByScopeKey[scopeKey],
-        new Set(["a.ts", "b.ts"]),
-      ),
-    ).toEqual(new Set(["b.ts"]));
-  });
-
   it("retains fold choices when a panel consumer returns with fresh defaults", () => {
     const scopeKey = "environment-1:thread-1:branch";
     const defaults = new Set(["src/app.ts", "src/index.ts"]);
@@ -157,25 +149,6 @@ describe("diffPanelStore", () => {
     expect(defaults).toEqual(new Set(["src/app.ts", "src/index.ts"]));
   });
 
-  it("keeps the repository filter across turns and drops it for a requested file", () => {
-    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
-    const selection = () => useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
-    const store = useDiffPanelStore.getState();
-    store.selectTurnRepository(ref, RunId.make("run-1"), "/work/api");
-    store.selectTurn(ref, RunId.make("run-2"));
-    expect(selection()).toMatchObject({ turnId: "run-2", repository: "/work/api" });
-    store.selectTurn(ref, RunId.make("run-2"), "web/src/index.ts");
-    expect(selection()).toEqual({
-      kind: "turn",
-      turnId: "run-2",
-      filePath: "web/src/index.ts",
-      revealRequestId: 2,
-    });
-    store.selectTurnRepository(ref, RunId.make("run-2"), "/work/api");
-    store.selectTurnRepository(ref, RunId.make("run-2"), null);
-    expect(selection()).not.toHaveProperty("repository");
-  });
-
   it("keeps a thread's Git repository until another checkout is chosen or the thread is removed", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
     const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
@@ -196,5 +169,30 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+  });
+
+  it("opens threads on the scope picked last and keeps a thread's base ref", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
+    const selection = (threadRef: typeof ref) =>
+      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), threadRef);
+    const store = useDiffPanelStore.getState();
+    expect(selection(other)).toEqual({ kind: "branch", baseRef: null });
+
+    store.selectBranchBaseRef(ref, "origin/dev");
+    store.setDefaultScope("latest-turn");
+    expect(selection(other)).toEqual({ kind: "latest-turn" });
+    store.selectDefaultScope(ref);
+    expect(selection(ref)).toEqual({ kind: "latest-turn" });
+
+    store.setDefaultScope("unstaged");
+    store.selectGitScope(other, "branch");
+    expect(selection(other)).toEqual({ kind: "branch", baseRef: null });
+    store.selectDefaultScope(other);
+    expect(selection(other)).toEqual({ kind: "unstaged" });
+
+    store.setDefaultScope("branch");
+    store.selectDefaultScope(ref);
+    expect(selection(ref)).toEqual({ kind: "branch", baseRef: "origin/dev" });
   });
 });

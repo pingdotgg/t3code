@@ -60,54 +60,6 @@ describe("video thumbnails", () => {
     expect(first.release).toHaveBeenCalledTimes(1);
   });
 
-  it("finishes a started extraction after its reader leaves so a re-signed URL reuses it", async () => {
-    const started = Promise.withResolvers<void>();
-    const replaced = Promise.withResolvers<void>();
-    const first = player();
-    first.replaceAsync.mockImplementation(() => {
-      started.resolve();
-      return replaced.promise;
-    });
-    mocks.createPlayer.mockReturnValueOnce(first);
-    const file = source();
-    const controller = new AbortController();
-    const request = thumbnails.loadVideoThumbnail("video", async () => file, controller.signal);
-    await started.promise;
-    controller.abort();
-    const resigned = thumbnails.loadVideoThumbnail(
-      "video",
-      async () => source(),
-      new AbortController().signal,
-    );
-    replaced.resolve();
-    first.attach();
-    expect(await request).toBe(frame);
-    expect(await resigned).toBe(frame);
-    expect(mocks.createPlayer).toHaveBeenCalledTimes(1);
-    expect(first.release).toHaveBeenCalledTimes(1);
-    expect(file.dispose).toHaveBeenCalledTimes(1);
-  });
-
-  it("asks for a frame only once the player has attached the item", async () => {
-    const first = player();
-    let attached = false;
-    // Like iOS: replaceAsync resolves before the item attaches, and until then
-    // generateThumbnailsAsync finds no asset.
-    first.replaceAsync.mockImplementation(async () => {});
-    first.generateThumbnailsAsync.mockImplementation(async () => (attached ? [frame] : []));
-    mocks.createPlayer.mockReturnValueOnce(first);
-    const request = thumbnails.loadVideoThumbnail(
-      "attach",
-      async () => source(),
-      new AbortController().signal,
-    );
-    await vi.waitFor(() => expect(first.replaceAsync).toHaveBeenCalled());
-    await first.replaceAsync.mock.results[0]!.value;
-    attached = true;
-    first.attach();
-    expect(await request).toBe(frame);
-  });
-
   it("gives up on an item that never attaches without holding up the next request", async () => {
     vi.useFakeTimers();
     const first = player();

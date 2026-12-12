@@ -39,6 +39,7 @@ export const ForgejoIssue = Schema.Struct({
 export const ForgejoIssueRepository = Schema.Struct({
   ...ForgejoRepository.fields,
   has_issues: Schema.optional(Schema.Boolean),
+  external_tracker: Schema.optional(Schema.NullOr(Schema.Struct({}))),
 });
 
 /** One row of `/issues/{index}/timeline`, which is a comment with a type and a subject. */

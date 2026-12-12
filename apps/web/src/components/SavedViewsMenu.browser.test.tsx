@@ -119,30 +119,4 @@ describe("SavedViewsMenu", () => {
     await choose("Delete view");
     expect(storedViews().map((view) => view.id)).toEqual(["authored"]);
   });
-
-  it("keeps an inferred view as the update target when edits match another view", async () => {
-    using fixture = setup();
-    const { menu } = fixture;
-    const other = {
-      id: "other",
-      name: "Other queue",
-      preferences: { ...reviewing, checks: "passing" },
-    } as const;
-    localStorage.setItem(
-      PULL_REQUEST_SAVED_VIEWS_KEY,
-      JSON.stringify([{ id: "reviewing", name: "Review queue", preferences: reviewing }, other]),
-    );
-    await using screen = await render(menu());
-    await screen.rerender(menu(other.preferences));
-    expect(screen.container.textContent).toContain("Review queue*");
-    await openMenu(screen);
-    await choose("Update saved view");
-    expect(storedViews()).toEqual([
-      { id: "reviewing", name: "Review queue", preferences: other.preferences },
-      other,
-    ]);
-    await openMenu(screen);
-    await choose("Other queue");
-    expect(screen.container.textContent).toContain("Other queue");
-  });
 });

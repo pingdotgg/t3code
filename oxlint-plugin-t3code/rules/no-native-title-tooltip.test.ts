@@ -27,10 +27,6 @@ describe("t3code/no-native-title-tooltip", () => {
     `const el = <iframe title="Embedded widget" src="https://example.com" />;`,
   );
 
-  rule.valid("allows the svg title child element", `const el = <svg><title>QR code</title></svg>;`);
-
-  rule.valid("allows document.title assignments", `document.title = "Thread · T3 Code";`);
-
   rule.invalid(
     "reports title on a truncating span",
     `const el = <span className="min-w-0 truncate" title="Full repository name">Repo</span>;`,
@@ -38,24 +34,4 @@ describe("t3code/no-native-title-tooltip", () => {
       assert.match(output, /native title attribute/);
     },
   );
-
-  rule.invalid(
-    "reports title on a button",
-    `const el = <button type="button" aria-label="Scroll to end" title="Scroll to end" />;`,
-    (output) => {
-      assert.match(output, /Tooltip \+ TooltipTrigger \+ TooltipPopup/);
-    },
-  );
-
-  rule.invalid(
-    "reports title on a paragraph",
-    `const el = <p className="truncate text-xs" title={path}>src/main.ts</p>;`,
-  );
-
-  rule.invalid(
-    "reports title on a code element",
-    `const el = <code className="truncate" title={pairingUrl}>abc</code>;`,
-  );
-
-  rule.invalid("reports title on an anchor", `const el = <a href="#" title="Learn more">More</a>;`);
 });

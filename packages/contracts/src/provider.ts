@@ -82,6 +82,65 @@ export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignIn
   }
 }
 
+// ── Labs MCP gateway: sign-ins T3 holds for the environment's servers ──
+
+/**
+ * Why the gateway can't serve a server. `turned-off`: switched off in settings, which still
+ * lists it so a sign-in it holds can be signed out; `labs-off`: the MCP gateway Labs setting is off;
+ * `runs-locally`: a command server, which agents start themselves; `insecure-address`: plain
+ * HTTP to another machine, where T3 won't send a credential.
+ */
+export const McpGatewayUnavailableReason = Schema.Literals([
+  "turned-off",
+  "labs-off",
+  "runs-locally",
+  "insecure-address",
+]);
+export type McpGatewayUnavailableReason = typeof McpGatewayUnavailableReason.Type;
+
+/** One configured server as the gateway sees it. Never carries a secret, token or header. */
+export const McpGatewayServer = Schema.Struct({
+  name: McpServerName,
+  /** Its URL or command line, never a secret. */
+  summary: Schema.String,
+  /** Absent when agents reach it through the gateway once T3 signs it in. */
+  unavailable: Schema.optionalKey(McpGatewayUnavailableReason),
+  /** Its icon as a small data URL: the one it advertises, else its site's favicon. */
+  icon: Schema.optionalKey(Schema.String),
+  /**
+   * T3's own sign-in: `no-sign-in` when the server answers but offers no OAuth sign-in (or runs as
+   * a command), `unreachable` when nothing answered to tell.
+   */
+  signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
+});
+export type McpGatewayServer = typeof McpGatewayServer.Type;
+
+export const McpGatewayServers = Schema.Struct({
+  /** The MCP gateway Labs setting. */
+  enabled: Schema.Boolean,
+  servers: Schema.Array(McpGatewayServer),
+});
+export type McpGatewayServers = typeof McpGatewayServers.Type;
+
+/** Each configured server's icon by name, for its tools in a transcript. */
+export const McpServerIcons = Schema.Struct({
+  icons: Schema.Record(McpServerName, Schema.String),
+});
+export type McpServerIcons = typeof McpServerIcons.Type;
+
+export const McpGatewayServerInput = Schema.Struct({ server: McpServerName });
+export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
+
+export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
+export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;
+
+export const McpGatewaySignInCompleteInput = Schema.Struct({
+  server: McpServerName,
+  /** The address the browser was sent to after approving, usually a localhost page. */
+  callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+});
+export type McpGatewaySignInCompleteInput = typeof McpGatewaySignInCompleteInput.Type;
+
 export class ProviderUploadFeedbackError extends Schema.TaggedError<ProviderUploadFeedbackError>()(
   "ProviderUploadFeedbackError",
   {

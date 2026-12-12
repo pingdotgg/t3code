@@ -21,9 +21,13 @@ import kotlinx.coroutines.withTimeout
 
 internal interface PcmCaptureSource {
   val capacityBytes: Int
+
   fun start()
+
   suspend fun read(buffer: ByteArray, blocking: Boolean): Int
+
   fun stop()
+
   fun release()
 }
 
@@ -169,6 +173,10 @@ internal class LivePcmCapture(
   }
 
   suspend fun awaitFinished() = completion.await().getOrThrow()
+
+  suspend fun awaitMicrophoneStopped() {
+    microphoneStopped.await()
+  }
 
   fun abort() {
     stopping = true

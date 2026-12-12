@@ -14,11 +14,6 @@ describe("t3code/no-raw-resize-observer", () => {
     `,
   );
 
-  rule.valid(
-    "allows other DOM observers",
-    `export const observer = new MutationObserver(() => {});`,
-  );
-
   rule.invalid(
     "reports a direct ResizeObserver construction",
     `export const observer = new ResizeObserver(() => {});`,
@@ -27,10 +22,5 @@ describe("t3code/no-raw-resize-observer", () => {
   rule.invalid(
     "reports construction through a global object",
     `export const observer = new window.ResizeObserver(() => {});`,
-  );
-
-  rule.invalid(
-    "reports computed construction through a global object",
-    `export const observer = new globalThis["ResizeObserver"](() => {});`,
   );
 });

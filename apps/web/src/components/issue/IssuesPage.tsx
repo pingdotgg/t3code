@@ -96,7 +96,9 @@ import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/c
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
+import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { copyActiveReference } from "~/lib/copyThreadReference";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
@@ -477,16 +479,20 @@ export function IssuesPage() {
   };
 
   // A link into the page names an issue before any row was pressed.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked issue in the right panel store
+  const urlNamedIssueRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the URL-linked issue into the right panel store, hiding it when history clears the selection
   useEffect(() => {
-    if (
-      rightPanelRef === null ||
-      !search.tracker ||
-      !search.scope ||
-      !search.key ||
-      !search.selectedProjectId
-    )
+    const wasNamed = urlNamedIssueRef.current;
+    urlNamedIssueRef.current = false;
+    if (rightPanelRef === null) return;
+    if (!search.tracker || !search.scope || !search.key || !search.selectedProjectId) {
+      // Back past the first selection: hide the issue, keeping its tab and any open pull request.
+      const store = useRightPanelStore.getState();
+      const active = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
+      if (wasNamed && active?.kind === "issue") store.close(rightPanelRef);
       return;
+    }
+    urlNamedIssueRef.current = true;
     useRightPanelStore.getState().openIssue(rightPanelRef, {
       ...(search.selectedEnvironmentId === undefined
         ? {}
@@ -529,12 +535,27 @@ export function IssuesPage() {
     selectSurfaceInUrl(panelSurface);
   };
 
+  const readActiveCopyTarget = useActiveCopyReferenceReader({
+    panelRef: rightPanelRef,
+    fallbackEnvironmentId: panelEnvironmentId,
+    fallbackIssueUrl: panelListEntry?.url ?? null,
+    thread: null,
+  });
+
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen() || panelSurface === null) return;
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
     });
+    if (command === "thread.copyReference") {
+      const target = readActiveCopyTarget();
+      if (target === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
+      return;
+    }
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;

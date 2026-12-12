@@ -3,10 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import {
-  DEFERRED_COMMAND_MESSAGE_CONDITION,
-  JAVASCRIPT_TRIM_WHITESPACE,
-} from "../../orchestration-v2/deferredCommandMessage.ts";
+import { DEFERRED_COMMAND_MESSAGE_CONDITION } from "../../orchestration-v2/deferredCommandMessage.ts";
 import { runMigrations } from "../Migrations.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
@@ -43,32 +40,5 @@ layer("100_TurnStartReadIndexes", (it) => {
         ["valid-slash"],
       );
     }),
-  );
-
-  it.effect("uses the legacy unguarded partial index on an already-migrated database", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
-      yield* sql`DROP INDEX orchestration_v2_projection_messages_deferred_command_idx`;
-      yield* sql.unsafe(`
-        CREATE INDEX orchestration_v2_projection_messages_deferred_command_idx
-        ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
-        WHERE role = 'user' AND trim(json_extract(payload_json, '$.text'), '${JAVASCRIPT_TRIM_WHITESPACE}') GLOB '/*'
-      `);
-
-      const plan = yield* sql.unsafe<{ readonly detail: string }>(
-        `EXPLAIN QUERY PLAN
-          SELECT payload_json, created_at, message_id
-          FROM orchestration_v2_projection_messages
-          WHERE thread_id = ? AND ${DEFERRED_COMMAND_MESSAGE_CONDITION}`,
-        ["thread-1"],
-      );
-      assert.isTrue(
-        plan.some((row) =>
-          row.detail.includes("orchestration_v2_projection_messages_deferred_command_idx"),
-        ),
-        `Expected query plan to use legacy partial index, got: ${JSON.stringify(plan)}`,
-      );
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

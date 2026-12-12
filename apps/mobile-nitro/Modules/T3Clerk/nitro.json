@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "t3clerk"],
+  "apple": {
+    "moduleName": "T3Clerk"
+  },
+  "android": {
+    "namespace": ["app", "t3clerk"],
+    "cxxLibName": "T3Clerk"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

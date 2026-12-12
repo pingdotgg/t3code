@@ -2,7 +2,10 @@ import { useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 
-import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
+import {
+  filterVisibleThreadListThreads,
+  type VisibleThreadListThread,
+} from "@t3tools/client-runtime/state/thread-list";
 
 // AppSidebarLayout owns this so drawer and Settings remounts preserve the chosen project scope.
 // Only route changes may widen that scope; scroll position is lost on remount.
@@ -15,7 +18,7 @@ export interface SidebarRouteReveal {
   pendingInPlace?: boolean;
 }
 
-export function pendingSidebarRouteReveal(
+function pendingSidebarRouteReveal(
   reveal: SidebarRouteReveal,
   routeKey: string | null,
   inPlace = false,
@@ -29,7 +32,7 @@ export function pendingSidebarRouteReveal(
   return reveal.pendingKey;
 }
 
-export function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
+function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
   reveal.pendingKey = null;
 }
 
@@ -55,26 +58,54 @@ export function useActiveRowReveal(
       mountRevealOwed.current = false;
       return undefined;
     }
-    // The closed narrow sheet keeps rows mounted but hidden, and opening it does not
-    // re-render them, so wait for the row to get a box before spending the reveal.
-    if (row.getClientRects().length === 0) {
-      const stopWaiting = observeResize(row, () => {
-        if (row.getClientRects().length === 0) return;
-        stopWaiting();
-        revealRow(row, rowKey);
-      });
-      return stopWaiting;
-    }
-    completeSidebarRouteReveal(reveal);
-    mountRevealOwed.current = false;
-    // Keyboard activation can come from a focused row scrolled out of view.
-    row.scrollIntoView({ block: "nearest" });
-    return undefined;
+    let frameId: number | null = null;
+    let stopWaiting: (() => void) | null = null;
+    const cancel = () => {
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+        frameId = null;
+      }
+      stopWaiting?.();
+      stopWaiting = null;
+    };
+    const attemptReveal = () => {
+      frameId = null;
+      if (!row.isConnected) return;
+      if (reveal.pendingKey !== rowKey && !mountRevealOwed.current) return;
+      if (row.matches(":hover")) {
+        completeSidebarRouteReveal(reveal);
+        mountRevealOwed.current = false;
+        return;
+      }
+      // The closed narrow sheet keeps rows mounted but hidden, and opening it does not
+      // re-render them, so wait for the row's outer box (outside content-visibility:auto
+      // skipped descendants) to appear before spending the reveal.
+      if (row.getClientRects().length === 0) {
+        const observedBox = row.closest<HTMLElement>("[data-thread-item], li") ?? row;
+        const observedTargets = observedBox === row ? row : [observedBox, row];
+        stopWaiting = observeResize(observedTargets, (entries) => {
+          if (!entries.some((e) => e.contentRect.width > 0 || e.contentRect.height > 0)) return;
+          if (row.getClientRects().length === 0) return;
+          stopWaiting?.();
+          stopWaiting = null;
+          frameId = requestAnimationFrame(attemptReveal);
+        });
+        return;
+      }
+      completeSidebarRouteReveal(reveal);
+      mountRevealOwed.current = false;
+      // Keyboard activation can come from a focused row scrolled out of view.
+      row.scrollIntoView({ block: "nearest" });
+    };
+    // Defer out of React's commit phase so layout runs once before paint rather than forcing
+    // a synchronous reflow mid-commit, while still revealing content-visibility:auto rows.
+    frameId = requestAnimationFrame(attemptReveal);
+    return cancel;
   };
   return revealRow;
 }
 
-type RevealableThread = Parameters<typeof filterSidebarV2VisibleThreads>[0][number];
+type RevealableThread = VisibleThreadListThread;
 
 // Render records the route before deciding, so the first render of a new route
 // already widens the scope. Only a route reveal widens: the once-per-mount
@@ -96,7 +127,8 @@ export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
   const widensScope =
     thread !== undefined &&
     scopedProjectKeys !== null &&
-    filterSidebarV2VisibleThreads([thread], scopedProjectKeys, delegatedUnderParent).length === 0 &&
-    filterSidebarV2VisibleThreads([thread], null, delegatedUnderParent).length === 1;
+    filterVisibleThreadListThreads([thread], { scopedProjectKeys, delegatedUnderParent }).length ===
+      0 &&
+    filterVisibleThreadListThreads([thread], { delegatedUnderParent }).length === 1;
   return { pendingKey, widensScope };
 }

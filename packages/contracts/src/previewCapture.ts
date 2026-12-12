@@ -30,4 +30,4 @@ export class PreviewCaptureFailure extends Schema.TaggedError<PreviewCaptureFail
   }
 }
 
-export type PreviewCaptureFailureEncoded = Schema.Codec.Encoded<typeof PreviewCaptureFailure>;
+export type PreviewCaptureFailureEncoded = typeof PreviewCaptureFailure.Encoded;

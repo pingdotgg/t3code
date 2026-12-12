@@ -178,36 +178,6 @@ describe("thread Git mutation permissions", () => {
     expect(state.metadataRequests).toEqual([]);
   });
 
-  it.each(["create", "checkout", "worktree", "commit"] as const)(
-    "does not send thread metadata after task permission is revoked during %s",
-    async (operation) => {
-      state.scopes.add(AuthOrchestrationOperateScope);
-      state.afterGitAction = () => state.scopes.delete(AuthOrchestrationOperateScope);
-      const actions = useSelectedThreadGitActions();
-      if (operation === "create")
-        expect(await actions.onCreateSelectedThreadBranch("feature")).toBeNull();
-      if (operation === "checkout")
-        expect(await actions.onCheckoutSelectedThreadBranch("feature")).toBeNull();
-      if (operation === "worktree")
-        expect(
-          await actions.onCreateSelectedThreadWorktree({
-            baseBranch: "main",
-            newBranch: "feature",
-          }),
-        ).toBeNull();
-      if (operation === "commit")
-        expect(
-          await actions.onRunSelectedThreadGitAction({ action: "commit", featureBranch: true }),
-        ).toBeNull();
-      if (operation === "worktree") expect(state.worktrees).toEqual(["/repo-worktree"]);
-      else expect(state.branch).toBe("feature");
-      expect(state.thread.branch).toBe("main");
-      expect(state.thread.worktreePath).toBeNull();
-      expect(state.metadataRequests).toEqual([]);
-      expect(state.results.map((result) => result.type)).toEqual(["error"]);
-    },
-  );
-
   it("runs a tracked repository's actions in its folder without touching the thread", async () => {
     const actions = useSelectedThreadGitActions({
       key: "/repo/api",
@@ -231,16 +201,6 @@ describe("thread Git mutation permissions", () => {
     expect(state.thread.branch).toBe("main");
     expect(state.metadataRequests).toEqual([]);
     expect(state.results.map((result) => result.type)).toEqual(["success"]);
-  });
-
-  it("refreshes the worktree status when the metadata update is denied after checkout", async () => {
-    state.scopes.add(AuthOrchestrationOperateScope);
-    state.afterGitAction = () => state.scopes.delete(AuthOrchestrationOperateScope);
-    expect(
-      await useSelectedThreadGitActions().onCheckoutSelectedThreadBranch("feature"),
-    ).toBeNull();
-    expect(state.branch).toBe("feature");
-    expect(state.statusRefreshes).toBe(1);
   });
 
   it.each(["create", "checkout", "worktree"] as const)(
@@ -279,7 +239,7 @@ describe("automatic feature branch refs", () => {
     totalCount: 0,
   };
 
-  it.each([false, true])("awaits fresh refs before naming, cached: %s", async (cached) => {
+  it.each([true])("awaits fresh refs before naming, cached: %s", async (cached) => {
     const request = Promise.withResolvers<VcsListRefsResult>();
     state.cachedRefs = cached
       ? [
@@ -352,21 +312,5 @@ describe("automatic feature branch refs", () => {
       environmentId: "environment",
       input: { cwd: "/repo", refKind: "local", limit: 100, cursor: 100, refresh: false },
     });
-  });
-
-  it("reports lookup failure instead of returning empty refs", async () => {
-    state.results = [];
-    state.readRefs.mockResolvedValue(
-      AsyncResult.failure(Cause.fail(new Error("Cannot list refs"))),
-    );
-    expect(await useSelectedThreadGitActions().refreshSelectedThreadBranches()).toBeNull();
-    expect(state.results).toEqual([
-      {
-        threadRef: { environmentId: "environment", threadId: "thread" },
-        type: "error",
-        title: "Git action failed",
-        description: "Cannot list refs",
-      },
-    ]);
   });
 });

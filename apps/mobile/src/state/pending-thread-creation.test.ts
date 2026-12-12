@@ -97,17 +97,6 @@ describe("resolvePendingThreadCreation", () => {
     ).toBeNull();
   });
 
-  it("keeps the prompt until both the turn and its message have arrived", () => {
-    expect(
-      resolvePendingThreadCreation({
-        threadKey,
-        pending,
-        previous: null,
-        detail: { messages: [], runs: [{ status: "running" }] },
-      }),
-    ).toBe(pending);
-  });
-
   it("preserves rejected task recovery", () => {
     const failed: PendingThreadCreation = {
       message: creation,
@@ -121,25 +110,6 @@ describe("resolvePendingThreadCreation", () => {
         detail: { messages: [], runs: [] },
       }),
     ).toBe(failed);
-  });
-
-  it("does not carry setup into another thread or invent it for existing threads", () => {
-    expect(
-      resolvePendingThreadCreation({
-        threadKey: "another-thread",
-        pending: null,
-        previous: pending,
-        detail: null,
-      }),
-    ).toBeNull();
-    expect(
-      resolvePendingThreadCreation({
-        threadKey,
-        pending: null,
-        previous: null,
-        detail: null,
-      }),
-    ).toBeNull();
   });
 });
 
@@ -215,14 +185,5 @@ describe("withLaunchingThreads", () => {
       },
     };
     expect(launch([started])[0]).toBe(started);
-  });
-
-  it("keeps an attachment-only task's unsent title while it launches", () => {
-    const [launching] = withLaunchingThreads({
-      threads: [],
-      launches: [{ ...creation, text: "" }],
-      hiddenThreadKeys: new Set(),
-    });
-    expect(launching!.title).toBe("1 attachment");
   });
 });

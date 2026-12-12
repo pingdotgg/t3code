@@ -14,6 +14,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -31,6 +32,7 @@ import { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   type PullRequestListCursors,
+  type WorkflowRunProgress,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
 } from "@t3tools/contracts";
@@ -229,8 +231,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         value,
       }),
     );
-  // Runs being resumed now: until the engine has them, the sweep must not take them for paused.
-  const resuming = new Set<string>();
+  // Runs being resumed now: ref-counted so overlapping resumes and pool handoffs
+  // keep the sweep from taking a resuming run for paused.
+  const resuming = new Map<string, number>();
+  const holdResuming = (runId: string) => {
+    resuming.set(runId, (resuming.get(runId) ?? 0) + 1);
+  };
+  const releaseResuming = (runId: string) => {
+    const remaining = (resuming.get(runId) ?? 0) - 1;
+    if (remaining <= 0) resuming.delete(runId);
+    else resuming.set(runId, remaining);
+  };
   // The engine would replay a paused run for the wake and run its failed step again unasked. The
   // claim keeps the value, and the resume sends it.
   const wake = Effect.fnUntraced(function* (wait: WorkflowStore.WaitRow, value: typeof Woke.Type) {
@@ -238,6 +249,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // Resumed, but held back until it has its places again: the resume sends the wake.
     if (yield* store.placesReturning(wait.run_id)) return;
     yield* send(wait, value);
+  });
+
+  const wakeClaimed = Effect.fnUntraced(function* (runId: string) {
+    for (const wait of yield* store.waitsClaimed(runId)) {
+      yield* wake(wait, WorkflowStore.jsonValue(wait.woke_json ?? "null") as typeof Woke.Type);
+    }
   });
 
   // Agent turns being watched now, by run and wait. The fibers live in the engine's scope, so a
@@ -283,6 +300,49 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (wait !== undefined) yield* seeTurn(wait);
   });
 
+  // A start cut off between its row and the engine left a run nothing executes. Executing one
+  // the engine has is a no-op.
+  const dispatch = (row: WorkflowStore.RunRow) => {
+    const engine = byTag.get(row.engine_tag);
+    if (engine === undefined || row.input_json === null) return Effect.void;
+    return withEngine(
+      engine.execute(
+        { idempotencyKey: row.idempotency_key, input: WorkflowStore.jsonValue(row.input_json) },
+        { discard: true },
+      ),
+    );
+  };
+  const dispatched = new Set<string>();
+  const handingOver = new Map<string, Deferred.Deferred<void>>();
+  // A cancel's interrupt finds nothing the engine has not got yet, so a cancel waits for a
+  // hand-off in flight, and a run being cancelled or ended since its row was read is not handed
+  // over. Checked and marked with no yield between, as `cancelRun` marks and checks.
+  const handOver = Effect.fn("WorkflowEngine.handOver")(function* <E, R>(
+    runId: string,
+    execute: Effect.Effect<unknown, E, R>,
+  ) {
+    return yield* Effect.uninterruptibleMask((restore) => {
+      if (cancelling.has(runId) || handingOver.has(runId)) return Effect.succeed(false);
+      const handedOver = Deferred.makeUnsafe<void>();
+      handingOver.set(runId, handedOver);
+      return restore(
+        Effect.gen(function* () {
+          const now = yield* store.run(runId);
+          if (now === undefined || now.ended_at !== null) return false;
+          yield* execute;
+          return true;
+        }),
+      ).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            handingOver.delete(runId);
+            return Deferred.succeed(handedOver, undefined);
+          }),
+        ),
+      );
+    });
+  });
+
   const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
     function* (name, input, options) {
       // A parent written against one version of a child must not get another one's payload.
@@ -311,20 +371,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             problem: `Run ${earlier.run_id} of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
           });
         }
-        // A start cut off between its row and the engine left a run nothing executes. Executing
-        // one the engine has is a no-op.
-        const its = byTag.get(earlier.engine_tag);
-        if (earlier.ended_at === null && its !== undefined && earlier.input_json !== null) {
-          yield* withEngine(
-            its.execute(
-              {
-                idempotencyKey: earlier.idempotency_key,
-                input: WorkflowStore.jsonValue(earlier.input_json),
-              },
-              { discard: true },
-            ),
-          );
-        }
+        if (earlier.ended_at === null) yield* handOver(earlier.run_id, dispatch(earlier));
         return { runId: earlier.run_id };
       });
       const earlier = yield* store.runByKey(name, options.idempotencyKey);
@@ -371,7 +418,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (earlier === undefined && options.subject !== undefined) {
         yield* subjectSet(store, runId, options.subject);
       }
-      yield* withEngine(engine.execute(payload, { discard: true }));
+      yield* handOver(runId, withEngine(engine.execute(payload, { discard: true })));
       if (options.parent !== undefined) {
         // The key named a run that someone else started: it would never tell this parent.
         const row = yield* store.run(runId);
@@ -481,8 +528,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const openedPoll = yield* Semaphore.make(1);
   /**
    * Pull request listings put the most recently updated first, so a new one can sit behind any
-   * number of older ones updated since. One is never updated before it was created: read on until
-   * a row was last updated before the mark, and every one opened since has been read.
+   * number of older ones updated since. One is never updated before it was created. A page merges
+   * repositories each listed on its own, so read on until every repository on the page has a row
+   * last updated before the mark, and every one opened since has been read.
    */
   const pullRequestsUpdatedSince = Effect.fnUntraced(function* (
     trigger: { readonly project: string; readonly query?: string | undefined },
@@ -499,10 +547,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
-      const oldest = Math.min(
-        ...page.entries.map((entry) => millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY),
-      );
-      cursors = page.entries.length === 0 || oldest < sinceMillis ? undefined : page.cursors;
+      const oldestByRepository = new Map<string, number>();
+      for (const entry of page.entries) {
+        const key = `${entry.host}\n${entry.repository}`;
+        const updated = millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY;
+        oldestByRepository.set(key, Math.min(oldestByRepository.get(key) ?? updated, updated));
+      }
+      const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
+      cursors = readOn ? page.cursors : undefined;
     } while (cursors !== undefined);
     return read;
   });
@@ -721,8 +773,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (resumed.has(place.run_id)) continue;
         if (yield* store.placesReturning(place.run_id)) continue;
         resumed.add(place.run_id);
-        yield* store.runResumed(place.run_id);
-        yield* Effect.forkIn(Effect.ignore(resumeRun(place.run_id)), scope);
+        yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            holdResuming(place.run_id);
+            yield* restore(store.runResumed(place.run_id));
+            yield* Effect.forkIn(
+              Effect.ignore(resumeRun(place.run_id)).pipe(
+                Effect.ensuring(Effect.sync(() => releaseResuming(place.run_id))),
+                // This hold outlived the resume's own read of claimed waits.
+                Effect.andThen(Effect.ignore(wakeClaimed(place.run_id))),
+              ),
+              scope,
+            );
+          }).pipe(Effect.onError(() => Effect.sync(() => releaseResuming(place.run_id)))),
+        );
       }
     });
   const placesFreed: Effect.Effect<void> = Effect.flatMap(store.placesGiven, (given) =>
@@ -740,7 +804,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return yield* new WorkflowNotRegisteredError({ workflow: row.engine_tag });
     }
     if (row.ended_at !== null) return;
-    resuming.add(runId);
+    holdResuming(runId);
     const resumed = yield* Effect.gen(function* () {
       // Marked first: once the engine is resumed, the step may fail again and pause the run, and
       // that must be the last word. A crash in between leaves `running`, which the sweep corrects.
@@ -754,8 +818,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (!unpaused && pause !== undefined) return false;
       }
       // The places its pause gave up come back first, in its old turn.
-      if (yield* store.placesBack(runId)) return "queued" as const;
-      if (yield* store.placesReturning(runId)) return "queued" as const;
+      if (yield* store.placesBack(runId)) {
+        yield* placesFreed;
+        return "queued" as const;
+      }
+      if (yield* store.placesReturning(runId)) {
+        yield* placesFreed;
+        return "queued" as const;
+      }
       // The step marks its run paused from inside the engine, a moment before the engine records
       // the failure. Resuming in that moment would do nothing, so the record is waited for.
       yield* withEngine(engine.poll(runId)).pipe(
@@ -768,10 +838,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* withEngine(engine.resume(runId));
       yield* store.runUnheld(runId);
       return true;
-    }).pipe(Effect.ensuring(Effect.sync(() => resuming.delete(runId))));
-    if (resumed === "queued") return yield* placesFreed;
+    }).pipe(Effect.ensuring(Effect.sync(() => releaseResuming(runId))));
+    if (resumed === "queued" || !resumed) return;
     // Read once `resuming` is clear, so a wake held back meanwhile is among them.
-    if (!resumed) return;
     for (const wait of yield* store.waitsClaimed(runId)) {
       yield* send(wait, WorkflowStore.jsonValue(wait.woke_json ?? "null") as typeof Woke.Type);
     }
@@ -783,11 +852,19 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (resuming.has(row.run_id)) return;
     const engine = byTag.get(row.engine_tag);
     if (engine === undefined) return;
-    // Resumed already, and held back until it has its places again.
-    if (yield* store.placesReturning(row.run_id)) return;
+    // Resumed already, and held back until it has its places again or its engine is resumed.
+    if (yield* store.placesPending(row.run_id)) return;
     const result = yield* withEngine(engine.poll(row.run_id));
+    if (resuming.has(row.run_id)) return;
+    // No result may be a start cut off before the engine got it: once a process is enough,
+    // but a dispatch that failed is tried again by the next sweep.
+    if (Option.isNone(result) && !dispatched.has(row.run_id)) {
+      if (yield* handOver(row.run_id, dispatch(row))) dispatched.add(row.run_id);
+      return;
+    }
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
+    if (resuming.has(row.run_id) || (yield* store.placesReturning(row.run_id))) return;
     const cause = result.value.cause;
     // Held as it was: a run that waited for a person still does.
     yield* store.runPaused(
@@ -888,7 +965,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
     // Places a pause or an end gave back, and places whose wake a crash swallowed.
     yield* placesFreed;
-    yield* placesTaken(yield* store.placesUnwoken);
+    // A run being resumed now has its places back already and is not resumed twice.
+    const unwoken = yield* store.placesUnwoken;
+    yield* placesTaken(unwoken.filter((place) => !resuming.has(place.run_id)));
     // A cancel that was cut short before it reached what the run had invoked.
     for (const child of yield* store.orphans) {
       yield* cancelRun(child, "the run that invoked it was cancelled", false);
@@ -911,21 +990,40 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (DateTime.isLessThan(at, due)) continue;
       }
       if (!cancelling.has(row.run_id) && !link.inFlight.busy(row.run_id)) {
-        yield* endCancelled(row);
+        // Forked: a cleanup can wait minutes, and the sweep delivers every other run's timeouts.
+        yield* Effect.forkIn(
+          endCancelled(row).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not clean up a cancelled workflow run", cause),
+            ),
+          ),
+          scope,
+        );
       }
     }
-    for (const row of yield* store.everyRun("running")) yield* reconcile(row);
-    for (const row of yield* store.everyRun("waiting")) yield* reconcile(row);
-    for (const row of yield* store.everyRun("paused")) {
-      const due = resumesAt(row);
-      if (due === undefined || DateTime.isLessThan(at, due)) continue;
-      yield* Effect.ignore(resumeRun(row.run_id, row));
+    const possiblyEnded = new Set(dispatched);
+    for (const status of ["running", "waiting", "paused"] as const) {
+      for (const row of yield* store.everyRun(status)) {
+        possiblyEnded.delete(row.run_id);
+        if (status !== "paused") {
+          yield* reconcile(row);
+          continue;
+        }
+        const due = resumesAt(row);
+        if (due === undefined || DateTime.isLessThan(at, due)) continue;
+        yield* Effect.ignore(resumeRun(row.run_id, row));
+      }
+    }
+    // A run can move between statuses during these reads, so confirm it has ended.
+    for (const runId of possiblyEnded) {
+      const row = yield* store.run(runId);
+      if (row === undefined || row.ended_at !== null) dispatched.delete(runId);
     }
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));
 
-  const questions = Effect.gen(function* () {
-    const waits = (yield* store.requests).filter((wait) => wait.request_json !== null);
+  const questionsOf = Effect.fnUntraced(function* (open: ReadonlyArray<WorkflowStore.WaitRow>) {
+    const waits = open.filter((wait) => wait.request_json !== null);
     const threads = yield* store.latestThreads(waits.map((wait) => wait.run_id));
     return waits.map((wait) => {
       const request = WorkflowStore.jsonValue(wait.request_json ?? "null");
@@ -943,6 +1041,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       };
     });
   });
+  const questions = Effect.flatMap(store.requests, questionsOf);
   const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
     if (trigger.kind === "webhook") return `webhook ${trigger.name}`;
@@ -979,26 +1078,64 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ];
     },
   );
-  const snapshot = Effect.all({
-    workflows: Effect.succeed(summaries),
-    runs: Effect.flatMap(store.runs(undefined), (rows) =>
-      Effect.map(store.progress(rows.map((row) => row.run_id)), (progress) =>
-        rows.map((row) => {
-          const found = progress.get(row.run_id);
-          return found === undefined ? toRun(row) : { ...toRun(row), progress: found };
-        }),
-      ),
-    ),
-    questions,
-  });
   const watch: Workflows["Service"]["watch"] = Stream.unwrap(
     Effect.gen(function* () {
       // Subscribed before the first look, so a change in between is not missed.
       const changes = yield* PubSub.subscribe(store.changes);
+      const dirtyRuns = new Set<string>();
+      let progressByRun = new Map<string, WorkflowRunProgress | undefined>();
+      const snapshot = Effect.gen(function* () {
+        // The runs this watcher was last sent.
+        const sent = [...progressByRun.keys()];
+        for (const runId of dirtyRuns) progressByRun.delete(runId);
+        dirtyRuns.clear();
+        const newest = yield* store.runs(undefined, "preview");
+        const listed = new Set(newest.map((row) => row.run_id));
+        // A run sent stays while it waits on a person, though newer ones push it past the limit:
+        // leaving the list would tell its open questions as closed. Past the limit again, the
+        // watcher starts over on a whole list, which a client takes in place of what it holds.
+        const kept = yield* store.waitingAmong(sent.filter((runId) => !listed.has(runId)));
+        const whole = kept.length > WorkflowStore.WAITING_LISTED;
+        const rows = whole ? newest : [...newest, ...kept];
+        const missing = rows
+          .filter((row) => !progressByRun.has(row.run_id))
+          .map((row) => row.run_id);
+        const fetched = missing.length > 0 ? yield* store.progress(missing) : undefined;
+        const next = new Map<string, WorkflowRunProgress | undefined>();
+        const runs = rows.map((row) => {
+          const run = toRun(row);
+          const progress = progressByRun.get(row.run_id) ?? fetched?.get(row.run_id);
+          next.set(row.run_id, progress);
+          return progress === undefined ? run : { ...run, progress };
+        });
+        progressByRun = next;
+        const open = yield* questionsOf(yield* store.requestsOf(rows.map((row) => row.run_id)));
+        const waiting = yield* store.waitingOnPerson;
+        const asked = new Set(open.map((question) => question.runId));
+        const listedWaiting = rows.filter(
+          (row) => row.status === "paused" || asked.has(row.run_id),
+        ).length;
+        // Counted apart from the list, so a run that changed in between can make this slightly off.
+        const unlisted = {
+          runs: Math.max(0, waiting.runs - listedWaiting),
+          questions: Math.max(0, waiting.questions - open.length),
+        };
+        return {
+          whole,
+          list: {
+            workflows: summaries,
+            runs,
+            questions: open,
+            ...(unlisted.runs === 0 && unlisted.questions === 0 ? {} : { unlisted }),
+          },
+        };
+      });
       return Stream.concat(
         Stream.fromEffect(snapshot),
         // A run writes several rows per step; one list answers a burst of them.
         Stream.fromSubscription(changes).pipe(
+          // Debounce keeps one notification, so record every run before it drops the rest.
+          Stream.tap((runId) => Effect.sync(() => dirtyRuns.add(runId))),
           Stream.debounce(WATCH_SETTLE),
           Stream.mapEffect(() => snapshot),
         ),
@@ -1007,7 +1144,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         // A list with no difference is still sent: a client reads an open run's steps again on it.
         Stream.mapAccum(
           () => undefined as Sent | undefined,
-          (sent, next) => {
+          (sent, { whole, list: next }) => {
             const now: Sent = {
               runs: new Map(next.runs.map((run) => [run.runId, JSON.stringify(run)])),
               questions: new Map(
@@ -1018,7 +1155,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               ),
             };
             const update: WorkflowRunsUpdate =
-              sent === undefined
+              sent === undefined || whole
                 ? next
                 : {
                     _tag: "changed",
@@ -1033,6 +1170,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     closed: [...sent.questions]
                       .filter(([key]) => !now.questions.has(key))
                       .map(([, { runId, name }]) => ({ runId, name })),
+                    ...(next.unlisted === undefined ? {} : { unlisted: next.unlisted }),
                   };
             return [now, [update]] as const;
           },
@@ -1306,6 +1444,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const engine = byTag.get(row.engine_tag);
     cancelling.add(runId);
     const cancelled = yield* Effect.gen(function* () {
+      const handedOver = handingOver.get(runId);
+      if (handedOver !== undefined) yield* Deferred.await(handedOver);
       // Ended first, so nothing the run still does can be recorded as its outcome. A run that
       // finished in the meantime keeps its own ending, and its cleanup is its own. Not cut off
       // midway: the engine would go on with a cancelled run, or its parent wait forever.
@@ -1324,7 +1464,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (!cancelled || !stopNow) return;
     // What this run invoked was part of it.
     yield* Effect.forEach(
-      yield* store.children(runId),
+      yield* store.children(runId, "unfinished"),
       (child) => Effect.ignore(cancel(child.run_id, reason)),
       { discard: true },
     );
@@ -1375,6 +1515,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     cancel: (runId, reason) => cancel(runId, reason),
     withdraw,
     list: Effect.fn("WorkflowEngine.list")(function* (filter) {
+      if (filter.before !== undefined && (yield* store.run(filter.before)) === undefined) {
+        return yield* Effect.die(new Error(`runs' \`before\` names no run: ${filter.before}.`));
+      }
       return (yield* store.runsWhere(filter)).map((row) => ({
         id: row.run_id,
         workflow: row.workflow,
@@ -1412,9 +1555,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
+      const children = yield* store.children(runId, "all", "preview");
       return {
         run: toRun(row),
         references: yield* store.references(runId),
+        questions: yield* questionsOf(yield* store.requestsOf([runId])),
+        ...(children.length === 0 ? {} : { children: children.map(toRun) }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,
@@ -1432,6 +1578,24 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       };
     }),
     list: Effect.fn("Workflows.list")(function* (filter) {
+      if (filter?.before !== undefined || filter?.limit !== undefined) {
+        if (filter.before !== undefined && (yield* store.run(filter.before)) === undefined) {
+          return yield* new WorkflowInputError({
+            problem: `No run ${filter.before} to list after.`,
+          });
+        }
+        // One ordered list, so a page ends where the next begins. As in `t3 workflow list`, a
+        // skipped run no other run invoked is listed only when asked for by status.
+        const rows = yield* store.runsWhere({
+          status: filter.status,
+          tag: filter.tag,
+          subject: filter.subject,
+          before: filter.before,
+          limit: filter.limit,
+          skippedTopLevel: filter.status === undefined ? false : undefined,
+        });
+        return rows.map(toRun);
+      }
       if (filter?.tag === undefined && filter?.subject === undefined)
         return (yield* store.runs(filter?.status)).map(toRun);
       const where = { status: filter.status, tag: filter.tag, subject: filter.subject };

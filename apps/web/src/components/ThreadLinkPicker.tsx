@@ -1,4 +1,5 @@
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
@@ -44,8 +45,10 @@ export function ThreadLinkPicker({
   const projectNameFor = (thread: ThreadShell) =>
     projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
   const matches = threadLinkMatcher(query);
-  const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
-    matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
+  const { candidates, matchesElsewhere } = threadLinkCandidates(
+    filterSearchableThreads(threads),
+    environmentId,
+    (thread) => matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
   );
   // An older match elsewhere only reaches the shells once its environment's search answers.
   const searchStatus = localSearch.isPending

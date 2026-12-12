@@ -372,21 +372,24 @@ export function ImageAnnotationOverlay({
       return;
     }
     if (event.target instanceof HTMLInputElement) return;
-    const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-    if (mod && !event.shiftKey && event.key.toLowerCase() === "z") {
+    const isMac = isMacPlatform(navigator.platform);
+    const mod = isMac ? event.metaKey : event.ctrlKey;
+    const otherMod = isMac ? event.ctrlKey : event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && !otherMod && !event.altKey && !event.shiftKey && key === "z") {
       event.preventDefault();
       undo();
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     // Enter on a focused button presses that button instead.
-    if (event.key === "Enter" && !event.shiftKey && !(event.target instanceof HTMLButtonElement)) {
+    if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       void done();
       return;
     }
-    if (mod || event.altKey) return;
-    if (Object.hasOwn(TOOL_SHORTCUTS, event.key))
-      selectTool(TOOL_SHORTCUTS[event.key as keyof typeof TOOL_SHORTCUTS]);
+    if (Object.hasOwn(TOOL_SHORTCUTS, key))
+      selectTool(TOOL_SHORTCUTS[key as keyof typeof TOOL_SHORTCUTS]);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
   useEffect(() => {
@@ -662,11 +665,12 @@ export function ImageAnnotationOverlay({
                 }}
                 className={cn(
                   "flex size-7 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                  color === swatch && "bg-accent",
+                  color === swatch &&
+                    "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                 )}
               >
                 <span
-                  className="size-4 rounded-full ring-1 ring-foreground/20 ring-inset"
+                  className="size-4 rounded-full ring-1 ring-foreground/20 ring-inset forced-color-adjust-none"
                   style={{ background: swatch }}
                 />
               </button>

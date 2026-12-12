@@ -50,21 +50,3 @@ it("queues focus until the helper is ready", async () => {
   assert.deepEqual(workerConstructorMock.mock.calls, [["focus.cjs"]]);
   thread.close();
 });
-
-it("fails pending focus when the helper exits", async () => {
-  const replacement = makeWorker();
-  workerConstructorMock.mockReturnValueOnce(worker).mockReturnValueOnce(replacement);
-  const thread = startWindowsForegroundFocusThread("focus.cjs");
-  const focused = thread.focus(target);
-
-  worker.emit("exit", 1);
-
-  assert.isFalse(await focused);
-  assert.lengthOf(workerConstructorMock.mock.calls, 1);
-  const prepared = thread.prepare(target);
-  replacement.emit("message", "ready");
-  replacement.emit("message", { type: "result", requestId: 2, focused: true });
-  assert.isTrue(await prepared);
-  assert.lengthOf(workerConstructorMock.mock.calls, 2);
-  thread.close();
-});

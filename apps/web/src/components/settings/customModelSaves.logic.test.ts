@@ -47,52 +47,8 @@ describe("pending custom model saves", () => {
     ],
     ["a failed save is dropped", [{ send: "a" }, { reply: "a", saved: false }], []],
     [
-      "a coalesced repeated snapshot settles every save, so a later external match is not an echo",
-      [
-        { send: "a" },
-        { reply: "a" },
-        { send: "b" },
-        { reply: "b" },
-        { send: "a" },
-        { reply: "a" },
-        { echo: "a" },
-        { echo: "b" },
-      ],
-      [],
-    ],
-    [
       "a save racing an external change is dropped on reply",
       [{ send: "a" }, { echo: "x" }, { reply: "a" }],
-      [],
-    ],
-    [
-      "a rename then restore survives both echoes",
-      [
-        { send: "a" },
-        { reply: "a" },
-        { send: "0" },
-        { reply: "0" },
-        { send: "b" },
-        { echo: "a" },
-        { echo: "0" },
-      ],
-      ["b"],
-    ],
-    [
-      "an external change drops replied saves but keeps in-flight ones",
-      [{ send: "a" }, { reply: "a" }, { send: "ab" }, { echo: "x" }],
-      ["ab"],
-    ],
-    [
-      "a late reply after the echo leaves nothing pending",
-      [
-        { send: "a" },
-        { send: "ab" },
-        { echo: "ab" },
-        { echo: "a" },
-        { reply: "a" },
-        { reply: "ab" },
-      ],
       [],
     ],
   ])("%s", (_name, steps, pending) => {

@@ -11,3 +11,20 @@ index ffa7b618ea54e526a007398393e8ca0fd2e1b77f..2a3f73f2915ef23aed91ce2bc66ab177
  	}
  }
  
+@@ -5228,13 +5228,12 @@ class ZipReader {
+ 				zipReader.entriesMissingZip64ExtraField.add(entry);
+ 			}
+ 			entry.getData = (writer, options) => fileEntry.getData(writer, entry, zipReader, options);
+-			entry.arrayBuffer = async options => {
++			entry.arrayBuffer = options => {
+ 				const writer = new TransformStream();
+ 				const arrayBufferPromise = streamToBlob(writer.readable).then(blob => blob.arrayBuffer());
+ 				arrayBufferPromise.catch(() => { });
+-				await fileEntry.getData(writer, entry, zipReader,
+-					Object.assign({}, options, { preventClose: false }));
+-				return arrayBufferPromise;
++				return fileEntry.getData(writer, entry, zipReader,
++					Object.assign({}, options, { preventClose: false })).then(() => arrayBufferPromise);
+ 			};
+ 			offset = endOffset;
+ 			if (indexFile == filesLength - 1 && recoverWrappedFilesLength) {

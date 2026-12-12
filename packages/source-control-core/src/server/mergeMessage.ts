@@ -8,6 +8,9 @@ const AGENT_EMAILS = new Set([
   "noreply@github.com",
 ]);
 
+// GitHub writes Copilot's trailer with its bot account's numbered noreply address.
+const COPILOT_BOT_EMAIL = /^\d+\+copilot@users\.noreply\.github\.com$/;
+
 const GENERATED_BY_AGENT =
   /^(?:🤖\s*)?generated (?:with|by)\s+(?:claude(?: code)?|codex|cursor|github copilot|copilot|opencode|grok|antigravity)[.!]?$/i;
 
@@ -19,6 +22,7 @@ function isAgentAuthor(text: string): boolean {
   const emailStart = text.lastIndexOf("<");
   if (emailStart < prefix[0].length) return false;
   const email = text.slice(emailStart + 1, -1).toLowerCase();
+  if (COPILOT_BOT_EMAIL.test(email)) return true;
   if (!AGENT_EMAILS.has(email)) return false;
   // GitHub's generic noreply address is also used by people; require Copilot's name.
   return (

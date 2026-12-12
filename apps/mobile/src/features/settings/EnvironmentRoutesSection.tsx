@@ -4,6 +4,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
+  ConnectionOnboarding,
   type ConnectionRoute,
   type ConnectionRouteKind,
   connectionRouteAddress,
@@ -12,9 +13,17 @@ import {
   connectionRouteLabelText,
   connectionRoutes,
   isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
   pendingRouteOrder,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AUTH_SCOPE_OPTIONS,
   sessionPermissionsUnavailableMessage,
@@ -29,6 +38,7 @@ import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { StatusPill } from "../../components/StatusPill";
 import { environmentCatalog } from "../../connection/catalog";
+import { pairRouteDirectly } from "../../connection/onboarding";
 import { cn } from "../../lib/cn";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
@@ -71,6 +81,8 @@ export function EnvironmentRoutesSection({
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "route reorder");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "route removal");
+  const pairDirectly = useAtomCommand(pairRouteDirectly, "direct pairing");
+  const [pairingRouteId, setPairingRouteId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const saved = entry === undefined ? [] : connectionRoutes(entry);
   const savedIds = saved.map((route) => connectionRouteId(route.target));
@@ -91,6 +103,13 @@ export function EnvironmentRoutesSection({
   const routes = order.flatMap((id) => byId.get(id) ?? []);
   const activeRouteId =
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
+  // A code is minted over the live session, on a host that can bind it to this device.
+  const canMintDirectPairing =
+    signsInThroughConnect(
+      routes.find((route) => connectionRouteId(route.target) === activeRouteId),
+    ) &&
+    Option.isSome(prepared) &&
+    ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
 
   const commit = (next: ReadonlyArray<string>) => {
     setPending(next);
@@ -116,6 +135,16 @@ export function EnvironmentRoutesSection({
       to += step;
     }
     return to;
+  };
+  const pairRouteAndReport = async (routeId: string) => {
+    setPairingRouteId(routeId);
+    const result = await pairDirectly({ environmentId, routeId });
+    setPairingRouteId(null);
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    Dialog.alert(
+      gt`Could not pair directly`,
+      errorDisplayMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+    );
   };
   const confirmRemove = (route: ConnectionRoute) =>
     Dialog.alert(
@@ -227,6 +256,12 @@ export function EnvironmentRoutesSection({
             }}
             onStep={(direction) => move(index, direction === "up" ? index - 1 : index + 1)}
             onRemove={canRemoveRoute(routes, route) ? () => confirmRemove(route) : undefined}
+            pairingRouteId={pairingRouteId}
+            onPairDirectly={
+              canMintDirectPairing && isRelayLearnedRoute(route)
+                ? () => void pairRouteAndReport(id)
+                : undefined
+            }
           />
         );
       })}
@@ -250,10 +285,13 @@ function RouteRow(props: {
   readonly onDragEnd: (translation: number, cancelled: boolean) => void;
   readonly onStep: (direction: "up" | "down") => void;
   readonly onRemove: (() => void) | undefined;
+  readonly pairingRouteId: string | null;
+  readonly onPairDirectly: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const { route, lifted, offset } = props;
+  const pairing = props.pairingRouteId === connectionRouteId(route.target);
   const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
   const refusedHint =
@@ -300,6 +338,10 @@ function RouteRow(props: {
           label,
           address,
           isLearned(route) ? gt`Found automatically` : null,
+          isPairedOverConnect(route) ? gt`Paired directly` : null,
+          isPairedOverConnect(route)
+            ? gt`Removed when you sign out of T3 Connect or switch accounts.`
+            : null,
           props.inUse ? gt`In use` : null,
           props.refused ? gt`Sign-in refused` : null,
           gt`Route ${{ position: props.position }} of ${{ count: props.count }}`,
@@ -310,7 +352,7 @@ function RouteRow(props: {
         className={cn(
           "min-w-0 flex-1 flex-row items-center gap-4 py-4 android:py-3",
           address !== null ? "android:min-h-18" : "android:min-h-14",
-          !props.editing && "pr-4",
+          !props.editing && props.onPairDirectly === undefined && "pr-4",
         )}
       >
         <SymbolView
@@ -334,7 +376,11 @@ function RouteRow(props: {
           </View>
           {address !== null ? (
             <Text numberOfLines={1} className="text-sm text-foreground-muted">
-              {isLearned(route) ? gt`${{ address }} · found automatically` : address}
+              {isLearned(route)
+                ? gt`${{ address }} · found automatically`
+                : isPairedOverConnect(route)
+                  ? gt`${{ address }} · paired directly`
+                  : address}
             </Text>
           ) : null}
           {refusedHint !== null ? (
@@ -342,6 +388,17 @@ function RouteRow(props: {
           ) : null}
         </View>
       </View>
+      {!props.editing && props.onPairDirectly ? (
+        <View className="pr-4">
+          <Button
+            label={pairing ? gt`Pairing…` : gt`Pair directly`}
+            tone="text"
+            disabled={props.pairingRouteId !== null}
+            loading={pairing}
+            onPress={props.onPairDirectly}
+          />
+        </View>
+      ) : null}
       {props.editing ? (
         <SettingsDragHandle
           title={label}

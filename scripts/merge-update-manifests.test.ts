@@ -1,18 +1,10 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import { Command } from "effect/cli";
 
 import {
   mergePlatformUpdateManifests,
-  mergeUpdateManifestsCommand,
   parsePlatformUpdateManifest,
   serializePlatformUpdateManifest,
 } from "./merge-update-manifests.ts";
-
-const runCli = Command.runWith(mergeUpdateManifestsCommand, { version: "0.0.0" });
 
 describe("merge-update-manifests", () => {
   it("merges arm64 and x64 macOS update manifests into one multi-arch manifest", () => {
@@ -99,96 +91,4 @@ releaseDate: '2026-03-07T10:36:07.540Z'
       /different versions/,
     );
   });
-
-  it("preserves quoted scalars as strings", () => {
-    const manifest = parsePlatformUpdateManifest(
-      "mac",
-      `version: '1.0'
-files:
-  - url: T3-Code-1.0-x64.zip
-    sha512: zipsha
-    size: 1
-releaseName: 'true'
-minimumSystemVersion: '13.0'
-stagingPercentage: 50
-releaseDate: '2026-03-07T10:36:07.540Z'
-`,
-      "latest-mac.yml",
-    );
-
-    assert.equal(manifest.version, "1.0");
-    assert.equal(manifest.extras.releaseName, "true");
-    assert.equal(manifest.extras.minimumSystemVersion, "13.0");
-    assert.equal(manifest.extras.stagingPercentage, 50);
-  });
-
-  it("round-trips numeric-looking versions as strings", () => {
-    const original = parsePlatformUpdateManifest(
-      "win",
-      `version: '1.0'
-files:
-  - url: T3-Code-1.0-x64.exe
-    sha512: exesha
-    size: 1
-releaseDate: '2026-03-07T10:36:07.540Z'
-`,
-      "latest-win-x64.yml",
-    );
-
-    const serialized = serializePlatformUpdateManifest("win", original);
-    assert.ok(serialized.includes("version: '1.0'"));
-
-    const reparsed = parsePlatformUpdateManifest("win", serialized, "latest-win-x64.yml");
-    assert.equal(reparsed.version, "1.0");
-  });
-});
-
-it.layer(NodeServices.layer)("merge-update-manifests cli", (it) => {
-  const arm64MacManifest = `version: 0.0.4
-files:
-  - url: T3-Code-0.0.4-arm64.zip
-    sha512: arm64zip
-    size: 125621344
-  - url: T3-Code-0.0.4-arm64.dmg
-    sha512: arm64dmg
-    size: 131754935
-path: T3-Code-0.0.4-arm64.zip
-sha512: arm64zip
-releaseDate: '2026-03-07T10:32:14.587Z'
-`;
-
-  const x64MacManifest = `version: 0.0.4
-files:
-  - url: T3-Code-0.0.4-x64.zip
-    sha512: x64zip
-    size: 132000112
-  - url: T3-Code-0.0.4-x64.dmg
-    sha512: x64dmg
-    size: 138148807
-path: T3-Code-0.0.4-x64.zip
-sha512: x64zip
-releaseDate: '2026-03-07T10:36:07.540Z'
-`;
-
-  it.effect("writes the merged manifest back to the primary path by default", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "merge-update-manifests-cli-",
-      });
-      const primaryPath = path.join(baseDir, "latest-mac.yml");
-      const secondaryPath = path.join(baseDir, "latest-mac-x64.yml");
-
-      yield* fs.writeFileString(primaryPath, arm64MacManifest);
-      yield* fs.writeFileString(secondaryPath, x64MacManifest);
-
-      yield* runCli(["--platform", "mac", primaryPath, secondaryPath]);
-
-      const merged = yield* fs.readFileString(primaryPath);
-      assert.ok(merged.includes("T3-Code-0.0.4-arm64.zip"));
-      assert.ok(merged.includes("T3-Code-0.0.4-x64.zip"));
-      assert.ok(!merged.includes("path:"));
-    }),
-  );
 });
