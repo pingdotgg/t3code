@@ -274,6 +274,17 @@ describe("ForkUpdaterService", () => {
           assert.isUndefined((yield* service.check()).staged?.logTail);
           yield* service.restart({ stagedAction: "install", runId });
           assert.deepEqual(recording.launches.at(-1)?.args, ["--install-staged", runId]);
+          for (const attempt of ["first", "second"]) {
+            yield* snapshot({
+              status: "ready",
+              error: "Destination unavailable",
+              installAttemptId: attempt,
+            });
+            const beforeRetry = recording.launches.length;
+            yield* service.restart({ stagedAction: "install", runId });
+            yield* service.restart({ stagedAction: "install", runId });
+            assert.lengthOf(recording.launches, beforeRetry + 1);
+          }
           yield* fixture.git(["branch", "-D", "fork/A"]);
           yield* Effect.flip(service.restart({ stagedAction: "install", runId }));
           const changed = yield* service.check();

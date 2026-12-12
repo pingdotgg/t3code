@@ -27,6 +27,7 @@ const RunId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0
 const ObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
 export const ForkUpdaterStaged = Schema.Struct({
   runId: RunId,
+  installAttemptId: Schema.optional(RunId),
   candidate: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
   status: Schema.Literals(["preparing", "conflict", "failed", "ready", "installing", "installed"]),
   stage: Schema.Literals(["fetch", "rebase", "assemble", "build", "verify"]),
