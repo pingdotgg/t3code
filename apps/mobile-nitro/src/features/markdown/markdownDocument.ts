@@ -168,7 +168,7 @@ export const markdownLinkUrls = cached(linkUrls);
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
 /**
- * The document's file links as pills of their file name and icon, like apps/mobile's
+ * The document's file links as their file name and icon, like apps/mobile's
  * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */
