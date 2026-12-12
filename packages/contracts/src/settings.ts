@@ -1523,6 +1523,11 @@ export const ServerSettings = Schema.Struct({
   defaultModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Tried in order when the default model's provider is out of usage. */
+  fallbackModelSelections: Schema.Array(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** The first fallback, mirrored for clients shipped before the list; see `syncFallbackModelSelections`. */
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2080,6 +2085,34 @@ export const withIdleCompaction = <S extends IdleCompactionSettings>(
   mode: IdleCompactionMode,
 ): S => ({ ...settings, idleCompaction: mode, compactIdleThreads: mode === "beforeCacheExpires" });
 
+type FallbackModelSettings = Pick<
+  ServerSettings,
+  "fallbackModelSelection" | "fallbackModelSelections"
+>;
+
+/**
+ * The fallback list, from whichever field the settings carry: a server from before the list
+ * sends only the singular selection, which reads as the one-entry list.
+ */
+export const globalFallbackModelSelections = (
+  settings: FallbackModelSettings,
+): ReadonlyArray<ModelSelection> =>
+  settings.fallbackModelSelections.length > 0
+    ? settings.fallbackModelSelections
+    : settings.fallbackModelSelection !== null
+      ? [settings.fallbackModelSelection]
+      : settings.fallbackModelSelections;
+
+/**
+ * Mirrors the first list entry into the singular field older clients read. The list is
+ * authoritative here: adopting a stale singular over an empty list would undo a clear
+ * (or a managed lock on the list), so adoption lives in `globalFallbackModelSelections`.
+ */
+export const syncFallbackModelSelections = <S extends FallbackModelSettings>(settings: S): S => ({
+  ...settings,
+  fallbackModelSelection: settings.fallbackModelSelections[0] ?? null,
+});
+
 /** Whether a server reads modes, rather than only the boolean switch from before them. */
 export const readsIdleCompactionModes = (settings: IdleCompactionSettings) =>
   settings.idleCompaction !== undefined || typeof settings.compactIdleThreads === "string";
@@ -2265,7 +2298,9 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
+  /** Single fallback from clients shipped before the ordered list; translated when the patch applies. */
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  fallbackModelSelections: Schema.optionalKey(Schema.Array(ModelSelection)),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(

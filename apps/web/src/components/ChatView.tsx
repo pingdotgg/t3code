@@ -22,6 +22,7 @@ import {
   hasThreadStartCheckpoint,
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
+  resolveAutomaticDraftFallbackSync,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
@@ -110,6 +111,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
+  globalFallbackModelSelections,
   resolveIdleCompaction,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -1004,7 +1006,7 @@ export default function ChatView(props: ChatViewProps) {
             settings,
             draftThread.projectId,
           ),
-        fallbackSelection: settings.fallbackModelSelection,
+        fallbackSelections: globalFallbackModelSelections(settings),
         providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
         settings,
         projectId: draftThread.projectId,
@@ -1022,6 +1024,41 @@ export default function ChatView(props: ChatViewProps) {
       )
     : undefined;
   const isServerThread = serverThread !== null;
+  const draftFallbackSelection = draftFallback?.selection ?? null;
+  const draftResolutionSelection = draftModelResolution?.selection ?? null;
+  const previousDraftResolutionSelectionRef = useRef<ModelSelection | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves a non-explicit draft to the selection current limits resolve to (fallback, or the default once it recovers), instead of the stale one it was seeded with
+  useEffect(() => {
+    // While fan-out owns the selection, keep the last applicable resolution so the
+    // draft can catch up to the current one when fan-out ends.
+    if (multipleModelSelections !== null) return;
+    const previousResolutionSelection = previousDraftResolutionSelectionRef.current;
+    previousDraftResolutionSelectionRef.current = draftResolutionSelection;
+    const targetSelection = draftFallbackSelection ?? draftResolutionSelection;
+    if (!draftThread || isServerThread || !targetSelection) {
+      return;
+    }
+    const store = useComposerDraftStore.getState();
+    const nextSelection = resolveAutomaticDraftFallbackSync({
+      draft: store.getComposerDraft(composerDraftTarget),
+      fallbackSelection: targetSelection,
+      previousResolutionSelection,
+    });
+    if (nextSelection) {
+      store.setModelSelection(composerDraftTarget, nextSelection, {
+        replaceOptions: true,
+        automatic: true,
+      });
+    }
+  }, [
+    composerDraftTarget,
+    draftFallbackSelection,
+    draftResolutionSelection,
+    draftThread,
+    isServerThread,
+    multipleModelSelections,
+    previousDraftResolutionSelectionRef,
+  ]);
   const serverThreadProviders = serverThread
     ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
     : [];

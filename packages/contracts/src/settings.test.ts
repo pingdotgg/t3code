@@ -18,6 +18,8 @@ import {
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
+  globalFallbackModelSelections,
+  syncFallbackModelSelections,
   withIdleCompaction,
 } from "./settings.ts";
 
@@ -168,6 +170,39 @@ describe("resolveIdleCompaction", () => {
       expect(encoded.compactIdleThreads).toBe(mode === "beforeCacheExpires");
       expect(encoded.idleCompaction).toBe(mode);
     }
+  });
+});
+
+describe("ServerSettingsPatch legacy fallback", () => {
+  it("keeps a shipped client's singular fallback, including a clear", () => {
+    const fallback = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    expect(decodeServerSettingsPatch({ fallbackModelSelection: fallback })).toEqual({
+      fallbackModelSelection: fallback,
+    });
+    expect(decodeServerSettingsPatch({ fallbackModelSelection: null })).toEqual({
+      fallbackModelSelection: null,
+    });
+  });
+
+  it("reads a singular-only server payload as the one-entry list, with the list winning", () => {
+    const fallback = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const other = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-sonnet" };
+    const singularOnly = decodeServerSettings({ fallbackModelSelection: fallback });
+    expect(globalFallbackModelSelections(singularOnly)).toEqual([fallback]);
+    expect(decodeServerSettings({ fallbackModelSelection: null }).fallbackModelSelections).toEqual(
+      [],
+    );
+    const both = decodeServerSettings({
+      fallbackModelSelection: fallback,
+      fallbackModelSelections: [other],
+    });
+    expect(globalFallbackModelSelections(both)).toEqual([other]);
+    // Syncing mirrors the first entry back into the singular field older clients read.
+    expect(syncFallbackModelSelections(both).fallbackModelSelection).toEqual(other);
+    const encoded = encodeServerSettings(syncFallbackModelSelections(both));
+    expect(encoded.fallbackModelSelection).toEqual(other);
+    expect(encoded.fallbackModelSelections).toEqual([other]);
+    expect(syncFallbackModelSelections(singularOnly).fallbackModelSelections).toEqual([]);
   });
 });
 

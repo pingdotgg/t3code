@@ -89,6 +89,28 @@ const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicy
   };
 };
 
+/**
+ * Policies written before fallbacks became a list name the singular key, which validation
+ * now rejects as derived. Translate it to the list entry (null to an empty list) before
+ * validation; when both exist the plural entry stays authoritative.
+ */
+const migrateLegacyFallbackPolicySettings = (
+  settings: ManagedPolicyDocument["settings"],
+): ManagedPolicyDocument["settings"] => {
+  const legacy = settings?.["fallbackModelSelection"];
+  if (legacy === undefined) return settings;
+  const rest = { ...settings };
+  delete rest["fallbackModelSelection"];
+  if (rest["fallbackModelSelections"] !== undefined) return rest;
+  return {
+    ...rest,
+    fallbackModelSelections: {
+      ...legacy,
+      value: legacy.value === null ? [] : [legacy.value],
+    },
+  };
+};
+
 /** Build the service from a decoded document; fails when the document cannot be enforced. */
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
@@ -105,7 +127,10 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
     });
   }
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
-  const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
+  const settings = ManagedSettings.makeManagedSettings(
+    migrateLegacyFallbackPolicySettings(document.settings) ?? {},
+    maxRuntimeMode,
+  );
   if (settings._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: settings.reason });
   }

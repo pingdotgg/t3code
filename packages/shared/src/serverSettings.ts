@@ -4,6 +4,7 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
+  globalFallbackModelSelections,
   globalIdleCompaction,
   type IdleCompactionMode,
   isProviderAvailable,
@@ -411,6 +412,8 @@ export function applyServerSettingsPatch(
     mcpServers: mcpServersPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
+    // Legacy single fallback: translated to the ordered list below, never merged as its own key.
+    fallbackModelSelection: legacyFallbackModelSelectionPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
     projectScriptOverrides: _legacyScripts,
@@ -503,6 +506,15 @@ export function applyServerSettingsPatch(
       },
     };
   }
+  // An older client's singular fallback (null clears) becomes the one-entry list; the list wins when both arrive.
+  const fallbackModelSelectionsPatch =
+    patch.fallbackModelSelections ??
+    (legacyFallbackModelSelectionPatch !== undefined
+      ? legacyFallbackModelSelectionPatch === null
+        ? []
+        : [legacyFallbackModelSelectionPatch]
+      : globalFallbackModelSelections(current));
+  const syncedFallbackModelSelection = fallbackModelSelectionsPatch[0] ?? null;
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
@@ -605,9 +617,9 @@ export function applyServerSettingsPatch(
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
       : {}),
-    ...(patch.fallbackModelSelection !== undefined
-      ? { fallbackModelSelection: patch.fallbackModelSelection }
-      : {}),
+    // The singular mirror is written alongside the list for clients shipped before it.
+    fallbackModelSelections: fallbackModelSelectionsPatch,
+    fallbackModelSelection: syncedFallbackModelSelection,
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),

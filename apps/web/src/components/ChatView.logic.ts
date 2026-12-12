@@ -20,6 +20,7 @@ import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import {
@@ -87,11 +88,12 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   type DraftId,
   type DraftThreadState,
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
-import { threadHasStarted } from "../lib/chatThreadActions";
+import { hasExplicitComposerModelSelection, threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 import {
@@ -546,6 +548,48 @@ export function buildLocalDraftThread(
     settledAt: null,
     deletedAt: null,
   });
+}
+
+/**
+ * The selection a draft should move to when usage-limit resolution moves on: a selection seeded
+ * from resolution (persisted with the draft, or the previous resolution while mounted) is stale,
+ * while an explicit pick or a carried selection is left alone. List membership is not
+ * provenance — a carried model that also appears in the fallback list stays carried.
+ */
+export function resolveAutomaticDraftFallbackSync(input: {
+  readonly draft:
+    | Pick<
+        ComposerThreadDraftState,
+        | "activeProvider"
+        | "modelSelectionByProvider"
+        | "modelSelectionExplicit"
+        | "modelSelectionAutomatic"
+      >
+    | null
+    | undefined;
+  readonly fallbackSelection: ModelSelection;
+  readonly previousResolutionSelection?: ModelSelection | null;
+}): ModelSelection | null {
+  if (hasExplicitComposerModelSelection(input.draft)) return null;
+  const activeProvider = input.draft?.activeProvider;
+  const current = activeProvider
+    ? input.draft?.modelSelectionByProvider[activeProvider]
+    : undefined;
+  if (!current) return input.fallbackSelection;
+  const sameModel = (selection: ModelSelection) =>
+    selection.instanceId === current.instanceId && selection.model === current.model;
+  if (
+    sameModel(input.fallbackSelection) &&
+    Equal.equals(current.options, input.fallbackSelection.options)
+  ) {
+    return null;
+  }
+  const automatic =
+    input.draft?.modelSelectionAutomatic === true ||
+    (input.previousResolutionSelection !== null &&
+      input.previousResolutionSelection !== undefined &&
+      sameModel(input.previousResolutionSelection));
+  return automatic ? input.fallbackSelection : null;
 }
 
 export function resolveComposerProviderSelection(input: {

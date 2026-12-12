@@ -20,6 +20,7 @@ import type {
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  globalFallbackModelSelections,
   MessageId,
   repositoryGroupingKeyOf,
   ThreadId,
@@ -504,7 +505,9 @@ export function NewTaskFlowProvider(
     defaultSelection: selectedDefaultModel,
     explicitSelection:
       draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
-    fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
+    fallbackSelections: selectedEnvironmentServerConfig
+      ? globalFallbackModelSelections(selectedEnvironmentServerConfig.settings)
+      : [],
     providers: selectedEnvironmentServerConfig?.providers ?? [],
     ...(selectedEnvironmentServerConfig
       ? { settings: selectedEnvironmentServerConfig.settings }

@@ -1312,6 +1312,17 @@ describe("composerDraftStore modelSelection", () => {
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionExplicit).toBeUndefined();
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("keep this follow-up");
+      // Automatic provenance sticks to a resolution-seeded pick until an explicit pick replaces it.
+      store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.5"), {
+        replaceOptions: true,
+        automatic: true,
+      });
+      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionAutomatic).toBe(true);
+      store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.5"), {
+        explicit: true,
+      });
+      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionExplicit).toBe(true);
+      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionAutomatic).toBeUndefined();
     },
   );
 
