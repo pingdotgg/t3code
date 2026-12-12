@@ -140,6 +140,10 @@ export const GuestSubmitRequest = Schema.Struct({
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 
+/** A full-access guest's Stop: names the share the page shows, as a message does. */
+export const GuestStopRequest = Schema.Struct({ shareId: GuestShareId });
+export type GuestStopRequest = typeof GuestStopRequest.Type;
+
 export const GUEST_ROUTE_PREFIX = "/api/guest";
 /** The guest page and guest routes name the share they mean with this query parameter. */
 export const GUEST_SHARE_PARAM = "share";
@@ -170,3 +174,5 @@ export const GUEST_ATTACHMENT_ROUTE = `${GUEST_ROUTE_PREFIX}/attachment`;
  * `?share=<share id>&path=<absolute path>`.
  */
 export const GUEST_MEDIA_ROUTE = `${GUEST_ROUTE_PREFIX}/media`;
+/** Stops the shared thread's turn for a full-access guest: POST `?share=<share id>`. */
+export const GUEST_STOP_ROUTE = `${GUEST_ROUTE_PREFIX}/stop`;
