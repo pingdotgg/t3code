@@ -10,11 +10,12 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  type ProviderThreadId,
+  type ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -3186,6 +3187,107 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       ).pipe(Layer.provideMerge(layerSession));
     })();
 
+    const replayPersistedItems = (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly providerTurnId: ProviderTurnId;
+      readonly steerId: MessageId;
+      readonly steerText: string;
+      readonly inputIntent?: "steer" | "promoted_queued_to_steer";
+      readonly beforeSteer: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+      readonly afterSteer: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+    }) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const providerSessionId = ProviderSessionId.make("provider-session-antigravity-wake");
+        const instanceId = ProviderInstanceId.make("antigravity-wake-test");
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+              type: "thread.created",
+              threadId: input.threadId,
+              occurredAt: now,
+              payload: {
+                createdBy: "user",
+                creationSource: "web",
+                id: input.threadId,
+                projectId: ProjectId.make("project-antigravity-wake"),
+                title: "Antigravity wake",
+                providerInstanceId: instanceId,
+                modelSelection: { instanceId, model: "gemini-test-low" },
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                branchPullRequest: null,
+                activeOrderKey: null,
+                activeProviderThreadId: input.providerThreadId,
+                lineage: {
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  rootThreadId: input.threadId,
+                },
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+                archivedAt: null,
+                settledOverride: null,
+                settledAt: null,
+                lastVisitedAt: null,
+                deletedAt: null,
+              },
+            },
+          ],
+        });
+        const ingest = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+          ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: instanceId,
+            threadId: input.threadId,
+            event,
+          });
+        for (const event of input.beforeSteer) yield* ingest(event);
+        // Orchestrator persists the steer user_message as completed at submission time.
+        yield* ingest({
+          type: "turn_item.updated",
+          driver: ProviderDriverKind.make("antigravity"),
+          turnItem: {
+            id: idAllocator.derive.userTurnItem({ messageId: input.steerId }),
+            threadId: input.threadId,
+            runId: input.runId,
+            nodeId: null,
+            providerThreadId: input.providerThreadId,
+            providerTurnId: input.providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: input.steerId,
+            inputIntent: input.inputIntent ?? "promoted_queued_to_steer",
+            text: input.steerText,
+            attachments: [],
+          },
+        });
+        for (const event of input.afterSteer) yield* ingest(event);
+        const snapshot = yield* projectionStore.getThreadSnapshot(input.threadId);
+        return [...snapshot.projection.turnItems].toSorted(
+          (left, right) => left.ordinal - right.ordinal,
+        );
+      });
+
     it.effect(
       "orders a mid-reasoning steer after the first final reply in persisted projections",
       () =>
@@ -3248,95 +3350,17 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ]);
 
           // Replay the real adapter stream through ProviderEventIngestor + ProjectionStore.
-          const now = yield* DateTime.now;
-          const eventSink = yield* EventSink.EventSinkV2;
-          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-          const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-          const idAllocator = yield* IdAllocator.IdAllocatorV2;
-          const providerSessionId = ProviderSessionId.make("provider-session-antigravity-wake");
-          const instanceId = ProviderInstanceId.make("antigravity-wake-test");
-          yield* eventSink.write({
-            events: [
-              {
-                id: yield* idAllocator.allocate.event({ threadId }),
-                type: "thread.created",
-                threadId,
-                occurredAt: now,
-                payload: {
-                  createdBy: "user",
-                  creationSource: "web",
-                  id: threadId,
-                  projectId: ProjectId.make("project-antigravity-wake"),
-                  title: "Antigravity wake",
-                  providerInstanceId: instanceId,
-                  modelSelection: { instanceId, model: "gemini-test-low" },
-                  runtimeMode: "full-access",
-                  interactionMode: "default",
-                  branch: null,
-                  worktreePath: null,
-                  branchPullRequest: null,
-                  activeOrderKey: null,
-                  activeProviderThreadId: providerThread.id,
-                  lineage: {
-                    parentThreadId: null,
-                    relationshipToParent: null,
-                    rootThreadId: threadId,
-                  },
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                  archivedAt: null,
-                  settledOverride: null,
-                  settledAt: null,
-                  lastVisitedAt: null,
-                  deletedAt: null,
-                },
-              },
-            ],
-          });
-          const ingest = (event: ProviderAdapter.ProviderAdapterV2Event) =>
-            ingestor.ingestNormalized({
-              providerSessionId,
-              providerInstanceId: instanceId,
-              threadId,
-              event,
-            });
-          for (const event of beforeSteer) yield* ingest(event);
-          // Orchestrator persists the steer user_message as completed at submission time.
-          const steerItem: OrchestrationV2TurnItem = {
-            id: idAllocator.derive.userTurnItem({ messageId: steerId }),
+          const items = yield* replayPersistedItems({
             threadId,
             runId,
-            nodeId: null,
             providerThreadId: providerThread.id,
             providerTurnId,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 0,
-            status: "completed",
-            title: null,
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "user_message",
-            createdBy: "user",
-            creationSource: "web",
-            messageId: steerId,
+            steerId,
+            steerText: "Also check the second case",
             inputIntent: "steer",
-            text: "Also check the second case",
-            attachments: [],
-          };
-          yield* ingest({
-            type: "turn_item.updated",
-            driver: ProviderDriverKind.make("antigravity"),
-            turnItem: steerItem,
+            beforeSteer,
+            afterSteer,
           });
-          for (const event of afterSteer) yield* ingest(event);
-
-          const snapshot = yield* projectionStore.getThreadSnapshot(threadId);
-          const items = [...snapshot.projection.turnItems].sort(
-            (left, right) => left.ordinal - right.ordinal,
-          );
           const firstReplyItem = items.find(
             (item) => item.type === "assistant_message" && item.text === firstAnswer,
           );
@@ -3511,6 +3535,503 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* opened.releaseSteer;
         yield* until((event) => event.type === "turn.terminal");
       }).pipe(Effect.provide(layerSession)),
+    );
+
+    // Real agy 1.5.25 emits usage_update before each step's own tool_call and injects queued
+    // steers after the step's tools finish, with no user_message ACP notification.
+    it.effect.each([
+      {
+        label: "tool-only pre-steer step releases steer before post-steer narration and command",
+        kind: "tool-only-pre-steer" as const,
+      },
+      {
+        label: "pre-tool narration with usage_update before sibling tools stays non-final",
+        kind: "narration-before-tools" as const,
+      },
+      {
+        label: "steer submitted while a foreground tool runs releases before the next model step",
+        kind: "steer-during-tool" as const,
+      },
+      {
+        label: "update_steps as the sole step tool keeps pre-plan narration non-final at turn end",
+        kind: "narration-before-plan" as const,
+      },
+      {
+        label: "silent tool-only post-steer step still releases steer after first final answer",
+        kind: "silent-post-steer-tool" as const,
+      },
+      {
+        label: "steer between usage_update and sole tool keeps narration non-final and after tool",
+        kind: "steer-after-usage-with-narration" as const,
+      },
+      {
+        label: "steer between usage_update and sole tool without narration releases after tool",
+        kind: "steer-after-usage-without-narration" as const,
+      },
+      {
+        label: "steer after usage_update on unsettled text-only reply still finalizes first answer",
+        kind: "steer-after-usage-text-only" as const,
+      },
+      {
+        label: "unknown-id permission question while a tool runs does not release steer early",
+        kind: "permission-during-active-tool" as const,
+      },
+    ])("$label", ({ kind }) =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.25", holdsFirstPrompt: true },
+          { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+        );
+        const { session, providerThread, usage, send, startTurn, until, requestPermission } =
+          opened;
+        const threadId = ThreadId.make("thread-antigravity-wake");
+        const runId = RunId.make("run-antigravity-wake-1");
+        const steerId = MessageId.make(`message-antigravity-${kind}`);
+        const steerText = "I cancelled it manually";
+
+        yield* startTurn(1, false);
+        yield* send({ sessionUpdate: "usage_update", used: 0, size: 1_048_576 });
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Step 1 reasoning." },
+        });
+        if (kind === "steer-during-tool" || kind === "permission-during-active-tool") {
+          yield* send(usage);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_step1_cmd",
+            kind: "execute",
+            title: "sleep 1",
+            status: "in_progress",
+          });
+        } else if (kind === "steer-after-usage-with-narration") {
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Checking file first." },
+          });
+        } else if (kind === "steer-after-usage-text-only") {
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "First answer." },
+          });
+        }
+        const beforeSteer = yield* until((event) =>
+          kind === "steer-during-tool" || kind === "permission-during-active-tool"
+            ? event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+            : kind === "steer-after-usage-with-narration" || kind === "steer-after-usage-text-only"
+              ? event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+              : event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        if (
+          kind === "steer-after-usage-with-narration" ||
+          kind === "steer-after-usage-without-narration" ||
+          kind === "steer-after-usage-text-only"
+        ) {
+          yield* send(usage);
+        }
+        const providerTurnId = beforeSteer.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+
+        yield* session.steerTurn({
+          threadId,
+          runId,
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(steerId, steerText),
+        });
+
+        const midStreamEvents: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        if (kind === "tool-only-pre-steer") {
+          yield* send(usage);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_step1_read",
+            kind: "read",
+            title: "File sample.txt",
+            status: "in_progress",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_step1_read",
+            kind: "read",
+            title: "File sample.txt",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Cancellation intercepted." },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Got it, verifying files now." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_076, size: 1_048_576 });
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_step2_cmd",
+            kind: "execute",
+            title: "echo done",
+            status: "in_progress",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_step2_cmd",
+            kind: "execute",
+            title: "echo done",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "All done." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_281, size: 1_048_576 });
+        } else if (kind === "narration-before-tools") {
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Checking both files first." },
+          });
+          yield* send(usage);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_read_1",
+            kind: "read",
+            title: "File a.txt",
+            status: "in_progress",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_read_1",
+            kind: "read",
+            title: "File a.txt",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_read_2",
+            kind: "read",
+            title: "File b.txt",
+            status: "in_progress",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_read_2",
+            kind: "read",
+            title: "File b.txt",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Got it, skipping the rest." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_076, size: 1_048_576 });
+        } else if (kind === "steer-during-tool") {
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_step1_cmd",
+            kind: "execute",
+            title: "sleep 1",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Got it, running the fallback." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_076, size: 1_048_576 });
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_step2_cmd",
+            kind: "execute",
+            title: "echo fallback",
+            status: "in_progress",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_step2_cmd",
+            kind: "execute",
+            title: "echo fallback",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Fallback finished." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_281, size: 1_048_576 });
+        } else if (kind === "narration-before-plan") {
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Updating the step plan now." },
+          });
+          yield* send(usage);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_update_steps",
+            kind: "other",
+            title: "Run update_steps",
+            status: "in_progress",
+            rawInput: {
+              steps: [{ title: "Read file", status: "in_progress" }],
+            },
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_update_steps",
+            kind: "other",
+            title: "Run update_steps",
+            status: "completed",
+          });
+          // Keep the follow-up shorter than the narration so markClosingAssistantSegments cannot skip it by length.
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Got it." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_076, size: 1_048_576 });
+        } else if (
+          kind === "steer-after-usage-with-narration" ||
+          kind === "steer-after-usage-without-narration"
+        ) {
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_only_read",
+            kind: "read",
+            title: "File only.txt",
+            status: "in_progress",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_only_read",
+            kind: "read",
+            title: "File only.txt",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Got it, acknowledged." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_076, size: 1_048_576 });
+        } else if (kind === "steer-after-usage-text-only") {
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Second answer." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_076, size: 1_048_576 });
+        } else if (kind === "permission-during-active-tool") {
+          const questionFiber = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: { toolCallId: "interaction_1", title: "Which branch?" },
+              options: [
+                { optionId: "main", name: "main", kind: "allow_once" },
+                { optionId: "dev", name: "dev", kind: "allow_once" },
+              ],
+            },
+            { requestId: "req-interaction-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          const throughQuestion = yield* until(
+            (event) =>
+              event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+          );
+          assert.deepEqual(steerEvents(throughQuestion), [[steerId, "pending", false]]);
+          midStreamEvents.push(...throughQuestion);
+          yield* Fiber.interrupt(questionFiber);
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_step1_cmd",
+            kind: "execute",
+            title: "sleep 1",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Got it, stopping after branch check." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_076, size: 1_048_576 });
+        } else {
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "First answer." },
+          });
+          yield* send(usage);
+          yield* send({ sessionUpdate: "usage_update", used: 11_076, size: 1_048_576 });
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_post_steer_read",
+            kind: "read",
+            title: "File b.txt",
+            status: "in_progress",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_post_steer_read",
+            kind: "read",
+            title: "File b.txt",
+            status: "completed",
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Second answer." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 11_281, size: 1_048_576 });
+        }
+
+        yield* opened.releaseSteer;
+        const afterSteer = [
+          ...midStreamEvents,
+          ...(yield* until((event) => event.type === "turn.terminal")),
+        ];
+        assert.deepEqual(steerEvents(afterSteer), [
+          [steerId, "pending", false],
+          [steerId, "completed", true],
+        ]);
+        const steerCompletedIndex = afterSteer.findIndex(
+          (event) =>
+            event.type === "steer.updated" &&
+            event.messageId === steerId &&
+            event.status === "completed" &&
+            event.atPromptStart === true,
+        );
+        const firstPostSteerIndex = afterSteer.findIndex((event) => {
+          if (event.type !== "turn_item.updated") return false;
+          if (kind === "tool-only-pre-steer") {
+            return (
+              event.turnItem.type === "reasoning" &&
+              event.turnItem.text.includes("Cancellation intercepted.")
+            );
+          }
+          if (kind === "silent-post-steer-tool") {
+            return event.turnItem.nativeItemRef?.nativeId?.endsWith("call_post_steer_read");
+          }
+          return (
+            event.turnItem.type === "assistant_message" &&
+            /^(Got it|Second answer)/.test(event.turnItem.text)
+          );
+        });
+        assert.isAtLeast(steerCompletedIndex, 0);
+        const lastPreSteerToolId: Partial<Record<typeof kind, string>> = {
+          "tool-only-pre-steer": "call_step1_read",
+          "narration-before-tools": "call_read_2",
+          "steer-during-tool": "call_step1_cmd",
+          "steer-after-usage-with-narration": "call_only_read",
+          "steer-after-usage-without-narration": "call_only_read",
+          "permission-during-active-tool": "call_step1_cmd",
+        };
+        const expectedPreSteerToolId = lastPreSteerToolId[kind];
+        if (expectedPreSteerToolId !== undefined) {
+          const lastPreSteerToolCompletedIndex = afterSteer.findLastIndex(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === expectedPreSteerToolId &&
+              event.turnItem.status === "completed",
+          );
+          assert.isAtLeast(lastPreSteerToolCompletedIndex, 0);
+          assert.isBelow(lastPreSteerToolCompletedIndex, steerCompletedIndex);
+        } else if (kind === "narration-before-plan") {
+          const planUpdatedIndex = afterSteer.findLastIndex(
+            (event) => event.type === "plan.updated",
+          );
+          assert.isAtLeast(planUpdatedIndex, 0);
+          assert.isBelow(planUpdatedIndex, steerCompletedIndex);
+        }
+        assert.isAbove(firstPostSteerIndex, steerCompletedIndex);
+
+        const items = yield* replayPersistedItems({
+          threadId,
+          runId,
+          providerThreadId: providerThread.id,
+          providerTurnId,
+          steerId,
+          steerText,
+          beforeSteer,
+          afterSteer,
+        });
+
+        const summary = items.map((item) =>
+          item.type === "assistant_message"
+            ? `assistant:${item.phase ?? "none"}:${item.text}`
+            : item.type === "user_message"
+              ? `user:${item.status}:${item.text}`
+              : item.type === "reasoning"
+                ? `reasoning:${item.text}`
+                : `${item.type}:${item.nativeItemRef?.nativeId?.split(":").at(-1) ?? item.title ?? ""}`,
+        );
+        if (kind === "tool-only-pre-steer") {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "dynamic_tool:call_step1_read",
+            `user:completed:${steerText}`,
+            "reasoning:Cancellation intercepted.",
+            "assistant:none:Got it, verifying files now.",
+            "command_execution:call_step2_cmd",
+            "assistant:none:All done.",
+          ]);
+        } else if (kind === "narration-before-tools") {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "assistant:none:Checking both files first.",
+            "dynamic_tool:call_read_1",
+            "dynamic_tool:call_read_2",
+            `user:completed:${steerText}`,
+            "assistant:none:Got it, skipping the rest.",
+          ]);
+        } else if (kind === "steer-during-tool") {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "command_execution:call_step1_cmd",
+            `user:completed:${steerText}`,
+            "assistant:none:Got it, running the fallback.",
+            "command_execution:call_step2_cmd",
+            "assistant:none:Fallback finished.",
+          ]);
+        } else if (kind === "narration-before-plan") {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "assistant:none:Updating the step plan now.",
+            "todo_list:legacy",
+            `user:completed:${steerText}`,
+            "assistant:none:Got it.",
+          ]);
+        } else if (kind === "steer-after-usage-with-narration") {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "assistant:none:Checking file first.",
+            "dynamic_tool:call_only_read",
+            `user:completed:${steerText}`,
+            "assistant:none:Got it, acknowledged.",
+          ]);
+        } else if (kind === "steer-after-usage-without-narration") {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "dynamic_tool:call_only_read",
+            `user:completed:${steerText}`,
+            "assistant:none:Got it, acknowledged.",
+          ]);
+        } else if (kind === "steer-after-usage-text-only") {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "assistant:final_answer:First answer.",
+            `user:completed:${steerText}`,
+            "assistant:none:Second answer.",
+          ]);
+        } else if (kind === "permission-during-active-tool") {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "command_execution:call_step1_cmd",
+            "user_input_request:interaction_1",
+            `user:completed:${steerText}`,
+            "assistant:none:Got it, stopping after branch check.",
+          ]);
+        } else {
+          assert.deepEqual(summary, [
+            "reasoning:Step 1 reasoning.",
+            "assistant:final_answer:First answer.",
+            `user:completed:${steerText}`,
+            "dynamic_tool:call_post_steer_read",
+            "assistant:none:Second answer.",
+          ]);
+        }
+      }).pipe(Effect.provide(layerIngest)),
     );
 
     it.effect.each([
