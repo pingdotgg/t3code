@@ -357,6 +357,18 @@ export interface ProviderSessionManagerV2Shape {
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
 }
 
+function backgroundCommandOutput(pump: string, providerThread: OrchestrationV2ProviderThread) {
+  return {
+    owner: `${pump}\u0000${providerThread.id}`,
+    targets: (providerThread.pendingBackgroundTasks ?? []).flatMap((task) => {
+      const threadId = task.sourceThreadId ?? providerThread.appThreadId;
+      return task.kind === "command" && task.itemId !== undefined && threadId !== null
+        ? [{ threadId, itemId: task.itemId }]
+        : [];
+    }),
+  };
+}
+
 export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2,
   ProviderSessionManagerV2Shape
@@ -3218,8 +3230,13 @@ export const layerWithOptions = (
         };
       };
 
+      let eventPumps = 0;
       const startEventPump = (entry: LiveSessionEntry, sessionClosed: Deferred.Deferred<void>) => {
         let stoppedByProvider = false;
+        const backgroundOutput = {
+          pump: `${entry.runtime.providerSessionId}\u0000${(eventPumps += 1)}`,
+          owners: new Set<string>(),
+        };
         let lastSessionStatus = entry.runtime.providerSession.status;
         const retryStalls = makeRetryStallWatch(entry);
         return entry.runtime.events.pipe(
@@ -3277,7 +3294,18 @@ export const layerWithOptions = (
                     threadId: event.turnItem.threadId,
                     itemId: event.turnItem.id,
                   })
-                : Effect.void;
+                : event.type === "provider_thread.updated"
+                  ? Effect.suspend(() => {
+                      const background = backgroundCommandOutput(
+                        backgroundOutput.pump,
+                        event.providerThread,
+                      );
+                      if (background.targets.length > 0)
+                        backgroundOutput.owners.add(background.owner);
+                      else backgroundOutput.owners.delete(background.owner);
+                      return commandOutput.setBackgroundCommands(background);
+                    })
+                  : Effect.void;
             // Metadata can change while idle without extending the runtime's lifetime.
             const metadataOnly =
               event.type === "provider_session.updated" &&
@@ -3367,6 +3395,15 @@ export const layerWithOptions = (
               ),
             );
           }),
+          Effect.ensuring(
+            Effect.suspend(() =>
+              Effect.forEach(
+                [...backgroundOutput.owners],
+                (owner) => commandOutput.setBackgroundCommands({ owner, targets: [] }),
+                { discard: true },
+              ),
+            ),
+          ),
           Effect.exit,
           Effect.flatMap((exit) =>
             Effect.gen(function* () {

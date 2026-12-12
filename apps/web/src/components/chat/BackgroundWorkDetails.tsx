@@ -103,7 +103,10 @@ export function BackgroundWorkDetails(props: {
         ? gt({ context: "title of a background shell command" })`Command`
         : kindLabel(task.kind);
     const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
-    const outputItemId = itemId && streamsOutput && item?.status === "running" ? itemId : undefined;
+    const outputItemId =
+      itemId && streamsOutput && (task.kind === "command" || item?.status === "running")
+        ? itemId
+        : undefined;
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
     const remoteChild =
       task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;

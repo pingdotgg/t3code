@@ -903,7 +903,7 @@ function ToolCodeText({
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
-function CommandCodeText({
+export function CommandCodeText({
   command,
   theme,
 }: {

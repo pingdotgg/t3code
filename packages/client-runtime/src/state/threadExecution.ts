@@ -27,6 +27,7 @@ import {
   orchestrationV2RunWorkStartedAt,
   type RunId,
   type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
@@ -810,6 +811,10 @@ export interface PendingBackgroundWorkItem {
   readonly kind: BackgroundWorkKind;
   readonly label: string;
   readonly childThreadId: ThreadId | undefined;
+  readonly command: string | undefined;
+  readonly output:
+    | { readonly threadId: ThreadId | undefined; readonly itemId: TurnItemId }
+    | undefined;
 }
 
 export interface PendingBackgroundWorkPresentation {
@@ -892,6 +897,7 @@ export function presentPendingBackgroundWork(
             : task.kind === "command" || task.kind === "monitor"
               ? commandDisplayText(description)
               : description;
+      const command = task.command?.trim();
       return {
         taskId: task.taskId,
         kind: task.kind,
@@ -900,6 +906,11 @@ export function presentPendingBackgroundWork(
             ? resolve(BACKGROUND_WORK_KINDS[task.kind].singular)
             : label,
         childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
+        command: command === undefined || command === description ? undefined : command,
+        output:
+          task.kind === "command" && task.itemId !== undefined
+            ? { threadId: task.sourceThreadId, itemId: task.itemId }
+            : undefined,
       };
     })
     // `map` returned a new array; Hermes has no `toSorted`.

@@ -13015,6 +13015,145 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.skipIf(process.getuid === undefined)(
+    "keeps tailing a background Bash after its call returns, until the task ends",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-background-output-",
+        });
+        const harness = yield* makeWakeHarnessWithOptions({ environment: { TMPDIR: root } });
+        const toolUseId = "toolu_background_rows";
+        const taskId = "background-rows-task";
+        const tasks = path.join(
+          root,
+          `claude-${process.getuid?.()}`,
+          "project",
+          WAKE_NATIVE_SESSION,
+          "tasks",
+        );
+        const outputFile = path.join(tasks, `${taskId}.output`);
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(outputFile, "row 1\n");
+
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-background-output"),
+            text: "Print rows in the background.",
+            attachments: [],
+          }),
+        );
+        for (const frame of [
+          claudeSdkFrame({
+            type: "assistant",
+            message: {
+              model: "claude-sonnet-4-6",
+              id: "msg_background_rows",
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: toolUseId,
+                  name: "Bash",
+                  input: {
+                    command: 'for i in $(seq 1 120); do echo "row $i"; sleep 2; done',
+                    run_in_background: true,
+                  },
+                },
+              ],
+              stop_reason: null,
+              stop_sequence: null,
+              usage: { input_tokens: 1, output_tokens: 1 },
+            },
+            parent_tool_use_id: null,
+            uuid: "00000000-0000-4000-8000-000000000b01",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: taskId,
+            tool_use_id: toolUseId,
+            description: "Print rows",
+            is_backgrounded: true,
+            task_type: "local_bash",
+            uuid: "00000000-0000-4000-8000-000000000b02",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "user",
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: toolUseId,
+                  content: `Command running in background with ID: ${taskId}`,
+                },
+              ],
+            },
+            parent_tool_use_id: null,
+            uuid: "00000000-0000-4000-8000-000000000b03",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000b04", result: "Started." }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* harness.awaitTerminal(1);
+        const awaitOutput = (text: string) =>
+          harness.until(() =>
+            harness.events.some(
+              (event) => event.type === "command_output.delta" && event.chunk === text,
+            ),
+          );
+        yield* awaitOutput("row 1\n");
+        yield* fileSystem.writeFileString(outputFile, "row 2\n", { flag: "a" });
+        yield* TestClock.adjust("1 second");
+        yield* awaitOutput("row 2\n");
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_notification",
+            task_id: taskId,
+            tool_use_id: toolUseId,
+            status: "completed",
+            output_file: outputFile,
+            summary: "Printed rows",
+            uuid: "00000000-0000-4000-8000-000000000b05",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* fileSystem.writeFileString(outputFile, "row 3\n", { flag: "a" });
+        yield* TestClock.adjust("5 seconds");
+
+        const command = harness.events.find(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === toolUseId,
+        );
+        assert.equal(command?.type, "turn_item.updated");
+        if (command?.type !== "turn_item.updated") return;
+        const output = harness.events.flatMap((event) =>
+          event.type === "command_output.delta" ? [event] : [],
+        );
+        assert.deepEqual(
+          output.map((event) => event.itemId),
+          output.map(() => command.turnItem.id),
+        );
+        assert.equal(output.map((event) => event.chunk).join(""), "row 1\nrow 2\n");
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(layerAdapterTest),
+      ),
+  );
+
   it.effect("lets the native SDK acknowledge Stop before closing its own query", () =>
     Effect.gen(function* () {
       let closes = 0;
@@ -15498,7 +15637,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const TOOL_USE_ID = "toolu-live-idle";
       const STRADDLING_BASH = "toolu-live-straddling-bash";
       const IDLE_BASH = "toolu-live-idle-bash";
-      const harness = yield* makeWakeHarness;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-idle-shell-" });
+      const tasks = path.join(
+        root,
+        `claude-${process.getuid?.()}`,
+        "project",
+        WAKE_NATIVE_SESSION,
+        "tasks",
+      );
+      yield* fileSystem.makeDirectory(tasks, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(tasks, "idle-shell.output"), "commit 1\n");
+      const harness = yield* makeWakeHarnessWithOptions({ environment: { TMPDIR: root } });
       const now = yield* DateTime.now;
       const latestToolItem = (nativeId: string) =>
         harness.events.findLast(
@@ -15603,6 +15754,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       );
       const idleShell = latestToolItem(IDLE_BASH);
+      if (process.getuid !== undefined) {
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "command_output.delta" &&
+              idleShell?.type === "turn_item.updated" &&
+              event.itemId === idleShell.turnItem.id &&
+              event.chunk === "commit 1\n",
+          ),
+        );
+      }
       assert.deepInclude(
         harness.events
           .findLast((event) => event.type === "provider_thread.updated")
@@ -15683,7 +15845,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         finalSubagent?.type === "subagent.updated" && finalSubagent.subagent.status,
         "completed",
       );
-    }).pipe(Effect.provide(layerAdapterTest)),
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerAdapterTest)),
   );
 
   it.effect("drops a subagent's finished background command while the root turn is idle", () =>
