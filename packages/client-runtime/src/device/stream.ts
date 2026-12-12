@@ -461,8 +461,12 @@ export function createDeviceStreamClient(
   let rotationCursor: DeviceScreenSize["orientation"] | null = null;
   let pendingOrientation: { requestId: number } | null = null;
   let iceGatheringDeadlineMs = ICE_GATHERING_TIMEOUT_MS;
-  let peer: { connection: RTCPeerConnection; sessionId: string; video: HTMLVideoElement } | null =
-    null;
+  let peer: {
+    connection: RTCPeerConnection;
+    sessionId: string;
+    video: HTMLVideoElement;
+    offer: AbortController;
+  } | null = null;
   const duoControl = createDuoControl({
     send(request) {
       if (
@@ -931,6 +935,7 @@ export function createDeviceStreamClient(
     const current = peer;
     if (!current) return;
     peer = null;
+    current.offer.abort();
     current.connection.close();
     current.video.srcObject = null;
     current.video.remove();
@@ -968,7 +973,12 @@ export function createDeviceStreamClient(
     video.style.cssText =
       "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0";
     document.body.append(video);
-    const current = { connection, sessionId: webRtcSessionId(), video };
+    const current = {
+      connection,
+      sessionId: webRtcSessionId(),
+      video,
+      offer: new AbortController(),
+    };
     peer = current;
     const isCurrent = () =>
       !stopped &&
@@ -1067,6 +1077,7 @@ export function createDeviceStreamClient(
           codec: "h264",
         }),
         credentials: access.credentials ? "include" : "same-origin",
+        signal: current.offer.signal,
       });
       if (!isCurrent()) {
         await response.body?.cancel();

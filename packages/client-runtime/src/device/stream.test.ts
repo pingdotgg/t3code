@@ -629,6 +629,33 @@ describe("WebRTC device streams", () => {
     client.stop();
   });
 
+  it("aborts a pending iOS WebRTC offer when the viewer stops", async () => {
+    const { client, fetch, peers } = setup("ios", { transport: "http" });
+    const offerUrl = `${serveSim}/helper/session-1/webrtc/offer?hostId=eas`;
+    const closeUrl = `${serveSim}/helper/session-1/webrtc/close?hostId=eas`;
+    let offerAborted = false;
+    fetch.mockImplementation((url: string, init?: RequestInit) =>
+      url === offerUrl
+        ? new Promise<Response>((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () => {
+              offerAborted = true;
+              reject(new DOMException("aborted", "AbortError"));
+            }),
+          )
+        : Promise.resolve(Response.json({ serial: "sim", stream: { transport: "http" } })),
+    );
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch.mock.calls.map(([url]) => url)).toContain(offerUrl);
+    client.stop();
+    expect(peers[0]?.close).toHaveBeenCalled();
+    expect(offerAborted).toBe(true);
+    const close = fetch.mock.calls.find(([url]) => url === closeUrl);
+    expect(close?.[1]?.signal).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(peers).toHaveLength(1);
+  });
+
   it("drops to MJPEG at once when serve-sim refuses the iOS WebRTC offer", async () => {
     const { client, events, fetch, peers, image } = setup("ios", null);
     fetch.mockImplementation((url: string) =>
