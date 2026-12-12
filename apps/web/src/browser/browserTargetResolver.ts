@@ -88,10 +88,7 @@ const resolveLoopbackUrlOrThrow = (
   const normalizedUrl = normalizePreviewUrl(rawUrl);
   const parsed = new URL(normalizedUrl);
   const host = parsed.hostname;
-  if (
-    tunnelled ||
-    (!isLoopbackHost(host) && !isWildcardHost(host) && !isLocalhostSubdomain(host))
-  )
+  if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host) && !isLocalhostSubdomain(host)))
     return normalizedUrl;
   const target = readPreparedConnection(environmentId)?.target;
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
