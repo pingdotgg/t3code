@@ -392,16 +392,26 @@ const IMPLIED_KEY_WIDTH = 10;
 const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
 
 /**
- * An ungrouped Active thread starts at its creation or reopen time, newest first.
+ * An unarranged Active thread starts at its creation or reopen time, newest first.
  * A move only writes the moved thread, even beside threads whose server is offline.
  */
-export function activeThreadSortKey(thread: {
-  readonly createdAt: string;
-  readonly unsettledAt?: string | null | undefined;
+export function activeThreadSortKey(
+  thread: ArrangedActiveRow & {
+    readonly createdAt: string;
+    readonly unsettledAt?: string | null | undefined;
+  },
+): string {
+  return arrangedActiveKey(thread) ?? activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
+}
+
+interface ArrangedActiveRow {
   readonly activeOrderKey?: string | null | undefined;
   readonly activeOrderAt?: string | null | undefined;
-}): string {
-  if (thread.activeOrderKey == null) return activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
+}
+
+/** The saved Active key, no higher than the top of the list when it was saved. */
+export function arrangedActiveKey(thread: ArrangedActiveRow): string | null {
+  if (thread.activeOrderKey == null) return null;
   const orderedAt = toSortableTimestamp(thread.activeOrderAt ?? undefined);
   if (orderedAt === null) return thread.activeOrderKey;
   // A midpoint above the first row can sort years into the future. A later thread must beat it.
@@ -439,7 +449,7 @@ export interface ActiveOrder<T> {
 
 const ACTIVE_ORDER: ActiveOrder<ActiveOrderRow> = {
   key: activeThreadSortKey,
-  arrangedKey: (thread) => thread.activeOrderKey ?? null,
+  arrangedKey: arrangedActiveKey,
 };
 
 /**

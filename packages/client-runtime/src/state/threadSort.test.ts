@@ -206,4 +206,20 @@ describe("sortActiveThreadsByOrderKey", () => {
       ),
     ).toEqual(["brand-new", "newer", "arranged", "older", "moved-to-top", "saved"]);
   });
+
+  it("lists a new thread above a group moved to the top before it", () => {
+    const group = { id: "group" };
+    const first = {
+      id: "first",
+      createdAt: "2026-03-01T09:00:00.000Z",
+      activeOrderKey: "0n",
+      activeOrderAt: "2026-03-09T09:30:00.000Z",
+      group,
+    };
+    const second = { id: "second", createdAt: "2026-03-02T09:00:00.000Z", group };
+    const brandNew = { id: "brand-new", createdAt: "2026-03-09T10:00:00.000Z" };
+    expect(
+      sortActiveThreadsByOrderKey([first, second, brandNew]).map((thread) => thread.id),
+    ).toEqual(["brand-new", "first", "second"]);
+  });
 });

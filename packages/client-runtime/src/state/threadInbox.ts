@@ -2,7 +2,7 @@
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
   activeOrderKeyAt,
-  activeThreadSortKey,
+  arrangedActiveKey,
   sortActiveThreadsByOrderKey,
   type ActiveOrder,
   toSortableTimestamp,
@@ -84,8 +84,7 @@ function arrangedInboxKey(thread: InboxThreadInput, returnedAt: number): string 
   const orderedAt = toSortableTimestamp(thread.activeOrderAt ?? undefined);
   // No stamp: saved before Working allowed moves, or by a server too old to stamp. Sort by return.
   if (thread.activeOrderKey == null || orderedAt === null || returnedAt > orderedAt) return null;
-  // Group members moved together get separate timestamps. Keep their saved order.
-  return thread.group ? thread.activeOrderKey : activeThreadSortKey(thread);
+  return arrangedActiveKey(thread);
 }
 
 /** Active order with the Working section on: a thread goes to the top when it returns. */
