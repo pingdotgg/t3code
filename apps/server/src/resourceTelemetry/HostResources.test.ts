@@ -756,11 +756,11 @@ const answersOnce = (level: number) => {
   });
 };
 
-const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
+const layerDarwin = (overrides: Partial<NativeTelemetryClient.NativeTelemetryClient["Service"]>) =>
   HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
+        NativeTelemetryClient.layerTest(overrides),
         Layer.succeed(HostProcess.Platform, "darwin"),
         FileSystem.layerNoop({}),
         layerConfig,
@@ -790,6 +790,25 @@ describe("HostResources pressure on macOS", () => {
         "severe",
         "none",
       ]);
-    }).pipe(Effect.provide(layerDarwin(answersOnce(4)))),
+    }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: answersOnce(4) }))),
+  );
+
+  it.effect("counts space APFS can purge on demand as free", () =>
+    Effect.gen(function* () {
+      setup();
+      // statfs sees 2 GiB free; macOS can free 300 GiB of snapshots and caches for a write.
+      host.disk = { bavail: 4 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 };
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure).toMatchObject({ disk: "none" });
+    }).pipe(Effect.provide(layerDarwin({ diskAvailableBytes: () => Effect.succeed(300 * GiB) }))),
+  );
+
+  it.effect("falls back to statfs when the sidecar cannot read the volume", () =>
+    Effect.gen(function* () {
+      setup();
+      host.disk = { bavail: 4 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 };
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
+    }).pipe(Effect.provide(layerDarwin({}))),
   );
 });

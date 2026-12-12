@@ -86,6 +86,11 @@ enum Command {
         version: u32,
         request_id: String,
     },
+    DiskAvailable {
+        version: u32,
+        request_id: String,
+        path: String,
+    },
     Shutdown {
         version: u32,
     },
@@ -102,6 +107,7 @@ impl Command {
             | Self::ProcessTable { version, .. }
             | Self::ReadHistory { version, .. }
             | Self::MemoryPressure { version, .. }
+            | Self::DiskAvailable { version, .. }
             | Self::Shutdown { version } => *version,
         }
     }
@@ -134,6 +140,17 @@ struct MemoryPressureEvent<'a> {
     request_id: &'a str,
     /// macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical.
     level: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiskAvailableEvent<'a> {
+    version: u32,
+    #[serde(rename = "type")]
+    event_type: &'static str,
+    request_id: &'a str,
+    /// macOS "available for important usage": free space plus what the system can purge on demand.
+    available_bytes: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1124,6 +1141,27 @@ fn memory_pressure_level() -> Option<u32> {
     None
 }
 
+// statfs leaves out purgeable space (local snapshots, caches) that macOS frees when a write needs it.
+#[cfg(target_os = "macos")]
+fn disk_available_bytes(path: &str) -> Option<u64> {
+    unsafe extern "C" {
+        fn t3_volume_available_for_important_usage(
+            path: *const std::ffi::c_char,
+            out: *mut i64,
+        ) -> std::ffi::c_int;
+    }
+    let path = std::ffi::CString::new(path).ok()?;
+    let mut bytes: i64 = 0;
+    // SAFETY: `path` is NUL-terminated and `bytes` outlives the call.
+    let status = unsafe { t3_volume_available_for_important_usage(path.as_ptr(), &mut bytes) };
+    (status == 0 && bytes >= 0).then_some(bytes as u64)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn disk_available_bytes(_path: &str) -> Option<u64> {
+    None
+}
+
 fn write_event<T: Serialize>(writer: &mut impl Write, event: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *writer, event)?;
     writer.write_all(b"\n")?;
@@ -1382,6 +1420,19 @@ fn main() -> io::Result<()> {
                             },
                         )?;
                     }
+                    Command::DiskAvailable {
+                        request_id, path, ..
+                    } => {
+                        write_event(
+                            &mut writer,
+                            &DiskAvailableEvent {
+                                version: PROTOCOL_VERSION,
+                                event_type: "diskAvailable",
+                                request_id: &request_id,
+                                available_bytes: disk_available_bytes(&path),
+                            },
+                        )?;
+                    }
                     Command::Shutdown { .. } => return Ok(()),
                 }
             }
@@ -1414,6 +1465,26 @@ mod tests {
         } else {
             assert_eq!(level, None);
         }
+    }
+
+    #[test]
+    fn reads_disk_space_available_for_important_usage_only_on_macos() {
+        let command: Command = serde_json::from_str(
+            r#"{"version":3,"type":"diskAvailable","requestId":"disk-1","path":"/"}"#,
+        )
+        .unwrap();
+        assert!(matches!(command, Command::DiskAvailable { ref path, .. } if path == "/"));
+
+        let available = disk_available_bytes("/");
+        if cfg!(target_os = "macos") {
+            assert!(
+                matches!(available, Some(bytes) if bytes > 0),
+                "unexpected {available:?}"
+            );
+        } else {
+            assert_eq!(available, None);
+        }
+        assert_eq!(disk_available_bytes("/\0"), None);
     }
 
     #[test]

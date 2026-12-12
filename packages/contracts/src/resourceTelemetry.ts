@@ -260,6 +260,14 @@ export const ResourceMonitorMemoryPressureCommand = Schema.Struct({
 });
 export type ResourceMonitorMemoryPressureCommand = typeof ResourceMonitorMemoryPressureCommand.Type;
 
+export const ResourceMonitorDiskAvailableCommand = Schema.Struct({
+  version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
+  type: Schema.Literal("diskAvailable"),
+  requestId: TrimmedNonEmptyString,
+  path: TrimmedNonEmptyString,
+});
+export type ResourceMonitorDiskAvailableCommand = typeof ResourceMonitorDiskAvailableCommand.Type;
+
 export const ResourceMonitorShutdownCommand = Schema.Struct({
   version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
   type: Schema.Literal("shutdown"),
@@ -275,6 +283,7 @@ export const ResourceMonitorCommand = Schema.Union([
   ResourceMonitorProcessTableCommand,
   ResourceMonitorReadHistoryCommand,
   ResourceMonitorMemoryPressureCommand,
+  ResourceMonitorDiskAvailableCommand,
   ResourceMonitorShutdownCommand,
 ]);
 export type ResourceMonitorCommand = typeof ResourceMonitorCommand.Type;
@@ -340,6 +349,15 @@ export const ResourceMonitorMemoryPressureEvent = Schema.Struct({
 });
 export type ResourceMonitorMemoryPressureEvent = typeof ResourceMonitorMemoryPressureEvent.Type;
 
+export const ResourceMonitorDiskAvailableEvent = Schema.Struct({
+  version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
+  type: Schema.Literal("diskAvailable"),
+  requestId: TrimmedNonEmptyString,
+  /** macOS "available for important usage": free space plus space the system can purge. */
+  availableBytes: Schema.NullOr(NonNegativeInt),
+});
+export type ResourceMonitorDiskAvailableEvent = typeof ResourceMonitorDiskAvailableEvent.Type;
+
 export const ResourceMonitorErrorEvent = Schema.Struct({
   version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
   type: Schema.Literal("error"),
@@ -355,6 +373,7 @@ export const ResourceMonitorEvent = Schema.Union([
   ResourceMonitorProcessTableEvent,
   ResourceMonitorHistoryChunkEvent,
   ResourceMonitorMemoryPressureEvent,
+  ResourceMonitorDiskAvailableEvent,
   ResourceMonitorErrorEvent,
 ]);
 export type ResourceMonitorEvent = typeof ResourceMonitorEvent.Type;
