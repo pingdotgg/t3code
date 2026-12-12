@@ -847,6 +847,10 @@ const make = Effect.gen(function* () {
               ? restore(recordLaunching(launch).pipe(orNotRecorded))
               : isReturnedThere(failure) && failure.code === "orchestration_error"
                 ? keepLookOnly(launch, unsaid).pipe(
+                    // Only the first write is masked. Storage retries must allow shutdown.
+                    Effect.catch(() =>
+                      restore(keepLookOnly(launch, unsaid).pipe(Effect.retry(followRetry))),
+                    ),
                     Effect.flatMap((kept) => restore(lookAfterBareError(kept, failure))),
                   )
                 : restore(refuse(failure, failure.message)),
@@ -1320,14 +1324,16 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.asVoid);
 
-  /**
-   * The choice that the stop a follower owes a task is its run's alone, kept as a receipt per
-   * task and stop before the stop first leaves. That stop cancels the run, so a look made after
-   * a lost answer would read the run as ended and stop the whole thread under the same key.
-   * A later Stop here is another stop and chooses again. Neither fails toward the wider stop.
-   */
-  const runOnlyStop = (parentThreadId: ThreadId, taskId: NodeId, stop: string) => {
-    const commandId = CommandId.make(`command:remote-task-stop-run:${taskId}:${stop}`);
+  // A cancel key remembers which request was made while the task was open. A separate
+  // receipt keeps each follower stop scoped to its run, even if a lost reply leaves that
+  // run looking finished. A later Stop gets its own generation and chooses again.
+  const stopReceipt = (
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    kind: "cancel" | "stop-run",
+    key: string,
+  ) => {
+    const commandId = CommandId.make(`command:remote-task-${kind}:${taskId}:${key}`);
     return {
       chosen: receipts.getByCommandId(commandId).pipe(Effect.map(Option.isSome), orNotRecorded),
       keep: DateTime.now.pipe(
@@ -1335,7 +1341,7 @@ const make = Effect.gen(function* () {
           receipts.insertIfAbsent({
             commandId,
             threadId: parentThreadId,
-            commandType: "delegated_task.remote.stop-run",
+            commandType: `delegated_task.remote.${kind}`,
             acceptedAt,
             resultSequence: 0,
             status: "accepted",
@@ -1359,20 +1365,18 @@ const make = Effect.gen(function* () {
     remote: OrchestrationV2RemoteTaskChild,
     key: string,
     reason: string | undefined,
-    runOnly: ReturnType<typeof runOnlyStop>,
-    request?: ReturnType<typeof runOnlyStop>,
+    runOnly: ReturnType<typeof stopReceipt>,
   ) => {
     const runId = remote.runId;
     if (runId === undefined) return stopThere(scope, remote, key, reason);
-    const stopRun = Effect.andThen(
-      request?.keep ?? Effect.void,
-      forwarding.interruptThread(scope, remote.environmentId, {
+    const stopRun = forwarding
+      .interruptThread(scope, remote.environmentId, {
         threadId: remote.threadId,
         runId,
         ...(reason === undefined ? {} : { reason }),
         clientRequestId: `${key}:${remote.threadId}`,
-      }),
-    ).pipe(Effect.asVoid);
+      })
+      .pipe(Effect.asVoid);
     const look = forwarding
       .readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
@@ -1637,7 +1641,7 @@ const make = Effect.gen(function* () {
           remote,
           key,
           undefined,
-          runOnlyStop(parentThreadId, taskId, count),
+          stopReceipt(parentThreadId, taskId, "stop-run", count),
         ).pipe(
           answeredInTime,
           // Its thread there now runs above what this side may touch, say
@@ -1849,6 +1853,18 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      const key = `cancel:${encodeURIComponent(scope.requestNamespace)}:${
+        input.clientRequestId ?? (yield* random.uuidV4())
+      }`;
+      if (input.clientRequestId !== undefined) {
+        const request = stopReceipt(task.threadId, task.id, "cancel", key);
+        if (task.result === null) {
+          // Even a failed status read hands this request to the follower.
+          yield* request.keep.pipe(recordFailed);
+        } else if (yield* request.chosen.pipe(recordFailed)) {
+          return { taskId: task.id, status: terminalStatus(task.status) };
+        }
+      }
       if (remote === undefined) {
         if (task.remoteLaunch === undefined) {
           return yield* new OrchestratorMcpFailure({
@@ -1874,20 +1890,7 @@ const make = Effect.gen(function* () {
         } satisfies OrchestratorMcpTaskCancelResult;
       }
       const there = followScope(scope.thread, remote);
-      // A later cancel stops what started there since; a retry of this one, nothing new.
-      const key = `cancel:${encodeURIComponent(scope.requestNamespace)}:${
-        input.clientRequestId ?? (yield* random.uuidV4())
-      }`;
-      const request =
-        input.clientRequestId === undefined || remote.runId === undefined
-          ? undefined
-          : runOnlyStop(task.threadId, task.id, key);
       if (task.result !== null) {
-        // A repeat of a run-only cancel must not stop the whole thread after the run ends.
-        // Any unconfirmed stop is still the follower's.
-        if (request !== undefined && (yield* request.chosen.pipe(recordFailed))) {
-          return { taskId: task.id, status: terminalStatus(task.status) };
-        }
         // Best effort: the result stands whether or not the stop gets there.
         yield* stopThere(there, remote, key, reason).pipe(
           answeredInTime,
@@ -1915,10 +1918,10 @@ const make = Effect.gen(function* () {
       // one's answer is lost. A run-only choice made here is kept for it: looking again, it would
       // read the run this stop cancelled as ended and stop the whole thread. A choice that cannot
       // be read or kept fails this cancel before anything leaves, and the task stays open.
-      const handoff = runOnlyStop(task.threadId, task.id, "stop");
+      const handoff = stopReceipt(task.threadId, task.id, "stop-run", "stop");
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
-      const unstopped = yield* stopTaskThere(there, remote, key, reason, handoff, request).pipe(
+      const unstopped = yield* stopTaskThere(there, remote, key, reason, handoff).pipe(
         answeredInTime,
         Effect.as(undefined),
         Effect.catch((error) =>
