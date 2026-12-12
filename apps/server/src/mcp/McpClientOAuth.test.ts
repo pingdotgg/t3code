@@ -32,8 +32,9 @@ const oauthServer = (
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
-     * Connect), or only in the challenge to an unauthenticated request. */
-    readonly discovery?: "standard" | "oidc-appended" | "challenge";
+     * Connect), only appended to an issuer path that ends in a slash (as some gateways do),
+     * or only in the challenge to an unauthenticated request. */
+    readonly discovery?: "standard" | "oidc-appended" | "issuer-trailing-slash" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
   } = {},
@@ -66,7 +67,12 @@ const oauthServer = (
               };
               const path = (request.url ?? "").split("?")[0] ?? "";
               const issuer =
-                options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
+                options.issuer ??
+                (discovery === "oidc-appended"
+                  ? `${base}/tenant`
+                  : discovery === "issuer-trailing-slash"
+                    ? `${base}/gateway/`
+                    : base);
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
@@ -84,7 +90,9 @@ const oauthServer = (
               const metadataPath =
                 discovery === "oidc-appended"
                   ? "/tenant/.well-known/openid-configuration"
-                  : "/.well-known/oauth-authorization-server";
+                  : discovery === "issuer-trailing-slash"
+                    ? "/gateway/.well-known/oauth-authorization-server"
+                    : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
                 if (options.oversizedMetadata) {
                   response.writeHead(200, { "content-type": "application/json" });
@@ -451,7 +459,7 @@ it.effect("keeps one grant per server address, even when two share a name", () =
 
 it.effect("finds metadata under an issuer's path and in a sign-in challenge", () =>
   Effect.gen(function* () {
-    for (const discovery of ["oidc-appended", "challenge"] as const) {
+    for (const discovery of ["oidc-appended", "issuer-trailing-slash", "challenge"] as const) {
       const mock = yield* oauthServer({ discovery });
       const oauth = yield* McpClientOAuth.McpClientOAuth;
       const server: ResolvedMcpServer = {
