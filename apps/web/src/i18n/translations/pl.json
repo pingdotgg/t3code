@@ -24693,6 +24693,8 @@
     ["host"],
     " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
   ],
+  "1edad5312c6b1b63": ["Zmień kolejność wiadomości w kolejce ", ["position"]],
+  "32f0cde520fa2f89": "Otwórz automatyzację",
   "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
   "4e35f20768655e8d": "Sesja środowiska wygasła.",
   "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",

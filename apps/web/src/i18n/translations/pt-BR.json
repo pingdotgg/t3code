@@ -23058,6 +23058,8 @@
     ["host"],
     " não aceitou o login deste dispositivo. Tente novamente ou saia do T3 Connect e faça login novamente."
   ],
+  "1edad5312c6b1b63": ["Reordenar mensagem na fila ", ["position"]],
+  "32f0cde520fa2f89": "Abrir automação",
   "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
   "4e35f20768655e8d": "A sessão do ambiente expirou.",
   "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",

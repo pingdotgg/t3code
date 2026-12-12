@@ -22891,6 +22891,8 @@
     ["host"],
     " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
   ],
+  "1edad5312c6b1b63": ["Ändra ordning på köat meddelande ", ["position"]],
+  "32f0cde520fa2f89": "Öppna automatisering",
   "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
   "4e35f20768655e8d": "Miljösessionen har gått ut.",
   "3db2fe8775c0c11c": "Miljösessionen har återkallats.",

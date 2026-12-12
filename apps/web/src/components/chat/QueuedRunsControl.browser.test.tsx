@@ -5,13 +5,14 @@ import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
+  commandInputs: [] as unknown[],
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -62,8 +63,9 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => {
+  useAtomCommand: (() => async (input: unknown) => {
     state.commandCalls += 1;
+    state.commandInputs.push(input);
     return state.commandResult;
   }) as never,
 }));
@@ -71,7 +73,11 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
-    resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
+    resources.map((resource) =>
+      resource.attachmentId.endsWith(":unresolved")
+        ? null
+        : `https://assets.test/${resource.attachmentId}`,
+    )) as never,
 }));
 
 import "~/index.css";
@@ -85,6 +91,7 @@ function setup() {
   state.workflow = null;
   state.commandResult = undefined;
   state.commandCalls = 0;
+  state.commandInputs = [];
 }
 
 const baseProps = {
@@ -220,4 +227,126 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+it("opens the preview at a later image when the first image's URL has not resolved", async () => {
+  setup();
+  const image = (id: string, name: string) => ({
+    type: "image" as const,
+    id,
+    name,
+    mimeType: "image/png",
+    sizeBytes: 1,
+  });
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:images"), userMessageId: "message:images" },
+        text: "Three screenshots",
+        attachments: [
+          image("attachment:first:unresolved", "first.png"),
+          image("attachment:second", "second.png"),
+          image("attachment:third", "third.png"),
+        ],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const onImageExpand = vi.fn();
+  await using _screen = await renderQueue({ onImageExpand });
+
+  const preview = page.getByRole("button", { name: "Preview second.png" });
+  await expect.element(preview).toBeEnabled();
+  await expect.element(page.getByText("+2")).toBeVisible();
+  await preview.click();
+  expect(onImageExpand).toHaveBeenCalledWith(
+    expect.objectContaining({
+      index: 0,
+      images: [
+        expect.objectContaining({ name: "second.png" }),
+        expect.objectContaining({ name: "third.png" }),
+      ],
+    }),
+  );
+});
+
+it("keeps a queued message open when the server acknowledges it", async () => {
+  setup();
+  const text = "Check the release notes\nthen the changelog";
+  const pending = {
+    id: "message:pending" as never,
+    inputIntent: "queued_turn" as const,
+    text,
+    attachments: [],
+  };
+  state.workflow = { activeRun: { id: "run:active" }, canPromoteToSteer: false, queuedRuns: [] };
+  await using screen = await renderQueue({ optimisticMessages: [pending] });
+
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:acknowledged"), userMessageId: pending.id },
+        text,
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  // The server now has the message, so it leaves the optimistic list.
+  await screen.rerender(<QueuedRunsControl {...baseProps} optimisticMessages={[]} />);
+
+  await expect.element(page.getByRole("listitem")).toHaveLength(1);
+  await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+});
+
+it("moves a queued message with the arrow keys on its grip, and not while it is saving", async () => {
+  setup();
+  const queuedRun = (id: string, text: string) => ({
+    run: { id: RunId.make(id), userMessageId: `message:${id}` },
+    text,
+    attachments: [],
+    stopBlocksPromotion: false,
+  });
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      queuedRun("run:first", "First"),
+      queuedRun("run:second", "Second"),
+      queuedRun("run:third", "Third"),
+    ],
+  };
+  const pending = {
+    id: "message:pending" as never,
+    inputIntent: "queued_turn" as const,
+    text: "Fourth",
+    attachments: [],
+  };
+  await using _screen = await renderQueue({ optimisticMessages: [pending] });
+  await page.getByRole("button", { name: /^Show all 4 queued/ }).click();
+  const reorderInput = (runId: string, beforeRunId: string | null) => ({
+    environmentId: baseProps.environmentId,
+    input: { threadId: baseProps.threadId, runId, beforeRunId },
+  });
+
+  const second = page.getByRole("button", { name: "Reorder queued message 2" });
+  second.element().focus();
+  await userEvent.keyboard("{ArrowUp}");
+  expect(state.commandInputs).toEqual([reorderInput("run:second", "run:first")]);
+
+  const first = page.getByRole("button", { name: "Reorder queued message 1" });
+  first.element().focus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect(state.commandInputs.at(-1)).toEqual(reorderInput("run:first", "run:third"));
+
+  await expect
+    .element(page.getByRole("button", { name: "Reorder queued message 4" }))
+    .toBeDisabled();
 });
