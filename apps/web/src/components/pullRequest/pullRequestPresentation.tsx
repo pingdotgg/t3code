@@ -22,7 +22,7 @@ import {
   UserRoundIcon,
   UserRoundXIcon,
 } from "lucide-react";
-import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -75,67 +75,52 @@ export function PullRequestLabelChip({
   return <SharedTooltipTrigger render={badge} label={label.description} />;
 }
 
+export function ApprovalNote() {
+  return (
+    <T>Without write access, your approval is visible but doesn't count toward required reviews.</T>
+  );
+}
+
 function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
   switch (decision) {
     case "approved":
       return {
         Icon: UserCheckIcon,
         label: msg({ context: "review decision" })`Approved`,
-        status: msg("Review requirements met"),
         toneClassName: CHECK_STATUS_PRESENTATION.success.toneClassName,
       };
     case "changes-requested":
       return {
         Icon: UserRoundXIcon,
         label: msg("Changes requested"),
-        status: msg("Changes requested"),
         toneClassName: "text-amber-600/90 dark:text-amber-400/80",
       };
     case "review-required":
       return {
         Icon: UserRoundIcon,
         label: msg("Awaiting review"),
-        status: msg("Review required"),
         toneClassName: "text-muted-foreground/60",
       };
   }
 }
 
-/** The host's verdict on the whole pull request's review requirements, not any one review. */
-export function PullRequestReviewDecisionStatus({
-  decision,
-}: {
-  decision: PullRequestReviewDecision;
-}) {
-  const m = useMessages();
-  const presentation = reviewDecisionPresentation(decision);
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1",
-        decision !== "review-required" && presentation.toneClassName,
-      )}
-    >
-      <presentation.Icon aria-hidden className={cn("size-3", presentation.toneClassName)} />
-      {m(presentation.status)}
-    </span>
-  );
-}
-
 export function PullRequestReviewDecisionGlyph({
   decision,
+  labeled = false,
 }: {
   decision: PullRequestReviewDecision;
+  labeled?: boolean;
 }) {
   const m = useMessages();
   const presentation = reviewDecisionPresentation(decision);
   return (
     <SharedTooltipTrigger
-      render={<span className="inline-flex shrink-0" />}
+      render={<span className="inline-flex shrink-0 items-center gap-1" />}
+      disabled={labeled}
       label={m(presentation.label)}
     >
       <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
-      <span className="sr-only">{m(presentation.label)}</span>
+      <span className={labeled ? undefined : "sr-only"}>{m(presentation.label)}</span>
     </SharedTooltipTrigger>
   );
 }

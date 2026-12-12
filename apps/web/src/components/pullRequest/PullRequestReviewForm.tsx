@@ -1,7 +1,7 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, select, type Msg } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
@@ -29,12 +29,12 @@ import {
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 
-import type { ChangeRequestTermKind } from "./changeRequestTerm";
+import { ApprovalNote } from "./pullRequestPresentation";
 
 const VERDICTS: ReadonlyArray<{
   readonly value: PullRequestReviewVerdict;
   readonly label: string | Msg;
-  readonly sent: (term: ChangeRequestTermKind) => string;
+  readonly sent: () => string;
   readonly icon: ReactNode;
 }> = [
   {
@@ -46,17 +46,7 @@ const VERDICTS: ReadonlyArray<{
   {
     value: "approve",
     label: msg({ context: "review verdict" })`Approve`,
-    sent: (term) =>
-      m(
-        msg`You approved this ${select(
-          { term },
-          {
-            mr: "merge request",
-            cr: "change request",
-            other: "pull request",
-          },
-        )}`,
-      ),
+    sent: () => m(msg("Review submitted")),
     icon: <CheckIcon className="size-3" />,
   },
   {
@@ -73,7 +63,6 @@ export function PullRequestReviewForm({
   reference,
   headSha,
   completionScope,
-  term,
   verdicts,
   approvalAdvisory,
   requestChangesSummaryRequired,
@@ -90,9 +79,7 @@ export function PullRequestReviewForm({
   /** The head on screen, which the review is pinned to. */
   headSha: string | undefined;
   completionScope: PullRequestCompletionScope | null;
-  term: ChangeRequestTermKind;
   verdicts: ReadonlyArray<PullRequestReviewVerdict>;
-  /** The host shows the viewer's approval but does not count it toward required reviews. */
   approvalAdvisory: boolean;
   requestChangesSummaryRequired: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -166,7 +153,7 @@ export function PullRequestReviewForm({
       submittedComments.map((comment) => comment.id),
     );
     clearSummary(reviewKey, submittedBody);
-    toastManager.add({ type: "success", title: verdict.sent(term) });
+    toastManager.add({ type: "success", title: verdict.sent() });
     onSubmitted();
   };
 
@@ -209,10 +196,7 @@ export function PullRequestReviewForm({
       </TextFieldDictationCover>
       {approvalAdvisory && selectedVerdict?.value === "approve" ? (
         <p className="mt-2 text-muted-foreground text-xs">
-          <T>
-            Without write access, your approval is visible but doesn't count toward required
-            reviews.
-          </T>
+          <ApprovalNote />
         </p>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">

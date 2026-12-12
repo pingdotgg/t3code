@@ -789,7 +789,6 @@ describe("viewer permission decoding", () => {
       autoMergeAllowed: true,
       canWrite: false,
       canTriage: false,
-      approvalAdvisory: true,
       canUpdate: false,
       didAuthor: false,
       canDeleteBranch: false,

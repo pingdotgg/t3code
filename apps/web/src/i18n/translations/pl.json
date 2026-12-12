@@ -15785,17 +15785,8 @@
   "0bfeccb3889fefd7": "Skomentuj",
   "c92c71007261fb79": "Przesłano przegląd",
   "1549a5d96bbb3b25": "Zatwierdź",
-  "2df639db5ad9e666": [
-    "Zatwierdzono przez Ciebie: ",
-    [
-      "term",
-      "select",
-      { "cr": "ten change request", "mr": "ten merge request", "other": "ten pull request" }
-    ]
-  ],
   "f398801cdffd7c63": "Zatwierdzono przez Ciebie",
   "7a05b13179a956f4": "Bez uprawnień do zapisu Twoje zatwierdzenie jest widoczne, ale nie liczy się do wymaganych przeglądów.",
-  "2078a6c78c0c3a5d": "Wymagania przeglądu spełnione",
   "0521b5748d7f17ca": "Zażądaj zmian",
   "3b15f9504d621ef8": "Nie udało się przesłać przeglądu",
   "796008d45d7ae861": "Host odrzucił przegląd. Twoja wersja robocza jest nadal tutaj, aby spróbować ponownie.",

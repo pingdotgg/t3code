@@ -178,7 +178,7 @@ import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
   PullRequestActorLabel,
   PullRequestMetaLine,
-  PullRequestReviewDecisionStatus,
+  PullRequestReviewDecisionGlyph,
   PullRequestReviewOutcomeIcon,
   pullRequestChecksState,
   pullRequestChecksStatePresentation,
@@ -1854,7 +1854,6 @@ export function PullRequestDetailPanel({
                   reference={reference}
                   pullRequestKey={pullRequestKey}
                   headSha={shownHeadSha}
-                  term={changeRequestTermKind(terminology)}
                   viewerReview={viewerReview}
                   reviewsReadAt={activityQuery.dataUpdatedAt}
                   emphasized={
@@ -2288,7 +2287,7 @@ export function PullRequestDetailPanel({
                         : detail.commits.length.toLocaleString()}
                   </span>
                   {detail.reviewDecision ? (
-                    <PullRequestReviewDecisionStatus decision={detail.reviewDecision} />
+                    <PullRequestReviewDecisionGlyph decision={detail.reviewDecision} labeled />
                   ) : approvalCount > 0 ? (
                     <span
                       className={cn(

@@ -14,7 +14,7 @@ import {
   MessageSquareIcon,
   PlayIcon,
 } from "lucide-react";
-import { msg, Select, select, T, useGT } from "gt-react";
+import { msg, Select, T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
@@ -38,7 +38,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { readableFailure, type resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import type { resolvePullRequestState } from "./pullRequestPresentation";
+import { ApprovalNote, type resolvePullRequestState } from "./pullRequestPresentation";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 import {
   pullRequestReviewKey,
@@ -480,7 +480,6 @@ export function PullRequestApproveAction({
   reference,
   pullRequestKey,
   headSha,
-  term,
   viewerReview,
   reviewsReadAt,
   emphasized,
@@ -492,11 +491,9 @@ export function PullRequestApproveAction({
   reference: PullRequestRef;
   pullRequestKey: string;
   headSha: string | undefined;
-  term: ChangeRequestTermKind;
   viewerReview: "approve" | "approved";
   reviewsReadAt: number;
   emphasized: boolean;
-  /** The host shows the viewer's approval but does not count it toward required reviews. */
   approvalAdvisory: boolean;
   onFinishReview: () => void;
   onApproved: () => void;
@@ -528,20 +525,17 @@ export function PullRequestApproveAction({
     reportFailure: false,
   });
   const variant = emphasized ? "default" : "outline";
-  const withAdvisory = (label: string) =>
-    approvalAdvisory ? (
+  const tooltip = (label: string) => {
+    if (!approvalAdvisory) return label;
+    return (
       <>
-        <span className="block">{label}</span>
+        {label}
         <span className="mt-0.5 block text-muted-foreground">
-          <T>
-            Without write access, your approval is visible but doesn't count toward required
-            reviews.
-          </T>
+          <ApprovalNote />
         </span>
       </>
-    ) : (
-      label
     );
+  };
 
   // A started draft is finished in the composer so one-click approve never leaves it behind.
   if (pendingComments.length > 0 || summaryStarted) {
@@ -570,6 +564,7 @@ export function PullRequestApproveAction({
     const approvedLabel = gt`You approved`;
     return (
       <SharedTooltipTrigger
+        key="approved"
         render={
           <Badge
             size="control"
@@ -582,7 +577,7 @@ export function PullRequestApproveAction({
             <span className="@max-[30rem]/pr-header:hidden">{approvedLabel}</span>
           </Badge>
         }
-        label={withAdvisory(approvedLabel)}
+        label={tooltip(approvedLabel)}
       />
     );
   }
@@ -614,16 +609,7 @@ export function PullRequestApproveAction({
       setApprovedHead({ sha: headSha, readAt: null });
       toastManager.add({
         type: "success",
-        title: m(
-          msg`You approved this ${select(
-            { term },
-            {
-              mr: "merge request",
-              cr: "change request",
-              other: "pull request",
-            },
-          )}`,
-        ),
+        title: m(msg("Review submitted")),
       });
     }
     onApproved();
@@ -655,7 +641,7 @@ export function PullRequestApproveAction({
           </Button>
         </span>
       }
-      label={withAdvisory(label)}
+      label={tooltip(label)}
     />
   );
 }
