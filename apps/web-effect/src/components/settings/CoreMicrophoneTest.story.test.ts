@@ -45,4 +45,15 @@ describe("MicrophoneTest playback", () => {
       assert.isFalse(s.model.stopping);
     }),
   );
+
+  it.effect("dragging the playback slider seeks the recording, as apps/web (#53875)", () =>
+    Effect.gen(function* () {
+      const s = yield* recorded;
+      s.send(MicrophoneTestMessage.SeekedPlayback({ position: 1.5 }));
+      assert.strictEqual(s.model.position, 1.5);
+      assert.strictEqual(s.model.seeks, 1);
+      s.send(MicrophoneTestMessage.MovedPlayback({ position: 1.6 }));
+      assert.strictEqual(s.model.seeks, 1);
+    }),
+  );
 });

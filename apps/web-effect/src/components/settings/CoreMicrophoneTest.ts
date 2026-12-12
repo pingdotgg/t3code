@@ -190,6 +190,8 @@ export const MicrophoneTestMessage = UiSchema.TaggedEnum({
   PressedPlay: {},
   ChangedPlayback: { playing: Schema.Boolean },
   MovedPlayback: { position: Schema.Number },
+  /** The user dragged the playback position. */
+  SeekedPlayback: { position: Schema.Number },
   FailedPlayback: {},
 });
 
@@ -210,6 +212,8 @@ const Model = Schema.Struct({
   playbackFailed: Schema.Boolean,
   /** Whether the user wants the recording playing; the element follows it and reports back. */
   wantsPlaying: Schema.Boolean,
+  /** Counts the user's seeks; each new one moves the element to `position`. */
+  seeks: Schema.Number,
 });
 
 /**
@@ -218,55 +222,75 @@ const Model = Schema.Struct({
  */
 const DrivePlayback = Mount.makeStream(
   "DrivePlayback",
-  { args: { url: Schema.String, playing: Schema.Boolean } },
-  (node: HTMLAudioElement, { url }, changes) =>
-    Stream.merge(
-      changes.pipe(
-        Stream.map(({ playing }) => playing),
-        Stream.changes,
-        Stream.mapEffect((playing) => {
-          if (!playing) {
-            return Effect.sync(() => {
-              if (!node.paused) node.pause();
-              return null;
-            });
-          }
-          if (!node.paused) return Effect.succeed(null);
-          if (node.ended) node.currentTime = 0;
-          return Effect.tryPromise({ try: () => node.play(), catch: toMediaError }).pipe(
-            Effect.match({
-              onSuccess: () => null,
-              onFailure: () => MicrophoneTestMessage.FailedPlayback(),
-            }),
-          );
-        }),
-        Stream.filter((message) => message !== null),
-      ),
-      Stream.callback<MicrophoneTestMessage>((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            const on = (name: string, message: () => MicrophoneTestMessage) => {
-              const listener = () => Queue.offerUnsafe(queue, message());
-              node.addEventListener(name, listener);
-              return () => node.removeEventListener(name, listener);
-            };
-            return [
-              on("play", () => MicrophoneTestMessage.ChangedPlayback({ playing: true })),
-              on("pause", () => MicrophoneTestMessage.ChangedPlayback({ playing: false })),
-              on("ended", () => MicrophoneTestMessage.ChangedPlayback({ playing: false })),
-              on("timeupdate", () =>
-                MicrophoneTestMessage.MovedPlayback({ position: node.currentTime }),
-              ),
-              on("error", () => MicrophoneTestMessage.FailedPlayback()),
-            ];
-          }),
-          (removers) =>
+  {
+    args: {
+      url: Schema.String,
+      playing: Schema.Boolean,
+      position: Schema.Number,
+      seeks: Schema.Number,
+    },
+  },
+  (node: HTMLAudioElement, { url, seeks }, changes) =>
+    Stream.mergeAll(
+      [
+        changes.pipe(
+          Stream.filter((next) => next.seeks !== seeks),
+          Stream.changesWith((a, b) => a.seeks === b.seeks),
+          Stream.mapEffect(({ position }) =>
             Effect.sync(() => {
-              removers.forEach((remove) => remove());
-              URL.revokeObjectURL(url);
+              node.currentTime = position;
             }),
+          ),
+          Stream.drain,
         ),
-      ),
+        changes.pipe(
+          Stream.map(({ playing }) => playing),
+          Stream.changes,
+          Stream.mapEffect((playing) => {
+            if (!playing) {
+              return Effect.sync(() => {
+                if (!node.paused) node.pause();
+                return null;
+              });
+            }
+            if (!node.paused) return Effect.succeed(null);
+            if (node.ended) node.currentTime = 0;
+            return Effect.tryPromise({ try: () => node.play(), catch: toMediaError }).pipe(
+              Effect.match({
+                onSuccess: () => null,
+                onFailure: () => MicrophoneTestMessage.FailedPlayback(),
+              }),
+            );
+          }),
+          Stream.filter((message) => message !== null),
+        ),
+        Stream.callback<MicrophoneTestMessage>((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const on = (name: string, message: () => MicrophoneTestMessage) => {
+                const listener = () => Queue.offerUnsafe(queue, message());
+                node.addEventListener(name, listener);
+                return () => node.removeEventListener(name, listener);
+              };
+              return [
+                on("play", () => MicrophoneTestMessage.ChangedPlayback({ playing: true })),
+                on("pause", () => MicrophoneTestMessage.ChangedPlayback({ playing: false })),
+                on("ended", () => MicrophoneTestMessage.ChangedPlayback({ playing: false })),
+                on("timeupdate", () =>
+                  MicrophoneTestMessage.MovedPlayback({ position: node.currentTime }),
+                ),
+                on("error", () => MicrophoneTestMessage.FailedPlayback()),
+              ];
+            }),
+            (removers) =>
+              Effect.sync(() => {
+                removers.forEach((remove) => remove());
+                URL.revokeObjectURL(url);
+              }),
+          ),
+        ),
+      ],
+      { concurrency: "unbounded" },
     ),
 );
 
@@ -298,6 +322,7 @@ export const MicrophoneTest = Html.component({
       position: 0,
       playbackFailed: false,
       wantsPlaying: false,
+      seeks: 0,
     }),
   update: {
     PressedRecord: ($) =>
@@ -333,6 +358,7 @@ export const MicrophoneTest = Html.component({
     // The element pausing or ending by itself is what the user now has, so a press resumes it.
     ChangedPlayback: ($, { playing }) => $.evolve({ playing, wantsPlaying: playing }),
     MovedPlayback: ($, { position }) => $.evolve({ position }),
+    SeekedPlayback: ($, { position }) => $.evolve({ position, seeks: $.model.seeks + 1 }),
     FailedPlayback: ($) => $.evolve({ playing: false, wantsPlaying: false, playbackFailed: true }),
   },
   view: (h, model) => {
@@ -439,7 +465,14 @@ export const MicrophoneTest = Html.component({
                   .key(recording.url)
                   .attr("src", recording.url)
                   .attr("preload", "metadata")
-                  .onMount(DrivePlayback({ url: recording.url, playing: model.wantsPlaying })),
+                  .onMount(
+                    DrivePlayback({
+                      url: recording.url,
+                      playing: model.wantsPlaying,
+                      position: model.position,
+                      seeks: model.seeks,
+                    }),
+                  ),
                 Button(h, {
                   size: "icon-sm-round",
                   variant: "outline",
@@ -457,22 +490,23 @@ export const MicrophoneTest = Html.component({
                       .attr("role", "alert")
                       .class("min-w-0 flex-1 text-xs text-destructive")
                       .children(m(msg("Could not play this recording. Try recording again.")))
-                  : h.span
+                  : h.input
                       .key("progress")
-                      .attr("role", "progressbar")
+                      .attr("type", "range")
                       .attr("aria-label", m(msg("Recording playback position")))
-                      .attr("aria-valuemin", "0")
-                      .attr("aria-valuemax", String(Math.round(recording.duration)))
-                      .attr("aria-valuenow", String(Math.round(model.position)))
+                      .attr("min", "0")
+                      .attr("max", String(recording.duration))
+                      .attr("step", "0.01")
+                      .attr("disabled", recording.duration <= 0 ? "" : undefined)
+                      .value(String(Math.min(model.position, recording.duration)))
+                      .style({
+                        background: `linear-gradient(to right, var(--primary) ${progress}%, var(--muted) ${progress}%)`,
+                      })
                       .class(
-                        "relative h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted forced-colors:border",
+                        "h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted accent-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-slider-thumb]:size-2.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary [&::-moz-range-thumb]:size-2.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-primary forced-colors:appearance-auto forced-colors:[&::-webkit-slider-thumb]:appearance-auto",
                       )
-                      .children(
-                        h.span
-                          .class(
-                            "absolute inset-y-0 left-0 rounded-full bg-primary forced-colors:bg-[Highlight]",
-                          )
-                          .style({ width: `${progress}%` }),
+                      .on("input", ({ value }) =>
+                        MicrophoneTestMessage.SeekedPlayback({ position: Number(value) }),
                       ),
                 h.span
                   .key("duration")
