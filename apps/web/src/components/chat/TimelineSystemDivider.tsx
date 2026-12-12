@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export function TimelineSystemDivider(props: {
@@ -36,7 +37,14 @@ export function TimelineSystemDivider(props: {
           )}
         >
           {props.showDetailSeparator === false ? null : "·\u00a0"}
-          {props.detail}
+          {typeof props.detail === "string" && !props.wrapDetail ? (
+            // Its own direction, so a cut right-to-left title keeps its opening words.
+            <span className="min-w-0 truncate" dir={textDirection(props.detail)}>
+              {props.detail}
+            </span>
+          ) : (
+            props.detail
+          )}
         </span>
       ) : null}
     </>
