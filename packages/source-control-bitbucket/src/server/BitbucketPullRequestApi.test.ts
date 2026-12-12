@@ -136,22 +136,27 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("narrows by author and draft state in the same query", () =>
+  it.effect.each([
+    { viewerAs: "author", account: { account_id: "acc-1" }, filter: 'author.account_id = "acc-1"' },
+    { viewerAs: "reviewer", account: { uuid: "{u-1}" }, filter: 'reviewers.uuid = "{u-1}"' },
+  ] as const)("narrows to the viewer as $viewerAs by account", ({ viewerAs, account, filter }) =>
     Effect.gen(function* () {
+      mockedRequest.mockReturnValueOnce(
+        Effect.succeed(response(JSON.stringify({ nickname: "ana", ...account }))),
+      );
       mockedRequest.mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+      const before = mockedRequest.mock.calls.length;
 
       yield* api.listPullRequests({
         repository: "acme/web",
         state: "open",
         limit: 50,
-        author: 'ana"',
+        viewerAs,
         draft: false,
       });
 
-      expect(filterOfCall(0)).toBe(
-        '(author.nickname = "ana\\"" OR author.display_name = "ana\\"") AND draft = false',
-      );
+      expect(filterOfCall(before + 1)).toBe(`${filter} AND draft = false`);
     }),
   );
 

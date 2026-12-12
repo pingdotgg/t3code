@@ -234,6 +234,43 @@ it.effect("serves only Bitbucket Cloud hosts unless an API base url is configure
   }),
 );
 
+it.effect.each([
+  { involvement: "all", author: undefined, viewerAs: undefined },
+  { involvement: "authored", author: undefined, viewerAs: "author" },
+  { involvement: "reviewing", author: undefined, viewerAs: "reviewer" },
+  { involvement: "all", author: "@me", viewerAs: "author" },
+  { involvement: "all", author: "Bilal", viewerAs: "author" },
+  { involvement: "all", author: "ana", viewerAs: undefined },
+] as const)(
+  "asks Bitbucket for $involvement pull requests by $author",
+  ({ involvement, author, viewerAs }) =>
+    Effect.gen(function* () {
+      const asked: Array<string | undefined> = [];
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+            listPullRequests: (input) => {
+              asked.push(input.viewerAs);
+              return Effect.succeed({ items: [], truncated: false });
+            },
+          }),
+        ),
+      );
+      yield* provider.listChangeRequests({
+        cwd: "/repo",
+        repository: "acme/web",
+        host: "bitbucket.org",
+        state: "open",
+        involvement,
+        viewer: "bilal",
+        limit: 50,
+        ...(author === undefined ? {} : { filters: { author } }),
+      });
+
+      expect(asked).toEqual([viewerAs]);
+    }),
+);
+
 describe("bitbucketViewerPermissions", () => {
   it("keeps merge from credentials that can only read the repository", () => {
     expect(bitbucketViewerPermissions({ canWrite: false })).toEqual({
