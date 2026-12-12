@@ -655,9 +655,8 @@ function ThreadGroupRail(props: {
   readonly end: boolean;
   readonly active: boolean;
   readonly sidebarPane: boolean;
-  readonly inset: number;
 }) {
-  const left = props.inset + 6;
+  const left = groupContentInset(props.sidebarPane) + 6;
   const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
   return (
     <View
@@ -1519,11 +1518,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const threadAccessibilityLabel =
+  const rowAccessibilityLabel =
     hostPressure === null
       ? baseAccessibilityLabel
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
-  const rowAccessibilityLabel = threadAccessibilityLabel;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -2388,7 +2386,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             end={props.groupEnd === true}
             active={props.groupActive === true}
             sidebarPane={sidebarPane}
-            inset={groupContentInset(sidebarPane)}
           />
         ) : null}
         {sidebarPane ? (

@@ -31,8 +31,7 @@ import {
   layoutThreadGroupSection,
   layoutThreadListV2RowMenuActions,
   partitionThreadList,
-  sharedWakeGroupIds,
-  threadListV2GroupListItemsAreEqual,
+  threadGroupHeadingsEqual,
   withThreadGroupHeadings,
   type ThreadListSection,
   type ThreadListV2GroupHeading,
@@ -493,7 +492,11 @@ export function threadListV2ListItemsAreEqual(
         previous.canMoveDown === item.canMoveDown
       );
     case "v2-group":
-      return threadListV2GroupListItemsAreEqual(previous, item);
+      return (
+        previous.type === "v2-group" &&
+        previous.sharedWakeLabelText === item.sharedWakeLabelText &&
+        threadGroupHeadingsEqual(previous.heading, item.heading)
+      );
     case "v2-pending":
       return (
         previous.type === "v2-pending" &&
@@ -578,7 +581,11 @@ export function buildThreadListV2ListItems(input: {
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const sharedWakeGroups = sharedWakeGroupIds(input.groupHeadings);
+  const headings = input.groupHeadings ?? [];
+  // A Snoozed heading that shows one wake time for its rows replaces their own labels.
+  const sharedWakeGroups = new Set(
+    headings.flatMap(({ heading }) => (heading.sharedWakeAt !== null ? [heading.group.id] : [])),
+  );
   const threadItems = input.items.map((item): ThreadListV2ListItem => {
     const snoozeWakeLabelText =
       item.snoozed &&
@@ -637,7 +644,6 @@ export function buildThreadListV2ListItems(input: {
   const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
   const shelfDisabled = input.shelfPreferencesLoading === true;
-  const headings = input.groupHeadings ?? [];
   const toGroupItem = (heading: ThreadListV2GroupHeading): ThreadListV2GroupListItem => ({
     type: "v2-group",
     key: `v2-${heading.key}`,
@@ -868,12 +874,11 @@ export function buildThreadListV2Items(input: {
             threads: listed,
             loaded,
             section,
+            startIndex: items.length,
             toggledGroupKeys: input.toggledGroupKeys,
             selectedThreadKey,
           });
-    for (const { offset, heading } of grouped.headings) {
-      groupHeadings.push({ index: items.length + offset, heading });
-    }
+    groupHeadings.push(...grouped.headings);
     for (const thread of grouped.threads) {
       items.push({
         thread,

@@ -3,7 +3,6 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   listedThreadGroups,
-  threadGroupChangeInput,
   threadGroupEditTargets,
   threadGroupName,
   threadGroupNamed,
@@ -59,13 +58,16 @@ function failureText(cause: Cause.Cause<unknown>): string {
  * Moves threads into or out of groups, each on its own machine. A thread that changed group
  * since it was read keeps its newer group.
  */
-export async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
+async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
   const results = await Promise.all(
     changes.map(({ thread, group }) =>
       runAtomCommand(
         appAtomRegistry,
         threadEnvironment.setGroup,
-        { environmentId: thread.environmentId, input: threadGroupChangeInput(thread, group) },
+        {
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id, group, expectedGroup: thread.group ?? null },
+        },
         { reportFailure: false },
       ),
     ),
@@ -87,11 +89,6 @@ export async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
         ),
     failureText(failures[0]!.cause),
   );
-}
-
-/** The groups listed in the thread list, by name. */
-export function readListedThreadGroups(): ThreadGroup[] {
-  return listedThreadGroups(liveThreads().filter((thread) => thread.archivedAt === null));
 }
 
 export function joinThreadGroup(input: Thread, group: ThreadGroup) {
@@ -119,7 +116,8 @@ export function addThreadToNewGroup(input: Thread) {
       const name = threadGroupName(value);
       if (name === null) return;
       const thread = liveThread(input);
-      const group = threadGroupNamed(readListedThreadGroups(), name) ?? { id: uuidv4(), name };
+      const listed = listedThreadGroups(liveThreads().filter((row) => row.archivedAt === null));
+      const group = threadGroupNamed(listed, name) ?? { id: uuidv4(), name };
       if (thread.group?.id === group.id) return;
       void setThreadGroups([{ thread, group }]);
     },

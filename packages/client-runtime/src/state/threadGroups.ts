@@ -266,17 +266,6 @@ export function threadGroupEditTargets<T extends Grouped & { readonly archivedAt
   return threads.filter((thread) => thread.group?.id === groupId && thread.archivedAt === null);
 }
 
-/**
- * The `thread.group.set` input for moving a thread. A thread that changed group since the
- * caller read it keeps its newer group.
- */
-export function threadGroupChangeInput(
-  thread: Pick<EnvironmentThreadShell, "id" | "group">,
-  group: ThreadGroup | null,
-) {
-  return { threadId: thread.id, group, expectedGroup: thread.group ?? null };
-}
-
 /** A typed group name the contract accepts, or null when nothing is left. */
 export function threadGroupName(raw: string) {
   const name = raw

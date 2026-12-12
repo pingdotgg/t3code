@@ -482,8 +482,6 @@ export interface ThreadListV2GroupHeading {
   readonly group: ThreadGroup;
   readonly section: ThreadListSection;
   readonly count: number;
-  /** Rows listed under the heading; none while collapsed unless it holds the selected thread. */
-  readonly shown: number;
   /** The shelf lists only some of the group's loaded threads, so the count reads "3+". */
   readonly partial: boolean;
   readonly collapsed: boolean;
@@ -504,12 +502,11 @@ export interface ThreadListV2GroupHeadingPlacement {
   readonly heading: ThreadListV2GroupHeading;
 }
 
-function threadGroupHeadingsEqual(a: ThreadListV2GroupHeading, b: ThreadListV2GroupHeading) {
+export function threadGroupHeadingsEqual(a: ThreadListV2GroupHeading, b: ThreadListV2GroupHeading) {
   return (
     a.key === b.key &&
     a.group.name === b.group.name &&
     a.count === b.count &&
-    a.shown === b.shown &&
     a.partial === b.partial &&
     a.collapsed === b.collapsed &&
     a.active === b.active &&
@@ -529,13 +526,14 @@ export function layoutThreadGroupSection(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
   readonly section: ThreadListSection;
+  /** The list index of the section's first row. */
+  readonly startIndex: number;
   readonly toggledGroupKeys: ReadonlySet<string> | undefined;
   readonly selectedThreadKey: string | null;
 }) {
   const { threads, section } = input;
   const groups = threadGroups(threads);
-  const headings: Array<{ readonly offset: number; readonly heading: ThreadListV2GroupHeading }> =
-    [];
+  const headings: ThreadListV2GroupHeadingPlacement[] = [];
   const ends = new Set<EnvironmentThreadShell>();
   const activeIds = new Set<string>();
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
@@ -557,28 +555,22 @@ export function layoutThreadGroupSection(input: {
       const collapsed = threadGroupCollapsed(section, group.id, input.toggledGroupKeys);
       if (collapsed) collapsedIds.add(group.id);
       const wake = members[0]!.snoozedUntil ?? null;
-      const listed = collapsed
-        ? members.filter(
-            (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
-          )
-        : members;
-      const last = listed.at(-1);
-      if (last) ends.add(last);
-      const active = members.some(
+      const selected = members.find(
         (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
       );
-      if (active) activeIds.add(group.id);
+      const last = collapsed ? selected : members.at(-1);
+      if (last) ends.add(last);
+      if (selected) activeIds.add(group.id);
       headings.push({
-        offset: shown.length,
+        index: input.startIndex + shown.length,
         heading: {
           key: `group:${section}:${group.id}`,
           group: members[0]!.group!,
           section,
           count: members.length,
-          shown: listed.length,
           partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
           collapsed,
-          active,
+          active: selected !== undefined,
           dot: collapsed ? resolveProjectFolderDot(members) : null,
           pullRequestCount: members.filter(threadHasVisiblePullRequest).length,
           sharedWakeAt:
@@ -759,18 +751,6 @@ export function projectFolderListItemsAreEqual(
   );
 }
 
-export function threadListV2GroupListItemsAreEqual(
-  previous: { readonly type: string },
-  item: ThreadListV2GroupListItem,
-): boolean {
-  const prev = previous as ThreadListV2GroupListItem;
-  return (
-    prev.type === "v2-group" &&
-    prev.sharedWakeLabelText === item.sharedWakeLabelText &&
-    threadGroupHeadingsEqual(prev.heading, item.heading)
-  );
-}
-
 /**
  * Interleaves group headings with the thread rows of one or more adjacent sections, the rows
  * at `start` up to `end` of `rows`. Headings of other sections are left out.
@@ -795,17 +775,6 @@ export function withThreadGroupHeadings<Row>(
     if (index < end) out.push(rows[index]!);
   }
   return out;
-}
-
-/** The group ids whose Snoozed heading shows one wake time for all of their rows. */
-export function sharedWakeGroupIds(
-  headings: ReadonlyArray<ThreadListV2GroupHeadingPlacement> | undefined,
-): ReadonlySet<string> {
-  const ids = new Set<string>();
-  for (const { heading } of headings ?? []) {
-    if (heading.sharedWakeAt !== null) ids.add(heading.group.id);
-  }
-  return ids;
 }
 
 /** Compare rebuilt items by content so minute ticks and partition runs do not re-render every mounted row. */

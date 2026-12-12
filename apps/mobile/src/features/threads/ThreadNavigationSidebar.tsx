@@ -1,5 +1,4 @@
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
-import type { ThreadListV2GroupHeading } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -335,8 +334,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
-  const toggleGroupHeading = (heading: ThreadListV2GroupHeading) =>
-    toggleThreadGroup(heading.section, heading.group.id);
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
   const {
@@ -692,7 +689,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             canEdit={item.heading.environmentIds.every(
               (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread === true,
             )}
-            onToggle={toggleGroupHeading}
+            onToggle={toggleThreadGroup}
             pane="sidebar"
           />
         );

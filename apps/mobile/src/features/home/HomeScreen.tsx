@@ -1,5 +1,4 @@
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
-import type { ThreadListV2GroupHeading } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -485,8 +484,6 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
-  const toggleGroupHeading = (heading: ThreadListV2GroupHeading) =>
-    toggleThreadGroup(heading.section, heading.group.id);
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
   const {
@@ -712,7 +709,7 @@ export function HomeScreen(props: HomeScreenProps) {
           canEdit={item.heading.environmentIds.every(
             (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread === true,
           )}
-          onToggle={toggleGroupHeading}
+          onToggle={toggleThreadGroup}
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
