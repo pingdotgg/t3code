@@ -4960,6 +4960,74 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
       );
 }
 
+// Same bound as stored file-change diffs: the prompt is persisted and sent on every snapshot.
+const MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH = 32_768;
+// The prompt is built synchronously before approval, so bound the diff instead of blocking the server.
+const MAX_FILE_CHANGE_APPROVAL_DIFF_EDIT_LENGTH = 2_000;
+const MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS = 100;
+
+const ClaudeFileEditApprovalInput = Schema.Struct({
+  file_path: Schema.String,
+  old_string: Schema.String,
+  new_string: Schema.String,
+  replace_all: Schema.optional(Schema.Boolean),
+});
+const ClaudeFileWriteApprovalInput = Schema.Struct({
+  file_path: Schema.String,
+  content: Schema.String,
+});
+const decodeClaudeFileEditApprovalInput = Schema.decodeUnknownOption(ClaudeFileEditApprovalInput);
+const decodeClaudeFileWriteApprovalInput = Schema.decodeUnknownOption(ClaudeFileWriteApprovalInput);
+
+// The approval card is shown before the tool result, so the diff has to come from the tool input.
+function claudeFileChangeApprovalPrompt(
+  toolName: string,
+  input: ClaudeNativeToolInput,
+): string | undefined {
+  const normalizedName = classifyClaudeNativeTool(toolName).normalizedName;
+  if (normalizedName !== "edit" && normalizedName !== "write") return undefined;
+  const value = input.type === "record" ? input.value : undefined;
+  if (value === undefined) return undefined;
+  const bound = (text: string) =>
+    text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH
+      ? text
+      : `${withoutTrailingHighSurrogate(text.slice(0, MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH))}\n… ${(text.length - MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH).toLocaleString("en-US")} more characters are not shown`;
+  if (normalizedName === "write") {
+    const decoded = decodeClaudeFileWriteApprovalInput(value);
+    // Write can replace an existing file: its new body is the preview, not a diff from an empty file.
+    return Option.isSome(decoded)
+      ? bound(
+          `Write replaces ${decoded.value.file_path} with:\n${
+            decoded.value.content.length > 0 ? decoded.value.content : "(empty file)"
+          }`,
+        )
+      : undefined;
+  }
+  const decoded = decodeClaudeFileEditApprovalInput(value);
+  if (Option.isNone(decoded)) return undefined;
+  const { file_path, old_string, new_string, replace_all } = decoded.value;
+  const scope = replace_all === true ? "Every occurrence of the removed text is replaced.\n" : "";
+  const patch = structuredPatch(
+    file_path,
+    file_path,
+    old_string,
+    new_string,
+    undefined,
+    undefined,
+    {
+      maxEditLength: MAX_FILE_CHANGE_APPROVAL_DIFF_EDIT_LENGTH,
+      timeout: MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS,
+    },
+  );
+  if (patch === undefined) {
+    return bound(
+      `${scope}Edit changes ${file_path}:\n… preview unavailable because the change is too large to show`,
+    );
+  }
+  if (patch.hunks.length === 0) return undefined;
+  return bound(`${scope}${formatPatch(patch, FILE_HEADERS_ONLY)}`);
+}
+
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
   const value = claudeNativeToolOutputValue(output);
   if (typeof value === "object" && value !== null) {
@@ -14595,10 +14663,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const requestKind = providerRequestKindFromClaudeTool(toolName);
-          // The user approves the command itself; Claude's title and description only summarize it.
+          const fileChangePrompt =
+            requestKind === "file-change"
+              ? claudeFileChangeApprovalPrompt(toolName, nativeToolInput)
+              : undefined;
+          // The user approves the change itself; Claude's title and description only summarize it.
           const command = inputRecordValue(nativeToolInput, "command");
           const prompt =
             (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
+            fileChangePrompt ??
             callbackOptions.title ??
             callbackOptions.description ??
             callbackOptions.decisionReason ??
