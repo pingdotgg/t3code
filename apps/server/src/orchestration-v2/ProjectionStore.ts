@@ -117,7 +117,7 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { threadHtmlRenderAttachmentIds, threadReplyImageSnapshotIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -8319,7 +8319,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       from: number,
       through: number,
     ) {
-      const [messages, renders, answerFiles] = yield* Effect.all([
+      const [messages, renders, answerFiles, imageReplies] = yield* Effect.all([
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_messages AS message,
@@ -8346,10 +8346,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND item.type = 'user_input_request'
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
+        sql<{ text: string }>`
+      SELECT json_extract(item.payload_json, '$.text') AS text
+      FROM orchestration_v2_projection_turn_items AS item
+      WHERE item.thread_id = ${threadId}
+        AND item.type = 'assistant_message'
+        AND (item.payload_json LIKE '%![%' OR item.payload_json LIKE '%<img%')
+        AND ${runOrdinalBetween("item.run_id", from, through)}
+    `,
       ]);
       return [
         ...messages.map((row) => row.id),
         ...answerFiles.map((row) => row.id),
+        ...threadReplyImageSnapshotIds(
+          threadId,
+          imageReplies.map((row) => row.text),
+        ),
         ...threadHtmlRenderAttachmentIds(
           threadId,
           renders.map((row) => {

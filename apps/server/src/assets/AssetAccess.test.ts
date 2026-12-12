@@ -36,7 +36,14 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
-import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import { threadReplyImageSnapshotIds } from "../attachmentStore.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  issueAssetUrl,
+  readMcpAppHtml,
+  resolveAsset,
+  snapshotReplyImages,
+} from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -145,6 +152,15 @@ const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
   gitHubMediaDriver(() => new Response(null, { status: 404 })),
   Layer.mock(Orchestrator.OrchestratorV2)({
+    getThreadRecords: (threadId) =>
+      Effect.succeed({
+        thread: {
+          forkedFrom:
+            threadId === "thread-fork"
+              ? { type: "run", threadId: ThreadId.make("thread-1"), runId: "run-1" }
+              : null,
+        },
+      } as never),
     getTurnItem: ({ itemId }) =>
       Effect.succeed(
         itemId === screenshotItem.id
@@ -285,6 +301,65 @@ describe("AssetAccess", () => {
         expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
         expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps showing an image a reply embedded after its file is deleted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "t3-reply-image-" });
+      const filePath = path.join(scratch, "shot one.png");
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+        "base64",
+      );
+      yield* fs.writeFile(filePath, png);
+      const threadId = ThreadId.make("thread-1");
+      const text = `Here it is:\n\n![Shot](<${filePath}>)\n\n![Missing](${path.join(scratch, "gone.png")}) ![Relative](shot.png)`;
+      const issue = (thread: string) =>
+        issueAssetUrl({
+          resource: { _tag: "media-file", threadId: ThreadId.make(thread), path: filePath },
+        });
+      const served = Effect.fnUntraced(function* (thread: string) {
+        const result = yield* issue(thread);
+        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        const separator = suffix.indexOf("/");
+        const asset = yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
+        return { result, asset };
+      });
+
+      yield* snapshotReplyImages({ threadId, text });
+      const snapshotIds = threadReplyImageSnapshotIds(threadId, [text]);
+      expect(snapshotIds).toHaveLength(2);
+      const stored = (id: string | undefined) =>
+        fs.exists(path.join(config.attachmentsDir, `${id}.png`));
+      expect([yield* stored(snapshotIds[0]), yield* stored(snapshotIds[1])]).toEqual([true, false]);
+
+      // While the file is there, the reply shows it as it is now.
+      yield* fs.writeFileString(filePath, "edited");
+      expect((yield* served("thread-1")).asset).toMatchObject({
+        kind: "file",
+        path: yield* fs.realPath(filePath),
+      });
+
+      yield* fs.remove(filePath);
+      for (const thread of ["thread-1", "thread-fork"]) {
+        const { result, asset } = yield* served(thread);
+        expect(result.imageDimensions).toEqual({ width: 1, height: 1 });
+        expect(result.relativeUrl.endsWith("/shot%20one.png")).toBe(true);
+        expect(asset).toMatchObject({
+          kind: "file",
+          path: path.join(config.attachmentsDir, `${snapshotIds[0]}.png`),
+        });
+        if (asset?.kind !== "file") throw new Error("Expected a file asset.");
+        expect(Buffer.from(yield* fs.readFile(asset.path)).equals(png)).toBe(true);
+      }
+      // A thread that never showed the image gets nothing.
+      expect((yield* issue("thread-2").pipe(Effect.flip))._tag).toBe(
+        "AssetWorkspaceAssetNotFoundError",
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
