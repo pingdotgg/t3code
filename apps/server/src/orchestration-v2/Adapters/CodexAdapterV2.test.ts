@@ -4996,6 +4996,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         });
         if (
           scenario !== "unrecorded prompt" &&
+          scenario !== "second rejection" &&
           scenario !== "stop before retry" &&
           scenario !== "stop timeout"
         ) {
@@ -5119,10 +5120,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 scenario === "stop timeout" &&
                 entry.type === "emit_inbound" &&
                 entry.label === "turn/start"
-                  ? { ...withReplayRequestId(entry, id + 3), label: "late-start" }
-                  : entry.type !== "runtime_exit" && entry.label === "turn/start"
-                    ? withReplayRequestId(entry, id + 3)
-                    : entry,
+                  ? {
+                      ...entry,
+                      label: "late-start",
+                      frame: {
+                        id: id + 3,
+                        result: {
+                          turn: {
+                            ...makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+                            startedAt: null,
+                          },
+                        },
+                      },
+                    }
+                  : scenario === "stop timeout" &&
+                      entry.type === "emit_inbound" &&
+                      entry.label === "turn/started"
+                    ? { ...entry, label: "late-turn-started" }
+                    : entry.type !== "runtime_exit" && entry.label === "turn/start"
+                      ? withReplayRequestId(entry, id + 3)
+                      : entry,
               ),
             ...(scenario === "stop timeout"
               ? [
@@ -5209,7 +5226,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           reload(
             7,
             "retry",
-            scenario === "unrecorded prompt" || scenario === "stop timeout" ? prompt : null,
+            scenario === "unrecorded prompt" ||
+              scenario === "second rejection" ||
+              scenario === "stop timeout"
+              ? prompt
+              : null,
             { failResume: failsFirstResume },
           );
           if (scenario === "second rejection") reload(11, "manual", prompt);
@@ -5291,6 +5312,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const unsubscribeSent = yield* Deferred.make<void>();
         const lateStartHolding = yield* Deferred.make<void>();
         const releaseLateStart = yield* Deferred.make<void>();
+        const lateTurnStartedHolding = yield* Deferred.make<void>();
+        const releaseLateTurnStarted = yield* Deferred.make<void>();
         const requests: Array<string> = [];
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const harness = yield* makeCodexReplayHarness(
@@ -5332,7 +5355,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 ? Deferred.succeed(lateStartHolding, undefined).pipe(
                     Effect.andThen(Deferred.await(releaseLateStart)),
                   )
-                : Effect.void,
+                : entry.label === "late-turn-started"
+                  ? Deferred.succeed(lateTurnStartedHolding, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseLateTurnStarted)),
+                    )
+                  : Effect.void,
         );
         const now = yield* DateTime.now;
         const start = (id: string, value: string | undefined) =>
@@ -5437,6 +5464,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           const stopExit = yield* Fiber.join(stopFiber);
           assert.isTrue(Exit.isFailure(stopExit));
           yield* Deferred.succeed(releaseLateStart, undefined);
+          yield* Deferred.await(lateTurnStartedHolding);
+          yield* TestClock.adjust("11 seconds");
+          assert.isFalse(requests.includes("turn/interrupt"));
+          yield* Deferred.succeed(releaseLateTurnStarted, undefined);
           yield* harness.firstTerminal;
           assert.include(requests, "turn/interrupt");
           assert.deepEqual(
@@ -5479,6 +5510,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               server: "app",
             });
           }
+        }
+        if (scenario === "second rejection") {
+          assert.equal(harness.terminalEvents()[0]?.promptDropped, true);
+          assert.isTrue(
+            harness.events
+              .filter(
+                (event) =>
+                  event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+              )
+              .every(
+                (event) =>
+                  event.type === "provider_turn.updated" &&
+                  event.providerTurn.promptDropped === true,
+              ),
+          );
         }
         if (runFails) {
           yield* start("manual", "max");

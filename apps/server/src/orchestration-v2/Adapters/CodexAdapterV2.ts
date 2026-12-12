@@ -3480,9 +3480,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const { completion, ownsWaiter } = cancelledStop;
             yield* Effect.gen(function* () {
               if (context.nativeStartReady !== undefined) {
-                yield* Deferred.await(context.nativeStartReady).pipe(
-                  Effect.timeoutOption("10 seconds"),
-                );
+                yield* Deferred.await(context.nativeStartReady);
               }
               if (!(yield* Deferred.isDone(completion))) {
                 yield* interruptStalledRetry(nativeThreadId, input.nativeTurnId);
@@ -7759,6 +7757,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       retry: input.providerRetry.retry,
                       retryStartedAt: input.providerRetry.startedAt,
                     }),
+                ...(input.promptDropped === true ? { promptDropped: true } : {}),
                 threadDisposition: "reusable",
               };
             }
@@ -8555,11 +8554,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 cancelled: false,
               };
               turnContinuations.set(nativeThreadId, claim);
-              yield* finalizeCodexTurn({
-                ...terminal,
-                ...(resendPrompt ? { promptDropped: true as const } : {}),
-                continueRun: true,
-              });
+              yield* finalizeCodexTurn({ ...terminal, continueRun: true });
               return claim;
             }),
           );
@@ -8835,7 +8830,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               context.promptPending = false;
               delete context.pendingPromptInput;
             }
-            const promptDropped = nativeStatus === "interrupted" && context.promptPending === true;
+            const promptDropped =
+              (nativeStatus === "interrupted" || nativeStatus === "failed") &&
+              context.promptPending === true;
             const additionalDetails = payload.turn.error?.additionalDetails?.trim();
             const terminal = {
               context,
@@ -10674,6 +10671,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       nativeTurnId: context.nativeTurnId,
                       status: "interrupted",
                       completedAt: yield* DateTime.now,
+                      ...(context.promptPending === true ? { promptDropped: true as const } : {}),
                     });
                     continue;
                   }
