@@ -354,6 +354,8 @@
 "Branch" = "Ветка";
 "Branch and worktree actions" = "Действия с веткой и рабочим деревом";
 "Branch changes" = "Изменения ветки";
+"No commits to show" = "Нет коммитов для отображения";
+"Update the host to include earlier commits." = "Обновите хост, чтобы увидеть более ранние коммиты.";
 "Branch commits" = "Коммиты ветки";
 "Branch name" = "Имя ветки";
 "Branch naming" = "Имена веток";

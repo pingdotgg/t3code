@@ -354,6 +354,8 @@
 "Branch" = "Branch";
 "Branch and worktree actions" = "Ações de branch e worktree";
 "Branch changes" = "Alterações da branch";
+"No commits to show" = "Nenhum commit para mostrar";
+"Update the host to include earlier commits." = "Atualize o host para incluir os commits anteriores.";
 "Branch commits" = "Commits da branch";
 "Branch name" = "Nome da branch";
 "Branch naming" = "Nomes de branches";

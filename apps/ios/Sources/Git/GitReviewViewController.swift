@@ -11,14 +11,14 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     private enum Row: Sendable {
         case file(GitReviewFile)
-        case commit(String, String)
+        case commit(String, String, Date?)
         case partial(String)
 
         func matches(_ query: String) -> Bool {
             switch self {
             case .file(let file):
                 file.path.localizedStandardContains(query) || file.previousPath?.localizedStandardContains(query) == true
-            case .commit(let sha, let subject):
+            case .commit(let sha, let subject, _):
                 sha.localizedStandardContains(query) || subject.localizedStandardContains(query)
             case .partial: true
             }
@@ -39,7 +39,9 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private(set) var task: Task<Void, Never>?
     private var subscription: Task<Void, Never>?
     private var needsRefresh = false
-    private var pendingRows: [Row]?
+    private typealias Listing = (rows: [Row], note: String?)
+    private var pendingRows: Listing?
+    private var historyNote: String?
     private(set) var folder: String?
     private var visible = false
     private var firstOpen = true
@@ -124,17 +126,23 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         task = Task { [weak self, call, cwd, page, folder] in
             defer { if !Task.isCancelled { self?.refreshIfNeeded() } }
             do {
-                let entries = try await Self.entries(call: call, cwd: cwd, page: page, folder: folder)
+                let listing: Listing
+                if page == .commits {
+                    listing = try await Self.history(call: call, cwd: cwd)
+                } else {
+                    listing = (try await Self.entries(call: call, cwd: cwd, page: page, folder: folder), nil)
+                }
                 guard let self, !Task.isCancelled else { return }
                 task = nil
                 refreshControl?.endRefreshing()
-                pendingRows = entries
+                pendingRows = listing
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 task = nil
                 refreshControl?.endRefreshing()
                 allRows = []
                 rows = []
+                historyNote = nil
                 navigationItem.searchController = nil
                 tableView.reloadData()
                 var config = UIContentUnavailableConfiguration.empty()
@@ -147,11 +155,12 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
     }
 
-    private func display(_ entries: [Row]) {
+    private func display(_ listing: Listing) {
         pendingRows = nil
-        allRows = entries
+        allRows = listing.rows
+        historyNote = listing.note
         if openOnlyFile() { return }
-        if entries.count > 1, navigationItem.searchController == nil {
+        if allRows.count > 1, navigationItem.searchController == nil {
             let search = UISearchController()
             search.obscuresBackgroundDuringPresentation = false
             search.searchResultsUpdater = self
@@ -191,7 +200,9 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
         var empty = UIContentUnavailableConfiguration.empty()
         if !query.isEmpty { empty.text = String(localized: "No matches") }
+        else if page == .commits { empty.text = String(localized: "No commits to show") }
         else { empty.text = page == .staged ? String(localized: "No staged changes") : String(localized: "No changes to show") }
+        empty.secondaryText = historyNote
         if rows.isEmpty, query.isEmpty, folder == nil, hasStagedChanges, let openStaged {
             empty.button.title = String(localized: "Staged changes")
             empty.buttonProperties.primaryAction = UIAction { _ in openStaged() }
@@ -199,15 +210,21 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         contentUnavailableConfiguration = rows.isEmpty ? empty : nil
     }
 
+    private nonisolated static func history(call: Call, cwd: String) async throws -> Listing {
+        let result = try await call("review.getBranchCommits", ["cwd": .string(cwd), "includeBaseHistory": true])
+        let commits: [Row] = (result["commits"].array ?? []).compactMap {
+            guard let sha = $0["sha"].string else { return nil }
+            return .commit(sha, $0["subject"].string ?? sha, $0["committedAt"].workspaceDate)
+        }
+        if result["truncated"] == true {
+            return (commits, String(localized: "Showing the latest \(commits.count) commits."))
+        }
+        let legacy = result["includesBaseHistory"] != true
+        return (commits, legacy ? String(localized: "Update the host to include earlier commits.") : nil)
+    }
+
     private nonisolated static func entries(call: (String, JSON) async throws -> JSON, cwd: String, page: Page,
                                             folder: String? = nil) async throws -> [Row] {
-        if page == .commits {
-            let result = try await call("review.getBranchCommits", ["cwd": .string(cwd)])
-            return (result["commits"].array ?? []).compactMap {
-                guard let sha = $0["sha"].string else { return nil }
-                return .commit(sha, $0["subject"].string ?? sha)
-            }
-        }
         guard let source = try await metadata(call: call, cwd: cwd, page: page) else { return [] }
         if folder != nil, source["truncated"] == true || source["files"].array == nil {
             throw RPCError(String(localized: "Couldn’t list all files. Refresh Changes and try again."))
@@ -301,6 +318,10 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
 
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        rows.isEmpty ? nil : historyNote
+    }
+
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "entry", for: indexPath)
         cell.backgroundColor = .appBackground
@@ -314,9 +335,12 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             config.text = file.path
             let previous = file.previousPath.map { "\($0)  →  " } ?? ""
             config.secondaryText = previous + "+\(file.additions)  −\(file.deletions)"
-        case .commit(let sha, let subject):
+        case .commit(let sha, let subject, let date):
             config.text = subject
-            config.secondaryText = String(sha.prefix(8))
+            config.textProperties.numberOfLines = 2
+            config.textProperties.lineBreakMode = .byTruncatingTail
+            let time = date?.formatted(date: .abbreviated, time: .shortened)
+            config.secondaryText = [String(sha.prefix(8)), time].compactMap { $0 }.joined(separator: " · ")
         case .partial:
             config.text = String(localized: "View available changes")
             config.secondaryText = String(localized: "The server returned a partial diff.")
@@ -328,7 +352,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch rows[indexPath.row] {
-        case .commit(let sha, let subject):
+        case .commit(let sha, let subject, _):
             let page = GitReviewViewController(call: call, cwd: cwd, page: .commit(sha), title: subject, quote: quote, branch: branch)
             page.workspace = workspace
             navigationController?.pushViewController(page, animated: true)

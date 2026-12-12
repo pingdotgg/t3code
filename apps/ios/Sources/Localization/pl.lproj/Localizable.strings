@@ -354,6 +354,8 @@
 "Branch" = "Gałąź";
 "Branch and worktree actions" = "Operacje na gałęzi i drzewie roboczym";
 "Branch changes" = "Zmiany w gałęzi";
+"No commits to show" = "Brak commitów do wyświetlenia";
+"Update the host to include earlier commits." = "Zaktualizuj hosta, aby wyświetlić też wcześniejsze commity.";
 "Branch commits" = "Commity w gałęzi";
 "Branch name" = "Nazwa gałęzi";
 "Branch naming" = "Nazewnictwo gałęzi";

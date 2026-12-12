@@ -354,6 +354,8 @@
 "Branch" = "ブランチ";
 "Branch and worktree actions" = "ブランチとワークツリーの操作";
 "Branch changes" = "ブランチの変更";
+"No commits to show" = "表示するコミットがありません";
+"Update the host to include earlier commits." = "以前のコミットも表示するには、ホストを更新してください。";
 "Branch commits" = "ブランチのコミット";
 "Branch name" = "ブランチ名";
 "Branch naming" = "ブランチの命名";

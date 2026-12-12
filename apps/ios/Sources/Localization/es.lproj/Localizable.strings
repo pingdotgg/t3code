@@ -354,6 +354,8 @@
 "Branch" = "Rama";
 "Branch and worktree actions" = "Acciones de rama y worktree";
 "Branch changes" = "Cambios de la rama";
+"No commits to show" = "No hay commits que mostrar";
+"Update the host to include earlier commits." = "Actualiza el host para incluir los commits anteriores.";
 "Branch commits" = "Commits de la rama";
 "Branch name" = "Nombre de rama";
 "Branch naming" = "Nombres de ramas";

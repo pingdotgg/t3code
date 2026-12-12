@@ -354,6 +354,8 @@
 "Branch" = "브랜치";
 "Branch and worktree actions" = "브랜치 및 작업 트리 작업";
 "Branch changes" = "브랜치 변경 사항";
+"No commits to show" = "표시할 커밋이 없습니다";
+"Update the host to include earlier commits." = "이전 커밋도 보려면 호스트를 업데이트하세요.";
 "Branch commits" = "브랜치 커밋";
 "Branch name" = "브랜치 이름";
 "Branch naming" = "브랜치 이름 지정";

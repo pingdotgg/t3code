@@ -354,6 +354,8 @@
 "Branch" = "Gren";
 "Branch and worktree actions" = "Åtgärder för gren och arbetsträd";
 "Branch changes" = "Grenändringar";
+"No commits to show" = "Inga incheckningar att visa";
+"Update the host to include earlier commits." = "Uppdatera värden för att även visa tidigare incheckningar.";
 "Branch commits" = "Incheckningar i grenen";
 "Branch name" = "Grennamn";
 "Branch naming" = "Namngivning av grenar";

@@ -354,6 +354,8 @@
 "Branch" = "分支";
 "Branch and worktree actions" = "分支和工作树操作";
 "Branch changes" = "分支更改";
+"No commits to show" = "没有可显示的提交";
+"Update the host to include earlier commits." = "请更新主机以显示更早的提交。";
 "Branch commits" = "分支提交";
 "Branch name" = "分支名称";
 "Branch naming" = "分支命名";
