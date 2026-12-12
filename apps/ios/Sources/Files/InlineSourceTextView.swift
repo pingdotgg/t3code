@@ -10,7 +10,7 @@ struct SourcePosition: Codable, Sendable, Equatable {
 
 final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutManagerDelegate {
     weak var searchBar: ToolFindBar?
-    weak var columns: UIScrollView?
+    weak var columns: TextColumns?
     private var lineStarts: [Int] = []
     var hasLineNumbers: Bool { !lineStarts.isEmpty }
     // Short source lines can fill several screens below the default character limit.
@@ -201,18 +201,6 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             page.size.width = max(0, columns.bounds.width - gutterWidth)
         }
         return page
-    }
-
-    private func revealColumn(_ rect: CGRect) {
-        guard let columns, !columns.isTracking, !columns.isDecelerating,
-              columns.bounds.width > gutterWidth, columns.bounds.width < bounds.width else { return }
-        let page = readingPage
-        let x: CGFloat
-        if rect.minX < page.minX + 4 { x = rect.minX - gutterWidth - 12 }
-        else if rect.maxX > page.maxX - 4 { x = rect.maxX - columns.bounds.width + 12 }
-        else { return }
-        let offset = max(0, min(bounds.width - columns.bounds.width, x))
-        if abs(columns.contentOffset.x - offset) > 0.5 { columns.contentOffset.x = offset }
     }
 
     private var editingTarget: CGRect? {
@@ -489,7 +477,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             let height = bounds.height - top - bottom
             guard !isTracking, !isDecelerating, height > 0, let range = selectedTextRange else { return }
             let match = targetRect(for: range)
-            revealColumn(match)
+            columns?.reveal(match, gutter: gutterWidth)
             let centered = (bounds.height - match.height) / 2
             let distance = max(top, min(centered, bounds.height - bottom - match.height))
             let end = max(contentSize.height, match.maxY + textContainerInset.bottom)
@@ -507,7 +495,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         // A display change can adjust the offset again after the last resize.
         // Follow the current range until the user scrolls or moves the selection.
         let follow = followedSelection != nil || (resized && caretWasVisible)
-        if !isTracking, !isDecelerating { revealColumn(caret) }
+        if !isTracking, !isDecelerating { columns?.reveal(caret, gutter: gutterWidth) }
         if followedSelection?.atTop == true, !isTracking, !isDecelerating,
            caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
             // UIKit can center the caret when the keyboard splits, even if the

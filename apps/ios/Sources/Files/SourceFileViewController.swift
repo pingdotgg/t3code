@@ -148,24 +148,6 @@ struct WorkspaceDocument {
         return InlineSourceTextView.styleSource(text, language: language, font: font, indexed: indexed)
     }
 
-    // Estimate monospaced cells without asking TextKit to lay out the entire file.
-    // Reserve two cells for characters such as CJK ideographs and emoji.
-    @concurrent static func codeWidth(_ source: String, font: UIFont) async -> CGFloat {
-        let column = ("0" as NSString).size(withAttributes: [.font: font]).width
-        let limit = Int(CodeColumns.maximumWidth / column)
-        var longest = 0, current = 0
-        for byte in source.utf8 {
-            switch byte {
-            case 10, 13: longest = max(longest, current); current = 0
-            case 9: current += 4 - current % 4
-            case 128...191: continue
-            case 224...255: current += 2
-            default: current += 1
-            }
-            if current >= limit { return CodeColumns.maximumWidth }
-        }
-        return ceil(CGFloat(max(longest, current) + 1) * column)
-    }
 }
 
 enum FileEditConflict {
@@ -195,8 +177,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var line: Int?
     private var column: DiagnosticColumn?
     let text = InlineSourceTextView()
-    private let columns = CodeColumns()
-    private lazy var lineWidth = text.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+    private lazy var columns = TextColumns(text)
     private lazy var search = ToolFindBar(text: text)
     private lazy var searchHeight = search.heightAnchor.constraint(equalToConstant: 0)
     private var resumeEdit: Bool
@@ -409,17 +390,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         text.accessibilityLabel = title
         // The nested tool bar can change height during a fold.
         text.contentInsetAdjustmentBehavior = .never
-        text.translatesAutoresizingMaskIntoConstraints = false
-        columns.contentInsetAdjustmentBehavior = .never
-        columns.scrollsToTop = false
-        columns.delaysContentTouches = false
-        columns.translatesAutoresizingMaskIntoConstraints = false
         columns.delegate = self
         view.addSubview(columns)
-        columns.addSubview(text)
         text.columns = columns
-        let fit = text.widthAnchor.constraint(equalTo: columns.frameLayoutGuide.widthAnchor)
-        fit.priority = .defaultHigh
         readingStatus.textAlignment = .center
         let status = UIStackView(arrangedSubviews: [readingStatus, exportResult])
         status.axis = .vertical
@@ -456,13 +429,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             columns.topAnchor.constraint(equalTo: search.bottomAnchor),
             columns.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             columns.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            text.topAnchor.constraint(equalTo: columns.contentLayoutGuide.topAnchor),
-            text.bottomAnchor.constraint(equalTo: columns.contentLayoutGuide.bottomAnchor),
-            text.heightAnchor.constraint(equalTo: columns.frameLayoutGuide.heightAnchor),
-            text.leadingAnchor.constraint(equalTo: columns.contentLayoutGuide.leadingAnchor),
-            text.trailingAnchor.constraint(equalTo: columns.contentLayoutGuide.trailingAnchor),
-            text.widthAnchor.constraint(greaterThanOrEqualTo: columns.frameLayoutGuide.widthAnchor),
-            lineWidth, fit,
             text.keyboardConstraint(in: view),
         ])
         text.isEditable = false
@@ -1111,14 +1077,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     @objc private func updateFormatting() { format(delayed: false) }
 
-    private func sizeColumns(_ code: CGFloat) {
-        let width = code == 0 ? 0 : code + text.lineMargins
-        guard width != lineWidth.constant else { return }
-        lineWidth.constant = width
-        view.layoutIfNeeded()
-        if width == 0 { columns.contentOffset = .zero }
-    }
-
     private func format(delayed: Bool) {
         render?.cancel()
         render = Task { [weak self] in
@@ -1156,7 +1114,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let (styled, starts) = await WorkspaceDocument.format(
             source, markdown: markdown, indexed: indexed, language: language, font: font,
             sizes: sizes, category: category, width: available)
-        let codeWidth = markdown || ReadingPreferences().wrapsCode ? 0 : await WorkspaceDocument.codeWidth(source, font: font)
+        let codeWidth = markdown || ReadingPreferences().wrapsCode ? 0 : await TextColumns.codeWidth(source, font: font)
         guard !Task.isCancelled, text.markedTextRange == nil else { return }
         if let next {
             guard edit == nil, !saving, !openingEditor else { return }
@@ -1180,7 +1138,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             if styled.length == 0 { self.text.font = font }
             self.text.showLines(starts, font: font)
-            self.sizeColumns(codeWidth)
+            self.columns.fit(codeWidth, margins: self.text.lineMargins)
         }
         if let target = line.flatMap({ file?.range(ofLine: $0) }) {
             line = nil
@@ -1261,14 +1219,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 let (styled, starts) = await WorkspaceDocument.format(
                     recovered.text, markdown: false, indexed: false, language: copyLanguage ?? ext,
                     font: font, sizes: sizes, category: category, width: max(1, width))
-                let codeWidth = ReadingPreferences().wrapsCode ? 0 : await WorkspaceDocument.codeWidth(recovered.text, font: font)
+                let codeWidth = ReadingPreferences().wrapsCode ? 0 : await TextColumns.codeWidth(recovered.text, font: font)
                 let offline = await files.rpc.connectedSocketID == nil
                 guard viewIfLoaded?.window != nil, presentedViewController == nil, request == nil else { return }
                 document = nil
                 text.attributedText = styled
                 if styled.length == 0 { text.font = font }
                 text.showLines(starts, font: font)
-                sizeColumns(codeWidth)
+                columns.fit(codeWidth, margins: text.lineMargins)
                 beginEditing(recovered, offline: offline)
                 refreshNotice = true
                 checkForChanges()

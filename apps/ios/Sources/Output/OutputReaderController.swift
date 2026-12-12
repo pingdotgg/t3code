@@ -133,6 +133,9 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
         // show its start and let the reader scroll through the rest.
         let span = first.union(caretRect(for: match.end))
         let rect = span.height <= page.height ? span : first
+        if target.distance == nil, let columns = superview as? TextColumns {
+            columns.reveal(rect.width <= columns.bounds.width ? rect : caretRect(for: match.start))
+        }
         let top = -adjustedContentInset.top
         // After rewrapping, the estimated document can end above the last match.
         let height = max(contentSize.height, rect.maxY + textContainerInset.bottom)
@@ -266,7 +269,8 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
 class OutputReaderController: UIViewController, UITextViewDelegate {
     let text = ToolOutputTextView(frame: .zero, textContainer: nil)
     private(set) lazy var find = ToolFindBar(text: text)
-    private lazy var outputTop = text.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
+    var viewport: UIScrollView { text }
+    private lazy var outputTop = viewport.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
 
     override func loadView() {
         text.backgroundColor = .appBackground
@@ -281,18 +285,18 @@ class OutputReaderController: UIViewController, UITextViewDelegate {
         text.font = outputFont
         view = UIView()
         view.backgroundColor = .appBackground
-        view.addSubview(text)
+        view.addSubview(viewport)
         view.addSubview(find)
         text.searchBar = find
-        text.translatesAutoresizingMaskIntoConstraints = false
+        viewport.translatesAutoresizingMaskIntoConstraints = false
         // Before the view joins a window, the keyboard guide has no position.
-        let fill = text.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+        let fill = viewport.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         fill.priority = .defaultLow
         NSLayoutConstraint.activate([
             outputTop, fill,
-            text.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            text.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            text.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+            viewport.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            viewport.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
     }
 

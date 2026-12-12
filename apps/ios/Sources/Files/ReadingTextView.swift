@@ -19,6 +19,73 @@ class CodeColumns: UIScrollView {
     }
 }
 
+// Let UITextView own vertical movement, keyboard handling and text selection.
+// Only its enclosing view moves sideways, so a fold cannot reset TextKit's width.
+final class TextColumns: CodeColumns {
+    private let minimum: NSLayoutConstraint
+
+    init(_ text: UITextView) {
+        minimum = text.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        super.init(frame: .zero)
+        scrollsToTop = false
+        delaysContentTouches = false
+        contentInsetAdjustmentBehavior = .never
+        translatesAutoresizingMaskIntoConstraints = false
+        text.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(text)
+        let fit = text.widthAnchor.constraint(equalTo: frameLayoutGuide.widthAnchor)
+        fit.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            text.topAnchor.constraint(equalTo: contentLayoutGuide.topAnchor),
+            text.bottomAnchor.constraint(equalTo: contentLayoutGuide.bottomAnchor),
+            text.heightAnchor.constraint(equalTo: frameLayoutGuide.heightAnchor),
+            text.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor),
+            text.trailingAnchor.constraint(equalTo: contentLayoutGuide.trailingAnchor),
+            text.widthAnchor.constraint(greaterThanOrEqualTo: frameLayoutGuide.widthAnchor),
+            minimum, fit,
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func fit(_ code: CGFloat, margins: CGFloat) {
+        let width = code == 0 ? 0 : code + margins
+        guard width != minimum.constant else { return }
+        minimum.constant = width
+        superview?.layoutIfNeeded()
+        if width == 0 { contentOffset = .zero }
+    }
+
+    func reveal(_ rect: CGRect, gutter: CGFloat = 0) {
+        guard !isTracking, !isDecelerating, bounds.width > gutter, bounds.width < contentSize.width else { return }
+        let x: CGFloat
+        if rect.minX < bounds.minX + gutter + 4 { x = rect.minX - gutter - 12 }
+        else if rect.maxX > bounds.maxX - 4 { x = rect.maxX - bounds.width + 12 }
+        else { return }
+        let offset = max(0, min(contentSize.width - bounds.width, x))
+        if abs(contentOffset.x - offset) > 0.5 { contentOffset.x = offset }
+    }
+
+    // Estimate monospaced cells without asking TextKit to lay out the entire file.
+    // Reserve two cells for characters such as CJK ideographs and emoji.
+    @concurrent static func codeWidth(_ source: String, font: UIFont) async -> CGFloat {
+        let column = ("0" as NSString).size(withAttributes: [.font: font]).width
+        let limit = Int(CodeColumns.maximumWidth / column)
+        var longest = 0, current = 0
+        for byte in source.utf8 {
+            switch byte {
+            case 10, 13: longest = max(longest, current); current = 0
+            case 9: current += 4 - current % 4
+            case 128...191: continue
+            case 224...255: current += 2
+            default: current += 1
+            }
+            if current >= limit { return CodeColumns.maximumWidth }
+        }
+        return ceil(CGFloat(max(longest, current) + 1) * column)
+    }
+}
+
 final class PlainReadingTextView: UITextView {
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)

@@ -23,7 +23,7 @@ final class SourceKeys: UIScrollView {
         var config = UIButton.Configuration.plain()
         config.imagePadding = 8
         resume = UIButton(configuration: config, primaryAction: editor.showKeyboard)
-        let viewport = editor.columns ?? editor
+        let viewport: UIScrollView = editor.columns ?? editor
         bottom = viewport.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor)
         super.init(frame: .zero)
         isHidden = true

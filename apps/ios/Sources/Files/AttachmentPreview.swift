@@ -243,7 +243,10 @@ final class LocalAsset: Sendable {
     }
 
     var prefersText: Bool {
-        if tableFormat != nil { return true }
+        tableFormat != nil || Self.prefersText(type)
+    }
+
+    static func prefersText(_ type: UTType?) -> Bool {
         guard let type else { return false }
         return type.conforms(to: .plainText) || type.conforms(to: .json) || type.conforms(to: .yaml)
     }
@@ -358,9 +361,51 @@ private final class AttachmentTable: UIViewController {
     }
 }
 
+private final class AttachmentTextReader: OutputReaderController {
+    private lazy var columns = TextColumns(text)
+    override var viewport: UIScrollView { columns }
+    private var sizing: Task<Void, Never>?
+
+    deinit { sizing?.cancel() }
+
+    func show(_ contents: String, controls: UINavigationItem) {
+        display(contents)
+        let search = searchButton
+        find.onVisibilityChange = { [weak search] visible in search?.isHidden = visible }
+        controls.rightBarButtonItems = (controls.rightBarButtonItems ?? []) + [search]
+        controls.titleMenuProvider = { _ in UIMenu(children: [ReadingPreferences.wrappingAction]) }
+        columns.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(updateWrapping),
+                                               name: ReadingPreferences.wrappingChanged, object: nil)
+        updateWrapping()
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        columns.navigation = navigationController
+    }
+
+    override func updateFont() {
+        super.updateFont()
+        updateWrapping()
+    }
+
+    @objc private func updateWrapping() {
+        sizing?.cancel()
+        let wraps = ReadingPreferences().wrapsCode
+        let font = outputFont
+        sizing = Task { [weak self, source = text.searchSource] in
+            let width = wraps ? 0 : await TextColumns.codeWidth(source, font: font)
+            guard let self, !Task.isCancelled else { return }
+            let margin = text.textContainerInset.left + text.textContainerInset.right + 2 * text.textContainer.lineFragmentPadding
+            text.preservingReadingPosition { self.columns.fit(width, margins: margin) }
+        }
+    }
+}
+
 final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private let download: @Sendable () async throws -> LocalAsset
-    private let prefersTable: Bool
+    private let textDocument: Bool
     fileprivate var downloadForSharing: (@Sendable () async throws -> LocalAsset)?
     private var asset: LocalAsset?
     private var machine: String?
@@ -374,7 +419,9 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
 
     init(name: String, mime: String? = nil, download: @escaping @Sendable () async throws -> LocalAsset) {
         self.download = download
-        prefersTable = LocalAsset.TableFormat(name: name, mime: mime) != nil
+        let ext = (LocalAsset.filename(name, mime: mime) as NSString).pathExtension.lowercased()
+        textDocument = LocalAsset.TableFormat(name: name, mime: mime) != nil
+            || LocalAsset.prefersText(UTType(filenameExtension: ext)) || LocalAsset.typeScriptExtensions.contains(ext)
         super.init(nibName: nil, bundle: nil)
         title = name
     }
@@ -388,7 +435,7 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
         self.machine = machine
         let tools = source.navigationController as? ThreadTools
         let chat = source as? ChatController ?? tools?.activeSource
-        let document = archive != nil || downloadForSharing != nil || prefersTable || rpc == nil
+        let document = archive != nil || downloadForSharing != nil || textDocument || rpc == nil
         if let machine, let title { navigationItem.setTitle(title, machine: machine) }
         if let chat, rpc == nil || rpc === chat.rpc {
             insert = chat.composer.archiveInsertion()
@@ -509,12 +556,9 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                         showTable(contents, format: format)
                         return
                     }
-                    let reader = OutputReaderController()
+                    let reader = AttachmentTextReader()
                     embed(reader)
-                    reader.display(contents)
-                    let search = reader.searchButton
-                    reader.find.onVisibilityChange = { [weak search] visible in search?.isHidden = visible }
-                    navigationItem.rightBarButtonItems?.append(search)
+                    reader.show(contents, controls: navigationItem)
                 } else {
                     var state = UIContentUnavailableConfiguration.empty()
                     state.text = reason == nil ? String(localized: "No preview available") : String(localized: "Can’t browse this ZIP")
@@ -557,11 +601,8 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
         embed(page)
         let source = UIAction(title: String(localized: "Show Source"), image: UIImage(systemName: "doc.text")) { [weak self] _ in
             guard let self else { return }
-            let reader = OutputReaderController()
-            reader.display(contents)
-            let search = reader.searchButton
-            reader.find.onVisibilityChange = { [weak search] visible in search?.isHidden = visible }
-            reader.navigationItem.rightBarButtonItem = search
+            let reader = AttachmentTextReader()
+            reader.show(contents, controls: reader.navigationItem)
             if let machine, let title { reader.navigationItem.setTitle(title, machine: machine) }
             else { reader.title = title }
             navigationController?.pushViewController(reader, animated: true)
