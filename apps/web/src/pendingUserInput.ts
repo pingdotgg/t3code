@@ -13,6 +13,7 @@ import {
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   buildPendingUserInputAnswers,
+  countAnsweredPendingUserInputQuestions,
   normalizeSelectedOptionValues,
   resolvePendingUserInputAnswer,
   type PendingUserInputAnswer,
@@ -131,17 +132,6 @@ export function withdrawDisplacedCustomAnswerFromPrompt(
   if (before.length === 0) return after;
   if (!before.endsWith(DISPLACED_ANSWER_SEPARATOR)) return prompt;
   return after.length === 0 ? before.slice(0, -DISPLACED_ANSWER_SEPARATOR.length) : before + after;
-}
-
-function countAnsweredPendingUserInputQuestions(
-  questions: ReadonlyArray<UserInputQuestion>,
-  draftAnswers: Record<string, PendingUserInputDraftAnswer>,
-): number {
-  return questions.reduce((count, question) => {
-    return resolvePendingUserInputAnswer(question, draftAnswers[question.id]) !== null
-      ? count + 1
-      : count;
-  }, 0);
 }
 
 export function derivePendingUserInputProgress<Q extends UserInputQuestion>(
