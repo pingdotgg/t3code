@@ -439,6 +439,29 @@ describe("ThreadView", () => {
     }),
   );
 
+  it.effect(
+    "a pop-out opens a side chat in the main window and toggles its own panels, as apps/web (#51939)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(ThreadView, { ...props, inPopout: true });
+        const sideChat = ThreadId.make("thread-side-1");
+        s.loaded("worktreeSetup", null)
+          .keepPending("config")
+          .keepPending("serverOrigin")
+          .keepPending("settings")
+          .loaded("thread", snapshot([["m-1", "hello"]]))
+          .loaded("childInputs", [])
+          .send(ThreadViewMessage.PressedSideChat({ threadId: sideChat }))
+          .emitted(ThreadViewEvents.RequestedOpenThread({ threadId: sideChat }))
+          .send(ThreadViewMessage.PressedToggleDiff())
+          .emitted(
+            ThreadViewEvents.RequestedToggleDiffPanel({
+              ask: PanelAsk.ToggleDiff({ show: true }),
+            }),
+          );
+      }),
+  );
+
   it.effect("settles through App so the next thread opens, as apps/web's title menu", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);

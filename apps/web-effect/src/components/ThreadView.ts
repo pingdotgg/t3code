@@ -426,6 +426,8 @@ export const ThreadViewProps = Schema.Struct({
   onScreen: Schema.optional(Schema.Boolean),
   /** This environment's threads open in their own windows, for the right panel's side chats. */
   poppedOutThreads: Schema.optional(Schema.Array(ThreadId)),
+  /** The view is the thread's pop-out window, whose panel shows no other conversation. */
+  inPopout: Schema.optional(Schema.Boolean),
   /**
    * apps/web's composer context strip on a started thread, for a thread in a project. `machine`
    * names its machine when another one could run it (shouldShowEnvironmentIndicator).
@@ -3167,13 +3169,12 @@ const ThreadViewBase = Html.component({
             )
           : askPanel(cleared, ask, $.props.diffPanelOpen);
       },
-      PressedSideChat: ($, { threadId }) =>
-        askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
+      PressedSideChat: ($, { threadId }) => askSideChat($, threadId, $.props),
       StartedSideChat: ($, { threadId }) =>
-        askPanel(
+        askSideChat(
           $.model.sideChatStarting ? $.evolve({ sideChatStarting: false }) : $,
-          PanelAsk.OpenSideChat({ threadId }),
-          $.props.diffPanelOpen,
+          threadId,
+          $.props,
         ),
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
@@ -3496,6 +3497,9 @@ const ThreadViewBase = Html.component({
           ? step
           : step.emit(ThreadViewEvents.RequestedToggleDiffPanel({}));
       },
+      // apps/web's onToggleDiff: the Diff tab, or close the panel when it is in front.
+      PressedToggleDiff: ($) =>
+        askPanel($, PanelAsk.ToggleDiff({ show: !$.props.diffPanelOpen }), $.props.diffPanelOpen),
       PressedToggleTerminal: ($) =>
         $.evolve({ revealTerminalId: null }).emit(ThreadViewEvents.RequestedToggleTerminal()),
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
@@ -3604,6 +3608,17 @@ const ThreadViewBase = Html.component({
             switch (command) {
               case "threadPanel.toggle":
                 return ThreadViewMessage.ToggledDetailsCard();
+              // The main window's keys act on its own thread; a pop-out's on this one.
+              case "terminal.toggle":
+                return props.inPopout === true
+                  ? ThreadViewMessage.PressedToggleTerminal()
+                  : undefined;
+              case "rightPanel.toggle":
+                return props.inPopout === true
+                  ? ThreadViewMessage.PressedToggleDiffPanel()
+                  : undefined;
+              case "diff.toggle":
+                return props.inPopout === true ? ThreadViewMessage.PressedToggleDiff() : undefined;
               // Bindable through the user's keymap, as in apps/web; neither has a default key.
               case "thread.stop": {
                 // apps/web: an Escape binding first closes an open dialog, menu or narrow panel.
@@ -4734,6 +4749,7 @@ const ThreadViewBase = Html.component({
                   ...(h.props.poppedOutThreads === undefined
                     ? {}
                     : { poppedOutThreads: h.props.poppedOutThreads }),
+                  ...(h.props.inPopout === true ? { inPopout: true } : {}),
                   previewUrls: (h.props.scripts ?? []).flatMap((script) =>
                     script.previewUrl === undefined ? [] : [script.previewUrl],
                   ),
@@ -5231,8 +5247,19 @@ function openSideThread<R, L>(
       intent,
       panelAvailable: threadId !== step.props.threadId,
     }) === "panel"
-    ? askPanel(step, PanelAsk.OpenSideChat({ threadId }), step.props.diffPanelOpen)
+    ? askSideChat(step, threadId, step.props)
     : step.emit(ThreadViewEvents.RequestedOpenThread({ threadId }));
+}
+
+/** apps/web: a pop-out's panel takes no side chat tab, so the main window opens the chat. */
+function askSideChat<R, L>(
+  step: ThreadViewStep<R, L>,
+  threadId: ThreadId,
+  props: Pick<ThreadViewProps, "diffPanelOpen" | "inPopout">,
+) {
+  return props.inPopout === true
+    ? step.emit(ThreadViewEvents.RequestedOpenThread({ threadId }))
+    : askPanel(step, PanelAsk.OpenSideChat({ threadId }), props.diffPanelOpen);
 }
 
 function askPanel<R, L>(

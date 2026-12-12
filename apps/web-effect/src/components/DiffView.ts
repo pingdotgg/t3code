@@ -198,6 +198,11 @@ export const DiffViewProps = Schema.Struct({
   draft: Schema.optional(Schema.Boolean),
   /** This environment's threads open in their own windows, whose side chat tabs say so. */
   poppedOutThreads: Schema.optional(Schema.Array(ThreadId)),
+  /**
+   * The panel is in its thread's pop-out window, which shows one conversation: tabs of other
+   * threads stay saved for the main window, and a thread opened from here opens there.
+   */
+  inPopout: Schema.optional(Schema.Boolean),
   /** Completed turns with checkpoints, newest last, for the Turn scopes. */
   turnCount: Schema.optional(Schema.Number),
   /** Changes when the agent may have changed the workspace, so open files read again. */
@@ -734,12 +739,21 @@ const surfaceTitle = (
   }
 };
 
-const persistPanel = (props: DiffViewProps, model: Pick<DiffViewModel, "surfaces" | "activeId">) =>
-  storedPanel(props).save({
-    // A new-browser page has no server tab to come back to.
-    surfaces: model.surfaces.filter((surface) => surface.kind !== "browser-new"),
-    activeId: model.activeId,
-  });
+const isConversationSurface = (surface: Surface) =>
+  surface.kind === "thread" || surface.kind === "linked-thread";
+
+const persistPanel = (
+  props: DiffViewProps,
+  model: Pick<DiffViewModel, "surfaces" | "activeId">,
+) => {
+  // A new-browser page has no server tab to come back to.
+  const surfaces = model.surfaces.filter((surface) => surface.kind !== "browser-new");
+  const held =
+    props.inPopout === true
+      ? (Option.getOrNull(storedPanel(props).read())?.surfaces ?? []).filter(isConversationSurface)
+      : [];
+  return storedPanel(props).save({ surfaces: [...surfaces, ...held], activeId: model.activeId });
+};
 
 /** The panel's key in apps/web's right-panel store. */
 const panelKey = (props: DiffViewProps) =>
@@ -1280,6 +1294,16 @@ const sideChatSurface = (threadId: ThreadId): Surface => ({
   revealLine: 0,
 });
 
+/** apps/web: a pop-out's panel takes no side chat tab; the main window opens the chat. */
+const openSideChat = ($: Update, threadId: ThreadId) =>
+  $.props.inPopout === true
+    ? $.emit(
+        DiffViewEvents.RequestedOpenThread({
+          thread: { environmentId: $.props.environmentId, threadId },
+        }),
+      )
+    : openSurface($, sideChatSurface(threadId));
+
 const SurfacePanel = Html.ref("DiffView.surface", "div");
 /** The empty panel's launcher, focused like a tab when the last one closes. */
 const LAUNCHER_ID = "launcher";
@@ -1476,7 +1500,9 @@ export const DiffViewNoDeps = Html.component({
         scopedThreadKey({ environmentId: $.props.environmentId, threadId: $.props.threadId }),
       );
     // Earlier builds could save a tab twice, which stops the panel drawing.
-    const deduped = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id);
+    const deduped = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id).filter(
+      (surface) => $.props.inPopout !== true || !isConversationSurface(surface),
+    );
     // One preview tab at most: the active one, else the first.
     const previewId =
       deduped.find((surface) => surface.id === stored?.activeId && isPreviewFile(surface))?.id ??
@@ -1665,7 +1691,7 @@ export const DiffViewNoDeps = Html.component({
     },
     ChangedSideChatsSupported: ($, { supported }) => $.evolve({ sideChatsSupported: supported }),
     SucceededStartSideChat: ($, { threadId }) =>
-      openSurface($, sideChatSurface(threadId)).evolve({ sideChatStarting: false }),
+      openSideChat($, threadId).evolve({ sideChatStarting: false }),
     FailedStartSideChat: ($, { message }) =>
       $.evolve({ sideChatStarting: false, panelError: message }),
     ChangedSideChatTab: ($, { id, title, state, used }) =>
@@ -1844,9 +1870,18 @@ export const DiffViewNoDeps = Html.component({
           return step;
       }
     },
-    RequestedOpenSideChat: ($, { threadId }) => openSurface($, sideChatSurface(threadId)),
+    RequestedOpenSideChat: ($, { threadId }) => openSideChat($, threadId),
     // apps/web openLinkedThread: a later open may know the title an earlier one did not.
     RequestedOpenLinkedThread: ($, { target }) => {
+      if ($.props.inPopout === true) {
+        return $.run(
+          linkedThreadRoute({
+            viaEnvironmentId: target.viaEnvironmentId,
+            environmentId: target.environmentId,
+            path: target.threadId,
+          }),
+        );
+      }
       const existing = $.model.surfaces.find(
         (entry) => entry.id === linkedThreadSurface(target).id,
       );

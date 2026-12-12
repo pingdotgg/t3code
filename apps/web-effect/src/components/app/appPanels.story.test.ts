@@ -16,11 +16,9 @@ import {
   SidebarOpenPreference,
   TerminalStore,
 } from "./appCommands.ts";
-import { AppMessage, PageAsk } from "./appSchema.ts";
+import { AppMessage } from "./appSchema.ts";
 import { RevealDesktopWindow } from "./threadPopout.ts";
-import { ThreadAsk } from "../thread/messages.ts";
-import { PanelAsk } from "../panel/panelRequest.ts";
-import { emptyStore, withRightPanelOpen } from "./appState.ts";
+import { emptyStore, withRightPanelOpen, withTerminalOpen } from "./appState.ts";
 import { QueueAgentDevice } from "../device/agentOpenedDevices.ts";
 
 const thread = { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") };
@@ -281,25 +279,28 @@ describe("App thread pop-outs", () => {
     }),
   );
 
-  it.effect("a panel opened in the pop-out returns the thread to the main window with it", () =>
+  it.effect("a pop-out opens its own right panel and terminal, as apps/web (#51939)", () =>
     Effect.gen(function* () {
       const s = yield* appStory({
         rightPanel: emptyStore("rightPanel"),
         terminal: emptyStore("terminal"),
       });
       s.send(AppMessage.RequestedThreadPopout({ thread, open: true }));
-      const ask = ThreadAsk.Panel({ ask: PanelAsk.OpenChanges() });
-      s.send(AppMessage.ReturnedThreadFromPopout({ thread, open: "panel", ask }));
-      assert.deepStrictEqual(s.model.threadPopouts, []);
-      assert.deepStrictEqual(s.model.request?.ask, PageAsk.Thread({ threadKey: key, ask }));
-      const opened = RightPanelStore.set(withRightPanelOpen(emptyStore("rightPanel"), key, true));
-      const main = RevealDesktopWindow.make({ name: null });
-      s.resolve(opened, Component.noop).resolve(main, Component.noop);
-      const pushed = s.pending.find(({ command }) => command.name === "effect/ui/Router/Push");
-      assert.deepStrictEqual(pushed?.command.args, {
-        route: AppRoute.EnvironmentThread({ params: thread }),
-      });
-      s.resolve(Router.Push, "navigated");
+      s.send(AppMessage.RequestedPopoutPanel({ thread, panel: "right" }));
+      s.expectExact(
+        RightPanelStore.set(withRightPanelOpen(emptyStore("rightPanel"), key, true)),
+      ).resolve(
+        RightPanelStore.set(withRightPanelOpen(emptyStore("rightPanel"), key, true)),
+        Component.noop,
+      );
+      s.send(AppMessage.RequestedPopoutPanel({ thread, panel: "terminal", open: true }));
+      s.expectExact(TerminalStore.set(withTerminalOpen(emptyStore("terminal"), key, true))).resolve(
+        TerminalStore.set(withTerminalOpen(emptyStore("terminal"), key, true)),
+        Component.noop,
+      );
+      // The thread stays in its window: no route change and no main window raise.
+      assert.deepStrictEqual(s.model.threadPopouts, [{ thread, name: null }]);
+      assert.isUndefined(s.pending.find(({ command }) => command.name === "effect/ui/Router/Push"));
     }),
   );
 });

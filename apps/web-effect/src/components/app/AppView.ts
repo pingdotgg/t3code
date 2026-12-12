@@ -62,7 +62,6 @@ import {
   type PoppedOutThreadAction,
   PoppedOutThreadState,
 } from "../thread/PoppedOutThreadState.ts";
-import { ThreadAsk } from "../thread/messages.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import {
   activeThreadOf,
@@ -633,6 +632,19 @@ export function AppView(
           : null,
     };
   };
+  // apps/web: the pop-out draws its thread's right panel and terminal drawer, whatever the
+  // main window shows.
+  const popoutViewPropsOf = (ref: ScopedThreadRef): ThreadViewProps => {
+    const key = scopedThreadKey(ref);
+    return {
+      ...threadViewPropsOf(ref),
+      diffPanelOpen: rightPanelOpenIn(model.panels, key),
+      diffPanelMounted: rightPanelOpenedIn(model.panels, key),
+      terminalOpen: terminalOpenIn(model.panels, key),
+      terminalMounted: terminalOpenedIn(model.panels, key),
+      inPopout: true,
+    };
+  };
   const threadViewMessageOf = (ref: ScopedThreadRef, event: ThreadViewEvents) => {
     const refProject = threadContextOf(model, ref).project;
     switch (event._tag) {
@@ -732,25 +744,12 @@ export function AppView(
       case "Emitted": {
         const event = result.event;
         switch (event._tag) {
-          // A panel the thread offers on its own waits for the main window.
           case "RequestedToggleDiffPanel":
-            return event.proactive === true
-              ? Component.noop
-              : AppMessage.ReturnedThreadFromPopout({
-                  thread: ref,
-                  open: "panel",
-                  ...(event.ask === undefined ? {} : { ask: ThreadAsk.Panel({ ask: event.ask }) }),
-                });
+            return AppMessage.RequestedPopoutPanel({ thread: ref, panel: "right" });
           case "RequestedToggleTerminal":
-            return AppMessage.ReturnedThreadFromPopout({ thread: ref, open: "terminal" });
+            return AppMessage.RequestedPopoutPanel({ thread: ref, panel: "terminal" });
           case "RequestedOpenTerminal":
-            return AppMessage.ReturnedThreadFromPopout({
-              thread: ref,
-              open: "terminal",
-              ...(event.terminalId === undefined
-                ? {}
-                : { ask: ThreadAsk.RevealTerminal({ terminalId: event.terminalId }) }),
-            });
+            return AppMessage.RequestedPopoutPanel({ thread: ref, panel: "terminal", open: true });
           default:
             return threadViewMessageOf(ref, event) ?? Component.noop;
         }
@@ -1036,14 +1035,7 @@ export function AppView(
             .attr("hidden", "")
             .onMount(
               ThreadPopoutWindow({
-                // The right panel and the terminal drawer stay in the main window.
-                view: {
-                  ...threadViewPropsOf(item.thread),
-                  diffPanelOpen: false,
-                  diffPanelMounted: false,
-                  terminalOpen: false,
-                  terminalMounted: false,
-                },
+                view: popoutViewPropsOf(item.thread),
                 primary: item.thread.environmentId === primaryId,
                 locale: model.locale,
               }).pipe(Mount.map((result) => threadPopoutMessageOf(item.thread, result))),

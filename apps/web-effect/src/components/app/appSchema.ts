@@ -285,13 +285,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The user closed the thread's window, or it never opened. */
   ClosedThreadPopout: { thread: ScopedThreadRef },
   /**
-   * The pop-out opened its right panel (`ask` says for what) or terminal drawer, which only the main
-   * window draws: the thread returns there with it open.
+   * A thread pop-out toggled its own right panel or terminal drawer, or with `open` opened it. The
+   * main window's thread is not this one.
    */
-  ReturnedThreadFromPopout: {
+  RequestedPopoutPanel: {
     thread: ScopedThreadRef,
-    open: Schema.Literals(["panel", "terminal"]),
-    ask: Schema.optional(ThreadAsk),
+    panel: Schema.Literals(["right", "terminal"]),
+    open: Schema.optional(Schema.Boolean),
   },
   /** The palette's "New group…": the sidebar's group dialog opens for the thread. */
   RequestedAddThreadToGroup: { thread: ScopedThreadRef },

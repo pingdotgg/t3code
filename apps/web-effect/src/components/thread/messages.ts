@@ -336,6 +336,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedHeaderButtonWhileRenaming: {},
   PressedToggleDiffPanel: {},
   PressedToggleTerminal: {},
+  PressedToggleDiff: {},
   FailedAction: { message: Schema.String },
   /** `editor.openFavorite` (⌘O): the details card's Open-in button acts, as apps/web's does. */
   /** The details card opened a server's preview: the right panel shows it. */

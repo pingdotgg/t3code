@@ -210,8 +210,15 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
         key: name,
         onEmit: (event) => Queue.offerUnsafe(queue, ThreadPopoutResult.Emitted({ event })),
       });
+      let seq = args.view.request?.seq;
       yield* Effect.forkScoped(
-        Stream.runForEach(changes, (next) => Effect.sync(() => root.setProps(next))),
+        Stream.runForEach(changes, (next) => {
+          const asked = next.view.request != null && next.view.request.seq !== seq;
+          seq = next.view.request?.seq;
+          root.setProps(next);
+          // What the main window asks of this thread, such as a file to open, shows here.
+          return asked && !child.document.hasFocus() ? shell.revealThreadPopout(name) : Effect.void;
+        }),
       );
       Queue.offerUnsafe(queue, ThreadPopoutResult.Opened({ name }));
     }),

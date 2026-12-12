@@ -1196,24 +1196,25 @@ export const AppNoDeps = Html.component({
           : $.evolve({
               threadPopouts: (list) => list.filter((item) => !sameThreadRef(item.thread, thread)),
             }),
-      // apps/web's returnToMainWindow: the right panel and the terminal drawer belong to the main
-      // window's view of the thread.
-      ReturnedThreadFromPopout: ($, { thread, open, ask: threadAsk }) => {
+      // apps/web: a pop-out draws the thread's right panel and terminal drawer itself.
+      RequestedPopoutPanel: ($, { thread, panel, open }) => {
         const key = scopedThreadKey(thread);
-        return $.evolve({
-          threadPopouts: (list) => list.filter((item) => !sameThreadRef(item.thread, thread)),
-          commandPaletteOpen: false,
-          lastActiveThread: thread,
-          ...(threadAsk === undefined
-            ? {}
-            : ask($.model, PageAsk.Thread({ threadKey: key, ask: threadAsk }))),
-        }).run(
-          open === "panel"
-            ? RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true))
-            : TerminalStore.set(withTerminalOpen($.reads.terminalStore, key, true)),
-          RevealDesktopWindow.make({ name: null }),
-          Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
-        );
+        const stores = panelStoresOf($.reads);
+        return panel === "right"
+          ? $.run(
+              RightPanelStore.set(
+                withRightPanelOpen(
+                  $.reads.rightPanelStore,
+                  key,
+                  open ?? !rightPanelOpenIn(stores, key),
+                ),
+              ),
+            )
+          : $.run(
+              TerminalStore.set(
+                withTerminalOpen($.reads.terminalStore, key, open ?? !terminalOpenIn(stores, key)),
+              ),
+            );
       },
       RequestedAddThreadToGroup: ($, { thread }) =>
         $.evolve({

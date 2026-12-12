@@ -743,3 +743,52 @@ it("a pull request opened on Guide keeps the tab it was left on, as apps/web's d
     .send(DiffViewMessage.ChangedPullRequestTab({ id, tab: "summary" }));
   assert.strictEqual(tabOf(), "summary");
 });
+
+it("a pop-out's panel hides other conversations' tabs, keeps them saved, and opens a side chat in the main window, as apps/web (#51939)", () => {
+  const sideChat = ThreadId.make("thread-side-1");
+  const stored = {
+    surfaces: [
+      { id: "diff", kind: "diff", path: "", revealLine: 0 },
+      { id: `thread:${sideChat}`, kind: "thread", path: sideChat, revealLine: 0 },
+    ],
+    activeId: `thread:${sideChat}`,
+  };
+  const values = new Map([[`t3code.effect.rightPanel.${props.threadId}`, JSON.stringify(stored)]]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  try {
+    const s = Story.start(DiffViewNoDeps, { ...props, inPopout: true })
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .keepPending("config")
+      .keepPending("diffContext");
+    assert.deepStrictEqual(
+      s.current.model.surfaces.map((surface) => surface.id),
+      ["diff"],
+    );
+    assert.strictEqual(s.current.model.activeId, "diff");
+    s.send(DiffViewMessage.PickedAddSurface({ kind: "files" }));
+    // The side chat's tab waits in the saved panel for the thread to return.
+    assert.deepInclude(pendingOf(s), {
+      name: "PersistStoredValue",
+      args: {
+        key: `t3code.effect.rightPanel.${props.threadId}`,
+        value: JSON.stringify({
+          surfaces: [
+            { id: "diff", kind: "diff", path: "", revealLine: 0 },
+            { id: "files", kind: "files", path: "", revealLine: 0 },
+            stored.surfaces[1],
+          ],
+          activeId: "files",
+        }),
+      },
+    });
+    s.resolve(PersistStoredValue, Component.noop).resolve(FocusSurface, true);
+    const other = ThreadId.make("thread-side-2");
+    s.send(DiffViewMessage.RequestedOpenSideChat({ threadId: other })).emitted(
+      DiffViewEvents.RequestedOpenThread({
+        thread: { environmentId: props.environmentId, threadId: other },
+      }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
