@@ -276,6 +276,18 @@ export class FilesApi extends Context.Service<
        */
       readonly download?: boolean | undefined;
     }) => Effect.Effect<string, FilesRequestError>;
+    /**
+     * apps/web's WorkspaceImagePreview URL: a thread's image is host-only, and comes with the
+     * file's revision, which changes only when the file does.
+     */
+    readonly createImageUrl: (input: {
+      readonly threadId: ThreadId | null;
+      readonly cwd: string;
+      readonly relativePath: string;
+    }) => Effect.Effect<
+      { readonly url: string; readonly fileRevision: string | null },
+      FilesRequestError
+    >;
     /** Checkpoint diff between two turn counts of a thread. */
     readonly getTurnDiff: (input: {
       readonly threadId: ThreadId;
@@ -650,6 +662,28 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const createImageUrl: FilesApi["Service"]["createImageUrl"] = Effect.fn(
+    "FilesApi.createImageUrl",
+  )(function* ({ threadId, cwd, relativePath }) {
+    const result = yield* request("createFileUrl", relativePath, (c) =>
+      c[WS_METHODS.assetsCreateUrl]({
+        resource:
+          threadId === null
+            ? { _tag: "draft-workspace-file", cwd, path: relativePath }
+            : { _tag: "media-file", threadId, path: relativePath, hostOnly: true },
+      }),
+    );
+    const url = yield* rpc
+      .resolveUrl(result.relativeUrl)
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new FilesRequestError({ operation: "createFileUrl", target: relativePath, cause }),
+        ),
+      );
+    return { url, fileRevision: result.fileRevision ?? null };
+  });
+
   // apps/web's terminal attach: each new session or dropped stream attaches again from the last
   // output this viewer drew, so the server sends only what came after it.
   const terminalAttach: FilesApi["Service"]["terminalAttach"] = ({
@@ -799,6 +833,7 @@ const make = Effect.gen(function* () {
     listBranchCommits,
     writeFile,
     createFileUrl,
+    createImageUrl,
     getTurnDiff,
     listFolders,
     taskFolder,

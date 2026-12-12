@@ -196,6 +196,8 @@ export const FilePreviewModel = Schema.Struct({
   explorerWidth: Schema.Number,
   /** The workspace revision this tab last read the file at. */
   readRevision: Schema.NullOr(Schema.String),
+  /** The shown image's file revision: a new one reloads it, the same one keeps it loaded. */
+  imageRevision: Schema.NullOr(Schema.String),
   /** Bumped by each Cmd/Ctrl+F the rendered Markdown takes, which opens its find. */
   findRequest: Schema.Number,
 });
@@ -205,6 +207,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   ReadFileContents: {},
   ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
   SucceededCreateFileUrl: { url: Schema.String },
+  SucceededCreateImageUrl: { url: Schema.String, fileRevision: Schema.NullOr(Schema.String) },
   FailedCreateFileUrl: { message: Schema.String },
   PressedRetry: {},
   ToggledWrap: {},
@@ -353,6 +356,27 @@ export class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/Cr
         files.createFileUrl(input).pipe(
           Effect.match({
             onSuccess: (url) => FilePreviewMessage.SucceededCreateFileUrl({ url }),
+            onFailure: (error) =>
+              FilePreviewMessage.FailedCreateFileUrl({ message: FilesApi.filesErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class CreateImageUrl extends Command.Service<CreateImageUrl>()("t3/files/CreateImageUrl", {
+  args: { threadId: Schema.NullOr(ThreadId), cwd: Schema.String, relativePath: Schema.String },
+  success: FilePreviewMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi.FilesApi;
+      return (input) =>
+        files.createImageUrl(input).pipe(
+          Effect.match({
+            onSuccess: ({ url, fileRevision }) =>
+              FilePreviewMessage.SucceededCreateImageUrl({ url, fileRevision }),
             onFailure: (error) =>
               FilePreviewMessage.FailedCreateFileUrl({ message: FilesApi.filesErrorText(error) }),
           }),
@@ -558,12 +582,20 @@ const fileArgs = (props: FilePreviewProps) => ({
 });
 
 /** Media previews read a signed URL; text reads the file through its query. */
-const createMediaUrl = (props: FilePreviewProps) =>
-  CreateFileUrl.make({
-    threadId: urlThreadId(props),
-    cwd: props.cwd,
-    relativePath: props.relativePath,
-  });
+const createMediaUrl = (props: FilePreviewProps) => {
+  const args = { threadId: urlThreadId(props), cwd: props.cwd, relativePath: props.relativePath };
+  return previewKindOf(props.relativePath) === "image"
+    ? CreateImageUrl.make(args)
+    : CreateFileUrl.make(args);
+};
+
+/** apps/web's image revision suffix, so the browser cannot reuse a replaced file's bytes. */
+const revisionedImageUrl = (url: string, fileRevision: string | null, workspace: string | null) => {
+  const revision = fileRevision ?? workspace;
+  if (revision === null) return url;
+  const name = fileRevision === null ? "workspace-revision" : "file-revision";
+  return `${url}${url.includes("?") ? "&" : "?"}${name}=${encodeURIComponent(revision)}`;
+};
 
 /** The file's text, or the last read while a newer one loads. */
 const fileOf = (result: AsyncResult.AsyncResult<FilesApi.WorkspaceFileContents, unknown>) =>
@@ -817,6 +849,7 @@ export const FilePreviewNoDeps = Html.component({
       tooltip: null,
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
       readRevision: $.props.workspaceRevision ?? null,
+      imageRevision: null,
       findRequest: 0,
     });
     return previewKindOf($.props.relativePath) !== "text" ||
@@ -855,12 +888,25 @@ export const FilePreviewNoDeps = Html.component({
         : step;
     },
     SucceededCreateFileUrl: ($, { url }) => $.evolve({ mediaUrl: url, urlError: null }),
+    SucceededCreateImageUrl: ($, { url, fileRevision }) =>
+      $.model.mediaUrl !== null && fileRevision !== null && fileRevision === $.model.imageRevision
+        ? $.evolve({ urlError: null })
+        : $.evolve({
+            mediaUrl: revisionedImageUrl(url, fileRevision, $.model.readRevision),
+            imageRevision: fileRevision,
+            urlError: null,
+          }),
     FailedCreateFileUrl: ($, { message }) => $.evolve({ urlError: message }),
     // apps/web's revisioned file query: the agent may have changed the workspace since the read.
+    // An image mints its URL again, and reloads only if the file changed.
     ChangedWorkspaceRevision: ($, { revision }) =>
       revision === $.model.readRevision
         ? $.model
-        : $.evolve({ readRevision: revision }).run(RereadFile.make(fileArgs($.props))),
+        : $.evolve({ readRevision: revision }).run(
+            previewKindOf($.props.relativePath) === "image"
+              ? createMediaUrl($.props)
+              : RereadFile.make(fileArgs($.props)),
+          ),
     PressedRetry: ($) =>
       previewKindOf($.props.relativePath) === "text"
         ? $.evolve({ mediaUrl: null, urlError: null }).run(
@@ -1031,7 +1077,8 @@ export const FilePreviewNoDeps = Html.component({
     PressedFindShortcut: ($) => $.evolve({ findRequest: (request) => request + 1 }),
   },
   subscriptions: ({ props, model, queries }) => [
-    previewKindOf(props.relativePath) === "text" &&
+    (previewKindOf(props.relativePath) === "text" ||
+      previewKindOf(props.relativePath) === "image") &&
       Subscription.make("workspaceRevision", [props.workspaceRevision ?? null], () =>
         Stream.make(
           FilePreviewMessage.ChangedWorkspaceRevision({
@@ -1855,7 +1902,7 @@ export const FilePreview = FilePreviewNoDeps.pipe(
       GetFileWriteAccess.layer,
     ),
   ),
-  Component.provide(CreateFileUrl.layer),
+  Component.provide(Layer.mergeAll(CreateFileUrl.layer, CreateImageUrl.layer)),
   Component.provide(
     Layer.mergeAll(RecordFileEdit.layer, ResumeFileSave.layer).pipe(
       Layer.provideMerge(FileSaves.layer),

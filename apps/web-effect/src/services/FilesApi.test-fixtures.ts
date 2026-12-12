@@ -142,6 +142,12 @@ export const layerMemory = Layer.sync(FilesApi, () => {
     createFileUrl: Effect.fn("FilesApiMemory.createFileUrl")(({ relativePath }) =>
       Effect.succeed(`/api/assets/memory/${encodeURIComponent(relativePath)}`),
     ),
+    createImageUrl: Effect.fn("FilesApiMemory.createImageUrl")(({ relativePath }) =>
+      Effect.succeed({
+        url: `/api/assets/memory/${encodeURIComponent(relativePath)}`,
+        fileRevision: null,
+      }),
+    ),
     getTurnDiff: Effect.fn("FilesApiMemory.getTurnDiff")(({ toTurnCount }) =>
       Effect.succeed({
         files: toTurnCount > 0 ? MEMORY_WORKING_TREE : [],

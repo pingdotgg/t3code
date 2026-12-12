@@ -3,10 +3,12 @@ import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import { ThreadId } from "@t3tools/contracts";
 
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
+  CreateImageUrl,
   FilePreviewEvents,
   FilePreviewMessage,
   FilePreviewNoDeps,
@@ -85,4 +87,48 @@ it.effect("an open file reads again when the agent may have changed the workspac
       .expectExact(RereadFile);
     s.resolve(RereadFile, Component.noop);
   }),
+);
+
+it.effect(
+  "an open image stays loaded across agent commands unless the file changed, as apps/web (#54097)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(FilePreviewNoDeps, {
+        environmentId: memoryEnvironmentId,
+        cwd: "/repo",
+        projectName: "repo",
+        relativePath: "diagram.png",
+        theme: "dark",
+        editor: "cursor",
+        revealLine: 0,
+        explorerOpen: false,
+        commentable: false,
+        threadId: ThreadId.make("thread-1"),
+        workspaceRevision: '["cmd-1",null]',
+      });
+      s.loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+        .loaded("remoteEditors", [])
+        .loaded("writeAccess", true)
+        .expectExact(CreateImageUrl)
+        .resolve(
+          CreateImageUrl,
+          FilePreviewMessage.SucceededCreateImageUrl({ url: "/a?sig=1", fileRevision: "rev-1" }),
+        );
+      assert.strictEqual(s.model.mediaUrl, "/a?sig=1&file-revision=rev-1");
+      s.send(FilePreviewMessage.ChangedWorkspaceRevision({ revision: '["cmd-2",null]' }))
+        .expectExact(CreateImageUrl)
+        .resolve(
+          CreateImageUrl,
+          FilePreviewMessage.SucceededCreateImageUrl({ url: "/a?sig=2", fileRevision: "rev-1" }),
+        );
+      assert.strictEqual(s.model.mediaUrl, "/a?sig=1&file-revision=rev-1");
+      s.send(FilePreviewMessage.ChangedWorkspaceRevision({ revision: '["cmd-3",null]' }))
+        .expectExact(CreateImageUrl)
+        .resolve(
+          CreateImageUrl,
+          FilePreviewMessage.SucceededCreateImageUrl({ url: "/a?sig=3", fileRevision: "rev-2" }),
+        );
+      assert.strictEqual(s.model.mediaUrl, "/a?sig=3&file-revision=rev-2");
+    }),
 );
