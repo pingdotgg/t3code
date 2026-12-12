@@ -826,6 +826,19 @@ describe("Antigravity tool results", () => {
       },
       outlives: true,
     },
+    // agy 1.5.13 keeps this call in progress until the workflow ends.
+    {
+      name: "a workflow",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_12246049103503212761",
+        status: "in_progress",
+        kind: "other",
+        title: "Run run_workflow",
+        rawInput: { Description: "Research in two phases", ScriptPath: "/workspace/research.py" },
+      },
+      outlives: true,
+    },
     {
       name: "another native tool",
       update: {
