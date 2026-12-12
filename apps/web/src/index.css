@@ -127,7 +127,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
-  --desktop-window-right-resize-inset: 0px;
+  --desktop-window-right-resize-inset: 0;
   --workspace-topbar-height: 52px;
   --workspace-controls-top: 0px;
   --workspace-titlebar-control-size: 2rem;
