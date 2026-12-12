@@ -57,7 +57,29 @@ class SettingsList: UITableViewController {
     }
 
     var sections: [Section] = [] {
-        didSet { if isViewLoaded { tableView.reloadData() } }
+        didSet {
+            guard isViewLoaded else { return }
+            tableView.reloadData()
+            if initialSearchMatch != nil, view.window != nil { revealMatch() }
+        }
+    }
+
+    var initialSearchMatch: String?
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        revealMatch()
+    }
+
+    private func revealMatch() {
+        guard let match = initialSearchMatch, !tableView.isDragging, !tableView.isDecelerating else { return }
+        for (section, group) in sections.enumerated() where !group.rows.isEmpty {
+            let row = group.rows.firstIndex { $0.title == match || $0.detail == match }
+            guard row != nil || group.title == match else { continue }
+            initialSearchMatch = nil
+            tableView.scrollToRow(at: IndexPath(row: row ?? 0, section: section), at: .middle, animated: false)
+            return
+        }
     }
 
     override func viewDidLoad() {

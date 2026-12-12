@@ -154,6 +154,12 @@ final class ReadingSettingsViewController: SettingsList {
 
     @objc func rebuild() {
         preferences = ReadingPreferences()
+        if preferences.sizes.code == nil, initialSearchMatch == String(localized: "Code size") {
+            initialSearchMatch = String(localized: "Code")
+        }
+        if preferences.terminal == nil, initialSearchMatch == String(localized: "Terminal text size") {
+            initialSearchMatch = String(localized: "Terminal")
+        }
         let follow = String(localized: "Follow text size")
         sections = [
             theme(),

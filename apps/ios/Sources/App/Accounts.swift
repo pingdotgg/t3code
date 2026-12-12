@@ -341,7 +341,8 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         tableView.deselectRow(at: path, animated: true)
         let next: UIViewController
-        switch sections[path.section].rows[path.row].page {
+        let row = sections[path.section].rows[path.row]
+        switch row.page {
         case .machine(let env): onConnected(env); return
         case .connect: openConnection(cloud: true); return
         case .link: openConnection(cloud: false); return
@@ -372,6 +373,9 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
         case .schedules:
             guard let workspace else { return }
             next = workspace.schedules()
+        }
+        if navigationItem.searchController?.searchBar.text?.isEmpty == false {
+            (next as? SettingsList)?.initialSearchMatch = row.detail
         }
         navigationController?.pushViewController(next, animated: true)
     }
