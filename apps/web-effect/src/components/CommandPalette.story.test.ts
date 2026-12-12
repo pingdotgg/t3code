@@ -38,7 +38,7 @@ describe("CommandPalette", () => {
   it.effect("arrow keys scroll the row they move to into view", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs");
+      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(CommandPaletteMessage.Ticked({ now: NOW }))
         .send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
         .expectExact(HtmlCommand.ScrollIntoView);
@@ -54,7 +54,7 @@ describe("CommandPalette", () => {
   it.effect("searches every connected environment's messages for two letters or more", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs");
+      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(
         CommandPaletteMessage.ReceivedEnvironments({
           environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
@@ -75,7 +75,7 @@ describe("CommandPalette", () => {
   it.effect("a failure after the palette closed is a toast, not a hidden error", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, { ...props, open: false });
-      s.keepPending("theme").keepPending("configs");
+      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(CommandPaletteMessage.FailedPaletteOperation({ message: "Copy failed" }));
       assert.isNull(s.model.error);
       s.sent(
@@ -102,7 +102,7 @@ describe("CommandPalette", () => {
   it.effect("a workspace move that fails after leaving its thread is a toast", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, { ...props, open: false });
-      s.keepPending("theme").keepPending("configs");
+      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(
         CommandPaletteMessage.SettledWorkspaceFolder({
           result: { _tag: "Failed", message: "Folder not found" },
@@ -124,7 +124,7 @@ describe("CommandPalette", () => {
   it.effect("focus next workspace area closes the palette before moving focus", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs");
+      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(CommandPaletteMessage.Ticked({ now: NOW })).send(
         CommandPaletteMessage.PressedItem({ paletteItemId: "action:workspace-focus:1" }),
       );
@@ -140,7 +140,7 @@ describe("CommandPalette", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* Story.make(CommandPaletteNoDeps, props);
-        s.keepPending("theme").keepPending("configs");
+        s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
         s.send(
           CommandPaletteMessage.ReceivedEnvironments({
             environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
@@ -223,7 +223,7 @@ describe("CommandPalette", () => {
     Effect.gen(function* () {
       const remote = EnvironmentId.make("devbox");
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs");
+      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(CommandPaletteMessage.Ticked({ now: NOW }))
         .send(
           CommandPaletteMessage.ReceivedPortForwards({
@@ -256,7 +256,7 @@ describe("CommandPalette", () => {
   it.effect("dragging a thread row out closes the palette, so a composer can take the drop", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs");
+      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(CommandPaletteMessage.UpdatedQuery({ value: "review" }))
         .send(CommandPaletteMessage.StartedThreadDrag())
         .emitted(CommandPaletteEvents.RequestedClose());
@@ -267,7 +267,7 @@ describe("CommandPalette", () => {
   it.effect("a session that can't read folders browses nothing, as apps/web", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs");
+      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(CommandPaletteMessage.Ticked({ now: NOW }))
         .send(
           CommandPaletteMessage.ReceivedBrowseAccess({
@@ -304,7 +304,7 @@ describe("CommandPalette", () => {
       const theirs = row(remote, "theirs", "Port the sidebar");
       const start = Effect.gen(function* () {
         const s = yield* Story.make(CommandPaletteNoDeps, { ...props, threads: [own, theirs] });
-        s.keepPending("theme").keepPending("configs");
+        s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
         s.send(
           CommandPaletteMessage.ReceivedEnvironments({
             environments: [
@@ -400,7 +400,7 @@ describe("CommandPalette", () => {
             { environmentId: remote, cut: { before: "2026-11-20T00:00:00.000Z", count: 2 } },
           ],
         });
-        s.keepPending("theme").keepPending("configs");
+        s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
         s.send(
           CommandPaletteMessage.ReceivedEnvironments({
             environments: [

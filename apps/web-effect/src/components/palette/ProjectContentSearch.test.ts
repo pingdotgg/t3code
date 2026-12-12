@@ -139,7 +139,10 @@ const props = {
 it.effect("a timed-out first scan searches again after the wait, for as long as it times out", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(CommandPaletteNoDeps, props);
-    s.keepPending("theme").keepPending("configs").keepPending("favicons");
+    s.keepPending("theme")
+      .keepPending("configs")
+      .keepPending("favicons")
+      .keepPending("finalPullRequests");
     const search = SearchProjectFiles.make({
       mode: "contents",
       cwd: "/work/bench",
