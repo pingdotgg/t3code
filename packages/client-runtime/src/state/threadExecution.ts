@@ -969,7 +969,12 @@ export function providerGoalControls(input: {
   const canClear = driver !== "antigravity";
   return {
     canClear,
-    canResume: canClear && driver !== "claudeAgent" && !input.busy && goal.status !== "complete",
+    canResume:
+      canClear &&
+      driver !== "claudeAgent" &&
+      !input.busy &&
+      goal.status !== "active" &&
+      goal.status !== "complete",
   };
 }
 

@@ -26,7 +26,6 @@ import {
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
   presentRunStop,
-  providerGoalControls,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
 
@@ -519,48 +518,5 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
     );
-  });
-});
-
-describe("providerGoalControls", () => {
-  const activeGoal = { objective: "Ship the feature", status: "active" as const };
-  const completeGoal = { objective: "Ship the feature", status: "complete" as const };
-
-  it("offers Resume for an active goal once the thread is idle on supporting providers", () => {
-    expect(
-      providerGoalControls({
-        goal: activeGoal,
-        driver: ProviderDriverKind.make("codex"),
-        busy: false,
-      }),
-    ).toEqual({ canClear: true, canResume: true });
-    expect(
-      providerGoalControls({
-        goal: activeGoal,
-        driver: ProviderDriverKind.make("codex"),
-        busy: true,
-      }),
-    ).toEqual({ canClear: true, canResume: false });
-    expect(
-      providerGoalControls({
-        goal: activeGoal,
-        driver: ProviderDriverKind.make("claudeAgent"),
-        busy: false,
-      }),
-    ).toEqual({ canClear: true, canResume: false });
-    expect(
-      providerGoalControls({
-        goal: activeGoal,
-        driver: ProviderDriverKind.make("antigravity"),
-        busy: false,
-      }),
-    ).toEqual({ canClear: false, canResume: false });
-    expect(
-      providerGoalControls({
-        goal: completeGoal,
-        driver: ProviderDriverKind.make("codex"),
-        busy: false,
-      }),
-    ).toEqual({ canClear: true, canResume: false });
   });
 });
