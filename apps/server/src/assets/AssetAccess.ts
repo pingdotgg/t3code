@@ -36,7 +36,7 @@ import {
   isProjectFaviconPath,
   PROJECT_FAVICON_FALLBACK_MARKER,
 } from "@t3tools/shared/projectFavicon";
-import { isNetworkPath } from "@t3tools/shared/path";
+import { isNetworkPath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -667,6 +667,14 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
+        // Clients treat a drive path as a host path, so one this host could not map
+        // names a file on another machine, never one under the workspace.
+        if (isWindowsDrivePath(requestedPath)) {
+          return yield* new AssetWorkspaceAssetNotFoundError({
+            resource: input.resource,
+            checkedPath: input.resource.path,
+          });
+        }
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
         }

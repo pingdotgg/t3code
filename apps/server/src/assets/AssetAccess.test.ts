@@ -1177,6 +1177,30 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
+    "does not serve a workspace file for an unmapped Windows media path",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-drive-media-" });
+        // A typed path keeps its backslashes; a `file:///C:/…` link arrives with forward slashes.
+        for (const file of ["C:\\Users\\me\\clip.mp4", "C:/Users/me/clip.mp4"]) {
+          yield* fileSystem.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(root, file), "wrong video");
+          const error = yield* issueAssetUrl({
+            resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: file },
+            workspaceRoot: root,
+            // No wslpath on PATH, as on a Linux host outside WSL.
+          }).pipe(Effect.provideService(HostProcess.Environment, { PATH: root }), Effect.flip);
+          expect(error).toMatchObject({
+            _tag: "AssetWorkspaceAssetNotFoundError",
+            checkedPath: file,
+          });
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rejects workspace files outside the authorized root", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

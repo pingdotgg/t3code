@@ -287,6 +287,33 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
+    // The Files tree sends a listed name back as is, so one shaped like a drive path must still open.
+    it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
+      "reads and writes a listed entry named like a Windows drive path",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const entries = yield* WorkspaceEntries.WorkspaceEntries;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, "C:\\notes.md", "root file");
+          yield* writeTextFile(cwd, "C:/sub/notes.md", "nested file");
+          const listed = (yield* entries.list({ cwd })).entries.flatMap((entry) =>
+            entry.kind === "file" ? [entry.path] : [],
+          );
+          expect(listed.toSorted()).toEqual(["C:/sub/notes.md", "C:\\notes.md"]);
+          for (const relativePath of listed) {
+            // No wslpath on PATH, as on a Linux host outside WSL.
+            const withoutWslpath = Effect.provideService(HostProcess.Environment, { PATH: cwd });
+            const read = yield* service.readFile({ cwd, relativePath }).pipe(withoutWslpath);
+            expect(read.contents).toMatch(/ file$/);
+            yield* service.writeFile({ cwd, relativePath, contents: "edited" });
+            expect(
+              (yield* service.readFile({ cwd, relativePath }).pipe(withoutWslpath)).contents,
+            ).toBe("edited");
+          }
+        }),
+    );
+
     it.effect("refuses a network path outside the workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
