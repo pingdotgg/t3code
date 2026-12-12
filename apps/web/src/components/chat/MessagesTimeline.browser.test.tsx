@@ -518,7 +518,7 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
-  it("keeps a subagent group's disclosure per thread when a fork shares its rows", async () => {
+  it("keeps the work disclosure per thread when a fork shares its agents", async () => {
     setup();
     using _threadAtom = vi
       .spyOn(environmentThreadDetails, "threadAtom")
@@ -547,19 +547,35 @@ describe("MessagesTimeline work rows", () => {
       <MessagesTimeline
         {...props}
         routeThreadKey={routeThreadKey}
-        timelineEntries={[subagent("child-a"), subagent("child-b")]}
+        isWorking
+        runningRunId={RunId.make("run-1")}
+        timelineEntries={[
+          subagent("child-a"),
+          subagent("child-b"),
+          subagent("child-c"),
+          subagent("child-d"),
+        ]}
       />
     );
     await using screen = await renderElement(timeline(parent));
-    const group = screen.getByRole("button", { name: "2 subagents" });
-    await group.click();
-    await expect.element(group).toHaveAttribute("aria-expanded", "true");
+    const work = screen.getByRole("button", { name: /Working/ });
+    await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(3));
+    await screen.getByRole("button", { name: "Show 1 more" }).click();
+    await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(4));
+    await screen.getByRole("button", { name: "Show less" }).click();
+    await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(3));
+    await work.click();
+    await expect.element(work).toHaveAttribute("aria-expanded", "false");
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("4 active agents");
+      expect(screen.buttons("Open Subagent")).toHaveLength(0);
+    });
 
     await screen.rerender(timeline(fork));
-    await expect.element(group).toHaveAttribute("aria-expanded", "false");
+    await expect.element(work).toHaveAttribute("aria-expanded", "true");
 
     await screen.rerender(timeline(parent));
-    await expect.element(group).toHaveAttribute("aria-expanded", "true");
+    await expect.element(work).toHaveAttribute("aria-expanded", "false");
   });
 
   it("wraps fetched file reads and highlights more lines as they scroll into view", async () => {

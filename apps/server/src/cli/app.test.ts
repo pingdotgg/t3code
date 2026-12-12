@@ -14,6 +14,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Command } from "effect/cli";
 import { describe, expect } from "vite-plus/test";
 
@@ -36,6 +37,7 @@ const runCli = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
+        FetchHttpClient.layer,
         ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
       ),
     ),

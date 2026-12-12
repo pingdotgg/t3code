@@ -12,6 +12,7 @@ import {
   type ServerProviderModel,
   type ThreadId,
 } from "@t3tools/contracts";
+import { webhookFilterDraftsChanged } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { withImplicitFastModeDefault } from "@t3tools/shared/model";
 import {
   resolveProjectSettings,
@@ -50,6 +51,8 @@ export type ScheduledTaskEditorSession = {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly draft: ScheduledTaskDraft;
+  /** Per field, what the server last sent while the draft still matched it. */
+  readonly base: ScheduledTaskDraft;
 };
 
 export const scheduledTaskEditorAtom = Atom.make<ScheduledTaskEditorSession | null>(null).pipe(
@@ -192,11 +195,31 @@ export function unbindDraftFromThread(draft: ScheduledTaskDraft): ScheduledTaskD
   };
 }
 
+function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
+  return {
+    workspace: strategy.type,
+    baseRef: strategy.type === "worktree" ? strategy.baseRef : "",
+    checkoutPath: strategy.type === "existing_worktree" ? strategy.worktreePath : "",
+    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : true,
+  } satisfies Partial<ScheduledTaskDraft>;
+}
+
+/** Back in the task's own project, its saved thread and workspace return; a read-only picker can't offer them. */
 export function changeDraftProject(
   draft: ScheduledTaskDraft,
   projectId: ProjectId,
 ): ScheduledTaskDraft {
   if (projectId === draft.projectId) return draft;
+  const saved = draft.task;
+  if (saved && projectId === saved.projectId) {
+    const restored = {
+      ...draft,
+      ...workspaceDraft(saved.workspaceStrategy),
+      projectId,
+      threadId: saved.threadId,
+    };
+    return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
+  }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", checkoutPath: "" };
 }
 
@@ -235,18 +258,105 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     modelSelectionIsExplicit: true,
     schedule: scheduleDraftForTask(task),
     threadMode: scheduledTaskThreadMode(task),
-    workspace: task.workspaceStrategy.type,
-    baseRef: task.workspaceStrategy.type === "worktree" ? task.workspaceStrategy.baseRef : "",
-    checkoutPath:
-      task.workspaceStrategy.type === "existing_worktree"
-        ? task.workspaceStrategy.worktreePath
-        : "",
+    ...workspaceDraft(task.workspaceStrategy),
     enabled: task.enabled,
-    startFromOrigin:
-      task.workspaceStrategy.type === "worktree"
-        ? (task.workspaceStrategy.startFromOrigin ?? false)
-        : true,
     runtimeMode: task.runtimeMode,
     gateScript: task.gateScript ?? "",
+  };
+}
+
+type FieldGroups<T> = ReadonlyArray<ReadonlyArray<keyof T>>;
+
+const DRAFT_FIELD_GROUPS: FieldGroups<ScheduledTaskDraft> = [
+  ["title"],
+  ["prompt"],
+  ["enabled"],
+  ["runtimeMode"],
+  ["gateScript"],
+  ["modelSelection", "modelSelectionIsExplicit"],
+];
+const DESTINATION_FIELDS = ["projectId", "threadId", "threadMode"] as const;
+const WORKSPACE_FIELDS = ["workspace", "baseRef", "checkoutPath", "startFromOrigin"] as const;
+
+const SCHEDULE_FIELD_GROUPS: FieldGroups<ScheduleDraft> = [
+  ["timeOfDay"],
+  ["runAt"],
+  ["weekdays"],
+  ["intervalMinutes"],
+  ["signature"],
+  ["maxDeliveryAgeMinutes"],
+  ["replayKey"],
+  ["coalesceKey"],
+  ["coalesceWindowSeconds"],
+  ["filters", "savedFilters"],
+];
+
+const sameValue = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+
+type Rebased<T> = { readonly base: T; readonly local: T };
+
+/**
+ * A group follows the server until the user changes one of its fields. Its base stays behind from
+ * then on, so a later server value that happens to match the user's does not release the group.
+ */
+function rebaseFields<T extends object>(
+  groups: FieldGroups<T>,
+  base: T,
+  local: T,
+  remote: T,
+): Rebased<T> {
+  let rebased = { base, local };
+  for (const keys of groups) {
+    if (keys.some((key) => !sameValue(base[key], local[key]))) continue;
+    if (keys.every((key) => sameValue(base[key], remote[key]))) continue;
+    for (const key of keys) {
+      rebased = {
+        base: { ...rebased.base, [key]: remote[key] },
+        local: { ...rebased.local, [key]: remote[key] },
+      };
+    }
+  }
+  return rebased;
+}
+
+function rebaseSchedule(
+  base: ScheduleDraft,
+  local: ScheduleDraft,
+  task: ScheduleDraft,
+): Rebased<ScheduleDraft> {
+  // Unchanged filters keep their rows, so their ids and inputs survive the update.
+  const remote = webhookFilterDraftsChanged(base.savedFilters, task.savedFilters)
+    ? task
+    : { ...task, filters: base.filters, savedFilters: base.savedFilters };
+  if (base.mode === local.mode && local.mode === remote.mode) {
+    return rebaseFields(SCHEDULE_FIELD_GROUPS, base, local, remote);
+  }
+  // Fields of different schedule types do not combine, so a type change moves the schedule whole.
+  return sameValue(base, local) ? { base: remote, local: remote } : { base, local };
+}
+
+/** Takes a live update of the task being edited: what the user changed stays, the rest follows. */
+export function rebaseScheduledTaskEditorSession(
+  session: ScheduledTaskEditorSession,
+  task: ScheduledTask,
+): ScheduledTaskEditorSession {
+  const remote = editDraft(task);
+  // A workspace belongs to its project, so a project changed on either side takes it along.
+  const destinationGroups: FieldGroups<ScheduledTaskDraft> =
+    remote.projectId === session.base.projectId &&
+    session.draft.projectId === session.base.projectId
+      ? [DESTINATION_FIELDS, WORKSPACE_FIELDS]
+      : [[...DESTINATION_FIELDS, ...WORKSPACE_FIELDS]];
+  const fields = rebaseFields(
+    [...DRAFT_FIELD_GROUPS, ...destinationGroups],
+    session.base,
+    session.draft,
+    remote,
+  );
+  const schedule = rebaseSchedule(session.base.schedule, session.draft.schedule, remote.schedule);
+  return {
+    ...session,
+    base: { ...fields.base, task, schedule: schedule.base },
+    draft: { ...fields.local, task, schedule: schedule.local },
   };
 }

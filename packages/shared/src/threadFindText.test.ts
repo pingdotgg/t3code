@@ -132,6 +132,12 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/repo",
     ),
   ).toEqual(["page.tsx · repo/a<b &c and page.tsx · repo/d<e &f"]);
+  expect(
+    assistantSegments(
+      '<a href="https://example.com">outer <a> [inner](https://other.com) tail</a> /tmp/demo-app/src/app.ts:42',
+      "/tmp/demo-app",
+    ),
+  ).toEqual(["outer <a> inner tail app.ts · L42"]);
 });
 
 it.each([

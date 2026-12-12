@@ -6,17 +6,22 @@ import {
   CommandId,
   ContextTransferId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type ThreadGroup,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -689,6 +694,116 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         const changed = yield* call(trusted, name, args);
         assert.equal(changed.isError, false, `${name}: ${JSON.stringify(changed.content)}`);
       }
+    }),
+  );
+
+  it.effect("records an agent's answer to a live question as the agent's, not the user's", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:live-question-agent-answer");
+      const sessionId = ProviderSessionId.make("session:live-question-agent-answer");
+      const requestId = RuntimeRequestId.make("request:live-question-agent-answer");
+      const nodeId = NodeId.make("node:live-question-agent-answer");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:live-question-agent-answer"),
+        threadId,
+        projectId,
+        title: "Live question",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const event = { threadId, occurredAt: now };
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-question-agent-answer:session"),
+        type: "provider-session.attached",
+        payload: {
+          id: sessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/repo",
+          model: "gpt-5",
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-question-agent-answer:request"),
+        type: "runtime-request.updated",
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: sessionId },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      yield* projections.apply({
+        ...event,
+        id: EventId.make("live-question-agent-answer:item"),
+        type: "turn-item.updated",
+        payload: {
+          id: TurnItemId.make("item:live-question-agent-answer"),
+          threadId,
+          runId: null,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "user_input_request",
+          requestId,
+          questions: [
+            {
+              id: "colour",
+              header: "Colour",
+              question: "Which colour?",
+              options: [
+                { label: "Red", description: "Red" },
+                { label: "Green", description: "Green" },
+              ],
+              multiSelect: false,
+            },
+          ],
+        },
+      });
+
+      const answered = yield* call(trusted, "t3_pending_request", {
+        action: "respond",
+        threadId,
+        requestId,
+        answers: { colour: "Green" },
+      });
+      assert.equal(answered.isError, false, JSON.stringify(answered.content));
+
+      const reply = (yield* projections.getThreadProjection(threadId)).messages.find(
+        (message) => message.role === "user",
+      );
+      assert.equal(reply?.text, "Which colour?\nGreen");
+      assert.equal(reply?.createdBy, "agent");
+      assert.equal(reply?.creationSource, "mcp");
     }),
   );
 });

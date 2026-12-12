@@ -3,7 +3,6 @@ import { ProviderSetupError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
@@ -52,7 +51,6 @@ export function subscribeChatGptHandoff(
             getEnvironmentId: Effect.succeed(input.environmentId),
           }),
         ),
-        Effect.provide(FetchHttpClient.layer),
       );
       yield* auth.controller.start(owner, Effect.void, "chatgpt", input.returnUrl, "server");
       return auth.controller.subscribe(owner).pipe(
