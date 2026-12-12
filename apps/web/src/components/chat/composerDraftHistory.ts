@@ -34,8 +34,8 @@ function touchEntry(key: string, entry: CachedComposerDraftEntry): void {
   draftHistoryByKey.set(key, entry);
 }
 
-function evictOverflowEntries(maxEntries: number): void {
-  while (draftHistoryByKey.size > maxEntries) {
+function evictOverflowEntries(): void {
+  while (draftHistoryByKey.size > MAX_CACHED_COMPOSER_DRAFTS) {
     const oldest = draftHistoryByKey.entries().next();
     if (oldest.done) break;
     const [key, entry] = oldest.value;
@@ -127,6 +127,9 @@ function rehydrateEditorState(
       replayed = applySnapshotSelection(replayed, entry);
     }
 
+    // Undo through the editor's own plugins, so state such as the markdown source's
+    // detached mode comes back as a live undo leaves it, and normalizing keeps redo.
+    replayed = replayed.reconfigure({ plugins: targetPlugins });
     for (let step = 0; step < replayedFutureSteps; step += 1) {
       let next: EditorState | null = null;
       const applied = undo(replayed, (tr) => {
@@ -136,7 +139,7 @@ function rehydrateEditorState(
       replayed = next;
     }
 
-    return replayed.reconfigure({ plugins: targetPlugins });
+    return replayed;
   } catch {
     return null;
   }
@@ -146,7 +149,6 @@ export function getOrCreateComposerDraftPayloads<T>(
   draftKey: string,
   create: () => T,
   clear: (payloads: T) => void,
-  maxEntries = MAX_CACHED_COMPOSER_DRAFTS,
 ): T {
   const existing = draftHistoryByKey.get(draftKey);
   if (existing?.retained) {
@@ -161,7 +163,7 @@ export function getOrCreateComposerDraftPayloads<T>(
   };
   entry.retained = { value: payloads, clear: () => clear(payloads) };
   touchEntry(draftKey, entry);
-  evictOverflowEntries(maxEntries);
+  evictOverflowEntries();
   return payloads;
 }
 
@@ -176,7 +178,6 @@ export function saveComposerDraftEditorState(
   draftKey: string,
   state: EditorState,
   mode: ComposerEditorMode,
-  maxEntries = MAX_CACHED_COMPOSER_DRAFTS,
 ): void {
   if (draftKey.length === 0) return;
   if (!hasComposerHistory(state)) {
@@ -191,7 +192,7 @@ export function saveComposerDraftEditorState(
   entry.editorState = state;
   entry.mode = mode;
   touchEntry(draftKey, entry);
-  evictOverflowEntries(maxEntries);
+  evictOverflowEntries();
 }
 
 export function restoreComposerDraftEditorState(input: {
