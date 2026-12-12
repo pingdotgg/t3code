@@ -178,6 +178,12 @@ describe("parseOriginUrlFromGitConfig", () => {
       "url = https://example.com/acme/mirror.git",
     ].join("\n");
     expect(parseOriginUrlFromGitConfig(moved)).toBe("https://example.com/acme/new.git");
+    expect(parseOriginUrlFromGitConfig(`${moved}\nurl = " " # keep`)).toBe(
+      "https://example.com/acme/new.git",
+    );
+    expect(parseOriginUrlFromGitConfig(`${moved}\nurl = "" # clear`)).toBe(
+      "https://example.com/acme/upstream.git",
+    );
   });
 
   it.each(["upstream"])(
