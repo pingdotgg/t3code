@@ -126,6 +126,62 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
     }),
 );
 
+it.effect("explains ElevenLabs refusals of a restricted key or an empty balance", () =>
+  Effect.gen(function* () {
+    const service = yield* CloudSpeech.CloudSpeech;
+    const failure = (body: unknown, status = 401) =>
+      service
+        .transcribe(
+          "elevenlabs",
+          new Uint8Array(new Float32Array([0, 0.5]).buffer),
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        )
+        .pipe(
+          Effect.provideService(FetchHttpClient.Fetch, async () =>
+            typeof body === "string"
+              ? new Response(body, { status })
+              : Response.json(body, { status }),
+          ),
+          Effect.flip,
+        );
+    yield* service.setKey("elevenlabs", Redacted.make("key"));
+    // ElevenLabs' answers to a restricted key and to an empty balance.
+    const lacking = yield* failure({
+      detail: {
+        type: "authentication_error",
+        code: "unauthorized",
+        status: "missing_permissions",
+        message:
+          "The API key you used is missing the permission speech_to_text to execute this operation.",
+      },
+    });
+    expect(lacking).toMatchObject({ reason: "rejected-key", missingPermission: "speech_to_text" });
+    expect(lacking.message).toBe(
+      "The ElevenLabs API key is missing the speech_to_text permission. Add it to the key in ElevenLabs, or use a key without restrictions.",
+    );
+    expect(
+      yield* failure({
+        detail: { status: "quota_exceeded", message: "This request exceeds your quota." },
+      }),
+    ).toMatchObject({ reason: "rate-limit" });
+    // Anything else keeps the reason of the status alone.
+    for (const body of [{ detail: { message: "Invalid API key" } }, "Forbidden", ""]) {
+      const rejected = yield* failure(body, 403);
+      expect(rejected).toMatchObject({ reason: "rejected-key" });
+      expect(rejected).not.toHaveProperty("missingPermission");
+    }
+  }).pipe(
+    Effect.provide(
+      CloudSpeech.layer.pipe(
+        Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+      ),
+    ),
+  ),
+);
+
 it.effect.each([
   {
     provider: "xai",
