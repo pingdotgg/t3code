@@ -141,7 +141,7 @@ export function WindowGlassSettings() {
                   update({ windowMaterial: value });
               }}
             >
-              <SelectTrigger size="sm" className="w-full min-w-0" aria-label={setting.title}>
+              <SelectTrigger size="sm" aria-label={setting.title}>
                 <SelectValue>{labels[material]}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
