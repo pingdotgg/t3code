@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -501,6 +502,58 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
       expect.objectContaining({ manualContinuationOfRunId: interruptedRun.id }),
     ),
   );
+});
+
+it("rename and unread shortcuts ignore closed dialogs but stop for open dialogs and confirmations", async () => {
+  const thread = threadWithHistory("thread-title-dialog-guard", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    keybindings: compileResolvedKeybindingsConfig([
+      { command: "thread.rename", key: "f7" },
+      { command: "thread.markUnread", key: "f8" },
+    ]),
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using overlays = new DisposableStack();
+  const dialog = document.createElement("div");
+  document.body.append(dialog);
+  overlays.defer(() => dialog.remove());
+  const composer = screen.getByTestId("composer-editor");
+  const title = screen.getByRole("textbox", { name: "Thread title", exact: true });
+  const unreadCommands = () =>
+    dispatchedCommands().filter(
+      (cmd) => cmd.type === "thread.mark-unread" && cmd.threadId === thread.id,
+    );
+  for (const role of ["alertdialog", "dialog"]) {
+    const before = unreadCommands().length;
+    dialog.setAttribute("role", role);
+    dialog.removeAttribute("data-closed");
+    await composer.click();
+    await userEvent.keyboard("{F7}");
+    await expect.element(title).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{F8}");
+    expect(unreadCommands()).toHaveLength(before);
+    dialog.setAttribute("data-closed", "");
+    await userEvent.keyboard("{F8}");
+    await expect.poll(unreadCommands).toHaveLength(before + 1);
+    await userEvent.keyboard("{F7}");
+    await expect.element(title).toBeVisible();
+    await title.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(title).not.toBeInTheDocument();
+  }
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
