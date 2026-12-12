@@ -2180,6 +2180,8 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
+  /** Counts the turn's prompts the agent has not answered yet, superseded ones included. */
+  openPrompts: number;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
@@ -11827,12 +11829,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Effect.sync(() => {
               const pending = {};
               pendingWirePrompts.add(pending);
+              context.openPrompts += 1;
               return pending;
             }),
             () => prompt(superseded),
             (pending) =>
               Effect.sync(() => {
                 pendingWirePrompts.delete(pending);
+                context.openPrompts -= 1;
               }),
           ).pipe(
             // Settle the wire before the completion callback's permit so a settled-soft
@@ -12092,6 +12096,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (!agentAnswered) {
                       yield* terminalizeOpenSubagents(context, "failed");
                       yield* clearTerminatedBackgroundWork();
+                    }
+                    // Nobody can answer a failed turn's requests. A rejected prompt-steer leaves
+                    // the prompt it would have steered waiting on them, so end that prompt too.
+                    const promptStillOpen = context.openPrompts > 0;
+                    yield* cancelPendingRuntimeRequests({ stopMcpCalls: promptStillOpen }).pipe(
+                      Effect.ignore,
+                    );
+                    // Forked: a timed-out cancel retires the runtime, whose termination callback
+                    // waits for this callback's permit. It still takes the dispatch permit first.
+                    if (promptStillOpen) {
+                      yield* runtime.cancel.pipe(
+                        Effect.catchCause(() => requireRuntimeRestart),
+                        Effect.forkIn(sessionScope, { startImmediately: true }),
+                      );
                     }
                   }
                   yield* finalizeTurn(
@@ -12353,6 +12371,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
+              openPrompts: 0,
               outcomeResumed: false,
               promptSentAt: null,
               promptStarted,
@@ -12675,6 +12694,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 generation,
                 Effect.gen(function* () {
                   if (context.finalized || context.interrupted) return false;
+                  // Agents reject a prompt while one waits on a question or permission answer.
+                  if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return "declined";
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
                   );
@@ -12893,6 +12914,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   return true;
                 }),
               );
+              if (Option.contains(steered, "declined")) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
               if (!Option.contains(steered, true)) return undefined;
               const promptDispatched = context.promptDispatched;
               // The provider prompt lives on if its caller stops waiting for dispatch.
@@ -13328,7 +13356,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,

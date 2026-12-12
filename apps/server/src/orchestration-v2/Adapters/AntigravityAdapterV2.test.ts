@@ -15,6 +15,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  type ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -2010,8 +2011,21 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   commandInput: Record<string, unknown>,
   /** The prompt launches one agy 1.5 subagent instead; its records live below this profile. */
   detachedChildProfile?: string,
-  /** agy 1.5.11 answers a steered prompt once the next one arrives, which runs to `releaseSteer`. */
-  steering?: { readonly agentVersion: string; readonly holdsFirstPrompt: boolean },
+  /**
+   * agy 1.5.11 answers a steered prompt once the next one arrives, which runs to `releaseSteer`.
+   * With `steerResponse`, the first steer answers with it and leaves the steered prompt open.
+   * With `cancelTimesOut`, `session/cancel` goes unanswered: like the runtime's cancel timeout, it
+   * retires the runtime through `onTermination` and fails.
+   */
+  steering?: {
+    readonly agentVersion: string;
+    readonly holdsFirstPrompt: boolean;
+    readonly steerResponse?: Deferred.Deferred<
+      EffectAcpSchema.PromptResponse,
+      EffectAcpErrors.AcpError
+    >;
+    readonly cancelTimesOut?: boolean;
+  },
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
@@ -2070,6 +2084,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   }> = [];
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
+  const cancelTimedOut = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
@@ -2103,8 +2118,17 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         Effect.provideService(SecureRandom.SecureRandom, crypto),
         Effect.map((runtime): RuntimeService => ({
           ...runtime,
-          cancel: Effect.sync(() => {
+          cancel: Effect.gen(function* () {
             cancels += 1;
+            if (steering?.cancelTimesOut !== true) return;
+            const error = new EffectAcpErrors.AcpTransportError({
+              method: "session/cancel",
+              detail: "The ACP agent did not finish cancellation. Its process was stopped.",
+              cause: undefined,
+            });
+            yield* terminate?.(error) ?? Effect.void;
+            yield* Deferred.succeed(cancelTimedOut, undefined);
+            return yield* error;
           }),
           handleSessionUpdate: (handler) =>
             Effect.sync(() => {
@@ -2123,6 +2147,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
               }
               if (promptOptions?.dispatched !== undefined) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
+              }
+              if (prompts.length === 2 && steering?.steerResponse !== undefined) {
+                return yield* Deferred.await(steering.steerResponse);
               }
               if (prompts.length > 1) {
                 yield* Deferred.succeed(steered, undefined);
@@ -2362,6 +2389,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     cancels: () => cancels,
     prompts,
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
+    /** Resolves once a timed-out cancel's termination callback has run. */
+    cancelTimedOut: Deferred.await(cancelTimedOut),
     runtimeDies: Effect.suspend(
       () =>
         terminate?.(
@@ -3057,6 +3086,134 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
         assert.include(failed?.type === "turn.terminal" && failed.failure?.message, "15 minutes");
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  const askQuestion = (opened: Effect.Success<ReturnType<typeof openSessionWithRunningCommand>>) =>
+    opened
+      .requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: { toolCallId: "interaction_1", kind: "other", title: "Which port?" },
+          options: [
+            { optionId: "3000", name: "3000", kind: "allow_once" },
+            { optionId: "8080", name: "8080", kind: "allow_once" },
+          ],
+        },
+        { requestId: "question-1", method: "session/request_permission" },
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+  const steerInput = (
+    opened: Effect.Success<ReturnType<typeof openSessionWithRunningCommand>>,
+    providerTurnId: ProviderTurnId,
+  ) => ({
+    threadId: ThreadId.make("thread-antigravity-wake"),
+    runId: RunId.make("run-antigravity-wake-1"),
+    providerThread: opened.providerThread,
+    providerTurnId,
+    message: {
+      messageId: MessageId.make("message-antigravity-steer"),
+      text: "Delegated task finished",
+      attachments: [],
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+    },
+  });
+
+  // agy rejects a prompt while the running one waits on a question, so the steer must wait too.
+  it.effect("declines a steer while a question waits for its answer", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand({}, undefined, {
+        agentVersion: "1.5.11",
+        holdsFirstPrompt: true,
+      });
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      const question = yield* askQuestion(opened);
+      yield* opened.until(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+
+      const declined = yield* opened.session
+        .steerTurn(steerInput(opened, providerTurnId))
+        .pipe(Effect.flip);
+      assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+      assert.lengthOf(opened.prompts, 1, "a declined steer sends no prompt");
+      assert.equal(opened.cancels(), 0);
+      assert.isUndefined(question.pollUnsafe(), "the question stays open for its answer");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // A question can open after the steer passed T3's check but before agy took the prompt.
+  it.effect("ends the steered prompt when agy rejects the steer, so the next turn runs", () =>
+    Effect.gen(function* () {
+      const steerResponse = yield* Deferred.make<
+        EffectAcpSchema.PromptResponse,
+        EffectAcpErrors.AcpError
+      >();
+      const opened = yield* openSessionWithRunningCommand({}, undefined, {
+        agentVersion: "1.5.11",
+        holdsFirstPrompt: true,
+        steerResponse,
+        // The turn must end, and the runtime retire, when the agent never confirms the cancel.
+        cancelTimesOut: true,
+      });
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* opened.session.steerTurn(steerInput(opened, providerTurnId));
+      const question = yield* askQuestion(opened);
+      yield* opened.until(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+      yield* Deferred.fail(
+        steerResponse,
+        new EffectAcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage:
+            "Can't add this prompt to session mock-session-1: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again",
+          method: "session/prompt",
+        }),
+      );
+      const failedRun = yield* opened.throughTerminal;
+      const failed = failedRun.at(-1);
+      assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
+      assert.isTrue(
+        failedRun.some(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "cancelled",
+        ),
+      );
+      assert.deepEqual(yield* Fiber.join(question), { outcome: { outcome: "cancelled" } });
+      assert.equal(opened.cancels(), 1, "the steered prompt must not stay open");
+      yield* opened.cancelTimedOut;
+
+      yield* opened.startTurn(2, false);
+      yield* opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Back on track." },
+      });
+      yield* opened.send(opened.usage);
+      yield* opened.releaseSteer;
+      const nextRun = yield* opened.throughTerminal;
+      const next = nextRun.at(-1);
+      assert.equal(next?.type === "turn.terminal" && next.status, "completed");
+      assert.include(JSON.stringify(nextRun), "Back on track.");
+    }).pipe(Effect.provide(layerSession)),
   );
 
   // A wake run has no prompt of its own, yet agy can keep working in it for minutes.
