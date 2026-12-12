@@ -317,11 +317,12 @@ it("folds settled subagent wakes into the response that launched them", () => {
     ...item,
     runId: RunId.make(run),
   });
-  const reply = (id: string, run: string, second: number, ordinal: number) =>
+  const reply = (id: string, run: string, second: number, ordinal: number, text = "Done") =>
     inRun(run, {
       ...assistantMessage(at(second)),
       ...base(id, at(second), ordinal),
       messageId: MessageId.make(id),
+      text,
     });
   const wake = (id: string, run: string, second: number, ordinal: number) =>
     inRun(run, {
@@ -331,7 +332,8 @@ it("folds settled subagent wakes into the response that launched them", () => {
       outcome: "completed",
       summary: "Subagent finished",
     });
-  const feedFor = (intervening: OrchestrationV2TurnItem[] = []) =>
+  const wakeB = wake("wake-b", "wake-b", 20, 10);
+  const feedFor = (intervening: OrchestrationV2TurnItem[] = [], lastWake = wakeB) =>
     buildThreadFeed(
       [
         userMessage(at(1)),
@@ -347,7 +349,7 @@ it("folds settled subagent wakes into the response that launched them", () => {
           prompt: id,
           result: null,
         })),
-        reply("launched", "run-1", 3, 4),
+        reply("launched", "run-1", 3, 4, "Waiting on the reviews."),
         wake("wake-a", "wake-a", 10, 5),
         inRun("wake-a", {
           ...base("command-notice", at(10), 6),
@@ -356,9 +358,9 @@ it("folds settled subagent wakes into the response that launched them", () => {
           outcome: "completed",
           summary: "Command finished",
         }),
-        reply("ack-a", "wake-a", 11, 7),
+        reply("ack-a", "wake-a", 11, 7, "Waiting on the second review."),
         ...intervening,
-        wake("wake-b", "wake-b", 20, 10),
+        lastWake,
         reply("final", "wake-b", 21, 11),
       ].map((item, index) => projected(item, index)),
     );
@@ -400,6 +402,13 @@ it("folds settled subagent wakes into the response that launched them", () => {
   expect(running.some((id) => id.includes("wake-b"))).toBe(true);
   expect(running.some((id) => id.includes("launched"))).toBe(false);
   expect(running.some((id) => id.includes("ack-a"))).toBe(true);
+
+  // The reply to A cannot answer B if B arrives later in the same run.
+  for (const notice of [{ ...wakeB, outcome: "failed" as const }, inRun("wake-a", wakeB)]) {
+    const pending = feedFor([], notice);
+    const rows = deriveThreadFeedPresentation(pending, latestRun("completed"), new Set());
+    expect(rows.map((entry) => entry.id)).toContain("local:thread-1:wake-b");
+  }
 
   const separated = feedFor([
     inRun("other", {
