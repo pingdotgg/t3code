@@ -53,8 +53,10 @@ final class TerminalViewController: UIViewController {
     private let status = UILabel()
     private let retry = UIButton(configuration: .plain())
     private lazy var notice = UIStackView(arrangedSubviews: [status, retry])
+    private let branch = UILabel()
+    private lazy var context = UIStackView(arrangedSubviews: [branch, surface.historyKey])
     // A system input accessory spans both panes. VoiceOver needs the keys outside the output element.
-    private lazy var stack = UIStackView(arrangedSubviews: [notice, surface, surface.keys])
+    private lazy var stack = UIStackView(arrangedSubviews: [notice, context, surface, surface.keys])
     private lazy var bottomLimit = stack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor)
 
     init(rpc: RPCClient, environment: SavedEnvironment, cwd: String, threadID: String, worktreePath: String? = nil,
@@ -104,6 +106,17 @@ final class TerminalViewController: UIViewController {
         notice.isLayoutMarginsRelativeArrangement = true
         notice.directionalLayoutMargins = .init(top: 0, leading: 10, bottom: 0, trailing: 10)
 
+        context.isHidden = true
+        context.spacing = 10
+        context.isLayoutMarginsRelativeArrangement = true
+        context.directionalLayoutMargins = .init(top: 2, leading: 2, bottom: 5, trailing: 2)
+        branch.lineBreakMode = .byTruncatingMiddle
+        branch.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for label in [branch, surface.historyKey] {
+            label.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+                for: .systemFont(ofSize: 13, weight: .medium), maximumPointSize: 18)
+            label.adjustsFontForContentSizeCategory = true
+        }
         surface.alpha = 0
         surface.onInput = { [weak self] text, reply in
             guard let self, reply || acceptsInput else { return }
@@ -428,6 +441,7 @@ final class TerminalViewController: UIViewController {
             }
             activeChat?.workspace?.rememberTool()
             _ = surface.reset(history: event["pendingControlSequence"].string ?? "")
+            updateContext()
             command?.hasOutput = surface.hasOutput
         case "closed":
             closed()
@@ -889,6 +903,14 @@ final class TerminalViewController: UIViewController {
     // directory, so identify the owning project without promising the current path.
     var projectTitle: String? {
         (terminalChat ?? bufferedChat)?.checkoutProject
+    }
+
+    func updateContext() {
+        guard isViewLoaded else { return }
+        let name = (terminalChat ?? bufferedChat)?.thread?.branch
+        branch.text = name.map { String(localized: "Thread") + " · " + visibleApprovalText($0) }
+        branch.isHidden = name == nil
+        context.isHidden = surface.alpha == 0 || (name == nil && surface.historyKey.isHidden)
     }
 
     private func attachAction(for text: String) -> UIAction? {

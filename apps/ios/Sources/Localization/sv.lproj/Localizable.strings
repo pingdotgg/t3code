@@ -69,6 +69,7 @@
 "Fix the flaky deploy check" = "Fixa den instabila deploy-kontrollen";
 "Generate a message with your configured model." = "Skapa ett meddelande med den valda modellen.";
 "Hidden" = "Dold";
+"History above line" = "Historik ovanför linjen";
 "Icon and name" = "Ikon och namn";
 "Icon only" = "Endast ikon";
 "Jump to current" = "Gå till aktuell plats";

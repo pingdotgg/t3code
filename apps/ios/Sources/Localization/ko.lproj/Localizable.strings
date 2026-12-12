@@ -69,6 +69,7 @@
 "Fix the flaky deploy check" = "불안정한 배포 검사 고치기";
 "Generate a message with your configured model." = "설정된 모델로 메시지를 생성합니다.";
 "Hidden" = "숨김";
+"History above line" = "선 위는 이전 기록";
 "Icon and name" = "아이콘과 이름";
 "Icon only" = "아이콘만";
 "Jump to current" = "현재 위치로 이동";

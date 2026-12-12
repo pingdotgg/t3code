@@ -936,7 +936,9 @@ final class ChatController: UIViewController {
         detail = next
         thread = next.thread
         if moved, let destination = workspace?.project(next.thread.projectId) { project = destination }
-        if moved || old?.thread.worktreePath != next.thread.worktreePath { threadTools?.refreshLocation() }
+        if moved || old?.thread.worktreePath != next.thread.worktreePath || old?.thread.branch != next.thread.branch {
+            threadTools?.refreshLocation()
+        }
         let subscriptionChanged = old?.subscription != next.subscription
         if moved || subscriptionChanged || old?.isCached != next.isCached { updateBanner() }
         let runningChanged = old?.thread.isRunning != next.thread.isRunning

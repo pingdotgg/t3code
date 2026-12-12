@@ -386,7 +386,9 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         case let folder as FilesViewController:
             let project = checkoutName(rpc: folder.files.rpc, directory: folder.files.cwd)
             detail = folder.watchStopped ? String(localized: "Not live") + " · " + project : project
-        case let terminal as TerminalViewController: detail = terminal.projectTitle
+        case let terminal as TerminalViewController:
+            detail = terminal.projectTitle
+            terminal.updateContext()
         case let tool as TimelineToolController: detail = tool.statusText
         case let git as GitViewController: detail = git.repositoryName
         default:

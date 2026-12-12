@@ -69,6 +69,7 @@
 "Fix the flaky deploy check" = "Corriger la vérification de déploiement instable";
 "Generate a message with your configured model." = "Générer un message avec le modèle configuré.";
 "Hidden" = "Masqué";
+"History above line" = "Historique au-dessus du trait";
 "Icon and name" = "Icône et nom";
 "Icon only" = "Icône seule";
 "Jump to current" = "Aller au passage lu";

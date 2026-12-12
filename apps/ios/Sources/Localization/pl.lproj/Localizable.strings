@@ -69,6 +69,7 @@
 "Fix the flaky deploy check" = "Napraw niestabilny test wdrożenia";
 "Generate a message with your configured model." = "Wygeneruj wiadomość przy użyciu skonfigurowanego modelu.";
 "Hidden" = "Ukryte";
+"History above line" = "Historia nad linią";
 "Icon and name" = "Ikona i nazwa";
 "Icon only" = "Tylko ikona";
 "Jump to current" = "Przejdź do bieżącego miejsca";

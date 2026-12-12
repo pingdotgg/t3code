@@ -69,6 +69,7 @@
 "Fix the flaky deploy check" = "修复不稳定的部署检查";
 "Generate a message with your configured model." = "使用已配置的模型生成提交信息。";
 "Hidden" = "已隐藏";
+"History above line" = "线上方是历史记录";
 "Icon and name" = "图标和名称";
 "Icon only" = "仅图标";
 "Jump to current" = "跳到当前位置";

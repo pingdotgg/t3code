@@ -69,6 +69,7 @@
 "Fix the flaky deploy check" = "Починить нестабильную проверку деплоя";
 "Generate a message with your configured model." = "Создать сообщение с помощью выбранной модели.";
 "Hidden" = "Скрыта";
+"History above line" = "История над чертой";
 "Icon and name" = "Значок и название";
 "Icon only" = "Только значок";
 "Jump to current" = "К текущему месту";

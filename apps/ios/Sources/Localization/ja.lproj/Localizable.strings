@@ -69,6 +69,7 @@
 "Fix the flaky deploy check" = "不安定なデプロイチェックを修正";
 "Generate a message with your configured model." = "設定したモデルでメッセージを生成します。";
 "Hidden" = "非表示";
+"History above line" = "線より上は履歴";
 "Icon and name" = "アイコンと名前";
 "Icon only" = "アイコンのみ";
 "Jump to current" = "読み上げ中の位置へ";

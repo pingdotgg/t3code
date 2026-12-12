@@ -22,6 +22,8 @@ final class VTTerminalViewport: UIView {
   private var mouseEncoder: GhosttyMouseEncoder?
   private var mouseEvent: GhosttyMouseEvent?
   private var syncTimeout: DispatchWorkItem?
+  private var marker: GhosttyTrackedGridRef?
+  var onMarkerChange: ((CGFloat?) -> Void)?
   private var grid = CGSize.zero
   private var gridScale: CGFloat = 0
   private var cellSize = CGSize(width: 1, height: 1)
@@ -95,6 +97,8 @@ final class VTTerminalViewport: UIView {
   }
 
   func reset() {
+    if marker != nil { onMarkerChange?(nil) }
+    clearMarker()
     syncTimeout?.cancel()
     syncTimeout = nil
     if let mouseEvent { ghostty_mouse_event_free(mouseEvent) }
@@ -124,7 +128,7 @@ final class VTTerminalViewport: UIView {
       guard syncTimeout == nil else { return }
       let timeout = DispatchWorkItem { [weak self] in
         self?.syncTimeout = nil
-        self?.setNeedsDisplay()
+        self?.redraw()
       }
       syncTimeout = timeout
       DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: timeout)
@@ -132,7 +136,7 @@ final class VTTerminalViewport: UIView {
     }
     syncTimeout?.cancel()
     syncTimeout = nil
-    setNeedsDisplay()
+    redraw()
   }
 
   func scroll(rows: Int) {
@@ -141,7 +145,7 @@ final class VTTerminalViewport: UIView {
     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA
     scroll.value.delta = rows
     ghostty_terminal_scroll_viewport(terminal, scroll)
-    setNeedsDisplay()
+    redraw()
   }
 
   /// Routes a swipe like a wheel: wheel reports when the app tracks the mouse, cursor keys on
@@ -165,6 +169,47 @@ final class VTTerminalViewport: UIView {
     var screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY
     return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen) == GHOSTTY_SUCCESS
       && screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE
+  }
+
+  // Keep a display-only divider on the same row through scrollback and reflow.
+  // Adding a line to the byte stream would change the cursor and terminal replies.
+  func markCursorRow() -> Bool {
+    clearMarker()
+    defer { onMarkerChange?(markerY) }
+    var row: UInt16 = 0
+    guard let terminal, !isAlternateScreen,
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &row) == GHOSTTY_SUCCESS,
+      row > 0 else { return false }
+    var point = GhosttyPoint()
+    point.tag = GHOSTTY_POINT_TAG_ACTIVE
+    point.value.coordinate.y = UInt32(row)
+    return ghostty_terminal_grid_ref_track(terminal, point, &marker) == GHOSTTY_SUCCESS
+  }
+
+  private func clearMarker() {
+    if let marker { ghostty_tracked_grid_ref_free(marker) }
+    marker = nil
+  }
+
+  private func redraw() {
+    if marker != nil, syncTimeout == nil { onMarkerChange?(markerY) }
+    setNeedsDisplay()
+  }
+
+  private var markerY: CGFloat? {
+    guard let terminal, let marker, !isAlternateScreen else { return nil }
+    var point = GhosttyPointCoordinate()
+    var row: UInt16 = 0
+    if ghostty_tracked_grid_ref_point(marker, GHOSTTY_POINT_TAG_ACTIVE, &point) == GHOSTTY_SUCCESS,
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &row) == GHOSTTY_SUCCESS,
+      point.y > UInt32(row) {
+      // A clear or a cursor jump can overwrite rows ahead of the prompt.
+      clearMarker()
+      return nil
+    }
+    guard ghostty_tracked_grid_ref_point(marker, GHOSTTY_POINT_TAG_VIEWPORT, &point) == GHOSTTY_SUCCESS,
+      point.y > 0 else { return nil }
+    return CGFloat(point.y) * cellSize.height
   }
 
   private func terminalFlag(_ data: GhosttyTerminalData) -> Bool {
@@ -210,7 +255,7 @@ final class VTTerminalViewport: UIView {
     var scroll = GhosttyTerminalScrollViewport()
     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM
     ghostty_terminal_scroll_viewport(terminal, scroll)
-    setNeedsDisplay()
+    redraw()
   }
 
   func resize(font: UIFont, scale: CGFloat, sharedGrid: [Int]) -> (cols: Int, rows: Int) {
@@ -245,7 +290,7 @@ final class VTTerminalViewport: UIView {
         terminal, UInt16(grid.width), UInt16(grid.height),
         UInt32((cellSize.width * scale).rounded()), UInt32((cellSize.height * scale).rounded()))
     }
-    setNeedsDisplay()
+    redraw()
     return (cols, rows)
   }
 
