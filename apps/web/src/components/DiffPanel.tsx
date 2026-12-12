@@ -1520,7 +1520,12 @@ export default function DiffPanel({
               className="min-w-14 max-w-48 shrink"
               aria-label={gt`Repository: ${{ name: gitRepository?.name ?? threadFolderName }}`}
             >
-              <span className="truncate">{gitRepository?.name ?? threadFolderName}</span>
+              <span
+                className="truncate"
+                dir={textDirection(gitRepository?.name ?? threadFolderName)}
+              >
+                {gitRepository?.name ?? threadFolderName}
+              </span>
               <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-80 max-w-72">
@@ -1530,7 +1535,9 @@ export default function DiffPanel({
               >
                 {threadFolderIsRepo ? (
                   <DropdownMenuRadioItem value={THREAD_FOLDER} closeOnClick>
-                    <span className="min-w-0 truncate">{threadFolderName}</span>
+                    <span className="block min-w-0 truncate" dir={textDirection(threadFolderName)}>
+                      {threadFolderName}
+                    </span>
                   </DropdownMenuRadioItem>
                 ) : null}
                 {gitRepositories.map((repository) => (
@@ -1539,7 +1546,9 @@ export default function DiffPanel({
                     value={repository.repositoryPath}
                     closeOnClick
                   >
-                    <span className="min-w-0 truncate">{repository.name}</span>
+                    <span className="block min-w-0 truncate" dir={textDirection(repository.name)}>
+                      {repository.name}
+                    </span>
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
@@ -1553,7 +1562,12 @@ export default function DiffPanel({
               className="min-w-14 max-w-48 shrink"
               aria-label={gt`Repository: ${{ name: selectedSection?.name ?? gt`All repositories` }}`}
             >
-              <span className="truncate">{selectedSection?.name ?? gt`All repositories`}</span>
+              <span
+                className="truncate"
+                dir={textDirection(selectedSection?.name ?? gt`All repositories`)}
+              >
+                {selectedSection?.name ?? gt`All repositories`}
+              </span>
               <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-80 max-w-72">
@@ -1569,7 +1583,9 @@ export default function DiffPanel({
                 {repositorySections.map((section) => (
                   <DropdownMenuRadioItem key={section.key} value={section.key} closeOnClick>
                     <span className="flex min-w-0 items-center gap-3">
-                      <span className="min-w-0 truncate">{section.name}</span>
+                      <span className="min-w-0 truncate" dir={textDirection(section.name)}>
+                        {section.name}
+                      </span>
                       {section.relativePath !== "" && section.relativePath !== section.name ? (
                         <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">
                           {section.relativePath}
