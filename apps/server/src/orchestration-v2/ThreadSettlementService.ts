@@ -359,9 +359,9 @@ export const make = Effect.gen(function* () {
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const pendingResourceCleanup = new Set<ThreadId>();
   const cleanupLock = yield* KeyedLock.make<ThreadId>();
-  const readThread = Effect.fn("ThreadSettlementServiceV2.readCleanupThread")(function* (
-    threadId: ThreadId,
-  ) {
+  const readThread = Effect.fn("ThreadSettlementServiceV2.readCleanupThread", {
+    attributes: routineSpan,
+  })(function* (threadId: ThreadId) {
     return yield* projections
       .getThread(threadId)
       .pipe(
@@ -394,51 +394,48 @@ export const make = Effect.gen(function* () {
     // re-engaged, archived, or deleted, so the retirement it was queued for no longer holds.
     return result.success ? "cleaned" : "changed";
   });
-  const cleanUpRetiredResources = Effect.fn("ThreadSettlementServiceV2.cleanUpRetiredResources")(
-    function* () {
-      // Surviving processes and persisted device claims recover missed events without an in-memory queue.
-      const ids = new Set([
-        ...pendingResourceCleanup,
-        ...(yield* resourceCleanup.runtimeThreadIds),
-      ]);
-      yield* Effect.forEach(
-        ids,
-        (threadId) =>
-          readThread(threadId).pipe(
-            Effect.flatMap((thread) =>
-              // An archived thread still runs the settle script its settlement queued.
-              thread?.settledOverride === "settled" && thread.deletedAt === null
-                ? cleanUpSettledThread(threadId)
-                : cleanupLock.withLock(
-                    threadId,
-                    readThread(threadId).pipe(
-                      Effect.flatMap((current) =>
-                        current?.settledOverride === "settled" && current.deletedAt === null
-                          ? // It settled while this sweep waited for the lock; the event's own
-                            // cleanup runs once the lock frees.
-                            Effect.void
-                          : cleanUpRuntime(threadId).pipe(
-                              // No settle script runs for a gone or re-engaged thread, so its
-                              // queued script must not keep storage cleanup off the worktree.
-                              Effect.andThen(pendingSettleScripts.dequeue(threadId)),
-                            ),
-                      ),
+  const cleanUpRetiredResources = Effect.fn("ThreadSettlementServiceV2.cleanUpRetiredResources", {
+    attributes: routineSpan,
+  })(function* () {
+    // Surviving processes and persisted device claims recover missed events without an in-memory queue.
+    const ids = new Set([...pendingResourceCleanup, ...(yield* resourceCleanup.runtimeThreadIds)]);
+    yield* Effect.forEach(
+      ids,
+      (threadId) =>
+        readThread(threadId).pipe(
+          Effect.flatMap((thread) =>
+            // An archived thread still runs the settle script its settlement queued.
+            thread?.settledOverride === "settled" && thread.deletedAt === null
+              ? cleanUpSettledThread(threadId)
+              : cleanupLock.withLock(
+                  threadId,
+                  readThread(threadId).pipe(
+                    Effect.flatMap((current) =>
+                      current?.settledOverride === "settled" && current.deletedAt === null
+                        ? // It settled while this sweep waited for the lock; the event's own
+                          // cleanup runs once the lock frees.
+                          Effect.void
+                        : cleanUpRuntime(threadId).pipe(
+                            // No settle script runs for a gone or re-engaged thread, so its
+                            // queued script must not keep storage cleanup off the worktree.
+                            Effect.andThen(pendingSettleScripts.dequeue(threadId)),
+                          ),
                     ),
                   ),
-            ),
-            Effect.catchCauseIf(
-              (cause) => !Cause.hasInterruptsOnly(cause),
-              (cause) =>
-                Effect.logWarning("thread resource recovery failed", {
-                  threadId,
-                  cause: Cause.pretty(cause),
-                }),
-            ),
+                ),
           ),
-        { discard: true },
-      );
-    },
-  );
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("thread resource recovery failed", {
+                threadId,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+      { discard: true },
+    );
+  });
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<string, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();

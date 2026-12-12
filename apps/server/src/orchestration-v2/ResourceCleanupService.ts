@@ -1,5 +1,6 @@
 import { ThreadId, type DeviceSession, type OrchestrationV2AppThread } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -121,6 +122,9 @@ export const layer = Layer.effect(
           );
       }),
       cleanupRuntime: Effect.fn("ResourceCleanupService.cleanupRuntime")(function* (input) {
+        if (input.mode === "idle-devices" || input.mode === "idle-device-claim") {
+          yield* Effect.annotateCurrentSpan(routineSpan);
+        }
         if (input.mode === "idle-device-claim") {
           const { claim } = input;
           const idle = projections.getThreadShell(claim.threadId).pipe(
