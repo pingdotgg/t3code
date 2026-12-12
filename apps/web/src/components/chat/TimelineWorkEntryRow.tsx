@@ -30,7 +30,15 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+} from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -68,7 +76,14 @@ import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.l
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
+import {
+  FetchedToolOutput,
+  TurnItemDetailStatus,
+  useFetchedTurnItem,
+  V2ItemInspector,
+} from "./V2ItemInspector";
+import { TodoChecklist } from "./TodoChecklist";
+import { grokTodoStepsFromTool, isGrokTodoWriteTool } from "../../grokTodoPlan";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -448,6 +463,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
+  const grokTodoItem =
+    workEntry.projectedItem !== undefined &&
+    item?.type === "dynamic_tool" &&
+    isGrokTodoWriteTool(item)
+      ? workEntry.projectedItem
+      : undefined;
+  const todoSteps =
+    item?.type === "todo_list"
+      ? item.steps
+      : item?.type === "dynamic_tool" && isGrokTodoWriteTool(item)
+        ? grokTodoStepsFromTool(item)
+        : [];
+  const needsDetailFetch = item !== undefined && turnItemNeedsDetailFetch(item);
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
@@ -650,17 +678,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     item !== undefined &&
     (turnItemNeedsDetailFetch(item) ||
       (fileRead && item.type === "dynamic_tool" && item.output != null));
-  const canExpandProjectedItem = labelOnly
-    ? expanded || labelCutOff
-    : plainOutput !== undefined
-      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
-      : item === undefined
-        ? canExpand
-        : isReasoning
-          ? Boolean(
-              workEntry.detail?.trim() || (item.type === "reasoning" && item.textOmitted === true),
-            )
-          : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
+  const canExpandProjectedItem =
+    (todoSteps.length === 0 || needsDetailFetch) &&
+    (labelOnly
+      ? expanded || labelCutOff
+      : plainOutput !== undefined
+        ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
+        : item === undefined
+          ? canExpand
+          : isReasoning
+            ? Boolean(
+                workEntry.detail?.trim() ||
+                (item.type === "reasoning" && item.textOmitted === true),
+              )
+            : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item)));
   const iconWrapperClass = cn(
     "flex size-4 items-center justify-center",
     showWarningIndicator
@@ -702,7 +733,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
     : undefined;
 
-  return (
+  const row = (
     <WorkLogRow
       data-work-entry-id={workEntry.id}
       data-v2-item-type={workEntry.projectedItem?.item.type}
@@ -909,6 +940,31 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ) : null}
     </WorkLogRow>
   );
+  if (todoSteps.length === 0 && !grokTodoItem) return row;
+  return (
+    <>
+      {row}
+      {grokTodoItem ? (
+        <GrokTodoChecklist
+          projectedItem={grokTodoItem}
+          environmentId={ctx.activeThreadEnvironmentId}
+          source={ctx.turnItemSource}
+        />
+      ) : (
+        <TodoChecklist className="ms-8 mt-1" steps={todoSteps} />
+      )}
+    </>
+  );
+}
+
+function GrokTodoChecklist({
+  projectedItem,
+  environmentId,
+  source,
+}: Pick<ComponentProps<typeof V2ItemInspector>, "projectedItem" | "environmentId" | "source">) {
+  const { item } = useFetchedTurnItem(projectedItem, environmentId, source);
+  const steps = item.type === "dynamic_tool" ? grokTodoStepsFromTool(item) : [];
+  return steps.length > 0 ? <TodoChecklist className="ms-8 mt-1" steps={steps} /> : null;
 }
 
 function QuestionAnswerHistory({
