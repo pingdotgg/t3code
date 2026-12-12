@@ -63,7 +63,11 @@ const LOCK_RETRY_MS = 500;
 const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
-const STATE_DIR_OWNER_POLL_MS = 30_000;
+const STATE_DIR_OWNER_POLL_MS = 1_000;
+// A relaunching desktop app frees the home for a few seconds; leave it that gap.
+const STATE_DIR_FREE_PROBES = 30;
+const STATE_DIR_OWNED_MESSAGE =
+  "[service-launcher] Another T3 Code server owns this T3 home. This service starts again once it stops.\n";
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1603,9 +1607,7 @@ export class Launcher {
       }
     }
     this.#releaseServing();
-    this.#log(
-      "[service-launcher] Another T3 Code server owns this T3 home. This service starts again once it stops.\n",
-    );
+    this.#log(STATE_DIR_OWNED_MESSAGE);
     this.#stateDirFreeProbes = 0;
     // The interval also keeps Node alive: signal listeners alone do not.
     this.#timer = setInterval(
@@ -1623,12 +1625,25 @@ export class Launcher {
     const owned = await stateDirOwned(this.#baseDir);
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
-    // A relaunching desktop app frees the home for a few seconds; leave it that gap.
-    this.#stateDirFreeProbes = owned ? 0 : this.#stateDirFreeProbes + 1;
-    if (this.#stateDirFreeProbes < 2) return;
-    this.#clearTimer();
+    if (owned) {
+      if (this.#stateDirFreeProbes > 0) {
+        this.#releaseServing();
+        this.#log(STATE_DIR_OWNED_MESSAGE);
+      }
+      this.#stateDirFreeProbes = 0;
+      return;
+    }
+    // Claim the home at once so a reconnecting SSH launch waits for this server instead of
+    // starting its own in the gap.
     await this.#claimServing();
-    this.#log("[service-launcher] The T3 home is free again. Starting the server.\n");
+    if (this.#timer === undefined) return;
+    if (this.#stateDirFreeProbes++ === 0) {
+      this.#log(
+        "[service-launcher] The T3 home is free again. Starting the server once it stays free.\n",
+      );
+    }
+    if (this.#stateDirFreeProbes < STATE_DIR_FREE_PROBES) return;
+    this.#clearTimer();
     const update = this.#state.update;
     if (update?.status === "pending") await this.#startTrial(update);
     else await this.#startChild(this.#state.activeVersion, "active", update);
