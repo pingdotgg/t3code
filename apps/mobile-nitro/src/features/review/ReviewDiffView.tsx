@@ -140,23 +140,34 @@ export function ReviewDiffView(
     events.current = props;
   });
   const rowsJson = useMemo(() => JSON.stringify(props.data.rows), [props.data.rows]);
+  const lineNumberDigits = useMemo(
+    () =>
+      props.data.rows.reduce(
+        (widest, row) =>
+          Math.max(widest, String(row.newLineNumber ?? row.oldLineNumber ?? "").length),
+        0,
+      ),
+    [props.data.rows],
+  );
   const themeJson = useMemo(
     () => JSON.stringify(createNativeReviewDiffTheme(theme, dark)),
     [theme, dark],
   );
-  const styleJson = useMemo(
-    () =>
-      JSON.stringify({
-        ...createNativeReviewDiffStyle(props.wordWrap, {
-          codeFontSize: typography.appearance.codeFontSize,
-          codeFontFamily: typography.nativeMonoFont,
-          uiFontFamily: typography.nativeUiFonts.regular,
-          uiBoldFontFamily: typography.nativeUiFonts.bold,
-        }),
-        ...(props.source === true ? { changeBarWidth: 0 } : {}),
-      }),
-    [props.wordWrap, props.source, typography],
-  );
+  const styleJson = useMemo(() => {
+    const style = createNativeReviewDiffStyle(props.wordWrap, {
+      codeFontSize: typography.appearance.codeFontSize,
+      codeFontFamily: typography.nativeMonoFont,
+      uiFontFamily: typography.nativeUiFonts.regular,
+      uiBoldFontFamily: typography.nativeUiFonts.bold,
+    });
+    // Monospace digits run about 0.62em; widen the gutter so 5+ digit line numbers aren't clipped.
+    const digitsWidth = Math.ceil(lineNumberDigits * style.lineNumberFontSize * 0.62);
+    return JSON.stringify({
+      ...style,
+      gutterWidth: Math.max(style.gutterWidth, digitsWidth + style.codePadding + 2),
+      ...(props.source === true ? { changeBarWidth: 0 } : {}),
+    });
+  }, [props.wordWrap, props.source, typography, lineNumberDigits]);
   const refreshable = props.onPullToRefresh !== undefined;
   const scheme = dark ? "dark" : "light";
   const collapsedFileIdsKey = props.collapsedFileIds.join("\n");

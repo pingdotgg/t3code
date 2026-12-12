@@ -472,7 +472,7 @@ patchedDependencies:
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
   nitro-ui-cli@0.4.0: c05b7b545decee3b76b64b8659dbad370f362f30eeba1a59323ccf6a872ba6a2
   nitro-ui-dev@0.4.0: b481aa601e7ba978afc633bf8931dd98f55d0ced9662ba3ab20d38596536b9a5
-  nitro-ui-navigation@0.4.0: accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1
+  nitro-ui-navigation@0.4.0: a0eb919515e4e55ce865c7573c7aba36c7a1b40f1ab5dd28860f88c1d5caa74f
   nitro-ui-renderer@0.4.0: f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b
   node-pty@1.2.0-beta.15: ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
@@ -1027,7 +1027,7 @@ importers:
         version: 0.4.0(@types/react@19.3.0)
       nitro-ui-navigation:
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0)
+        version: 0.4.0(patch_hash=a0eb919515e4e55ce865c7573c7aba36c7a1b40f1ab5dd28860f88c1d5caa74f)(@types/react@19.3.0)
       nitro-ui-renderer:
         specifier: 0.4.0
         version: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
@@ -25323,7 +25323,7 @@ snapshots:
       nitro-ui-harness: 0.4.0(@oxc-project/types@0.160.0)(@types/node@24.12.4)(@types/react@19.3.0)(@volar/typescript@2.4.28(typescript@6.0.3))(babel-plugin-react-compiler@1.0.0)(esbuild@0.28.2)(jiti@2.7.0)(oxc-parser@0.159.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
       nitro-ui-layout: 0.4.0
       nitro-ui-layout-starlight: 0.4.0
-      nitro-ui-navigation: 0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0)
+      nitro-ui-navigation: 0.4.0(patch_hash=a0eb919515e4e55ce865c7573c7aba36c7a1b40f1ab5dd28860f88c1d5caa74f)(@types/react@19.3.0)
       nitro-ui-renderer: 0.4.0(patch_hash=f5eb1d1ae84a15fed1ee67c3d783db8ea9a12458c2f23a4feb3ccf35162b325b)(@types/react@19.3.0)
       nitro-ui-runtime: 0.4.0
       nitrogen: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -25419,7 +25419,7 @@ snapshots:
 
   nitro-ui-layout@0.4.0: {}
 
-  nitro-ui-navigation@0.4.0(patch_hash=accea26465c4ee839e4ed58b31f73182a4eb9a3dbc08d3f87ed2058af8d2bef1)(@types/react@19.3.0):
+  nitro-ui-navigation@0.4.0(patch_hash=a0eb919515e4e55ce865c7573c7aba36c7a1b40f1ab5dd28860f88c1d5caa74f)(@types/react@19.3.0):
     dependencies:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5

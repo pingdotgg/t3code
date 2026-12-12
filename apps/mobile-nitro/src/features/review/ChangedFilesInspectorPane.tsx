@@ -89,8 +89,8 @@ const renderers: ListRenderers<Rows> = {
 };
 
 /**
- * Changed-files list shown in the native 3rd Inspector column beside ThreadReviewScreen and
- * PullRequestDiffScreen. Tapping a row expands and scrolls directly to that file in the diff.
+ * Changed-files list shown in the native 3rd Inspector column beside ThreadReviewScreen. Tapping a
+ * row expands and scrolls directly to that file in the diff.
  */
 export function ChangedFilesInspectorPane(props: {
   readonly files: ReadonlyArray<ChangedInspectorFile>;

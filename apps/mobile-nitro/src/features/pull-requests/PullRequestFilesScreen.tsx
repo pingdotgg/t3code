@@ -32,7 +32,11 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 type Rows = {
   summary: { readonly text: string };
   directory: { readonly directory: string; readonly collapsed: boolean };
-  file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
+  file: {
+    readonly file: ReviewRenderableFile;
+    readonly viewed: boolean;
+    readonly selected: boolean;
+  };
   more: { readonly busy: boolean };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
 };
@@ -67,10 +71,17 @@ function FileRow(props: Rows["file"]) {
         alignItems: "center",
         gap: 12,
         minHeight: 52,
-        paddingLeft: 36,
-        paddingRight: 16,
+        marginLeft: 8,
+        marginRight: 8,
+        paddingLeft: 28,
+        paddingRight: 8,
         paddingTop: 8,
         paddingBottom: 8,
+      }}
+      style={{
+        background: props.selected ? theme.splitSelection : theme.screenClear,
+        cornerRadius: 10,
+        cornerCurve: "continuous",
       }}
     >
       <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
@@ -152,23 +163,38 @@ function Summary(props: { readonly text: string }) {
   );
 }
 
+/**
+ * The changed-files list in the inspector beside the PR and its diff. The diff steers it so pushing
+ * or popping between them keeps the same list.
+ */
+export interface PullRequestFilesInspector {
+  readonly params: DetailRoutes["PullRequest"];
+  readonly selectedPath?: string | null;
+  readonly onSelectPath?: (path: string) => void;
+  readonly hideTests?: boolean;
+  readonly onToggleHideTests?: () => void;
+}
+
 /** apps/mobile's PullRequestFiles: the changed files by directory, each opening the diff there. */
-export function PullRequestFilesScreen(props?: {
-  readonly inspector?: DetailRoutes["PullRequest"];
-}) {
+export function PullRequestFilesScreen(props?: { readonly inspector?: PullRequestFilesInspector }) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["PullRequestFiles"];
-  const params = props?.inspector ?? routeParams;
+  const inspector = props?.inspector;
+  const params = inspector?.params ?? routeParams;
   const detail = AsyncResult.getOrElse(
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,
   );
   const diff = usePullRequestDiff(params);
   const viewed = usePullRequestFilesViewed(params, detail);
-  const [hideTests, setHideTests] = useState(false);
+  const [ownHideTests, setOwnHideTests] = useState(false);
+  const hideTests = inspector?.hideTests ?? ownHideTests;
+  const toggleHideTests = inspector?.onToggleHideTests ?? (() => setOwnHideTests((hide) => !hide));
+  const selectedPath = inspector?.selectedPath ?? null;
+  const onSelectPath = inspector?.onSelectPath;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const parsed = withoutTestFiles(diff.parsed, hideTests);
   const [rows] = useState(() =>
@@ -179,7 +205,9 @@ export function PullRequestFilesScreen(props?: {
           left.data.directory === right.data.directory &&
           left.data.collapsed === right.data.collapsed,
         file: (left, right) =>
-          left.data.file === right.data.file && left.data.viewed === right.data.viewed,
+          left.data.file === right.data.file &&
+          left.data.viewed === right.data.viewed &&
+          left.data.selected === right.data.selected,
         more: (left, right) => left.data.busy === right.data.busy,
         message: (left, right) =>
           left.data.icon === right.data.icon &&
@@ -190,7 +218,8 @@ export function PullRequestFilesScreen(props?: {
   );
   const actions: Actions = useMemo(
     () => ({
-      openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
+      openFile: (path) =>
+        onSelectPath ? onSelectPath(path) : navigation.push("PullRequestDiff", { ...params, path }),
       toggleDirectory: (directory) =>
         setCollapsed((current) => {
           const next = new Set(current);
@@ -199,7 +228,7 @@ export function PullRequestFilesScreen(props?: {
         }),
       loadMore: diff.loadMore,
     }),
-    [diff.loadMore, navigation, params],
+    [diff.loadMore, navigation, params, onSelectPath],
   );
 
   // The native List owns its rows outside React.
@@ -253,7 +282,7 @@ export function PullRequestFilesScreen(props?: {
         items.push({
           type: "file",
           key: file.id,
-          data: { file, viewed: viewed.isViewed(file.path) },
+          data: { file, viewed: viewed.isViewed(file.path), selected: file.path === selectedPath },
         });
       }
     });
@@ -263,13 +292,24 @@ export function PullRequestFilesScreen(props?: {
     if (parsed.notice)
       items.push({ type: "summary", key: "notice", data: { text: parsed.notice } });
     rows.replaceData(items);
-  }, [parsed, diff.error, diff.pending, diff.nextCursor, collapsed, hideTests, rows, viewed, m]);
+  }, [
+    parsed,
+    diff.error,
+    diff.pending,
+    diff.nextCursor,
+    collapsed,
+    hideTests,
+    selectedPath,
+    rows,
+    viewed,
+    m,
+  ]);
 
   return (
     <ActionsContext.Provider value={actions}>
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
-          {...(props?.inspector === undefined ? {} : { title: { text: m(msg("Files changed")) } })}
+          {...(inspector === undefined ? {} : { title: { text: m(msg("Files changed")) } })}
           filters={{
             items: [
               {
@@ -279,7 +319,7 @@ export function PullRequestFilesScreen(props?: {
                 on: hideTests,
               },
             ],
-            onSelect: () => setHideTests((hide) => !hide),
+            onSelect: toggleHideTests,
           }}
         />
         <List
