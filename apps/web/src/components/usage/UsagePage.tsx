@@ -25,7 +25,6 @@ import {
 
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
@@ -56,6 +55,7 @@ import {
   formatDayShort,
   formatPercent,
   formatTokens,
+  formatUsageCost,
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
@@ -709,7 +709,7 @@ function UsageOverview({
               )}
             >
               {metric === "cost"
-                ? formatUsd(merged.costUsd, locale)
+                ? (formatUsageCost(merged, locale) ?? gt`Unpriced`)
                 : formatTokens(merged.totalTokens, locale)}
             </p>
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -756,6 +756,9 @@ function UsageOverview({
           {rankedProviders.map((provider) => {
             const totals = merged.providers.find((entry) => entry.provider === provider);
             const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
+            const cost = totals
+              ? (formatUsageCost(totals, locale) ?? gt`Unpriced`)
+              : formatUsd(0, locale);
             const providerSessions = totals?.sessions ?? 0;
             const formatted = formatCount(providerSessions, locale);
             const sessionLabel = gt`${plural(
@@ -798,7 +801,7 @@ function UsageOverview({
                     {awaitingData
                       ? "-"
                       : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0, locale)
+                        ? cost
                         : formatTokens(totals?.totalTokens ?? 0, locale)}
                   </dd>
                 </dl>
@@ -817,7 +820,7 @@ function UsageOverview({
                           other: "tokens",
                         },
                       )}`
-                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
+                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost }}`}
                 </p>
               </div>
             );
@@ -1004,12 +1007,10 @@ function UsageOverview({
                         ) : null}
                       </td>
                       <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                        {isModelCostUnknown(model) ? (
+                        {formatUsageCost(model, locale) ?? (
                           <span className="text-muted-foreground">
                             <T>Unpriced</T>
                           </span>
-                        ) : (
-                          formatUsd(model.costUsd, locale)
                         )}
                       </td>
                       <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>

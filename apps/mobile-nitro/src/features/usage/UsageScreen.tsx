@@ -9,13 +9,14 @@ import {
   formatHourShort,
   formatPercent,
   formatTokens,
+  formatUsageCost,
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
+import type { DailyTotals, MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -420,7 +421,8 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
     <View layout={{ gap: 2 }}>
       <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
+          ? (formatUsageCost(merged, locale) ??
+            m(msg({ context: "model with no known price" })`Unpriced`))
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
@@ -558,13 +560,11 @@ function UsageRows(props: {
       {ordered.map((entry) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? m(msg({ context: "model with no known price" })`Unpriced`)
-          : formatUsd(entry.costUsd, locale);
+        const formattedCost = formatUsageCost(entry, locale);
+        const amount = formattedCost ?? m(msg({ context: "model with no known price" })`Unpriced`);
         const tokens = formatTokens(entry.totalTokens, locale);
         const share =
-          cost && unpriced
+          cost && formattedCost === null
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
         return (

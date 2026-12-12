@@ -88,6 +88,7 @@ const LITELLM_RATES_API_URL =
   "https://api.github.com/repos/BerriAI/litellm/contents/model_prices_and_context_window.json?ref=main";
 
 const RATES_TTL_MS = 24 * 60 * 60 * 1000;
+const UNLISTED_RATES_TTL_MS = 60 * 60 * 1000;
 
 const RATES_REFRESH_FLOOR_MS = 60 * 1000;
 
@@ -644,21 +645,23 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  // Rates are kept for RATES_TTL_MS, so a model released after the table was fetched would stay unpriced
-  // that long. A scan that meets a model the table does not list refetches early: once per model against
-  // a fresh table, with loadRates keeping RATES_REFRESH_FLOOR_MS between attempts.
+  // Check new models immediately. LiteLLM can publish rates after that first check, so
+  // retry on the next scan after an hour instead of fetching on every visit for custom models.
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
     models: ReadonlySet<string>,
   ) {
+    const now = yield* Clock.currentTimeMillis;
+    if (ratesFetchedAtMs !== null && now - ratesFetchedAtMs >= UNLISTED_RATES_TTL_MS) {
+      checkedUnlistedModels.clear();
+    }
     const unlisted = [...models].filter(
       (model) => !checkedUnlistedModels.has(model) && isUnlistedModel(rates, model),
     );
     if (unlisted.length === 0) return;
     yield* ensureRates(true);
-    const now = yield* Clock.currentTimeMillis;
     // A failed fetch leaves the models unchecked, so a later scan tries again.
-    if (ratesFetchedAtMs === null || now - ratesFetchedAtMs >= RATES_REFRESH_FLOOR_MS) return;
+    if (ratesFetchedAtMs === null || ratesLastFailedAtMs !== null) return;
     for (const model of unlisted) checkedUnlistedModels.add(model);
   });
 
