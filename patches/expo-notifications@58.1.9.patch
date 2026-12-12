@@ -1,0 +1,46 @@
+diff --git a/android/src/main/java/expo/modules/notifications/notifications/handling/NotificationsHandler.kt b/android/src/main/java/expo/modules/notifications/notifications/handling/NotificationsHandler.kt
+index 9da7872971fdfe38729bcd15d67dc9f78452ed1a..6239bbaf763a000b3eb265f870f61b6c4e011b7f 100644
+--- a/android/src/main/java/expo/modules/notifications/notifications/handling/NotificationsHandler.kt
++++ b/android/src/main/java/expo/modules/notifications/notifications/handling/NotificationsHandler.kt
+@@ -25,12 +25,16 @@ open class NotificationsHandler : Module(), NotificationListener {
+   /**
+    * [HandlerThread] which is the host to the notifications handler.
+    */
+-  private lateinit var notificationsHandlerThread: HandlerThread
++  // Started when the first notification arrives instead of when Expo creates every module.
++  private val notificationsHandlerThreadDelegate = lazy {
++    HandlerThread("NotificationsHandlerThread - " + javaClass.toString()).apply { start() }
++  }
++  private val notificationsHandlerThread by notificationsHandlerThreadDelegate
+ 
+   /**
+    * [Handler] on which lifecycle events are executed.
+    */
+-  private lateinit var handler: Handler
++  private val handler by lazy { Handler(notificationsHandlerThread.looper) }
+ 
+   private val tasksMap = mutableMapOf<String, SingleNotificationHandlerTask>()
+ 
+@@ -55,19 +59,15 @@ open class NotificationsHandler : Module(), NotificationListener {
+       NotificationManager.removeListener(this@NotificationsHandler)
+     }
+ 
+-    OnCreate {
+-      notificationsHandlerThread = HandlerThread("NotificationsHandlerThread - " + this.javaClass.toString())
+-      notificationsHandlerThread.start()
+-      handler = Handler(notificationsHandlerThread.looper)
+-    }
+-
+     OnDestroy {
+       NotificationManager.removeListener(this@NotificationsHandler)
+ 
+       tasksMap.values.forEach(SingleNotificationHandlerTask::stop)
+ 
+       // We don't have to use `quitSafely` here, cause all tasks were stopped
+-      notificationsHandlerThread.quit()
++      if (notificationsHandlerThreadDelegate.isInitialized()) {
++        notificationsHandlerThread.quit()
++      }
+     }
+ 
+     AsyncFunction("handleNotificationAsync", this@NotificationsHandler::handleNotificationAsync)

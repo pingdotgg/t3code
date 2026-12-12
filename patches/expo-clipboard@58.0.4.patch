@@ -1,0 +1,52 @@
+diff --git a/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt b/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
+index ea36789ee223b907e5bd7dc58f5fd50eecdc7376..4901c9ddb94758d6178fa8d9108159c14ba92f66 100644
+--- a/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
++++ b/android/src/main/java/expo/modules/clipboard/ClipboardModule.kt
+@@ -112,21 +112,32 @@ class ClipboardModule : Module() {
+     // region Events
+     Events(CLIPBOARD_CHANGED_EVENT_NAME)
+ 
+-    OnCreate {
+-      clipboardEventEmitter = ClipboardEventEmitter()
++    // The clipboard listener is a system service Binder call, so it is registered only while JS
++    // listens for clipboard changes.
++    OnStartObserving(CLIPBOARD_CHANGED_EVENT_NAME) {
+       clipboardEventEmitter.attachListener()
+     }
+ 
+-    OnDestroy {
++    OnStopObserving(CLIPBOARD_CHANGED_EVENT_NAME) {
+       clipboardEventEmitter.detachListener()
+     }
+ 
++    OnDestroy {
++      if (clipboardEventEmitterDelegate.isInitialized()) {
++        clipboardEventEmitter.detachListener()
++      }
++    }
++
+     OnActivityEntersBackground {
+-      clipboardEventEmitter.pauseListening()
++      if (clipboardEventEmitterDelegate.isInitialized()) {
++        clipboardEventEmitter.pauseListening()
++      }
+     }
+ 
+     OnActivityEntersForeground {
+-      clipboardEventEmitter.resumeListening()
++      if (clipboardEventEmitterDelegate.isInitialized()) {
++        clipboardEventEmitter.resumeListening()
++      }
+     }
+     // endregion
+   }
+@@ -145,7 +156,8 @@ class ClipboardModule : Module() {
+   }
+ 
+   // region Clipboard event emitter
+-  private lateinit var clipboardEventEmitter: ClipboardEventEmitter
++  private val clipboardEventEmitterDelegate = lazy { ClipboardEventEmitter() }
++  private val clipboardEventEmitter by clipboardEventEmitterDelegate
+ 
+   private inner class ClipboardEventEmitter {
+     private var isListening = true

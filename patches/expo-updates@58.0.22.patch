@@ -1,0 +1,169 @@
+diff --git a/android/src/main/java/expo/modules/updates/EnabledUpdatesController.kt b/android/src/main/java/expo/modules/updates/EnabledUpdatesController.kt
+index 3b3e503c976c3d130b41da7efb8c48fdeec706d8..13d5915c6eb9f0892471e36f8541413b7f1b6839 100644
+--- a/android/src/main/java/expo/modules/updates/EnabledUpdatesController.kt
++++ b/android/src/main/java/expo/modules/updates/EnabledUpdatesController.kt
+@@ -72,7 +72,7 @@ class EnabledUpdatesController(
+   private val fileDownloader: FileDownloader
+     get() = FileDownloader(
+       context.filesDir,
+-      EASClientID(context).uuid.toString(),
++      lazy { EASClientID(context).uuid.toString() },
+       updatesConfiguration,
+       logger,
+       database
+@@ -112,6 +112,10 @@ class EnabledUpdatesController(
+         }
+       }
+     }
++    if (!isStartupFinished) {
++      // Purged once launch is unblocked so the log rewrite doesn't run ahead of startup's own work.
++      purgeUpdatesLogsOlderThanOneDay()
++    }
+     isStartupFinished = true
+     startupEndTimeMillis = System.currentTimeMillis()
+   }
+@@ -182,8 +186,6 @@ class EnabledUpdatesController(
+     isStarted = true
+     startupStartTimeMillis = System.currentTimeMillis()
+ 
+-    purgeUpdatesLogsOlderThanOneDay()
+-
+     stateMachine.queueExecution(startupProcedure)
+   }
+ 
+diff --git a/android/src/main/java/expo/modules/updates/UpdatesConfiguration.kt b/android/src/main/java/expo/modules/updates/UpdatesConfiguration.kt
+index d2173b26ba98bba854e7c8b437caa428c5149e17..e3fb2cc8ce4f0cd05b2f1c9c6b1f0f1dd1533a6f 100644
+--- a/android/src/main/java/expo/modules/updates/UpdatesConfiguration.kt
++++ b/android/src/main/java/expo/modules/updates/UpdatesConfiguration.kt
+@@ -3,9 +3,11 @@ package expo.modules.updates
+ import android.content.Context
+ import android.content.pm.PackageManager
+ import android.net.Uri
++import android.os.Bundle
+ import android.util.Log
+ import expo.modules.core.errors.InvalidArgumentException
+ import expo.modules.updates.codesigning.CodeSigningConfiguration
++import java.lang.ref.WeakReference
+ 
+ enum class UpdatesConfigurationValidationResult {
+   VALID,
+@@ -333,8 +335,24 @@ data class UpdatesConfiguration(
+   }
+ }
+ 
++// Building a configuration reads about two dozen keys; each getApplicationInfo call is a Binder
++// IPC, and an installed APK's manifest meta-data cannot change while the process runs.
++@Volatile
++private var cachedMetaData: Pair<WeakReference<Context>, Bundle>? = null
++
++private fun Context.applicationMetaData(): Bundle {
++  cachedMetaData?.let { (owner, metaData) ->
++    if (owner.get() === this) {
++      return metaData
++    }
++  }
++  val metaData = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData ?: Bundle.EMPTY
++  cachedMetaData = WeakReference(this) to metaData
++  return metaData
++}
++
+ private inline fun <reified T : Any> Context.getMetadataValue(key: String): T? {
+-  val ai = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData
++  val ai = applicationMetaData()
+   if (!ai.containsKey(key)) {
+     return null
+   }
+diff --git a/android/src/main/java/expo/modules/updates/launcher/DatabaseLauncher.kt b/android/src/main/java/expo/modules/updates/launcher/DatabaseLauncher.kt
+index 1927ef2a84adbf803c776540c2555cef0d014add..49effad475193c98edba11e916fbc6b7c5e8f04d 100644
+--- a/android/src/main/java/expo/modules/updates/launcher/DatabaseLauncher.kt
++++ b/android/src/main/java/expo/modules/updates/launcher/DatabaseLauncher.kt
+@@ -191,7 +191,6 @@ class DatabaseLauncher(
+           if (filename != null) {
+             asset.relativePath = filename
+             this[asset] = filename
+-            logger.info("embeddedAssetFileMap: ${asset.key},${asset.type} => ${this[asset]}")
+           } else {
+             val cause = Exception("Missing embedded asset")
+             logger.error("embeddedAssetFileMap: no file for ${asset.key},${asset.type}", cause, UpdatesErrorCode.AssetsFailedToLoad)
+@@ -207,7 +206,6 @@ class DatabaseLauncher(
+         }
+         if (assetFile.exists()) {
+           this[asset] = Uri.fromFile(assetFile).toString()
+-          logger.info("embeddedAssetFileMap: ${asset.key},${asset.type} => ${this[asset]}")
+         } else {
+           val cause = Exception("Missing embedded asset")
+           logger.error("embeddedAssetFileMap: no file for ${asset.key},${asset.type}", cause, UpdatesErrorCode.AssetsFailedToLoad)
+diff --git a/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt b/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt
+index d111bbb1f16f7ce14642fe5deadad81cfdde61ca..e942f0ef1a109621b06697ae92cc8dcacbbb528f 100644
+--- a/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt
++++ b/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt
+@@ -69,20 +69,33 @@ internal typealias EmbeddedAssetExtractor = (AssetEntity, File) -> Unit
+  */
+ class FileDownloader(
+   private val filesDirectory: File,
+-  private val easClientID: String,
++  // Launches that make no request never read the client ID's SharedPreferences or build the client.
++  private val easClientID: Lazy<String>,
+   private val configuration: UpdatesConfiguration,
+   private val logger: UpdatesLogger,
+   private val database: UpdatesDatabase
+ ) {
++  private var clientOverride: OkHttpClient? = null
++
+   // If the configured launch wait milliseconds is greater than the okhttp default (10_000)
+   // we should use that as the timeout. For example, let's say launchWaitMs is 20 seconds,
+   // the HTTP timeout should be at least 20 seconds.
+-  private var client: OkHttpClient = OkHttpClientProvider.getOkHttpClient().newBuilder()
+-    .cache(getCache())
+-    .connectTimeout(max(configuration.launchWaitMs.toLong(), 10_000L), TimeUnit.MILLISECONDS)
+-    .readTimeout(max(configuration.launchWaitMs.toLong(), 10_000L), TimeUnit.MILLISECONDS)
+-    .addInterceptor(CompressionInterceptor)
+-    .build()
++  private val client: OkHttpClient by lazy {
++    clientOverride ?: OkHttpClientProvider.getOkHttpClient().newBuilder()
++      .cache(getCache())
++      .connectTimeout(max(configuration.launchWaitMs.toLong(), 10_000L), TimeUnit.MILLISECONDS)
++      .readTimeout(max(configuration.launchWaitMs.toLong(), 10_000L), TimeUnit.MILLISECONDS)
++      .addInterceptor(CompressionInterceptor)
++      .build()
++  }
++
++  constructor(
++    filesDirectory: File,
++    easClientID: String,
++    configuration: UpdatesConfiguration,
++    logger: UpdatesLogger,
++    database: UpdatesDatabase
++  ) : this(filesDirectory, lazyOf(easClientID), configuration, logger, database)
+ 
+   /**
+    * Constructor for tests
+@@ -94,8 +107,8 @@ class FileDownloader(
+     logger: UpdatesLogger,
+     database: UpdatesDatabase,
+     client: OkHttpClient
+-  ) : this(filesDirectory, easClientID, configuration, logger, database) {
+-    this.client = client
++  ) : this(filesDirectory, lazyOf(easClientID), configuration, logger, database) {
++    this.clientOverride = client
+   }
+ 
+   data class FileDownloadResult(val file: File, val hash: ByteArray)
+@@ -897,7 +910,7 @@ class FileDownloader(
+     .header("Expo-Protocol-Version", "1")
+     .header("Expo-API-Version", "1")
+     .header("Expo-Updates-Environment", "BARE")
+-    .header("EAS-Client-ID", easClientID)
++    .header("EAS-Client-ID", easClientID.value)
+     .apply {
+       val shouldRequestPatch = allowPatch && assetEntity.isLaunchAsset && configuration.enableBsdiffPatchSupport && assetEntity.expectedHash != null
+       val currentId = extraHeaders.optString(EXPO_CURRENT_UPDATE_ID_HEADER, "")
+@@ -1013,7 +1026,7 @@ class FileDownloader(
+       .header("Expo-API-Version", "1")
+       .header("Expo-Updates-Environment", "BARE")
+       .header("Expo-JSON-Error", "true")
+-      .header("EAS-Client-ID", easClientID)
++      .header("EAS-Client-ID", easClientID.value)
+       .apply {
+         val runtimeVersion = configuration.runtimeVersionRaw
+         if (!runtimeVersion.isNullOrEmpty()) {
