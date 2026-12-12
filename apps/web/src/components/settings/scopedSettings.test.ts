@@ -19,6 +19,7 @@ import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
+  listProjectOverrides,
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
   planScopedSettingsClear,
@@ -477,6 +478,104 @@ describe("scoped settings writes", () => {
         ["defaultAutoPull", "enableAgentBrowserAccess"],
       ).serverWrites[0]?.patch,
     ).toEqual({ projectSettingsOverrides: { [projectId]: null } });
+  });
+
+  it("resets one field of an object override and keeps the project's other fields", () => {
+    const writingOverride = (followChangeRequestTemplates: boolean) =>
+      environment("Server", {
+        settings: {
+          projectSettingsOverrides: {
+            [projectId]: {
+              sourceControlWritingStyle: {
+                mode: "custom",
+                customInstructions: "Keep it short.",
+                followChangeRequestTemplates,
+              },
+            },
+          },
+        },
+      });
+    const customized = writingOverride(false);
+    const clear = (target: ReturnType<typeof environment>) =>
+      planScopedSettingsClear(
+        checkout,
+        [laptop, target],
+        ["sourceControlWritingStyle"],
+        "followChangeRequestTemplates",
+      ).serverWrites[0]?.patch;
+
+    expect(clear(customized)).toEqual({
+      projectSettingsOverrides: {
+        [projectId]: {
+          sourceControlWritingStyle: {
+            mode: "custom",
+            customInstructions: "Keep it short.",
+            followChangeRequestTemplates: true,
+          },
+        },
+      },
+    });
+    expect(
+      listProjectOverrides(
+        [writingOverride(true)],
+        ["sourceControlWritingStyle"],
+        "followChangeRequestTemplates",
+      ),
+    ).toEqual([]);
+    expect(
+      listProjectOverrides(
+        [customized],
+        ["sourceControlWritingStyle"],
+        "followChangeRequestTemplates",
+      ),
+    ).toEqual([{ environmentId: server.environmentId, projectId }]);
+  });
+
+  it("resets the writing mode of a project and keeps its pull request templates choice", () => {
+    const writingOverride = (mode: "custom" | "repo_conventions") =>
+      environment("Server", {
+        settings: {
+          projectSettingsOverrides: {
+            [projectId]: {
+              sourceControlWritingStyle: {
+                mode,
+                customInstructions: mode === "custom" ? "Keep it short." : "",
+                followChangeRequestTemplates: false,
+              },
+            },
+          },
+        },
+      });
+    const writingRow = ["mode", "customInstructions"];
+
+    expect(
+      planScopedSettingsClear(
+        checkout,
+        [laptop, writingOverride("custom")],
+        ["sourceControlWritingStyle"],
+        writingRow,
+      ).serverWrites[0]?.patch,
+    ).toEqual({
+      projectSettingsOverrides: {
+        [projectId]: {
+          sourceControlWritingStyle: {
+            mode: "repo_conventions",
+            customInstructions: "",
+            followChangeRequestTemplates: false,
+          },
+        },
+      },
+    });
+    expect(
+      listProjectOverrides(
+        [writingOverride("repo_conventions")],
+        ["sourceControlWritingStyle"],
+        writingRow,
+      ),
+    ).toEqual([]);
+    expect(
+      listProjectOverrides([writingOverride("custom")], ["sourceControlWritingStyle"], writingRow),
+    ).toEqual([{ environmentId: server.environmentId, projectId }]);
   });
 
   it("never substitutes an environment-default write for an invalid scope", () => {

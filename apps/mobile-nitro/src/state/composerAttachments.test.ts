@@ -12,6 +12,9 @@ const { registry, phaseAtom, configAtom, runAttachmentUploadCycle } = vi.hoisted
 }));
 
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("./preferences.ts", () => ({
+  readPreferences: () => ({ resizeImageAttachments: true }),
+}));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({ writeCacheFile: async () => {} }),
@@ -116,5 +119,16 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   expect(result._tag === "Ready" && result.references).toEqual([
     expect.objectContaining({ type: "file", source: { _tag: "pasted-text" } }),
     expect.not.objectContaining({ source: expect.anything() }),
+  ]);
+
+  // A queued message being edited keeps its attachments outside the draft.
+  await addPastedTextAttachment({
+    key: "queued-edit",
+    environmentId,
+    text: "a long paste",
+    existingAttachmentNames: ["pasted-text.txt"],
+  });
+  expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
+    "pasted-text-2.txt",
   ]);
 });
