@@ -23,6 +23,9 @@ export { normalizeHostname, isLocalLoopbackHost } from "@t3tools/shared/hostClas
 const isLocalhostSubdomain = (host: string): boolean =>
   normalizeHostname(host).endsWith(".localhost");
 
+const isThisMachineLoopbackHost = (host: string): boolean =>
+  isLocalLoopbackHost(host) || isLocalhostSubdomain(host);
+
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);
   if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
@@ -44,8 +47,9 @@ const resolveEnvironmentPortTarget = (
   const protocol = target.protocol ?? "http";
   const path = target.path?.startsWith("/") ? target.path : `/${target.path ?? ""}`;
   const normalizedEnvironmentHost = environmentUrl.hostname.replace(/^\[|\]$/g, "");
+  const environmentOnThisMachine = isThisMachineLoopbackHost(normalizedEnvironmentHost);
   // Keep explicit loopback hosts on web; fall back to localhost so Chromium reaches IPv4 or IPv6.
-  const resolvedHost = isLocalLoopbackHost(normalizedEnvironmentHost)
+  const resolvedHost = environmentOnThisMachine
     ? sourceUrl &&
       (isLocalhostSubdomain(sourceUrl.hostname) ||
         (!isElectron && isLocalLoopbackHost(sourceUrl.hostname)))
@@ -64,9 +68,7 @@ const resolveEnvironmentPortTarget = (
   return {
     requestedUrl: requestedUrl ?? `${protocol}://localhost:${target.port}${path}`,
     resolvedUrl: resolved.toString(),
-    resolutionKind: isLocalLoopbackHost(normalizedEnvironmentHost)
-      ? "direct"
-      : "direct-private-network",
+    resolutionKind: environmentOnThisMachine ? "direct" : "direct-private-network",
     environmentId,
   };
 };
