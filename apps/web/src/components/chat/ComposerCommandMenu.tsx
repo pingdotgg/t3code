@@ -16,6 +16,8 @@ import {
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   BlocksIcon,
   FolderIcon,
   MessagesSquareIcon,
@@ -24,7 +26,7 @@ import {
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
@@ -32,6 +34,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Kbd, KbdGroup } from "../ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -279,6 +282,37 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             </p>
           </div>
         )}
+        {/* The keys the open menu takes, as the command palette's footer shows them. */}
+        <div
+          data-slot="composer-menu-footer"
+          className="mx-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-foreground/[0.07] px-2 pt-2 pb-1 text-xs text-muted-foreground pointer-coarse:hidden [&_[data-slot=kbd-group]]:font-sans"
+        >
+          {props.items.length > 0 ? (
+            <>
+              <KbdGroup>
+                <Kbd>
+                  <ArrowUpIcon />
+                </Kbd>
+                <Kbd>
+                  <ArrowDownIcon />
+                </Kbd>
+                <span>
+                  <T>Navigate</T>
+                </span>
+              </KbdGroup>
+              <KbdGroup>
+                <Kbd>Enter</Kbd>
+                <span>{gt`Select`}</span>
+              </KbdGroup>
+            </>
+          ) : null}
+          <KbdGroup>
+            <Kbd>Esc</Kbd>
+            <span>
+              <T>Close</T>
+            </span>
+          </KbdGroup>
+        </div>
       </ComposerBanner.Surface>
     </Command>
   );
