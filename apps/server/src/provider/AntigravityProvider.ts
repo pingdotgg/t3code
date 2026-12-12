@@ -131,6 +131,7 @@ export function buildAntigravityModelsFromSession(
   options?: {
     readonly defaultModel?: string | undefined;
     readonly authoritative?: boolean;
+    readonly savedCapabilities?: ReadonlyMap<string, ServerProviderModel["capabilities"]>;
   },
 ): ReadonlyArray<ServerProviderModel> {
   const config = setup.configOptions?.find(
@@ -178,9 +179,12 @@ export function buildAntigravityModelsFromSession(
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
-        // Levels differ per model. The registry keeps cached levels for a model reported without
-        // any, and a cached default for one learned from a live session.
-        capabilities: thinkingCapabilities(observed),
+        // Observed levels remain authoritative, including explicit absence. An unobserved
+        // model may recover its saved capabilities after a temporary fallback catalog.
+        capabilities:
+          observed === undefined
+            ? (options?.savedCapabilities?.get(entry.value) ?? EMPTY_MODEL_CAPABILITIES)
+            : thinkingCapabilities(observed),
       },
     ];
   });
@@ -254,7 +258,7 @@ interface AntigravityProviderOptions {
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
   /** Last saved values, because passive health checks do not open an ACP session to observe slash commands or unversioned overrides. */
-  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models">;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -322,6 +326,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // Commands of folders whose draft entry a skill scan dropped, so later scans still report them.
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
   const thinkingLevels = new Map<string, ThinkingConfig | null>();
+  // The registry forgets a model's levels once a session omits it, e.g. agy's built-in fallback
+  // catalog after gateway discovery times out, and this instance may never have observed them.
+  const savedCapabilities = new Map(
+    options.rememberedMetadata?.models.map((model) => [model.slug, model.capabilities] as const),
+  );
   let defaultModelSlug: string | undefined;
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
@@ -609,6 +618,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
             defaultModel: defaultModelSlug,
             authoritative,
+            savedCapabilities,
           }),
           supportedRuntimeModes,
           supportsTextGeneration,
@@ -675,6 +685,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
       defaultModel: defaultModelSlug,
       authoritative,
+      savedCapabilities,
     });
     yield* SubscriptionRef.updateSome(metadata, (state) => {
       if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
@@ -759,6 +770,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();
+    savedCapabilities.clear();
     defaultModelSlug = undefined;
   });
 
