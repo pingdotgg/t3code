@@ -64,6 +64,7 @@
 "Could not read this response." = "Не удалось прочитать этот ответ.";
 "Drag to reorder. Tap a field to move it or change its style." = "Перетащите поля, чтобы изменить порядок. Нажмите на поле, чтобы переместить его или изменить стиль.";
 "Feedback" = "Отклик";
+"First addition" = "Первая добавленная строка";
 "Fit each thread" = "По содержимому треда";
 "Fix the flaky deploy check" = "Починить нестабильную проверку деплоя";
 "Generate a message with your configured model." = "Создать сообщение с помощью выбранной модели.";
@@ -72,6 +73,7 @@
 "Icon only" = "Только значок";
 "Jump to current" = "К текущему месту";
 "Keep source control requests on this environment." = "Хранить запросы контроля версий в этом окружении.";
+"Last change" = "Последнее изменение";
 "Linked issues" = "Связанные задачи";
 "Linked machine" = "Связанный компьютер";
 "Machine" = "Машина";
@@ -82,7 +84,11 @@
 "Off in your organization’s settings" = "Отключено в настройках организации";
 "On the other machine, turn on Linked environments in Settings → Labs." = "На другом компьютере включите «Связанные окружения» в разделе «Настройки → Labs».";
 "One line" = "Одна строка";
+"Open working file" = "Открыть рабочий файл";
 "Originally queued, then promoted to steer the active turn" = "Сначала было в очереди, затем стало корректировкой активного хода";
+"Partial diff" = "Показана часть изменений";
+"Partial diff. This commits all selected changes." = "Видна только часть изменений. В коммит попадут все выбранные изменения.";
+"Partial diff. This replaces unseen staged changes." = "Видна только часть изменений. Скрытые изменения в индексе будут заменены.";
 "Partial table. Choose Show Source to see more." = "Часть таблицы скрыта. Выберите «Показать исходный код», чтобы увидеть больше.";
 "Pause reading" = "Приостановить чтение";
 "Play in background" = "Воспроизводить в фоне";
@@ -105,6 +111,7 @@
 "Running subagents" = "Работающие субагенты";
 "Same height" = "Одинаковая высота";
 "Share PR data with other enabled environments." = "Делиться данными PR с другими включёнными окружениями.";
+"Show full line" = "Показать всю строку";
 "Skills & MCP" = "Навыки и MCP";
 "Skip code blocks" = "Пропускать блоки кода";
 "Skip compaction and send" = "Пропустить сжатие и отправить";
@@ -1212,7 +1219,6 @@
 "Open T3 to refresh" = "Откройте T3 для обновления";
 "Open" = "Открыть";
 "Open a writable draft first." = "Сначала откройте доступный для записи черновик.";
-"Open file" = "Открыть файл";
 "Open in another environment" = "Открыть в другом окружении";
 "   Open in browser" = "   Открыть в браузере";
 "Open in browser" = "Открыть в браузере";

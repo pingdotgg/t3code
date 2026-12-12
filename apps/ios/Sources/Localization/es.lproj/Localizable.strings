@@ -64,6 +64,7 @@
 "Could not read this response." = "No se pudo leer esta respuesta.";
 "Drag to reorder. Tap a field to move it or change its style." = "Arrastra para reordenar. Toca un campo para moverlo o cambiar su estilo.";
 "Feedback" = "Respuesta háptica";
+"First addition" = "Primera línea añadida";
 "Fit each thread" = "Ajustar a cada hilo";
 "Fix the flaky deploy check" = "Arreglar la comprobación de despliegue inestable";
 "Generate a message with your configured model." = "Generar un mensaje con el modelo configurado.";
@@ -72,6 +73,7 @@
 "Icon only" = "Solo icono";
 "Jump to current" = "Ir a la posición actual";
 "Keep source control requests on this environment." = "Mantiene las solicitudes al control de versiones en este entorno.";
+"Last change" = "Último cambio";
 "Linked issues" = "Issues vinculados";
 "Linked machine" = "Máquina vinculada";
 "Machine" = "Máquina";
@@ -82,7 +84,11 @@
 "Off in your organization’s settings" = "Desactivado por tu organización";
 "On the other machine, turn on Linked environments in Settings → Labs." = "En el otro equipo, activa Entornos vinculados en Ajustes → Labs.";
 "One line" = "Una línea";
+"Open working file" = "Abrir archivo de trabajo";
 "Originally queued, then promoted to steer the active turn" = "Se puso en cola y luego se promovió para redirigir el turno activo";
+"Partial diff" = "Diferencias parciales";
+"Partial diff. This commits all selected changes." = "Vista parcial. Se confirmarán todos los cambios seleccionados.";
+"Partial diff. This replaces unseen staged changes." = "Vista parcial. Se reemplazarán cambios preparados que no se muestran.";
 "Partial table. Choose Show Source to see more." = "Tabla parcial. Elige Mostrar el código fuente para ver más.";
 "Pause reading" = "Pausar lectura";
 "Play in background" = "Reproducir en segundo plano";
@@ -105,6 +111,7 @@
 "Running subagents" = "Subagentes en ejecución";
 "Same height" = "Misma altura";
 "Share PR data with other enabled environments." = "Comparte datos de PR con otros entornos habilitados.";
+"Show full line" = "Mostrar línea completa";
 "Skills & MCP" = "Skills y MCP";
 "Skip code blocks" = "Omitir bloques de código";
 "Skip compaction and send" = "Omitir la compactación y enviar";
@@ -1212,7 +1219,6 @@
 "Open T3 to refresh" = "Abre T3 para actualizar";
 "Open" = "Abrir";
 "Open a writable draft first." = "Abre primero un borrador editable.";
-"Open file" = "Abrir archivo";
 "Open in another environment" = "Abrir en otro entorno";
 "   Open in browser" = "   Abrir en el navegador";
 "Open in browser" = "Abrir en el navegador";

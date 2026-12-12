@@ -64,6 +64,7 @@
 "Could not read this response." = "Diese Antwort konnte nicht vorgelesen werden.";
 "Drag to reorder. Tap a field to move it or change its style." = "Zum Sortieren ziehen. Tippe auf ein Feld, um es zu verschieben oder seine Darstellung zu ändern.";
 "Feedback" = "Haptik";
+"First addition" = "Erste hinzugefügte Zeile";
 "Fit each thread" = "An jeden Thread anpassen";
 "Fix the flaky deploy check" = "Den unzuverlässigen Deploy-Check reparieren";
 "Generate a message with your configured model." = "Nachricht mit dem konfigurierten Modell erstellen.";
@@ -72,6 +73,7 @@
 "Icon only" = "Nur Symbol";
 "Jump to current" = "Zur aktuellen Stelle";
 "Keep source control requests on this environment." = "Versionskontrollanfragen in dieser Umgebung behalten.";
+"Last change" = "Letzte Änderung";
 "Linked issues" = "Verknüpfte Issues";
 "Linked machine" = "Verknüpfter Rechner";
 "Machine" = "Rechner";
@@ -82,7 +84,11 @@
 "Off in your organization’s settings" = "In den Einstellungen der Organisation deaktiviert";
 "On the other machine, turn on Linked environments in Settings → Labs." = "Aktiviere auf dem anderen Rechner unter Einstellungen → Labs die verknüpften Umgebungen.";
 "One line" = "Eine Zeile";
+"Open working file" = "Arbeitsdatei öffnen";
 "Originally queued, then promoted to steer the active turn" = "Zuerst eingereiht, dann zum Umlenken der aktiven Runde vorgezogen";
+"Partial diff" = "Unvollständiger Diff";
+"Partial diff. This commits all selected changes." = "Unvollständiger Diff. Der Commit enthält alle ausgewählten Änderungen.";
+"Partial diff. This replaces unseen staged changes." = "Unvollständiger Diff. Auch nicht angezeigte Änderungen im Index werden ersetzt.";
 "Partial table. Choose Show Source to see more." = "Unvollständige Tabelle. Wähle „Quelltext anzeigen“, um mehr zu sehen.";
 "Pause reading" = "Vorlesen pausieren";
 "Play in background" = "Im Hintergrund abspielen";
@@ -105,6 +111,7 @@
 "Running subagents" = "Laufende Subagenten";
 "Same height" = "Gleiche Höhe";
 "Share PR data with other enabled environments." = "PR-Daten mit anderen aktivierten Umgebungen teilen.";
+"Show full line" = "Ganze Zeile anzeigen";
 "Skills & MCP" = "Skills & MCP";
 "Skip code blocks" = "Codeblöcke überspringen";
 "Skip compaction and send" = "Kompaktierung überspringen und senden";
@@ -1212,7 +1219,6 @@
 "Open T3 to refresh" = "Zum Aktualisieren T3 öffnen";
 "Open" = "Öffnen";
 "Open a writable draft first." = "Öffne zuerst einen bearbeitbaren Entwurf.";
-"Open file" = "Datei öffnen";
 "Open in another environment" = "In anderer Umgebung öffnen";
 "   Open in browser" = "   Im Browser öffnen";
 "Open in browser" = "Im Browser öffnen";

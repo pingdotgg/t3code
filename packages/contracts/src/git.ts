@@ -188,6 +188,8 @@ export const GitGetCommitFilesInput = Schema.Struct({
   filePaths: Schema.Union([CommitPaths, Schema.Struct({ staged: CommitPaths })]),
   /** True shows the proposed commit. "staged" shows the same paths in the original index. */
   includePatch: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("staged")])),
+  /** Request a larger preview of one file after a truncated response. */
+  expandPatch: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GitGetCommitFilesInput = typeof GitGetCommitFilesInput.Type;
 export const GitGetCommitFilesResult = Schema.Struct({
@@ -200,6 +202,7 @@ export const GitGetCommitFilesResult = Schema.Struct({
   ),
   patch: Schema.optionalKey(Schema.String),
   truncated: Schema.optionalKey(Schema.Boolean),
+  canExpandPatch: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GitGetCommitFilesResult = typeof GitGetCommitFilesResult.Type;
 

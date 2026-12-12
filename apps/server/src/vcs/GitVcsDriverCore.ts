@@ -5053,7 +5053,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               {
                 env,
-                maxOutputBytes: REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES,
+                maxOutputBytes: options?.expandPatch
+                  ? 4 * REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES
+                  : REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES,
                 appendTruncationMarker: true,
               },
             );

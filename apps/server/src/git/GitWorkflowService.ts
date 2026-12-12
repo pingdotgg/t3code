@@ -465,19 +465,35 @@ export const make = Effect.gen(function* () {
     getCommitFiles: Effect.fn("GitWorkflowService.getCommitFiles")(function* (input) {
       yield* ensureGitCommand("GitWorkflowService.getCommitFiles", input.cwd);
       const paths = input.filePaths;
-      const preview = yield* git.prepareCommitContext(
-        input.cwd,
-        "staged" in paths ? paths.staged : paths,
-        {
-          stagedOnly: "staged" in paths,
-          includePatch: input.includePatch ?? false,
-          includeFileVersions: true,
-        },
-      );
+      const selection = "staged" in paths ? paths.staged : paths;
+      const singlePatch = Boolean(input.includePatch) && selection.length === 1;
+      const preview = yield* git.prepareCommitContext(input.cwd, selection, {
+        stagedOnly: "staged" in paths,
+        includePatch: input.includePatch ?? false,
+        expandPatch: singlePatch && input.expandPatch === true,
+        includeFileVersions: true,
+      });
+      const files = preview?.files ?? [];
+      if (!input.includePatch || !preview) return { files };
+      const patch = preview.stagedPatch;
+      // Even a bounded patch can contain millions of empty lines. Each line is a row on the phone.
+      const lineLimit = 128_000;
+      if (patch.length > lineLimit) {
+        let start = 0;
+        for (let line = 0; line < lineLimit; line++) {
+          start = patch.indexOf("\n", start) + 1;
+          if (start === 0) break;
+        }
+        if (start > 0 && start < patch.length) {
+          return { files, patch: patch.slice(0, start), truncated: true };
+        }
+      }
       return {
-        files: preview?.files ?? [],
-        ...(input.includePatch && preview
-          ? { patch: preview.stagedPatch, truncated: preview.truncated === true }
+        files,
+        patch,
+        truncated: preview.truncated === true,
+        ...(singlePatch && preview.truncated && !input.expandPatch
+          ? { canExpandPatch: true as const }
           : {}),
       };
     }),

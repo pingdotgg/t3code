@@ -64,6 +64,7 @@
 "Could not read this response." = "Det gick inte att läsa upp det här svaret.";
 "Drag to reorder. Tap a field to move it or change its style." = "Dra för att ändra ordningen. Tryck på ett fält för att flytta det eller ändra dess utseende.";
 "Feedback" = "Haptik";
+"First addition" = "Första tillagda raden";
 "Fit each thread" = "Anpassa efter varje tråd";
 "Fix the flaky deploy check" = "Fixa den instabila deploy-kontrollen";
 "Generate a message with your configured model." = "Skapa ett meddelande med den valda modellen.";
@@ -72,6 +73,7 @@
 "Icon only" = "Endast ikon";
 "Jump to current" = "Gå till aktuell plats";
 "Keep source control requests on this environment." = "Behåll versionshanteringsbegäranden i den här miljön.";
+"Last change" = "Sista ändringen";
 "Linked issues" = "Länkade ärenden";
 "Linked machine" = "Länkad dator";
 "Machine" = "Dator";
@@ -82,7 +84,11 @@
 "Off in your organization’s settings" = "Avstängt av din organisation";
 "On the other machine, turn on Linked environments in Settings → Labs." = "På den andra datorn aktiverar du Länkade miljöer i Inställningar → Labs.";
 "One line" = "En rad";
+"Open working file" = "Öppna arbetsfil";
 "Originally queued, then promoted to steer the active turn" = "Köades först och flyttades sedan upp för att styra om den aktiva omgången";
+"Partial diff" = "Ofullständig diff";
+"Partial diff. This commits all selected changes." = "Ofullständig diff. Alla valda ändringar ingår i committen.";
+"Partial diff. This replaces unseen staged changes." = "Ofullständig diff. Även dolda ändringar i indexet ersätts.";
 "Partial table. Choose Show Source to see more." = "En del av tabellen visas. Välj Visa källa för att se mer.";
 "Pause reading" = "Pausa uppläsningen";
 "Play in background" = "Spela i bakgrunden";
@@ -105,6 +111,7 @@
 "Running subagents" = "Körande subagenter";
 "Same height" = "Samma höjd";
 "Share PR data with other enabled environments." = "Dela PR-data med andra aktiverade miljöer.";
+"Show full line" = "Visa hela raden";
 "Skills & MCP" = "Färdigheter och MCP";
 "Skip code blocks" = "Hoppa över kodblock";
 "Skip compaction and send" = "Hoppa över komprimering och skicka";
@@ -1212,7 +1219,6 @@
 "Open T3 to refresh" = "Öppna T3 för att uppdatera";
 "Open" = "Öppna";
 "Open a writable draft first." = "Öppna först ett redigerbart utkast.";
-"Open file" = "Öppna fil";
 "Open in another environment" = "Öppna i en annan miljö";
 "   Open in browser" = "   Öppna i webbläsaren";
 "Open in browser" = "Öppna i webbläsaren";

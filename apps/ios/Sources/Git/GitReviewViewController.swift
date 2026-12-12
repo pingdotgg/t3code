@@ -359,7 +359,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             navigationController?.pushViewController(page, animated: true)
         case .partial(let text):
             let diff = GitDiffViewController(title: title ?? "") { [call, cwd, page] in
-                guard page.live else { return GitPatch.parse(text) }
+                guard page.live else { return GitPatch.parse(text, partial: true) }
                 let entries = try await Self.entries(call: call, cwd: cwd, page: page)
                 guard case .partial(let current) = entries.first else { return [] }
                 return GitPatch.parse(current, partial: true)
@@ -422,10 +422,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
                 return patches
             }
             return (result["sources"].array ?? []).flatMap { source in
-                var text = source["diff"].string ?? ""
-                if source["truncated"].bool == true {
-                    text += "\n[" + String(localized: "The server returned a partial diff.") + "]"
-                }
+                let text = source["diff"].string ?? ""
                 let patches = GitPatch.parse(text, fallback: filePath, partial: source["truncated"] == true)
                 // A staged deletion can coexist with new files under a folder of the same name.
                 return page == .staged ? patches.filter { $0.path.utf8.elementsEqual(path.utf8) } : patches

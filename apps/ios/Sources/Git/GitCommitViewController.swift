@@ -39,6 +39,7 @@ struct GitCommitFile: Sendable {
     var replacesStaged: Bool?
     var insertions: Int?
     var deletions: Int?
+    var partial = Set<Patch>()
 
     var counts: String? {
         guard let insertions, let deletions, insertions > 0 || deletions > 0 else { return nil }
@@ -58,17 +59,24 @@ struct GitCommitFile: Sendable {
         }
     }
 
-    func patch(_ kind: Patch, action: GitCommitAction, rpc: RPCClient, cwd: String, socket: Int) async throws -> [GitPatch] {
-        let response = try await rpc.call("git.getCommitFiles", [
+    func patch(_ kind: Patch, action: GitCommitAction, rpc: RPCClient, cwd: String, socket: Int,
+               expanded: Bool = false) async throws -> [GitPatch] {
+        var input: JSON = [
             "cwd": .string(cwd), "filePaths": action.paths([path]), "includePatch": kind == .staged ? "staged" : true,
-        ], on: socket)
+        ]
+        if expanded { input["expandPatch"] = true }
+        let response = try await rpc.call("git.getCommitFiles", input, on: socket)
         let files = try Self.checked(response)
         guard files.count == 1, files[0].path.utf8.elementsEqual(path.utf8),
               files[0].version == version, files[0].replacesStaged == replacesStaged,
               let patch = response["patch"].string else {
             throw Changed()
         }
-        return GitPatch.parse(patch, fallback: path, partial: response["truncated"] == true)
+        var patches = GitPatch.parse(patch, fallback: path, partial: response["truncated"] == true)
+        if patches.count == 1, patches[0].isPartial, !expanded {
+            patches[0].canExpand = response["canExpandPatch"] == true
+        }
+        return patches
     }
 }
 
@@ -172,6 +180,10 @@ final class GitCommitReview: UIViewController {
             (cell.accessoryView as? UISwitch)?.isOn = approved
         }
 
+        override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+            sections[section].title == nil ? .leastNormalMagnitude : UITableView.automaticDimension
+        }
+
         override func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
             sections[section].footer == nil ? .leastNormalMagnitude : UITableView.automaticDimension
         }
@@ -188,8 +200,9 @@ final class GitCommitReview: UIViewController {
     }
 
     static let olderHost = String(localized: "This host can push later commits or hook changes. Update the host to verify the destination and contents.")
-    let list = List(style: .plain)
+    let list = List(style: .grouped)
     let button = UIButton(configuration: .filled())
+    private let warning = promptLabel("", style: .footnote, color: .warningInk)
     private var performAction: (() -> Void)?
 
     override func viewDidLoad() {
@@ -208,22 +221,28 @@ final class GitCommitReview: UIViewController {
         button.configuration?.titleLineBreakMode = .byWordWrapping
         button.accessibilityIdentifier = "git.review.action"
         button.addAction(UIAction { [weak self] _ in self?.performAction?() }, for: .primaryActionTriggered)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(button)
+        let actions = UIStackView(arrangedSubviews: [warning, button])
+        actions.axis = .vertical
+        actions.spacing = 8
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(actions)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             list.view.topAnchor.constraint(equalTo: safe.topAnchor),
             list.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             list.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            list.view.bottomAnchor.constraint(equalTo: button.topAnchor, constant: -8),
-            button.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-            button.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            button.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
+            list.view.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
+            actions.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            actions.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            actions.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
     }
 
-    func setAction(_ title: String, enabled: Bool = false, perform: (() -> Void)? = nil) {
+    func setAction(_ title: String, enabled: Bool = false, notice: String? = nil, perform: (() -> Void)? = nil) {
+        warning.text = notice
+        warning.isHidden = notice == nil
+        button.accessibilityHint = notice
         button.configuration?.title = title
         button.isEnabled = enabled
         performAction = perform
@@ -290,9 +309,11 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             // Git can distinguish names that compare equal as Swift strings.
             let selected = Dictionary(draft.files.map { (Data($0.path.utf8), $0) }, uniquingKeysWith: { first, _ in first })
             included = IndexSet(files.indices.filter { selected[Data(files[$0].path.utf8)] != nil })
-            for file in files {
-                let key = Data(file.path.utf8)
-                if let prior = selected[key], prior.version != file.version { updated.insert(key) }
+            for index in included {
+                let key = Data(files[index].path.utf8)
+                guard let prior = selected[key] else { continue }
+                if prior.version != files[index].version { updated.insert(key) }
+                else { files[index].partial = prior.partial }
             }
         } else {
             included = IndexSet(integersIn: files.indices)
@@ -398,6 +419,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             config.text = visibleApprovalText(path)
             let notes = [
                 updated.contains(Data(path.utf8)) ? String(localized: "Updated") : nil,
+                !file.partial.isEmpty ? String(localized: "Partial diff") : nil,
                 file.replacesStaged == true ? String(localized: "Separate staged changes") : nil,
             ].compactMap { $0 }
             if !notes.isEmpty {
@@ -516,6 +538,16 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         guard !busy, let preview, let nav = navigationController, nav.topViewController === review else { return }
         let diff = preview(file, kind)
         diff.onVersionMismatch = { [weak self] in self?.selectionChanged() }
+        diff.onPartialChange = { [weak self, weak review, weak nav] partial in
+            guard let self, let review, self.review === review, let nav, !busy, !needsReview,
+                  let index = included.first(where: {
+                      self.files[$0].path.utf8.elementsEqual(file.path.utf8) && self.files[$0].version == file.version
+                  }), files[index].partial.contains(kind) != partial else { return }
+            if partial { files[index].partial.insert(kind) }
+            else { files[index].partial.remove(kind) }
+            tableView.reloadRows(at: [IndexPath(row: index + 1, section: 1)], with: .none)
+            showReview(review, in: nav)
+        }
         nav.pushViewController(diff, animated: true)
     }
 
@@ -553,9 +585,15 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         }
         func fileRow(_ file: GitCommitFile, _ kind: GitCommitFile.Patch) -> SettingsList.Row {
             let path = visibleApprovalText(file.path)
-            let detail = kind == .proposed && updated.contains(Data(file.path.utf8)) ? String(localized: "Updated") : nil
+            let notes = [
+                file.partial.contains(kind) ? String(localized: "Partial diff") : nil,
+                kind == .proposed && updated.contains(Data(file.path.utf8)) ? String(localized: "Updated") : nil,
+                kind == .proposed ? file.counts : nil,
+            ].compactMap { $0 }
+            let detail = notes.isEmpty ? nil : notes.joined(separator: " · ")
             guard preview != nil else { return SettingsList.Row(path, detail: detail) }
-            return SettingsList.Row(path, detail: detail, accessory: .disclosure) { [weak self] in
+            return SettingsList.Row(path, detail: detail, color: file.partial.contains(kind) ? .warningInk : .label,
+                                    accessory: .disclosure) { [weak self] in
                 self?.openPatch(file, kind)
             }
         }
@@ -577,7 +615,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         } else if action.operation != .commit {
             sections.append(.init(nil, [.init(GitCommitReview.olderHost, symbol: "exclamationmark.triangle", color: .warningInk)]))
         }
-        sections.append(.init(action.fileHeading + " (\(rows.count))", rows, footer: warning))
+        sections.append(.init(action.fileHeading + " · " + selectionSummary, rows, footer: warning))
         let separate = draft.files.filter { $0.replacesStaged == true }
         if !separate.isEmpty {
             var staged = separate.map { fileRow($0, .staged) }
@@ -590,7 +628,13 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
             sections.append(.init(String(localized: "Staged changes"), staged,
                 footer: String(localized: "This replaces the staged edits. To commit those edits instead, choose Commit staged changes.")))
         }
-        page.setAction(action.title, enabled: separate.isEmpty) { [weak self, weak nav, weak page] in
+        let notice: String?
+        if draft.files.contains(where: { $0.partial.contains(.staged) }) {
+            notice = String(localized: "Partial diff. This replaces unseen staged changes.")
+        } else if draft.files.contains(where: { $0.partial.contains(.proposed) }) {
+            notice = String(localized: "Partial diff. This commits all selected changes.")
+        } else { notice = nil }
+        page.setAction(action.title, enabled: separate.isEmpty, notice: notice) { [weak self, weak nav, weak page] in
             guard let self, !busy, !needsReview, let nav, let page, review === page,
                   nav.topViewController === page, !nav.isBeingDismissed, separate.isEmpty || page.list.approved else { return }
             var confirmed = draft

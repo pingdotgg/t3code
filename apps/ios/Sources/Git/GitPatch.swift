@@ -62,6 +62,7 @@ struct GitPatch: Sendable {
     var deletions = 0
     var isDeleted = false
     var isPartial = false
+    var canExpand = false
 
     func comparison(at row: Int) -> WordComparison? {
         let line = lines[row]
@@ -221,7 +222,9 @@ struct GitPatch: Sendable {
             files.append(file)
         }
 
-        for line in diff.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
+        // A byte limit can cut a changed line in half. Never offer the fragment as a complete line.
+        let end = partial ? (diff.lastIndex { $0 == "\n" || $0 == "\r\n" } ?? diff.startIndex) : diff.endIndex
+        for line in diff[..<end].split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
             if line.hasPrefix("diff --git ") {
                 finish()
                 inHunk = false
@@ -278,6 +281,9 @@ struct GitPatch: Sendable {
                 if line.hasPrefix("rename to ") { file.path = unquote(line.dropFirst(10)) }
                 file.lines.append(.init(kind: .note, text: line))
             }
+        }
+        if partial {
+            file.lines.append(.init(kind: .note, text: Substring(String(localized: "The server returned a partial diff."))))
         }
         finish()
         return files

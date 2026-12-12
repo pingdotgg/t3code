@@ -495,6 +495,7 @@ export class GitVcsDriver extends Context.Service<
       filePaths?: readonly string[],
       options?: {
         readonly includePatch?: GitGetCommitFilesInput["includePatch"];
+        readonly expandPatch?: boolean;
         readonly includeFileVersions?: boolean;
         readonly stagedOnly?: boolean;
         readonly reviewed?: GitCommitFiles;

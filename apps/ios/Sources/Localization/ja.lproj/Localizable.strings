@@ -64,6 +64,7 @@
 "Could not read this response." = "この応答を読み上げられませんでした。";
 "Drag to reorder. Tap a field to move it or change its style." = "ドラッグして並べ替えます。項目をタップすると移動や表示の変更ができます。";
 "Feedback" = "フィードバック";
+"First addition" = "最初の追加行";
 "Fit each thread" = "スレッドごとに合わせる";
 "Fix the flaky deploy check" = "不安定なデプロイチェックを修正";
 "Generate a message with your configured model." = "設定したモデルでメッセージを生成します。";
@@ -72,6 +73,7 @@
 "Icon only" = "アイコンのみ";
 "Jump to current" = "読み上げ中の位置へ";
 "Keep source control requests on this environment." = "ソース管理のリクエストをこの環境内にとどめます。";
+"Last change" = "最後の変更";
 "Linked issues" = "リンクされた Issue";
 "Linked machine" = "リンク済みのマシン";
 "Machine" = "マシン";
@@ -82,7 +84,11 @@
 "Off in your organization’s settings" = "組織の設定で無効";
 "On the other machine, turn on Linked environments in Settings → Labs." = "接続先のマシンで「設定」→「Labs」の「リンクされた環境」をオンにしてください。";
 "One line" = "1行";
+"Open working file" = "作業中のファイルを開く";
 "Originally queued, then promoted to steer the active turn" = "最初はキューに追加され、その後アクティブなターンの軌道修正に昇格しました";
+"Partial diff" = "差分の一部のみ表示";
+"Partial diff. This commits all selected changes." = "差分の一部のみを表示しています。選択した変更はすべてコミットされます。";
+"Partial diff. This replaces unseen staged changes." = "差分の一部のみを表示しています。表示されていないステージ済みの変更も置き換えます。";
 "Partial table. Choose Show Source to see more." = "表の一部を表示しています。「ソースを表示」で続きを確認できます。";
 "Pause reading" = "読み上げを一時停止";
 "Play in background" = "バックグラウンドで再生";
@@ -105,6 +111,7 @@
 "Running subagents" = "実行中のサブエージェント";
 "Same height" = "同じ高さ";
 "Share PR data with other enabled environments." = "有効になっている他の環境と PR のデータを共有します。";
+"Show full line" = "行全体を表示";
 "Skills & MCP" = "スキルとMCP";
 "Skip code blocks" = "コードブロックをスキップ";
 "Skip compaction and send" = "圧縮をスキップして送信";
@@ -1212,7 +1219,6 @@
 "Open T3 to refresh" = "T3を開いて更新";
 "Open" = "開く";
 "Open a writable draft first." = "先に編集可能な下書きを開いてください。";
-"Open file" = "ファイルを開く";
 "Open in another environment" = "別の環境で開く";
 "   Open in browser" = "   ブラウザーで開く";
 "Open in browser" = "ブラウザーで開く";

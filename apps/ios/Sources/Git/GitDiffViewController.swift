@@ -36,6 +36,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
     var revisionLabel: String?
     var onVersionMismatch: (() -> Void)?
+    var onPartialChange: ((Bool) -> Void)?
+    var expandedPatch: (@Sendable () async throws -> [GitPatch])?
+    private var expanding = false
     var review: DiffReview?
     var onQuote: ((String) -> Void)?
     private var canQuote: Bool { review != nil || onQuote != nil }
@@ -227,11 +230,13 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             navigationItem.rightBarButtonItem?.isEnabled = false
         }
         task?.cancel()
-        task = Task { [weak self, load, ignoreWhitespace] in
+        task = Task { [weak self, load, ignoreWhitespace, expanded = expanding ? expandedPatch : nil] in
             defer { if !Task.isCancelled { self?.refreshIfNeeded() } }
             do {
                 // The nonisolated loader parses patches away from the main actor.
-                let files = try await load(ignoreWhitespace)
+                let files: [GitPatch]
+                if let expanded { files = try await expanded() }
+                else { files = try await load(ignoreWhitespace) }
                 guard let self, !Task.isCancelled else { return }
                 task = nil
                 tableView.refreshControl?.endRefreshing()
@@ -245,6 +250,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 let previous = self.files
                 highlights?.cancel()
                 self.files = files
+                if !files.isEmpty { onPartialChange?(files.contains(where: \.isPartial)) }
                 columns.reset()
                 refreshComments()
                 tableView.reloadData()
@@ -341,8 +347,28 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             }
         }
         if files.count == 1 {
-            let changes = files[0].lines.enumerated().compactMap { index, line in
-                line.kind == .header ? jump(String(line.text), 0, index) : nil
+            let lines = files[0].lines
+            let hunks = lines.indices.filter { lines[$0].kind == .header }
+            var changes = [UIMenuElement]()
+            if hunks.count <= 100 {
+                changes = hunks.map { jump(String(lines[$0].text), 0, $0) }
+            } else {
+                // Build actions for one group at a time on generated files.
+                for start in stride(from: 0, to: hunks.count, by: 100) {
+                    let end = min(hunks.count, start + 100)
+                    let group = UIDeferredMenuElement { finish in
+                        finish(hunks[start..<end].map { jump(String(lines[$0].text), 0, $0) })
+                    }
+                    changes.append(UIMenu(title: "\(start + 1)–\(end)", children: [group]))
+                }
+            }
+            if lines.count > 100 {
+                if let first = lines.firstIndex(where: { $0.kind == .addition }), first > 20 {
+                    changes.insert(jump(String(localized: "First addition"), 0, first), at: 0)
+                }
+                if let last = lines.lastIndex(where: { $0.kind == .addition || $0.kind == .deletion }) {
+                    changes.append(jump(String(localized: "Last change"), 0, last))
+                }
             }
             if !changes.isEmpty { return changes }
         }
@@ -362,8 +388,14 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
     private func configure(_ header: GitFileHeader, section: Int) {
         let file = files[section]
-        header.display(file, revision: revisionLabel, canOpen: !selectingLines && canOpen(file), instruction: selectionPrompt) { [weak self] in
+        header.display(file, revision: revisionLabel, canOpen: !selectingLines && canOpen(file), instruction: selectionPrompt) { [weak self, weak header] in
             guard let self, files.indices.contains(section) else { return }
+            if files[section].canExpand, expandedPatch != nil {
+                header?.loading()
+                expanding = true
+                fetch()
+                return
+            }
             open(files[section], line: visibleLine(in: section))
         }
     }
@@ -634,6 +666,14 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                     UIPasteboard.general.string = String(line.text)
                 }
             ]
+            if line.text.utf8.count > GitLineCell.previewLimit,
+               line.text.prefix(GitLineCell.previewLimit).endIndex != line.text.endIndex {
+                actions.insert(UIAction(title: String(localized: "Show full line"), image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
+                    guard let self, self.revision == revision else { return }
+                    let page = AgentTextController(title: file.location(for: line), text: String(line.text))
+                    navigationController?.pushViewController(page, animated: true)
+                }, at: 0)
+            }
             if allowComment {
                 actions.insert(
                     UIAction(title: String(localized: "Add review comment"), image: UIImage(systemName: "bubble.left")) {
@@ -645,7 +685,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             if let select { actions.insert(select, at: 1) }
             if self?.canOpen(file) == true, line.kind != .deletion {
                 actions.append(
-                    UIAction(title: String(localized: "Open file"), image: UIImage(systemName: "doc")) { [weak self] _ in
+                    UIAction(title: String(localized: "Open working file"), image: UIImage(systemName: "doc")) { [weak self] _ in
                         self?.open(file, line: line.number)
                     })
             }
@@ -689,25 +729,35 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    func loading() { button.configuration?.showsActivityIndicator = true }
+
     func display(_ file: GitPatch, revision: String?, canOpen: Bool, instruction: String?, open: @escaping () -> Void) {
-        self.open = canOpen ? open : nil
+        let canExpand = file.canExpand && instruction == nil
+        self.open = canOpen || canExpand ? open : nil
         let previous = file.previousPath.map { $0 + " → " } ?? ""
         var config = UIButton.Configuration.plain()
         config.buttonSize = .small
-        config.title = instruction ?? "\(previous)\(file.path)   +\(file.additions)  −\(file.deletions)"
-        config.subtitle = instruction == nil ? revision : file.path
-        config.subtitleLineBreakMode = .byTruncatingMiddle
+        let counts = file.isPartial ? nil : "+\(file.additions)  −\(file.deletions)"
+        let action = canExpand ? String(localized: "Load more") : canOpen ? String(localized: "Open working file") : nil
+        let warning = file.isPartial ? String(localized: "Partial diff") : nil
+        config.title = instruction ?? [previous + file.path, counts].compactMap { $0 }.joined(separator: "   ")
+        let detail = [warning, instruction == nil ? revision : file.path, action].compactMap { $0 }
+        config.subtitle = detail.isEmpty ? nil : detail.joined(separator: " · ")
+        config.subtitleLineBreakMode = file.isPartial ? .byWordWrapping : .byTruncatingMiddle
         config.titleLineBreakMode = instruction == nil ? .byTruncatingMiddle : .byWordWrapping
-        config.image = canOpen ? UIImage(systemName: "arrow.up.forward.square") : nil
+        if file.isPartial {
+            config.image = UIImage(systemName: "exclamationmark.triangle")
+            config.imageColorTransformer = UIConfigurationColorTransformer { _ in .warningInk }
+        } else if canOpen { config.image = UIImage(systemName: "arrow.up.forward.square") }
         config.imagePadding = 6
-        config.baseForegroundColor = canOpen ? .tintColor : instruction == nil ? .secondaryLabel : .label
+        config.baseForegroundColor = action != nil ? .tintColor : instruction == nil ? .secondaryLabel : .label
         button.configuration = config
-        button.isUserInteractionEnabled = canOpen
-        button.accessibilityIdentifier = canOpen ? "diff.openFile" : nil
-        button.accessibilityLabel = canOpen ? String(localized: "Open file") + ", " + file.path : config.title
-        button.accessibilityValue = canOpen
-            ? [revision, "+\(file.additions)  −\(file.deletions)"].compactMap { $0 }.joined(separator: ", ") : config.subtitle
-        button.accessibilityTraits = canOpen ? [.header, .button] : [.header, .staticText]
+        button.isUserInteractionEnabled = action != nil
+        button.accessibilityIdentifier = canExpand ? "diff.expand" : canOpen ? "diff.openFile" : nil
+        button.accessibilityLabel = action.map { $0 + ", " + file.path } ?? config.title
+        button.accessibilityValue = action != nil
+            ? [warning, revision, counts].compactMap { $0 }.joined(separator: ", ") : config.subtitle
+        button.accessibilityTraits = action != nil ? [.header, .button] : [.header, .staticText]
     }
 }
 

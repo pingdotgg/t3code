@@ -941,6 +941,9 @@ extension GitViewController {
                 let page = GitDiffViewController(title: (file.path as NSString).lastPathComponent) {
                     try await file.patch(kind, action: action, rpc: rpc, cwd: cwd, socket: socket)
                 }
+                page.expandedPatch = {
+                    try await file.patch(kind, action: action, rpc: rpc, cwd: cwd, socket: socket, expanded: true)
+                }
                 if #available(iOS 26, *) { page.navigationItem.subtitle = destination }
                 else { page.navigationItem.prompt = destination }
                 page.revisionLabel = kind == .staged ? String(localized: "Staged changes") : action.fileHeading

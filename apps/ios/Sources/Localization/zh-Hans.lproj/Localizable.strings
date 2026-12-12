@@ -64,6 +64,7 @@
 "Could not read this response." = "无法朗读此回复。";
 "Drag to reorder. Tap a field to move it or change its style." = "拖动即可重新排序。轻点字段可移动字段或更改样式。";
 "Feedback" = "触感反馈";
+"First addition" = "首个新增行";
 "Fit each thread" = "适应每个线程";
 "Fix the flaky deploy check" = "修复不稳定的部署检查";
 "Generate a message with your configured model." = "使用已配置的模型生成提交信息。";
@@ -72,6 +73,7 @@
 "Icon only" = "仅图标";
 "Jump to current" = "跳到当前位置";
 "Keep source control requests on this environment." = "将版本控制请求保留在此环境上。";
+"Last change" = "最后一处更改";
 "Linked issues" = "关联的议题";
 "Linked machine" = "已关联的机器";
 "Machine" = "机器";
@@ -82,7 +84,11 @@
 "Off in your organization’s settings" = "已在组织设置中关闭";
 "On the other machine, turn on Linked environments in Settings → Labs." = "在另一台机器上，前往“设置 → Labs”并启用“关联环境”。";
 "One line" = "一行";
+"Open working file" = "打开工作区文件";
 "Originally queued, then promoted to steer the active turn" = "原本在排队，随后改为引导当前这一轮";
+"Partial diff" = "仅显示部分差异";
+"Partial diff. This commits all selected changes." = "仅显示部分差异。将提交所有选中的更改。";
+"Partial diff. This replaces unseen staged changes." = "仅显示部分差异。未显示的暂存更改也会被替换。";
 "Partial table. Choose Show Source to see more." = "仅显示部分表格。请选择“显示源代码”查看更多内容。";
 "Pause reading" = "暂停朗读";
 "Play in background" = "在后台播放";
@@ -105,6 +111,7 @@
 "Running subagents" = "运行中的子代理";
 "Same height" = "相同高度";
 "Share PR data with other enabled environments." = "与其他已启用的环境共享 PR 数据。";
+"Show full line" = "显示整行";
 "Skills & MCP" = "技能与 MCP";
 "Skip code blocks" = "跳过代码块";
 "Skip compaction and send" = "跳过压缩并发送";
@@ -1212,7 +1219,6 @@
 "Open T3 to refresh" = "打开 T3 以刷新";
 "Open" = "打开";
 "Open a writable draft first." = "请先打开可编辑的草稿。";
-"Open file" = "打开文件";
 "Open in another environment" = "在其他环境中打开";
 "   Open in browser" = "   在浏览器中打开";
 "Open in browser" = "在浏览器中打开";

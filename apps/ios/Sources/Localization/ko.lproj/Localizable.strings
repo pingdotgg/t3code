@@ -64,6 +64,7 @@
 "Could not read this response." = "이 응답을 읽을 수 없습니다.";
 "Drag to reorder. Tap a field to move it or change its style." = "드래그하여 순서를 바꾸세요. 필드를 탭하면 위치나 표시 방식을 바꿀 수 있습니다.";
 "Feedback" = "피드백";
+"First addition" = "처음 추가한 줄";
 "Fit each thread" = "스레드마다 맞춤";
 "Fix the flaky deploy check" = "불안정한 배포 검사 고치기";
 "Generate a message with your configured model." = "설정된 모델로 메시지를 생성합니다.";
@@ -72,6 +73,7 @@
 "Icon only" = "아이콘만";
 "Jump to current" = "현재 위치로 이동";
 "Keep source control requests on this environment." = "소스 제어 요청을 이 환경에서 유지합니다.";
+"Last change" = "마지막 변경 사항";
 "Linked issues" = "연결된 이슈";
 "Linked machine" = "연결된 머신";
 "Machine" = "머신";
@@ -82,7 +84,11 @@
 "Off in your organization’s settings" = "조직 설정에서 꺼짐";
 "On the other machine, turn on Linked environments in Settings → Labs." = "다른 기기의 설정 → Labs에서 연결된 환경을 켜세요.";
 "One line" = "한 줄";
+"Open working file" = "작업 파일 열기";
 "Originally queued, then promoted to steer the active turn" = "원래 대기열에 있었지만 활성 턴의 방향 조정으로 승격됨";
+"Partial diff" = "일부 변경 사항만 표시됨";
+"Partial diff. This commits all selected changes." = "일부만 표시됩니다. 선택한 변경 사항이 모두 커밋됩니다.";
+"Partial diff. This replaces unseen staged changes." = "일부만 표시됩니다. 보이지 않는 스테이징된 변경 사항도 덮어씁니다.";
 "Partial table. Choose Show Source to see more." = "표의 일부만 표시됩니다. 더 보려면 소스 보기를 선택하세요.";
 "Pause reading" = "읽기 일시정지";
 "Play in background" = "백그라운드에서 재생";
@@ -105,6 +111,7 @@
 "Running subagents" = "실행 중인 하위 에이전트";
 "Same height" = "같은 높이";
 "Share PR data with other enabled environments." = "사용하도록 설정된 다른 환경과 PR 데이터를 공유합니다.";
+"Show full line" = "전체 줄 보기";
 "Skills & MCP" = "스킬 및 MCP";
 "Skip code blocks" = "코드 블록 건너뛰기";
 "Skip compaction and send" = "압축을 건너뛰고 보내기";
@@ -1212,7 +1219,6 @@
 "Open T3 to refresh" = "T3를 열어 새로 고침";
 "Open" = "열기";
 "Open a writable draft first." = "먼저 편집 가능한 초안을 여세요.";
-"Open file" = "파일 열기";
 "Open in another environment" = "다른 환경에서 열기";
 "   Open in browser" = "   브라우저에서 열기";
 "Open in browser" = "브라우저에서 열기";
