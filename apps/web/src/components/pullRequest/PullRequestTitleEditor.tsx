@@ -97,6 +97,7 @@ export function PullRequestTitleEditor({
         size="sm"
         disabled={titleSaving}
         value={titleDraft}
+        dir={textDirection(titleDraft) ?? "auto"}
         aria-label={gt(
           "{term, select, mr {Merge request} cr {Change request} other {Pull request}} title",
           {
