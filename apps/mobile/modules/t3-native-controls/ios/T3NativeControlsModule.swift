@@ -59,6 +59,12 @@ public final class T3NativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
+    View(T3SidebarSwipeView.self) {
+      ViewName("SidebarSwipe")
+      Events("onSidebarSwipe", "onSidebarSwipeActive")
+      Prop("enabled") { (view: T3SidebarSwipeView, value: Bool) in view.enabled = value }
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

@@ -51,6 +51,7 @@ import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWor
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
+import { NativeSidebarSwipe } from "../../native/NativeSidebarSwipe.ios";
 import {
   modalEnvelopeOptions,
   V5CardStackView,
@@ -63,6 +64,7 @@ import {
 import { V5StackHeader } from "../../native/V5StackHeader.ios";
 import { InspectorColumnScreens } from "./inspector-host";
 import { PaneContext } from "../../components/ui/Pane";
+import { useSidebarToggle } from "./useSidebarToggle";
 import { useWorkspaceSidebarHeaderItem } from "./useWorkspaceSidebarHeaderItem";
 import type { AppNativeStackNavigationOptions } from "../../native/StackHeader";
 import {
@@ -109,6 +111,7 @@ function ColumnScreen(props: {
     type: "willAppear" | "didAppear" | "willDisappear" | "didDisappear",
     key: string,
   ) => void;
+  readonly onSidebarSwipeActive?: (routeKey: string, active: boolean) => void;
   readonly navigation: ViewProps["navigation"];
   readonly footer?: ReactNode;
 }) {
@@ -179,11 +182,29 @@ function ColumnScreen(props: {
               </NativePrimaryColumnContext>
             </ColumnContent>
             {props.footer}
+            {props.onSidebarSwipeActive ? (
+              <SidebarSwipe
+                onActiveChange={(active) => props.onSidebarSwipeActive?.(key, active)}
+              />
+            ) : null}
           </NavigationRouteContext>
         </NavigationContext>
       </PaneContext>
     </Stack.Screen>
   );
+}
+
+/** A swipe anywhere in the page shows the sidebar its toolbar button would. */
+function SidebarSwipe(props: { readonly onActiveChange: (active: boolean) => void }) {
+  const toggle = useSidebarToggle();
+  const { revealPrimarySidebar } = useAdaptiveWorkspaceLayout();
+  return toggle ? (
+    <NativeSidebarSwipe
+      enabled={!toggle.visible}
+      onSwipe={revealPrimarySidebar}
+      onActiveChange={props.onActiveChange}
+    />
+  ) : null;
 }
 
 function EmptyDetailHeader() {
@@ -273,6 +294,23 @@ function WorkspaceColumns(
   const activeDetailKey = props.detail.at(-1)?.key;
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
+  // A swipe changes the display mode natively with the finger still down, and UIKit reports it.
+  // Passing that back as the display mode takes the sidebar out of the finger's hands, so it
+  // waits until the sidebar has come to rest.
+  const sidebarSwipe = useRef<{ key: string | null; pending: boolean | null }>({
+    key: null,
+    pending: null,
+  });
+  const followSidebarSwipe = (key: string, active: boolean) => {
+    if (active) {
+      sidebarSwipe.current = { key, pending: null };
+      return;
+    }
+    if (sidebarSwipe.current.key !== key) return;
+    const { pending } = sidebarSwipe.current;
+    sidebarSwipe.current = { key: null, pending: null };
+    if (pending !== null) setPrimarySidebarVisible(pending);
+  };
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
     hostRef,
     usesSplitView: layout.usesSplitView,
@@ -363,8 +401,17 @@ function WorkspaceColumns(
       }
       onDisplayModeWillChange={({ nativeEvent }) => {
         if (layout.variant !== "medium") return;
-        if (nativeEvent.nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
-        else if (nativeEvent.nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
+        if (
+          nativeEvent.nextDisplayMode !== "oneOverSecondary" &&
+          nativeEvent.nextDisplayMode !== "secondaryOnly"
+        ) {
+          return;
+        }
+        const visible = nativeEvent.nextDisplayMode === "oneOverSecondary";
+        // A page that went away mid-swipe never reports the swipe's end.
+        const swiping = props.detail.some((route) => route.key === sidebarSwipe.current.key);
+        if (swiping) sidebarSwipe.current.pending = visible;
+        else setPrimarySidebarVisible(visible);
       }}
       displayModeButtonVisibility="never"
       presentsWithGesture
@@ -429,6 +476,7 @@ function WorkspaceColumns(
                 animatesPush={!shownPages.keys.has(route.key)}
                 onDismiss={handleNativeDismiss}
                 onAppearance={followAppearance}
+                onSidebarSwipeActive={followSidebarSwipe}
                 navigation={props.navigation}
               />
             ) : null;
