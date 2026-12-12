@@ -627,6 +627,8 @@ export interface GhosttySelectionPosition {
 
 export interface GhosttyTerminalSurfaceOptions {
   readonly theme: GhosttyTheme;
+  /** Let the mount supply the default background so it can change without replacing the canvas. */
+  readonly useCssBackground?: boolean;
   readonly font?: GhosttyTerminalFont;
   /** Read after font and WASM loading. */
   readonly visible?: boolean;
@@ -894,11 +896,14 @@ export class GhosttyTerminalSurface {
       scrollbar,
     );
 
-    const context = canvas.getContext("2d", { alpha: false });
+    const context = canvas.getContext("2d", { alpha: options.useCssBackground ?? false });
     if (!context) throw new Error("Canvas 2D is unavailable");
-    context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
-    context.fillRect(0, 0, canvas.width, canvas.height);
+    if (!options.useCssBackground) {
+      context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
     const stopObservingI18n = host.subscribeLabels(updateAccessibleNames);
+
     try {
       await updateAccessibleNames();
       const fontSize = terminalFontSize(options.font?.size);
@@ -2596,6 +2601,10 @@ export class GhosttyTerminalSurface {
       padding: CONTENT_PADDING,
       originY: this.originY,
       forceFull: this.forceFullRender,
+      // A program can override the default background with OSC 11.
+      transparentBackground:
+        this.options.useCssBackground === true &&
+        ghosttyColorsEqual(this.snapshot.background, this.theme.background),
       cursorOn: this.cursorOn,
       previousCursorY: this.renderedCursorY,
       focused: this.focused,
