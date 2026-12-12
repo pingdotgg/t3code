@@ -17307,7 +17307,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25084,5 +25089,40 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "91fe297f4a2d7730": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread copied"],
+        "other": [["count"], " threads copied"]
+      }
+    ]
+  ],
+  "715a85d2579dc074": "Failed to copy threads",
+  "f86374cc7787b52e": ["Copy (", ["count"], ")"],
+  "036a9170d7e309a1": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Thread ID",
+        "other": "Thread IDs"
+      }
+    ]
+  ],
+  "180d115b18ea7891": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Thread link",
+        "other": "Thread links"
+      }
+    ]
+  ],
+  "c12a676aa8f61c97": "Failed to copy thread IDs",
+  "5e476082d79da672": "Clipboard API is unavailable while copying threads.",
+  "8bc9fe26fb0c53fc": "Failed to copy threads to the clipboard."
 }

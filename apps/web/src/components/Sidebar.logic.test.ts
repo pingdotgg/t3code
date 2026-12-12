@@ -13,7 +13,9 @@ import {
   shouldRecedeThreadListRow,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
+  buildBulkCopyContextMenuItem,
   shouldCreateNewThreadInCurrentProject,
+  resolveOrderedSelectedThreads,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
@@ -1111,5 +1113,38 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("multi-selected thread copy helpers", () => {
+  it("orders selected threads in sidebar visual order and appends unlisted ones", () => {
+    const byKey = new Map([
+      ["a", { id: "a" }],
+      ["b", { id: "b" }],
+      ["c", { id: "c" }],
+      ["hidden", { id: "hidden" }],
+    ]);
+    expect(
+      resolveOrderedSelectedThreads(new Set(["c", "hidden", "a"]), ["a", "b", "c"], byKey),
+    ).toEqual([{ id: "a" }, { id: "c" }, { id: "hidden" }]);
+  });
+
+  it("builds singular and plural bulk copy submenu items", () => {
+    expect(buildBulkCopyContextMenuItem({ count: 1 })).toEqual({
+      id: "copy",
+      label: "Copy (1)",
+      children: [
+        { id: "copy-thread-id", label: "Thread ID" },
+        { id: "copy-thread", label: "Thread link" },
+      ],
+    });
+    expect(buildBulkCopyContextMenuItem({ count: 3 })).toEqual({
+      id: "copy",
+      label: "Copy (3)",
+      children: [
+        { id: "copy-thread-id", label: "Thread IDs" },
+        { id: "copy-thread", label: "Thread links" },
+      ],
+    });
   });
 });

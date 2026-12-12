@@ -1,13 +1,17 @@
 import type {
   ComposerContextClipboardFragment,
   ScopedThreadRef,
+  ThreadContextRecord,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  threadContextRecord,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 
 import { resolveThreadCurrentPullRequestLink } from "./threadPullRequests.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mFallback, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export interface ThreadReferenceCopyTarget {
@@ -21,6 +25,11 @@ export interface ThreadReferenceCopyTarget {
   readonly clipboardTarget: string;
   readonly successTitle: string;
   readonly failureTitle: string;
+}
+
+export interface ThreadChipCopyInput {
+  readonly threadRef: ScopedThreadRef;
+  readonly title: string;
 }
 
 /**
@@ -42,6 +51,66 @@ export function threadChipCopyTarget(
     clipboardTarget: "thread",
     successTitle: resolve(msg("Thread copied")),
     failureTitle: resolve(msg("Failed to copy thread")),
+  };
+}
+
+/**
+ * Links that open each thread from anywhere, joined by newlines, paired with one clipboard
+ * fragment so pasting into a T3 Code composer turns every readable thread into a chip.
+ */
+export function threadsChipCopyTarget(
+  threads: ReadonlyArray<ThreadChipCopyInput>,
+  hostedAppUrl?: string,
+  resolve: M = mFallback,
+): ThreadReferenceCopyTarget | null {
+  const unique: ThreadChipCopyInput[] = [];
+  const seen = new Set<string>();
+  for (const thread of threads) {
+    const key = `${thread.threadRef.environmentId}/${thread.threadRef.threadId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(thread);
+  }
+  const first = unique[0];
+  if (!first) return null;
+  if (unique.length === 1) {
+    return threadChipCopyTarget(first.threadRef, first.title, hostedAppUrl, resolve);
+  }
+  const records: ThreadContextRecord[] = [];
+  const takenContextIds = new Set<string>();
+  for (const thread of unique) {
+    const base = threadContextRecord(thread.threadRef, thread.title);
+    let contextId = base.contextId;
+    for (let attempt = 0; takenContextIds.has(contextId); attempt += 1) {
+      contextId = toKindScopedComposerContextId(
+        "thread",
+        `${thread.threadRef.environmentId}/${thread.threadRef.threadId}/${attempt}`,
+      );
+    }
+    takenContextIds.add(contextId);
+    records.push(contextId === base.contextId ? base : { ...base, contextId });
+  }
+  const count = unique.length;
+  return {
+    kind: "thread",
+    value: unique.map((thread) => hostedThreadLink(thread.threadRef, hostedAppUrl)).join("\n"),
+    description: records.map((record) => record.title).join(", "),
+    fragment: {
+      version: 1,
+      source: { environmentId: first.threadRef.environmentId },
+      records,
+    },
+    clipboardTarget: "threads",
+    successTitle: resolve(
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} thread copied`,
+          other: part`${{ count }} threads copied`,
+        },
+      )}`,
+    ),
+    failureTitle: resolve(msg("Failed to copy threads")),
   };
 }
 

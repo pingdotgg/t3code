@@ -14795,7 +14795,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -21826,7 +21834,15 @@
   "1d0c0c1419decff5": "置顶",
   "aefb74928bd5de6a": "搞定",
   "4412f47232ce48f8": "移交",
-  "079c938b15263152": [["count", "plural", { "other": [["shown"], "个包含拉取请求的线程"] }]],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["shown"], "个包含拉取请求的线程"]
+      }
+    ]
+  ],
   "41c31c6ea26aba37": "整理",
   "cdba86ce40c29852": "交接",
   "1957ad8996a70911": [
@@ -21852,5 +21868,40 @@
   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
   "4dfea773d58f15a8": ["输入：", ["tokens"]],
   "a9de1f058a7e1f55": ["输出：", ["tokens"]],
-  "eaf3beb8101eccd9": "未选择任何选项"
+  "eaf3beb8101eccd9": "未选择任何选项",
+  "91fe297f4a2d7730": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread copied"],
+        "other": [["count"], " threads copied"]
+      }
+    ]
+  ],
+  "715a85d2579dc074": "Failed to copy threads",
+  "f86374cc7787b52e": ["Copy (", ["count"], ")"],
+  "036a9170d7e309a1": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Thread ID",
+        "other": "Thread IDs"
+      }
+    ]
+  ],
+  "180d115b18ea7891": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Thread link",
+        "other": "Thread links"
+      }
+    ]
+  ],
+  "c12a676aa8f61c97": "Failed to copy thread IDs",
+  "5e476082d79da672": "Clipboard API is unavailable while copying threads.",
+  "8bc9fe26fb0c53fc": "Failed to copy threads to the clipboard."
 }

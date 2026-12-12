@@ -6,7 +6,7 @@ import {
 import { threadLinkContextReferences } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadReferenceCopyTarget } from "./threadReference.ts";
+import { resolveThreadReferenceCopyTarget, threadsChipCopyTarget } from "./threadReference.ts";
 
 const thread = {
   threadRef: { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("thread-1") },
@@ -65,6 +65,48 @@ describe("resolveThreadReferenceCopyTarget", () => {
     expect(target!.value).toBe("https://app.t3.codes/threads/env-1/thread-1");
     expect(threadLinkContextReferences(target!.value, pasted!.records, () => undefined)).toEqual({
       text: `[Fix the login flow](t3-context://v1/thread/${pasted!.records[0]!.contextId})`,
+      records: pasted!.records,
+    });
+  });
+});
+
+describe("threadsChipCopyTarget", () => {
+  it("delegates to the single-thread target when given one unique thread", () => {
+    const target = threadsChipCopyTarget([thread, thread]);
+    expect(target).toMatchObject({
+      kind: "thread",
+      value: "https://app.t3.codes/threads/env-1/thread-1",
+      description: "Fix the login flow",
+      successTitle: "Thread copied",
+    });
+    expect(target?.fragment?.records).toHaveLength(1);
+  });
+
+  it("bundles multiple threads with distinct chip IDs so pasting turns each into a chip", () => {
+    const second = {
+      threadRef: {
+        environmentId: EnvironmentId.make("env-2"),
+        threadId: ThreadId.make("thread-1"),
+      },
+      title: "Investigate timeout",
+    };
+    const target = threadsChipCopyTarget([thread, second]);
+
+    expect(target).toMatchObject({
+      kind: "thread",
+      value:
+        "https://app.t3.codes/threads/env-1/thread-1\nhttps://app.t3.codes/threads/env-2/thread-1",
+      description: "Fix the login flow, Investigate timeout",
+      successTitle: "2 threads copied",
+    });
+    const pasted = decodeComposerContextFragment(encodeComposerContextFragment(target!.fragment!));
+    expect(pasted?.records).toHaveLength(2);
+    expect(pasted!.records[0]!.contextId).not.toBe(pasted!.records[1]!.contextId);
+    expect(threadLinkContextReferences(target!.value, pasted!.records, () => undefined)).toEqual({
+      text: [
+        `[Fix the login flow](t3-context://v1/thread/${pasted!.records[0]!.contextId})`,
+        `[Investigate timeout](t3-context://v1/thread/${pasted!.records[1]!.contextId})`,
+      ].join("\n"),
       records: pasted!.records,
     });
   });

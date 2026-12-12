@@ -15068,7 +15068,15 @@
   "e05df18a60c4310e": "공유 정책",
   "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
   "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "초" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "초"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "제공자 상태 확인 간격",
   "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
   "4105164e21ea3baf": "호스트 전원 모니터",
@@ -22202,7 +22210,13 @@
   "aefb74928bd5de6a": "정리",
   "4412f47232ce48f8": "넘기기",
   "079c938b15263152": [
-    ["count", "plural", { "other": ["풀 리퀘스트가 있는 스레드 ", ["shown"], "개"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["풀 리퀘스트가 있는 스레드 ", ["shown"], "개"]
+      }
+    ]
   ],
   "41c31c6ea26aba37": "분류",
   "cdba86ce40c29852": "전달",
@@ -22229,5 +22243,40 @@
   "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
   "4dfea773d58f15a8": ["입력: ", ["tokens"]],
   "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
-  "eaf3beb8101eccd9": "선택한 항목 없음"
+  "eaf3beb8101eccd9": "선택한 항목 없음",
+  "91fe297f4a2d7730": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread copied"],
+        "other": [["count"], " threads copied"]
+      }
+    ]
+  ],
+  "715a85d2579dc074": "Failed to copy threads",
+  "f86374cc7787b52e": ["Copy (", ["count"], ")"],
+  "036a9170d7e309a1": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Thread ID",
+        "other": "Thread IDs"
+      }
+    ]
+  ],
+  "180d115b18ea7891": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Thread link",
+        "other": "Thread links"
+      }
+    ]
+  ],
+  "c12a676aa8f61c97": "Failed to copy thread IDs",
+  "5e476082d79da672": "Clipboard API is unavailable while copying threads.",
+  "8bc9fe26fb0c53fc": "Failed to copy threads to the clipboard."
 }

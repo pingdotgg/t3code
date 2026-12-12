@@ -15,6 +15,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -384,6 +385,29 @@ export async function copyActiveReference(
   }
 }
 
+/** Writes a thread reference synchronously into a native `copy` event's clipboard payload. */
+export function writeThreadReferenceToClipboardEvent(
+  event: ClipboardEvent,
+  target: ThreadReferenceCopyTarget,
+  options?: CopyReferenceOptions,
+): boolean {
+  if (!event.clipboardData) return false;
+  event.clipboardData.setData("text/plain", target.value);
+  const fragment = target.fragment ? encodeComposerContextFragment(target.fragment) : null;
+  if (fragment) {
+    event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
+    event.clipboardData.setData(
+      "text/html",
+      encodeComposerContextClipboardHtml(target.value, fragment),
+    );
+  }
+  event.preventDefault();
+  if (options?.notifySuccess) {
+    showCopySuccessToast(target.successTitle, target.description);
+  }
+  return true;
+}
+
 export async function copyThreadReference(
   target: ThreadReferenceCopyTarget,
   options?: CopyReferenceOptions,
@@ -400,11 +424,17 @@ export async function copyThreadReference(
             ),
             failureMessage: msg("Failed to copy pull request link to the clipboard."),
           }
-        : {
-            target: target.clipboardTarget,
-            unavailableMessage: msg("Clipboard API is unavailable while copying thread."),
-            failureMessage: msg("Failed to copy thread to the clipboard."),
-          },
+        : target.clipboardTarget === "threads"
+          ? {
+              target: target.clipboardTarget,
+              unavailableMessage: msg("Clipboard API is unavailable while copying threads."),
+              failureMessage: msg("Failed to copy threads to the clipboard."),
+            }
+          : {
+              target: target.clipboardTarget,
+              unavailableMessage: msg("Clipboard API is unavailable while copying thread."),
+              failureMessage: msg("Failed to copy thread to the clipboard."),
+            },
       fragment ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: fragment } : undefined,
     );
     if (didCopy && options?.notifySuccess) {

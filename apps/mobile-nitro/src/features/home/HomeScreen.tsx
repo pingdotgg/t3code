@@ -60,6 +60,7 @@ import {
   resolveSidebarRowLayout,
   withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
+import { threadsChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -134,7 +135,7 @@ import {
   NavigationBar,
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { copyText, impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -1580,6 +1581,25 @@ function ChatsContent() {
     cancelSelection();
     void Actions.markThreadsUnread(bulkPlan.markUnread);
   };
+  const handleBulkCopyThreads = () => {
+    if (deletingSelection || selectedThreads.length === 0) return;
+    const target = threadsChipCopyTarget(
+      selectedThreads.map((thread) => ({
+        threadRef: { environmentId: thread.environmentId, threadId: thread.id },
+        title: thread.title,
+      })),
+      undefined,
+      m,
+    );
+    if (!target) return;
+    cancelSelection();
+    copyText(target.value);
+  };
+  const handleBulkCopyThreadIds = () => {
+    if (deletingSelection || selectedThreads.length === 0) return;
+    cancelSelection();
+    copyText(selectedThreads.map((thread) => thread.id).join("\n"));
+  };
   const handleBulkArchive = () => {
     if (deletingSelection || bulkPlan.archive.length === 0) return;
     cancelSelection();
@@ -1673,6 +1693,8 @@ function ChatsContent() {
           onUnpin={handleBulkUnpin}
           onRegenerateTitles={handleBulkRegenerateTitles}
           onMarkUnread={handleBulkMarkUnread}
+          onCopyThreads={handleBulkCopyThreads}
+          onCopyThreadIds={handleBulkCopyThreadIds}
           onArchive={handleBulkArchive}
           onDelete={handleBulkDelete}
           onClearanceChange={setNoticeClearance}
