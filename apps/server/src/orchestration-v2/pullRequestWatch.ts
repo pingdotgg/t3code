@@ -148,8 +148,14 @@ export function evaluatePullRequestWatch(
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
-    // A pass told on this head stays told through reruns until a gate check fails.
-    const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
+    // A pass told on this head stays told through reruns until a gate check fails. A watch saved
+    // before names were kept can only have told the gate checks that have finished.
+    const told =
+      passed && passedChecks.length === 0
+        ? gate
+            .filter((check) => check.status !== "pending" && check.status !== "action-required")
+            .map((check) => check.name)
+        : passedChecks;
     const gateFailed = gate.some(isFailedCheck);
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
