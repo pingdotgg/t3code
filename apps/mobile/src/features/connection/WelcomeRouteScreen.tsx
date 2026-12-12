@@ -1,6 +1,7 @@
 import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useGT } from "gt-react-native";
 import { useEffect } from "react";
 import { Pressable, StatusBar, View } from "react-native";
@@ -11,6 +12,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { WelcomeIntro } from "../../components/ui/WelcomeIntro";
 import { useControlTheme } from "../../components/ui/useControlTheme";
+import { releaseLaunchSplashForWelcome } from "../../lib/launch-splash";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { environmentCatalog } from "../../connection/catalog";
 
@@ -34,7 +36,7 @@ const palettes = {
 
 export function WelcomeRouteScreen() {
   const gt = useGT();
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const insets = useSafeAreaInsets();
   const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
   const pair = gt`Connect locally instead`;
@@ -44,6 +46,15 @@ export function WelcomeRouteScreen() {
   const paired = useAtomValue(
     environmentCatalog.catalogValueAtom,
     (catalog) => catalog.entries.size > 0,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React mounts Welcome before iOS presents it; hiding the launch splash before then shows what is under it.
+  useEffect(
+    () =>
+      navigation.addListener("transitionEnd", (event) => {
+        if (!event.data.closing) releaseLaunchSplashForWelcome();
+      }),
+    [navigation],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clerk and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.

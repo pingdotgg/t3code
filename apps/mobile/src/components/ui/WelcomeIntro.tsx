@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { useWindowDimensions, View, type ImageSourcePropType } from "react-native";
+import { Image, type ImageRef } from "expo-image";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
+import { useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
   Easing,
@@ -18,10 +26,11 @@ import {
   splashLift,
 } from "@t3tools/client-runtime/welcome-motion";
 
-import { releaseLaunchSplashForWelcome, useLaunchSplashHidden } from "../../lib/launch-splash";
+import { useLaunchSplashHidden } from "../../lib/launch-splash";
 import { useControlTheme } from "./useControlTheme";
 
-type Sources = Record<(typeof layers)[number]["name"], ImageSourcePropType>;
+type Scheme = "light" | "dark";
+type LayerName = (typeof layers)[number]["name"];
 const sources = {
   dark: {
     horizon: require("../../../assets/welcome-motion/horizon.jpg"),
@@ -39,17 +48,35 @@ const sources = {
     trail: require("../../../assets/welcome-motion/light/trail.png"),
     spark: require("../../../assets/welcome-motion/light/spark.png"),
   },
-} satisfies Record<"light" | "dark", Sources>;
+} satisfies Record<Scheme, Record<LayerName, number>>;
+
+const decoded: Partial<Record<Scheme, Record<LayerName, ImageRef>>> = {};
+
+/**
+ * Decodes the artwork before Welcome opens over the launch splash. A decoded image draws in the
+ * frame its view mounts; a source loads a few frames later, which shows as a blank flash.
+ */
+export async function preloadWelcomeArt(scheme: Scheme) {
+  if (decoded[scheme]) return;
+  const names = Object.keys(sources[scheme]) as LayerName[];
+  const refs = await Promise.all(names.map((name) => Image.loadAsync(sources[scheme][name])));
+  decoded[scheme] = Object.fromEntries(names.map((name, i) => [name, refs[i]])) as Record<
+    LayerName,
+    ImageRef
+  >;
+}
+
+const AnimatedImage = Animated.createAnimatedComponent(Image);
 
 function LayerImage({
   layer,
-  source,
+  scheme,
   clock,
   unit,
   ready,
 }: {
   layer: (typeof layers)[number];
-  source: ImageSourcePropType;
+  scheme: Scheme;
   clock: SharedValue<number>;
   unit: number;
   ready: () => void;
@@ -68,11 +95,11 @@ function LayerImage({
     };
   });
   return (
-    <Animated.Image
+    <AnimatedImage
       accessible={false}
-      source={source}
-      resizeMode="stretch"
-      fadeDuration={0}
+      source={decoded[scheme]?.[layer.name] ?? sources[scheme][layer.name]}
+      contentFit="fill"
+      transition={null}
       onLoadEnd={ready}
       style={[
         {
@@ -88,6 +115,8 @@ function LayerImage({
   );
 }
 
+type Placement = { x: number; y: number; scale: number };
+
 export function WelcomeIntro({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
@@ -102,79 +131,90 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
   );
   const reduced = useReducedMotion();
   const clock = useSharedValue(reduced ? duration : 0);
+  const { colorScheme } = useControlTheme();
   const waiting = useRef(layers.length);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(() => decoded[colorScheme] !== undefined);
   const art = useRef<ComponentRef<typeof View>>(null);
   // Where the iOS launch splash drew frame 0: full window width, centred in the window.
-  const fromSplash = useSharedValue<{ x: number; y: number; scale: number } | null>(null);
-  const artStyle = useAnimatedStyle(() => {
-    const from = fromSplash.get();
-    // Drawing before frame 0 is placed would show the art in its slot, then jump.
-    if (!from) return { opacity: 0 };
+  const [fromSplash, setFromSplash] = useState<Placement | null>(null);
+  const lifted = useSharedValue<Placement | null>(null);
+  // The outer view sits on the splash and the inner one lifts it back into its slot, so the
+  // first frame is right before the clock or the UI thread has run.
+  const liftStyle = useAnimatedStyle(() => {
+    const from = lifted.get();
+    if (!from) return { transform: [] };
     const lift = splashLift(clock.get());
     return {
-      opacity: 1,
       transform: [
-        { translateX: from.x * lift },
-        { translateY: from.y * lift },
+        { scale: 1 / from.scale },
+        { translateX: -from.x * (1 - lift) },
+        { translateY: -from.y * (1 - lift) },
         { scale: 1 + (from.scale - 1) * lift },
       ],
     };
   });
   const contentStyle = useAnimatedStyle(() => ({ opacity: contentOpacity(clock.get()) }));
   const splashHidden = useLaunchSplashHidden();
-  const [placed, setPlaced] = useState(false);
-  const { colorScheme } = useControlTheme();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Hand off from the native splash once frame 0 is drawn, then start the native clock; the timer keeps missing artwork from holding sign-in.
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the slot before the first paint so Welcome's first frame sits exactly on the launch splash.
+  useLayoutEffect(() => {
+    if (reduced || fromSplash) return;
+    art.current?.measureInWindow((x, y, w, h) => {
+      if (w <= 0) return;
+      const from = {
+        x: window.width / 2 - (x + w / 2),
+        y: window.height / 2 - (y + h / 2),
+        scale: window.width / w,
+      };
+      lifted.set(from);
+      setFromSplash(from);
+    });
+  }, [fromSplash, lifted, reduced, window.height, window.width]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Start the native clock once frame 0 is drawn and the splash is gone; the timer keeps missing artwork from holding sign-in.
   useEffect(() => {
     if (!ready) {
       const timeout = setTimeout(() => setReady(true), maxLoadWait);
       return () => clearTimeout(timeout);
     }
-    if (!placed) return;
-    releaseLaunchSplashForWelcome();
-    if (splashHidden && !reduced) {
+    if (fromSplash && splashHidden && !reduced) {
       clock.set(withTiming(duration, { duration, easing: Easing.linear }));
     }
-  }, [clock, placed, ready, reduced, splashHidden]);
+  }, [clock, fromSplash, ready, reduced, splashHidden]);
+
   function onLayerLoaded() {
     if (--waiting.current === 0) setReady(true);
   }
-  function onArtLayout() {
-    art.current?.measureInWindow((x, y, w, h) => {
-      // The window frame includes the current lift; undo it to find the slot.
-      const from = fromSplash.get();
-      const lift = from ? splashLift(clock.get()) : 0;
-      const scale = 1 + ((from?.scale ?? 1) - 1) * lift;
-      if (w > 0) {
-        fromSplash.set({
-          x: window.width / 2 - (x + w / 2 - (from?.x ?? 0) * lift),
-          y: window.height / 2 - (y + h / 2 - (from?.y ?? 0) * lift),
-          scale: window.width / (w / scale),
-        });
-      }
-      setPlaced(true);
-    });
-  }
+
+  const place = fromSplash
+    ? [{ translateX: fromSplash.x }, { translateY: fromSplash.y }, { scale: fromSplash.scale }]
+    : [];
   return (
     <>
-      <Animated.View
+      <View
         ref={art}
-        onLayout={onArtLayout}
         pointerEvents="none"
-        style={[{ width, height: (width * 380) / 640, overflow: "hidden" }, artStyle]}
+        style={{
+          width,
+          height: (width * 380) / 640,
+          // Drawing before frame 0 is placed would show the art in its slot, then jump.
+          opacity: fromSplash || reduced ? 1 : 0,
+          transform: place,
+        }}
       >
-        {layers.map((layer) => (
-          <LayerImage
-            key={"index" in layer ? `${layer.name}-${layer.index}` : layer.name}
-            layer={layer}
-            source={sources[colorScheme][layer.name]}
-            clock={clock}
-            unit={width / 640}
-            ready={onLayerLoaded}
-          />
-        ))}
-      </Animated.View>
+        <Animated.View style={[{ flex: 1, overflow: "hidden" }, liftStyle]}>
+          {layers.map((layer) => (
+            <LayerImage
+              key={"index" in layer ? `${layer.name}-${layer.index}` : layer.name}
+              layer={layer}
+              scheme={colorScheme}
+              clock={clock}
+              unit={width / 640}
+              ready={onLayerLoaded}
+            />
+          ))}
+        </Animated.View>
+      </View>
       <Animated.View className="mt-4 w-full max-w-[432px] items-center px-6" style={contentStyle}>
         {children}
       </Animated.View>
