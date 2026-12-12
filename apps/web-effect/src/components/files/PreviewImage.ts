@@ -29,6 +29,7 @@ import {
 } from "./imageActions.ts";
 import { DecodeImageFallback, decodableImageKind } from "./imageDecode.ts";
 import { PreviewFailure, previewFailureText, SurfaceFailure } from "./previewShared.ts";
+import { cancelDetachedImages } from "../../lib/cancelDetachedImages.ts";
 
 // apps/web's PreviewImageContent: the image fitted to the pane, with its size, zoom from 5 % to
 // 800 %, Fit and Actual size, and a press that opens it full screen.
@@ -87,6 +88,7 @@ const MeasureImagePane = Mount.makeStream(
           return () => {
             observer.disconnect();
             node.removeEventListener("load", loaded, true);
+            cancelDetachedImages(node);
           };
         }),
         (stop) => Effect.sync(stop),

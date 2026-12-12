@@ -158,6 +158,7 @@ import "./chatMarkdown.css";
 import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
 import { loopbackWebPort, OpenLoopbackLink, unreachableLoopbackMessage } from "./loopbackLinks.ts";
 import { writeClipboardText } from "./clipboardText.ts";
+import { cancelDetachedImages } from "./cancelDetachedImages.ts";
 
 export * from "./markdown/fileLinks.ts";
 
@@ -1730,6 +1731,7 @@ export const MountWordsMarkdown = Mount.make(
         listenForMarkdownCopy(node);
         listenForFragmentLinks(node);
       }
+      yield* Effect.addFinalizer(() => Effect.sync(() => cancelDetachedImages(node)));
       yield* Effect.forkScoped(highlighted());
       return yield* Stream.runForEach(withCodeRedraws(node, changes), (next) => {
         // The stream starts with the args already drawn; a theme change (null) redraws them.
@@ -2163,7 +2165,8 @@ const DrawChatMarkdown = Mount.makeStream(
           offer({ _tag: "chip", target, gesture: "menu", ...pointOf(event) });
         });
       }
-      return highlighted().pipe(
+      return Effect.addFinalizer(() => Effect.sync(() => cancelDetachedImages(node))).pipe(
+        Effect.andThen(highlighted()),
         Effect.forkScoped,
         Effect.andThen(
           Stream.runForEach(withCodeRedraws(node, changes), (next) => draw(next)()).pipe(

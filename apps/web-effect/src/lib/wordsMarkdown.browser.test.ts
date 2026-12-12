@@ -1,10 +1,11 @@
-import { Component } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 import { BrowserHost, Html } from "effect/ui/html";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { expect as expectElement } from "vite-plus/test";
+import { expect as expectElement, vi } from "vite-plus/test";
+import { cdp, page } from "vite-plus/test/browser";
 
 import { I18n } from "../i18n/I18n.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
@@ -207,4 +208,82 @@ it.live(
       expect(container.querySelector("a a")).toBeNull();
       expect(container.textContent).toContain("notes.json");
     }),
+);
+
+const HideMessage = UiSchema.TaggedEnum({ PressedHide: {} });
+
+const HidingHost = Html.component({
+  name: "WordsMarkdownHidingHost",
+  props: Schema.Struct({ markdown: Schema.String }),
+  model: Schema.Boolean,
+  message: HideMessage,
+})
+  .make({
+    init: () => true,
+    update: { PressedHide: () => false },
+    view: (h, shown) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          h.div.children(
+            h.button.attr("type", "button").on("click", HideMessage.PressedHide()).children("Hide"),
+            shown &&
+              WordsMarkdown(h, {
+                props: { markdown: h.props.markdown, theme: "light", className: "" },
+              }),
+          ),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+it.live("cancels an unfinished image download when its markdown closes, as apps/web (#54118)", () =>
+  Effect.gen(function* () {
+    const session = cdp();
+    const paused = vi.fn<(event: { networkId?: string }) => void>();
+    const failed = vi.fn();
+    yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        session.on("Fetch.requestPaused", paused);
+        session.on("Network.loadingFailed", failed);
+        await session.send("Network.enable");
+        await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-image.png" }] });
+      }),
+      () =>
+        Effect.promise(async () => {
+          session.off("Fetch.requestPaused", paused);
+          session.off("Network.loadingFailed", failed);
+          await session.send("Fetch.disable");
+          await session.send("Network.disable");
+        }),
+    );
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(
+      BrowserHost.mount(
+        HidingHost,
+        { markdown: `![pending](${location.origin}/pending-image.png)` },
+        container,
+      ),
+    );
+    yield* Effect.promise(() =>
+      vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1), { timeout: 20_000 }),
+    );
+    const requestId = paused.mock.calls[0]?.[0].networkId;
+    expect(requestId).toBeDefined();
+    const image = container.querySelector("img");
+    expect(image?.complete).toBe(false);
+    yield* Effect.promise(() => page.getByRole("button", { name: "Hide" }).click());
+    yield* Effect.promise(() =>
+      vi.waitFor(
+        () =>
+          expect(failed).toHaveBeenCalledWith(
+            expect.objectContaining({ requestId, canceled: true }),
+          ),
+        { timeout: 20_000 },
+      ),
+    );
+    expect(image?.isConnected).toBe(false);
+  }),
 );
