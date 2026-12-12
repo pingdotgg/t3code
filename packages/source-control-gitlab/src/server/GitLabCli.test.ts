@@ -6,15 +6,17 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { ChildProcessSpawner } from "effect/process";
 
+import { VcsProcessExitError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
+const noRemotes = { remotes: TestSourceControlHost.gitRemotes([]) };
 const layer = it.layer(
   GitLabCli.layer.pipe(
-    Layer.provide(TestSourceControlHost.layer({ process: { run: mockedRun } })),
+    Layer.provide(TestSourceControlHost.layer({ git: noRemotes, process: { run: mockedRun } })),
     Layer.provideMerge(NodeServices.layer),
   ),
 );
@@ -28,6 +30,132 @@ function processOutput(stdout: string): SourceControlHost.SourceControlProcessOu
     stderrTruncated: false,
   };
 }
+
+const splitWebHost = "gitlab.example.test:8443";
+const splitCliHost = "GitLab-SSH.example.test";
+const splitMrPath = "/team/repo/-/merge_requests/42";
+
+const makeSplitHostCli = (
+  configFor: (host: string, attempt: number) => string | null,
+  remotes = [`git@${splitCliHost}:team/repo.git`],
+) =>
+  Effect.gen(function* () {
+    const configHosts: string[] = [];
+    const runs: SourceControlHost.SourceControlProcessInput[] = [];
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        TestSourceControlHost.layer({
+          git: { remotes: TestSourceControlHost.gitRemotes(remotes) },
+          process: {
+            run: (input) => {
+              if (input.args[0] !== "config") {
+                runs.push(input);
+                return Effect.succeed(
+                  processOutput(
+                    JSON.stringify({
+                      iid: 42,
+                      title: "Split-host MR",
+                      web_url: `https://${splitWebHost}${splitMrPath}`,
+                      target_branch: "main",
+                      source_branch: "feature/mr",
+                      source_project_id: 7,
+                      target_project_id: 8,
+                    }),
+                  ),
+                );
+              }
+              const host = input.args[4] ?? "";
+              configHosts.push(host);
+              const stdout = configFor(host, configHosts.length);
+              return stdout === null
+                ? Effect.fail(
+                    new VcsProcessExitError({
+                      operation: input.operation,
+                      command: input.command,
+                      cwd: input.cwd,
+                      exitCode: 1,
+                      detail: "Host configuration is unavailable.",
+                      failureKind: "command-failed",
+                    }),
+                  )
+                : Effect.succeed(processOutput(stdout));
+            },
+          },
+        }).pipe(Layer.merge(FileSystem.layerNoop({}))),
+      ),
+    );
+    return { glab, configHosts, runs };
+  });
+
+it.effect("opens a merge request on a split host through the glab login host", () =>
+  Effect.gen(function* () {
+    const { glab, runs } = yield* makeSplitHostCli((host) =>
+      host === splitCliHost ? `${splitWebHost}\n` : "",
+    );
+    const reference = `https://${splitWebHost}${splitMrPath}`;
+    const result = yield* glab.getMergeRequest({ cwd: "/repo", reference });
+    assert.strictEqual(result.url, reference);
+    assert.strictEqual(runs[0]?.env?.GITLAB_HOST, splitCliHost);
+    assert.strictEqual(runs[0]?.args.at(-1), `https://${splitCliHost}${splitMrPath}`);
+    assert.deepStrictEqual(runs[1]?.args, ["api", "projects/7"]);
+    assert.strictEqual(runs[1]?.env?.GITLAB_HOST, splitCliHost);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "maps the web host to the login host whose api_host names it",
+    api: splitWebHost,
+    requested: splitWebHost,
+    expected: [splitCliHost, splitCliHost],
+    lookups: 1,
+  },
+  {
+    name: "keeps a requested login host over another remote's api_host alias",
+    api: "login-b.example.test",
+    requested: "login-b.example.test",
+    remotes: [`git@${splitCliHost}:team/repo.git`, "git@login-b.example.test:team/repo.git"],
+    expected: ["login-b.example.test", "login-b.example.test"],
+    lookups: 1,
+  },
+  {
+    name: "leaves a host no login maps to",
+    api: splitWebHost,
+    requested: "other.example.test",
+    expected: ["other.example.test", "other.example.test"],
+    lookups: 2,
+  },
+  {
+    name: "ignores an api_host that carries credentials",
+    api: `https://user:password@${splitWebHost}`,
+    requested: splitWebHost,
+    expected: [splitWebHost, splitWebHost],
+    lookups: 2,
+  },
+  {
+    name: "retries a lookup that failed instead of caching the fallback",
+    api: splitWebHost,
+    requested: splitWebHost,
+    failFirst: true,
+    expected: [splitWebHost, splitCliHost],
+    lookups: 3,
+  },
+])("$name", ({ api, requested, expected, lookups, ...scenario }) =>
+  Effect.gen(function* () {
+    const { glab, configHosts, runs } = yield* makeSplitHostCli(
+      (host, attempt) =>
+        "failFirst" in scenario && attempt === 1 ? null : host === splitCliHost ? `${api}\n` : "",
+      "remotes" in scenario ? scenario.remotes : undefined,
+    );
+    yield* glab.execute({ cwd: "/repo", host: requested, args: ["api", "user"] });
+    yield* glab.execute({ cwd: "/repo", host: requested, args: ["api", "user"] });
+    assert.deepStrictEqual(
+      runs.map((input) => input.env?.GITLAB_HOST),
+      expected,
+    );
+    assert.strictEqual(configHosts.length, lookups);
+  }),
+);
 
 afterEach(() => {
   mockedRun.mockReset();
@@ -308,13 +436,18 @@ layer("GitLabCli.layer", (it) => {
     "sends the environment token to a project on $host only when it is glab's default host",
     ({ host, withheld }) =>
       Effect.gen(function* () {
-        mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
+        mockedRun
+          .mockReturnValueOnce(Effect.succeed(processOutput("")))
+          .mockReturnValueOnce(Effect.succeed(processOutput("{}")));
 
         const glab = yield* GitLabCli.GitLabCli;
         yield* glab.execute({ cwd: "/repo", host, args: ["api", "user"] });
 
         expect(mockedRun).toHaveBeenCalledWith(
-          expect.objectContaining({ env: { GITLAB_HOST: host, ...withheld } }),
+          expect.objectContaining({
+            args: ["api", "user"],
+            env: { GITLAB_HOST: host, ...withheld },
+          }),
         );
       }),
   );
@@ -329,7 +462,12 @@ layer("GitLabCli.layer", (it) => {
     {
       remote: "git@gitlab.com:group/project.git",
       reference: "https://gitlab.example.com/group/project/-/merge_requests/42",
-      withheld: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
+      withheld: {
+        GITLAB_HOST: "gitlab.example.com",
+        GITLAB_TOKEN: "",
+        GITLAB_ACCESS_TOKEN: "",
+        OAUTH_TOKEN: "",
+      },
     },
   ])(
     "keeps the environment token from the host glab picks for $reference in a $remote checkout",
@@ -339,10 +477,12 @@ layer("GitLabCli.layer", (it) => {
         const glab = yield* GitLabCli.make.pipe(
           Effect.provide(
             TestSourceControlHost.layer({
+              git: noRemotes,
               process: {
                 run: (input) => {
                   if (input.command === "git")
                     return Effect.succeed(processOutput(`origin\t${remote} (fetch)\n`));
+                  if (input.args[0] === "config") return Effect.succeed(processOutput(""));
                   environments.push(input.env);
                   return Effect.succeed(processOutput("{}"));
                 },

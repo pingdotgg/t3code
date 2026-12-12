@@ -23,6 +23,9 @@ import {
   type SourceControlUnknownRemoteRefinementInput,
 } from "@t3tools/source-control-core/server/discovery";
 import { findAuthenticatedGitLabHost, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import { gitLabRemoteHost } from "./gitLabHost.ts";
+import { gitLabWebHost } from "../shared/definition.ts";
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -169,14 +172,7 @@ export const discovery = {
   },
   // glab host matching requires the remote's exact spelling.
   remoteRefinementArgs: ({ provider, remoteUrl }) => {
-    const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
-    const remoteHost = authority
-      ? authority.slice(authority.lastIndexOf("@") + 1)
-      : remoteUrl.trim().replace(/^[^@:/]+@/u, "");
-    const host = remoteHost.toLowerCase().startsWith(provider.name.toLowerCase())
-      ? remoteHost.slice(0, provider.name.length)
-      : provider.name;
-    return ["auth", "status", "--hostname", host];
+    return ["auth", "status", "--hostname", gitLabRemoteHost(remoteUrl) ?? provider.name];
   },
   parseAuth: parseGitLabAuth,
   refineUnknownRemote: refineUnknownGitLabRemote,
@@ -246,6 +242,35 @@ export const make = Effect.gen(function* () {
       },
     ),
     refineRepositoryIdentity,
+    resolveRemoteWebHost: Effect.fn("GitLabSourceControlProvider.resolveRemoteWebHost")(function* ({
+      cwd,
+      context,
+    }) {
+      // api_host may be an API-only server, so it is never reported as the remote's web host. It
+      // only lets an SSH remote answer for a host the caller narrows to.
+      const requested = context.requestedHost?.toLowerCase();
+      const host =
+        requested !== undefined && isSshRemoteUrl(context.remoteUrl)
+          ? gitLabRemoteHost(context.remoteUrl)
+          : null;
+      if (host === null) return null;
+      const resolved = yield* gitlab.resolveHost({ cwd, host, remoteUrl: context.remoteUrl }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new SourceControlProviderError({
+              provider: SourceControlProviderKind.make("gitlab"),
+              operation: "resolveRemoteWebHost",
+              cwd,
+              detail: cause.detail,
+              cause,
+            }),
+        ),
+      );
+      return requested === resolved.cliHost.toLowerCase() ||
+        requested === gitLabWebHost(resolved.webHost)
+        ? requested
+        : null;
+    }),
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
       if (input.url.host !== "gitlab.com") return undefined;

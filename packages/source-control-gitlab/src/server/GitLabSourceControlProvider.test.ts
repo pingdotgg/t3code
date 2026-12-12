@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { refineUnknownRemoteProvider } from "@t3tools/source-control-core/server/discovery";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -121,6 +121,143 @@ it.effect.each([
       });
       if (expectedProvider === "github") assert.strictEqual(authCalls, 0);
     }),
+);
+
+const splitAlias = { remote: "git@SSH.Example.Test:team/repo.git", cli: "SSH.Example.Test" };
+const separateApi = { remote: "git@gitlab.example.test:team/repo.git", cli: "gitlab.example.test" };
+
+it.effect.each([
+  { ...splitAlias, web: "gitlab.example.test:8443", requested: undefined, expected: null },
+  {
+    ...splitAlias,
+    web: "gitlab.example.test:8443",
+    requested: "gitlab.example.test:8443",
+    expected: "gitlab.example.test:8443",
+  },
+  {
+    ...splitAlias,
+    web: "gitlab.example.test:8443",
+    requested: "SSH.Example.Test",
+    expected: "ssh.example.test",
+  },
+  { ...splitAlias, web: "gitlab.example.test:8443", requested: "other.test", expected: null },
+  // api_host may name an API-only server; the remote's own host stays the web host.
+  { ...separateApi, web: "api.example.test", requested: undefined, expected: null },
+  {
+    ...separateApi,
+    web: "api.example.test",
+    requested: "gitlab.example.test",
+    expected: "gitlab.example.test",
+  },
+  {
+    remote: "ssh://git@altssh.gitlab.com:443/team/repo.git",
+    cli: "altssh.gitlab.com",
+    web: "altssh.gitlab.com",
+    requested: "gitlab.com",
+    expected: "gitlab.com",
+  },
+  {
+    remote: "https://gitlab.example.test/team/repo.git",
+    cli: null,
+    web: null,
+    requested: "gitlab.example.test",
+    expected: null,
+  },
+] as const)(
+  "answers $expected for $remote when asked for $requested",
+  ({ remote, cli, web, requested, expected }) =>
+    Effect.gen(function* () {
+      const provider = yield* makeProvider({
+        resolveHost: (input) => {
+          if (cli === null || web === null) return Effect.die("Only a requested SSH remote asks");
+          assert.strictEqual(input.host, cli);
+          return Effect.succeed({ cliHost: cli, webHost: web });
+        },
+      });
+      const host = yield* provider.resolveRemoteWebHost!({
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("gitlab"),
+            name: "GitLab Self-Hosted",
+            baseUrl: "https://gitlab.example.test",
+          },
+          remoteName: "origin",
+          remoteUrl: remote,
+          ...(requested === undefined ? {} : { requestedHost: requested }),
+        },
+        resolveContext: () => Effect.die("Unexpected remote discovery"),
+      });
+      assert.strictEqual(host, expected);
+    }),
+);
+
+it.effect("keeps the login host's casing when configuration fails after provider routing", () =>
+  Effect.gen(function* () {
+    const cliHost = "SSH.Example.Test";
+    const remoteUrl = `git@${cliHost}:team/repo.git`;
+    const configHosts: string[] = [];
+    const requestHosts: Array<string | undefined> = [];
+    let configFails = false;
+    const services = GitLabCli.layer.pipe(
+      Layer.provideMerge(
+        TestSourceControlHost.layer({
+          git: { remotes: TestSourceControlHost.gitRemotes([remoteUrl]) },
+          process: {
+            run: (input) => {
+              if (input.args[0] !== "config") {
+                requestHosts.push(input.env?.GITLAB_HOST);
+                return Effect.succeed(processOutput('{"username":"reviewer"}'));
+              }
+              const configHost = input.args[4];
+              assert.ok(configHost);
+              configHosts.push(configHost);
+              return configFails
+                ? Effect.fail(
+                    new VcsProcessExitError({
+                      operation: input.operation,
+                      command: input.command,
+                      cwd: input.cwd,
+                      exitCode: 1,
+                      detail: "Configuration lookup failed.",
+                      failureKind: "command-failed",
+                    }),
+                  )
+                : Effect.succeed(processOutput("gitlab.example.test:8443"));
+            },
+          },
+        }),
+      ),
+      Layer.provide(FileSystem.layerNoop({})),
+    );
+    yield* Effect.gen(function* () {
+      const cli = yield* GitLabCli.GitLabCli;
+      const provider = yield* GitLabSourceControlProvider.make;
+      const resolve = provider.resolveRemoteWebHost;
+      assert.ok(resolve);
+      const host = yield* resolve({
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("gitlab"),
+            name: "GitLab",
+            baseUrl: "https://ssh.example.test",
+          },
+          remoteName: "origin",
+          remoteUrl,
+          requestedHost: cliHost,
+        },
+        resolveContext: () => Effect.die("Unexpected remote discovery"),
+      });
+      assert.ok(host);
+      assert.strictEqual(host, "ssh.example.test");
+      configFails = true;
+      yield* cli.execute({ cwd: "/repo", host, args: ["api", "user"] });
+      yield* cli.execute({ cwd: "/repo", host, args: ["api", "user"] });
+    }).pipe(Effect.provide(services));
+    assert.deepStrictEqual(requestHosts, [cliHost, cliHost]);
+    assert.deepStrictEqual(configHosts, [cliHost, cliHost, cliHost]);
+  }),
 );
 
 it.effect.each(["merge_requests"])(

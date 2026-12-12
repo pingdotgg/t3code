@@ -1,4 +1,7 @@
 import * as Context from "effect/Context";
+import * as Cache from "effect/Cache";
+import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -28,6 +31,8 @@ import {
   withSourceProjectPath,
 } from "./gitLabMergeRequests.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import { definition } from "../shared/definition.ts";
+import { gitLabApiHost, gitLabRemoteHost } from "./gitLabHost.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
@@ -36,6 +41,12 @@ const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
 const decodeJsonArray = Schema.decodeUnknownExit(
   Schema.fromJsonString(Schema.Array(Schema.Unknown)),
 );
+
+class HostLookup extends Data.Class<{
+  readonly cwd: string;
+  readonly host: string;
+  readonly remoteUrl: string | null;
+}> {}
 
 const gitLabCliExecutionErrorContext = {
   operation: Schema.Literal("execute"),
@@ -304,6 +315,11 @@ export interface GitLabRepositoryCloneUrls {
 export class GitLabCli extends Context.Service<
   GitLabCli,
   {
+    readonly resolveHost: (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly remoteUrl?: string;
+    }) => Effect.Effect<{ readonly cliHost: string; readonly webHost: string }, GitLabCliError>;
     readonly execute: (input: {
       readonly cwd: string;
       readonly host?: string | undefined;
@@ -522,7 +538,7 @@ export const hostOf = (value: string) =>
 
 /** @public */
 export const make = Effect.gen(function* () {
-  const { process } = yield* SourceControlHost.SourceControlHost;
+  const { process, git } = yield* SourceControlHost.SourceControlHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
   const defaultGitLabHost = defaultHost(environment);
@@ -578,39 +594,127 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.mapError(mapError));
   });
 
-  const execute: GitLabCli["Service"]["execute"] = (input) =>
-    run(input, (error) =>
-      GitLabCliCommandError.fromVcsError(
-        { operation: "execute", command: "glab", cwd: input.cwd },
-        error,
-      ),
-    );
+  // glab keeps credentials under the login host even when api_host points elsewhere.
+  const resolveHostUncached = Effect.fn("GitLabCli.resolveHost")(function* ({
+    cwd,
+    host,
+    remoteUrl,
+  }: HostLookup) {
+    const remoteUrls =
+      remoteUrl === null
+        ? yield* git.remotes(cwd).pipe(
+            Effect.flatten,
+            Effect.map(({ remotes }) =>
+              remotes
+                .toSorted((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
+                .map((remote) => remote.url),
+            ),
+            Effect.orElseSucceed(() => [] as string[]),
+          )
+        : [remoteUrl];
+    const remoteHosts = remoteUrls.flatMap((url) => gitLabRemoteHost(url) ?? []);
+    const fallbackHost =
+      remoteHosts.find((candidate) => candidate.toLowerCase() === host.toLowerCase()) ?? host;
+    // A remote whose login host is the one requested outranks another remote's api_host alias.
+    const candidates = new Set([
+      ...remoteHosts.filter((candidate) => candidate === fallbackHost),
+      ...remoteHosts,
+      fallbackHost,
+    ]);
+    let settled = true;
+    for (const cliHost of candidates) {
+      const result = yield* run(
+        {
+          cwd,
+          args: ["config", "get", "api_host", "--host", cliHost],
+          maxOutputBytes: 4_096,
+          timeoutMs: 3_000,
+        },
+        (error) =>
+          GitLabCliCommandError.fromVcsError({ operation: "execute", command: "glab", cwd }, error),
+      ).pipe(Effect.option);
+      if (Option.isNone(result)) {
+        settled = false;
+        continue;
+      }
+      const apiHost = gitLabApiHost(result.value.stdout);
+      const webHost = apiHost ?? cliHost.toLowerCase();
+      if (cliHost.toLowerCase() === host.toLowerCase() || webHost === host.toLowerCase()) {
+        return {
+          route: { cliHost, webHost },
+          settled: settled || cliHost.toLowerCase() !== host.toLowerCase(),
+        };
+      }
+    }
+    return { route: { cliHost: fallbackHost, webHost: host.toLowerCase() }, settled };
+  });
+  const hosts = yield* Cache.makeWith(resolveHostUncached, {
+    capacity: 128,
+    timeToLive: (exit) =>
+      Exit.isSuccess(exit) && exit.value.settled ? Duration.minutes(1) : Duration.zero,
+  });
+  const resolveHost: GitLabCli["Service"]["resolveHost"] = (input) =>
+    Cache.get(
+      hosts,
+      new HostLookup({ cwd: input.cwd, host: input.host, remoteUrl: input.remoteUrl ?? null }),
+    ).pipe(Effect.map(({ route }) => route));
 
-  const executeMergeRequest = (input: {
+  const execute: GitLabCli["Service"]["execute"] = Effect.fn("GitLabCli.execute")(
+    function* (input) {
+      const host =
+        input.host === undefined
+          ? undefined
+          : (yield* resolveHost({ cwd: input.cwd, host: input.host })).cliHost;
+      return yield* run({ ...input, ...(host === undefined ? {} : { host }) }, (error) =>
+        GitLabCliCommandError.fromVcsError(
+          { operation: "execute", command: "glab", cwd: input.cwd },
+          error,
+        ),
+      );
+    },
+  );
+
+  const executeMergeRequest = Effect.fn("GitLabCli.executeMergeRequest")(function* (input: {
     readonly cwd: string;
     readonly reference: string;
     readonly args: ReadonlyArray<string>;
-  }) => {
-    // glab takes the host from a merge request URL, not from the checkout.
+  }) {
+    const url = URL.parse(input.reference);
     const callerNamedHost = /^https?:\/\//i.test(input.reference)
       ? hostOf(input.reference)
       : undefined;
-    return run({ ...input, callerNamedHost }, (error) =>
-      GitLabMergeRequestNotFoundError.fromVcsError(
-        {
-          operation: "execute",
-          command: "glab",
-          cwd: input.cwd,
-          reference: input.reference,
-        },
-        error,
-      ),
+    const host =
+      url === null || definition.parseChangeRequestUrl(url) === null
+        ? undefined
+        : (yield* resolveHost({ cwd: input.cwd, host: url.host })).cliHost;
+    const reference =
+      host === undefined || url === null
+        ? input.reference
+        : `${url.protocol}//${host}${url.pathname}${url.search}${url.hash}`;
+    return yield* run(
+      {
+        ...input,
+        callerNamedHost,
+        args: [...input.args.slice(0, -1), reference],
+        ...(host === undefined ? {} : { host }),
+      },
+      (error) =>
+        GitLabMergeRequestNotFoundError.fromVcsError(
+          {
+            operation: "execute",
+            command: "glab",
+            cwd: input.cwd,
+            reference: input.reference,
+          },
+          error,
+        ),
     );
-  };
+  });
 
   // glab's MR JSON names a fork's source project only by `source_project_id`.
   const resolveSourceProjectPaths = Effect.fn("GitLabCli.resolveSourceProjectPaths")(function* (
     cwd: string,
+    host: string | undefined,
     records: ReadonlyArray<NormalizedGitLabMergeRequestRecord>,
     paths: Map<number, string | null>,
   ) {
@@ -622,7 +726,11 @@ export const make = Effect.gen(function* () {
     yield* Effect.forEach(
       ids,
       (id) =>
-        execute({ cwd, args: ["api", `projects/${id}`] }).pipe(
+        execute({
+          cwd,
+          ...(host === undefined ? {} : { host }),
+          args: ["api", `projects/${id}`],
+        }).pipe(
           Effect.flatMap((result) => decodeGitLabProjectPath(result.stdout.trim())),
           Effect.map((project) => project.path_with_namespace),
           Effect.orElseSucceed(() => null),
@@ -638,6 +746,7 @@ export const make = Effect.gen(function* () {
   });
 
   return GitLabCli.of({
+    resolveHost,
     execute,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
@@ -697,7 +806,12 @@ export const make = Effect.gen(function* () {
         }
         // Only a fork head can match a fork's merge request, so other lookups skip the API calls.
         const records = sourceProjectPaths
-          ? yield* resolveSourceProjectPaths(input.cwd, decoded.success, sourceProjectPaths)
+          ? yield* resolveSourceProjectPaths(
+              input.cwd,
+              undefined,
+              decoded.success,
+              sourceProjectPaths,
+            )
           : decoded.success;
         items.push(...records.map(toSummaryWithOptionalUpdatedAt));
         // Count raw entries: the decoder drops invalid ones, which would end paging early.
@@ -734,7 +848,11 @@ export const make = Effect.gen(function* () {
                 );
               }
 
-              return resolveSourceProjectPaths(input.cwd, [decoded.success], new Map()).pipe(
+              // A project id names a project only on the instance that served the merge request.
+              const host = /^https?:\/\//iu.test(input.reference)
+                ? URL.parse(input.reference)?.host
+                : undefined;
+              return resolveSourceProjectPaths(input.cwd, host, [decoded.success], new Map()).pipe(
                 Effect.map(([record]) => toSummaryWithOptionalUpdatedAt(record!)),
               );
             }),

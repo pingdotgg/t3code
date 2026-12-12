@@ -22,8 +22,16 @@ it.effect.each(["merge"] as const)(
       const native = yield* GitLabCli.make.pipe(
         Effect.provide(
           TestSourceControlHost.layer({
+            git: {
+              remotes: TestSourceControlHost.gitRemotes([
+                `git@${selectedHost}:acme/web.git`,
+                `git@${otherHost}:acme/web.git`,
+              ]),
+            },
             process: {
               run: (input) => {
+                if (input.args[0] === "config")
+                  return Effect.succeed(TestSourceControlHost.processOutput(""));
                 // glab prefers a remote named `gitlab` to `origin`. The checkout's
                 // selected repository must still own every request and mutation.
                 const host = input.env?.GITLAB_HOST ?? otherHost;
