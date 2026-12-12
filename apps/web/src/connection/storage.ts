@@ -36,6 +36,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -338,7 +339,7 @@ function writeDatabaseValueOnConnection(
     } catch (cause) {
       resume(Effect.fail(catalogError("write", cause)));
     }
-  }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValue"));
+  }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValue", { attributes: routineSpan }));
 }
 
 function removeDatabaseValueOnConnection(
@@ -990,7 +991,7 @@ export const layer = Layer.effectContext(
           Effect.mapError((cause) => persistenceError("load-shell", cause)),
         );
       }),
-      saveShell: Effect.fn("storage.saveShell")(
+      saveShell: Effect.fn("storage.saveShell", { attributes: routineSpan })(
         function* (environmentId, snapshot, origin) {
           const encoded = yield* encodeStoredShellSnapshot({
             schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,

@@ -15,6 +15,7 @@ import {
   ServerProviders,
   VcsListRefsResult,
 } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -173,7 +174,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         ),
       ),
     ),
-    saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
+    saveShell: Effect.fn("MobileEnvironmentCache.saveShell", { attributes: routineSpan })(
       function* (environmentId, snapshot, origin) {
         yield* waitUntilScrollIdle;
         const payload = yield* encodeStoredShellSnapshot({
