@@ -31,6 +31,7 @@ import {
   toggleFullscreen,
   toggleTvGrouping,
   toggleTvHints,
+  toggleTvUsage,
   useTvMode,
 } from "../../tvMode";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -465,6 +466,16 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
       return false;
     }
     const editable = isEditableFocused(event.target);
+    if (
+      !editable &&
+      !isAppModalPage(pathname) &&
+      event.shiftKey &&
+      event.key.toLowerCase() === "u"
+    ) {
+      event.preventDefault();
+      if (!event.repeat) toggleTvUsage();
+      return true;
+    }
     if (!onHub && !editable && !isAppModalPage(pathname) && itemKey(event.key)) {
       event.preventDefault();
       return true;
@@ -781,6 +792,7 @@ export function TvShell({ children }: { readonly children: ReactNode }) {
                 </Hint>
               </>
             )}
+            <Hint keys="Shift+U">{gt`Usage limits`}</Hint>
           </div>
         </div>
       ) : null}

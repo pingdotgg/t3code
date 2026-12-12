@@ -18,6 +18,8 @@ In the desktop app, choose **View → Use Custom Frontend…**, select the fork'
 
 Choose **View → Restore Bundled Frontend** to switch back to the desktop app's original frontend.
 
+Click the gauge in the top right or press `Shift+U` outside a text field to hide or show usage limits in the hub and in threads. TV mode remembers your choice on this device. You can still open the full Usage page with `U` in the hub.
+
 ## The hub
 
 The hub shows one ring of thread cards at a time. Rings are stacked: by project to begin with, or by status (Pinned, Waiting on you, Failed, Working, Idle) after you press `G`. Threads waiting on you come first, and the project with the most urgent thread is shown first. The top left corner names the current ring and the ones above and below it. Your remaining subscription limits are in the top right corner.
