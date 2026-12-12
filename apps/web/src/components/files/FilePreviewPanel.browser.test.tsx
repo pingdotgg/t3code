@@ -185,6 +185,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   confirmProjectFileQueryData: () => true,
 }));
 
+import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import FilePreviewPanel from "./FilePreviewPanel";
 
@@ -873,4 +874,186 @@ describe("rendered Markdown relative images", () => {
       );
     },
   );
+});
+
+describe("rendered Markdown scroll position", () => {
+  const withAppCss = () => {
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    return { [Symbol.dispose]: () => style.remove() };
+  };
+  const sized = (children: ReactNode) => (
+    <div className="flex h-[400px] w-[500px] flex-col">{children}</div>
+  );
+  const scroller = () =>
+    document.querySelector<HTMLElement>(".scrollbar-gutter-both") ?? expect.unreachable();
+  const readingPosition = () => {
+    const top = scroller().getBoundingClientRect().top;
+    for (const heading of scroller().querySelectorAll("h2")) {
+      const offset = Math.round(heading.getBoundingClientRect().top - top);
+      if (offset > -100) return { heading: heading.textContent, offset };
+    }
+    return null;
+  };
+  const scrollDown = async () => {
+    scroller().scrollTop = 3000;
+    scroller().dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(readingPosition()?.heading).not.toBe("Section 0"));
+    return readingPosition();
+  };
+  const expectReadingPosition = (saved: ReturnType<typeof readingPosition>) =>
+    vi.waitFor(() => {
+      const position = readingPosition();
+      expect(position?.heading).toBe(saved?.heading);
+      expect(Math.abs((position?.offset ?? 0) - (saved?.offset ?? 0))).toBeLessThanOrEqual(2);
+    });
+  const sourceScroller = () =>
+    document.querySelector<HTMLElement>(".file-preview-virtualizer") ?? expect.unreachable();
+  const topVisibleSourceLine = () => {
+    const viewport = document.querySelector<HTMLElement>(".file-preview-virtualizer");
+    const root = document.querySelector("diffs-container")?.shadowRoot;
+    if (!viewport || !root) return null;
+    const top = viewport.getBoundingClientRect().top;
+    for (const row of root.querySelectorAll<HTMLElement>("[data-line]")) {
+      const rect = row.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > top + 1) {
+        return Number(row.getAttribute("data-line"));
+      }
+    }
+    return null;
+  };
+  const sectionNumber = (heading: string | null | undefined) => {
+    const match = /^Section (\d+)$/.exec(heading ?? "");
+    return match ? Number(match[1]) : null;
+  };
+
+  it.each([
+    { label: "editable", readOnly: false, relativePath: "toggle-editable.md" },
+    { label: "read-only", readOnly: true, relativePath: "toggle-readonly.md" },
+  ])(
+    "preserves reading position when toggling between rendered and $label source",
+    async ({ readOnly, relativePath }) => {
+      using _settings = setup();
+      using _style = withAppCss();
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+      const multiChunkSections = Array.from(
+        { length: 200 },
+        (_, index) =>
+          `## Section ${index}\n\nParagraph ${index} with enough detail to span multiple chunks cleanly across the document.\n`,
+      ).join("\n");
+      expect(splitMarkdown(multiChunkSections).chunks.length).toBeGreaterThanOrEqual(4);
+      state.file = {
+        relativePath,
+        contents: multiChunkSections,
+        byteLength: multiChunkSections.length,
+        truncated: false,
+        readOnly,
+      };
+
+      await using screen = await render(sized(filePreview(relativePath)));
+      await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
+      const saved = await scrollDown();
+      const savedSection = sectionNumber(saved?.heading);
+      expect(savedSection).toBeGreaterThan(10);
+      const expectedLine = savedSection! * 4 + 1;
+
+      await screen.getByRole("button", { name: "Show markdown source" }).click();
+      await vi.waitFor(() => {
+        const line = topVisibleSourceLine();
+        expect(line).not.toBeNull();
+        expect(Math.abs(line! - expectedLine)).toBeLessThanOrEqual(20);
+      });
+
+      // Returning via keyboard without scrolling keeps the exact rendered reading position.
+      screen.getByRole("button", { name: "Show rendered markdown" }).element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expectReadingPosition(saved);
+
+      // Scrolling in source moves the rendered view to the new section on toggle.
+      await screen.getByRole("button", { name: "Show markdown source" }).click();
+      await vi.waitFor(() => expect(topVisibleSourceLine()).not.toBeNull());
+      const viewport = sourceScroller();
+      await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(8000));
+      viewport.scrollTop = Math.round(viewport.scrollHeight * 0.6);
+      viewport.dispatchEvent(new Event("scroll"));
+      let movedLine = 0;
+      await vi.waitFor(() => {
+        const line = topVisibleSourceLine();
+        expect(line).not.toBeNull();
+        expect(line!).toBeGreaterThan(expectedLine + 100);
+        movedLine = line!;
+      });
+
+      await screen.getByRole("button", { name: "Show rendered markdown" }).click();
+      const expectedMovedSection = Math.floor((movedLine - 1) / 4);
+      await vi.waitFor(() => {
+        const current = sectionNumber(readingPosition()?.heading);
+        expect(current).not.toBeNull();
+        expect(Math.abs(current! - expectedMovedSection)).toBeLessThanOrEqual(15);
+      });
+
+      // Scrolling back to the top returns the source view to the top as well.
+      scroller().scrollTop = 0;
+      scroller().dispatchEvent(new Event("scroll"));
+      await vi.waitFor(() => expect(readingPosition()?.heading).toBe("Section 0"));
+      await screen.getByRole("button", { name: "Show markdown source" }).click();
+      await vi.waitFor(() => expect(topVisibleSourceLine()).toBe(1));
+    },
+  );
+
+  it("preserves reading position across mode toggles in a single-chunk Markdown file", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+    const shortSections = Array.from(
+      { length: 40 },
+      (_, index) => `## Section ${index}\n\nShort paragraph ${index}.\n`,
+    ).join("\n");
+    expect(splitMarkdown(shortSections).chunks).toHaveLength(1);
+
+    await using screen = await render(
+      sized(markdownPreview(false, shortSections, "toggle-single-chunk.md")),
+    );
+    await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
+    scroller().scrollTop = 500;
+    scroller().dispatchEvent(new Event("scroll"));
+    let firstHeading: ReturnType<typeof readingPosition>;
+    await vi.waitFor(() => {
+      firstHeading = readingPosition();
+      expect(sectionNumber(firstHeading?.heading)).toBeGreaterThan(2);
+    });
+    const firstSection = sectionNumber(firstHeading!.heading)!;
+
+    await screen.getByRole("button", { name: "Show markdown source" }).click();
+    await vi.waitFor(() => {
+      const line = topVisibleSourceLine();
+      expect(line).not.toBeNull();
+      expect(Math.abs(line! - (firstSection * 4 + 1))).toBeLessThanOrEqual(16);
+    });
+
+    const viewport = sourceScroller();
+    await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(2000));
+    viewport.scrollTop = Math.round((viewport.scrollHeight - viewport.clientHeight) * 0.5);
+    viewport.dispatchEvent(new Event("scroll"));
+    let movedLine = 0;
+    await vi.waitFor(() => {
+      const line = topVisibleSourceLine();
+      expect(line).not.toBeNull();
+      expect(line!).toBeGreaterThan(firstSection * 4 + 16);
+      movedLine = line!;
+    });
+
+    await screen.getByRole("button", { name: "Show rendered markdown" }).click();
+    const expectedSection = Math.floor((movedLine - 1) / 4);
+    await vi.waitFor(() => {
+      const rendered = scroller();
+      const maxScrollTop = rendered.scrollHeight - rendered.clientHeight;
+      const current = sectionNumber(readingPosition()?.heading);
+      expect(current).not.toBeNull();
+      expect(Math.abs(current! - expectedSection)).toBeLessThanOrEqual(6);
+      expect(rendered.scrollTop).toBeGreaterThan(100);
+      expect(rendered.scrollTop).toBeLessThan(maxScrollTop - 200);
+    });
+  });
 });

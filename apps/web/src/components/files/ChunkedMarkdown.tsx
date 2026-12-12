@@ -2,7 +2,13 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useImperativeHandle,
+  useRef,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
+  type RefObject,
+} from "react";
 
 import {
   githubHeadingSlug,
@@ -21,7 +27,16 @@ import {
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import { countLineBreaks } from "./fullFileText";
+import {
+  previewPositionKey,
+  renderedMarkdownPositions,
+  resolveRenderedLineTarget,
+  resolveRenderedTopLine,
+  sourcePreviewPositions,
+  type MarkdownChunkLineRange,
+  type RenderedMarkdownPosition,
+} from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
@@ -214,16 +229,12 @@ function collectFragments(node: Nodes, fragments: PieceFragment[] = []): PieceFr
   return fragments;
 }
 
-const savedPositions = createPositionMemory<{
-  readonly index: number;
-  readonly viewOffset: number;
-}>();
-
 type ChunkItem =
   | {
       readonly kind: "chunk";
       readonly index: number;
       readonly start: number;
+      readonly startLine: number;
       readonly chunk: MarkdownChunk;
     }
   | {
@@ -258,13 +269,17 @@ export function ChunkedMarkdown(props: {
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
+  readonly capturePositionRef?: RefObject<(() => void) | null> | undefined;
 }) {
   const { chunks, onTaskListChange } = props;
   const items: ChunkItem[] = [];
+  const chunkRanges: MarkdownChunkLineRange[] = [];
   let start = 0;
   let lines = 0;
   for (const [index, chunk] of chunks.entries()) {
-    items.push({ kind: "chunk", index, start, chunk });
+    const startLine = lines + 1;
+    items.push({ kind: "chunk", index, start, startLine, chunk });
+    chunkRanges.push({ index, startLine, lines: chunk.lines });
     lines += chunk.lines;
     start += chunk.text.length + 1;
   }
@@ -282,9 +297,16 @@ export function ChunkedMarkdown(props: {
     props.cwd,
     props.relativePath,
   );
-  const saved = savedPositions.get(positionKey);
-  // The list applies its initial index once, so wait for the saved chunk to stream in.
-  const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
+  const saved = renderedMarkdownPositions.get(positionKey);
+  // The list applies its initial index once, so wait for the saved position to stream in.
+  const awaitingSaved =
+    props.loading &&
+    saved !== undefined &&
+    (saved.kind === "footnotes"
+      ? true
+      : saved.kind === "chunk"
+        ? saved.index >= chunks.length
+        : saved.line > lines);
   const spinner = (
     <div className="flex justify-center py-4">
       <Spinner size="md" tone="muted" />
@@ -495,96 +517,28 @@ export function ChunkedMarkdown(props: {
         event.clipboardData.setData("text/plain", joinMarkdownChunks(chunks));
       }}
     >
-      <LegendList<ChunkItem>
-        // The panel keeps this mounted across threads; the initial index only applies on mount.
+      {/* The panel keeps ChunkedMarkdown mounted across threads; keying remounts the list per file. */}
+      <ChunkedMarkdownList
         key={positionKey}
-        ref={listRef}
-        data={items}
-        {...(saved && {
-          initialScrollIndex: {
-            index: Math.min(saved.index, Math.max(items.length - 1, 0)),
-            viewOffset: saved.viewOffset,
-          },
-        })}
-        onScroll={() => {
-          const list = listRef.current?.getState();
-          if (!list) return;
-          savedPositions.set(positionKey, {
-            index: list.start,
-            viewOffset: list.positionAtIndex(list.start) - list.scroll,
-          });
-        }}
+        positionKey={positionKey}
+        saved={saved}
+        items={items}
+        chunkRanges={chunkRanges}
+        footnotesItemIndex={footnotesItemIndex}
+        footnotesLine={resolveFootnoteStartLine(items, props.footnotes)}
+        lines={lines}
         extraData={extraData}
-        keyExtractor={(item) => (item.kind === "footnotes" ? "footnotes" : String(item.index))}
-        estimatedItemSize={(lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
-        drawDistance={800}
-        recycleItems={false}
-        className="h-full scrollbar-gutter-both"
-        contentContainerClassName="py-5"
-        ListFooterComponent={props.loading ? spinner : null}
-        renderItem={({ item }) => {
-          if (item.kind === "footnotes") {
-            return (
-              <div className="pb-5" data-markdown-find-row={item.index}>
-                <FileMarkdownPreview
-                  text={item.section.text}
-                  cwd={props.cwd}
-                  relativePath={props.relativePath}
-                  threadRef={props.threadRef}
-                  workspaceMutationId={props.workspaceMutationId}
-                  className="mx-auto max-w-4xl px-6"
-                  extensions={CHUNK_FOOTNOTES_ONLY}
-                  onTaskListChange={
-                    onTaskListChange &&
-                    ((input) => {
-                      const markerOffset = item.section.fileOffset(input.markerOffset);
-                      if (markerOffset !== null) {
-                        onTaskListChange({ markerOffset, checked: input.checked });
-                      }
-                    })
-                  }
-                />
-              </div>
-            );
-          }
-          if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-            return (
-              <div className="pb-5" data-markdown-find-row={item.index}>
-                {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
-                <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
-                  {item.chunk.text}
-                </pre>
-              </div>
-            );
-          }
-          const prepared = prepareMarkdownChunk(
-            item.chunk.text,
-            item.index,
-            props.definitions,
-            props.footnotes,
-          );
-          return (
-            <div className="pb-5" data-markdown-find-row={item.index}>
-              <FileMarkdownPreview
-                text={prepared.text}
-                cwd={props.cwd}
-                relativePath={props.relativePath}
-                threadRef={props.threadRef}
-                workspaceMutationId={props.workspaceMutationId}
-                className="mx-auto max-w-4xl px-6"
-                extensions={chunkExtensions(prepared.footnotesMode)}
-                onTaskListChange={
-                  onTaskListChange &&
-                  ((input) =>
-                    onTaskListChange({
-                      markerOffset: item.start + input.markerOffset - prepared.offsetShift,
-                      checked: input.checked,
-                    }))
-                }
-              />
-            </div>
-          );
-        }}
+        loading={props.loading}
+        spinner={spinner}
+        listRef={listRef}
+        cwd={props.cwd}
+        relativePath={props.relativePath}
+        threadRef={props.threadRef}
+        workspaceMutationId={props.workspaceMutationId}
+        definitions={props.definitions}
+        footnotes={props.footnotes}
+        onTaskListChange={onTaskListChange}
+        capturePositionRef={props.capturePositionRef}
       />
     </div>
   );
@@ -602,5 +556,251 @@ export function ChunkedMarkdown(props: {
     >
       {list}
     </RenderedMarkdownFind>
+  );
+}
+
+function resolveFootnoteStartLine(
+  items: readonly ChunkItem[],
+  footnotes: MarkdownFootnotes | undefined,
+): number | undefined {
+  const offset = footnotes?.definitionSpans[0]?.[0];
+  if (offset === undefined) return undefined;
+  for (const item of items) {
+    if (item.kind !== "chunk") continue;
+    const end = item.start + item.chunk.text.length;
+    if (offset <= end) {
+      return (
+        item.startLine + countLineBreaks(item.chunk.text.slice(0, Math.max(0, offset - item.start)))
+      );
+    }
+  }
+  return undefined;
+}
+
+interface PendingLineSync {
+  readonly line: number;
+  index: number;
+  appliedViewOffset: number;
+  active: boolean;
+}
+
+function ChunkedMarkdownList(props: {
+  readonly positionKey: string;
+  readonly saved: RenderedMarkdownPosition | undefined;
+  readonly items: readonly ChunkItem[];
+  readonly chunkRanges: readonly MarkdownChunkLineRange[];
+  readonly footnotesItemIndex: number | null;
+  readonly footnotesLine: number | undefined;
+  readonly lines: number;
+  readonly extraData: string;
+  readonly loading?: boolean | undefined;
+  readonly spinner: ReactElement;
+  readonly listRef: RefObject<LegendListRef | null>;
+  readonly cwd: string;
+  readonly relativePath: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly workspaceMutationId: string | null;
+  readonly definitions: string;
+  readonly footnotes?: MarkdownFootnotes | undefined;
+  readonly onTaskListChange?:
+    | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
+    | undefined;
+  readonly capturePositionRef?: RefObject<(() => void) | null> | undefined;
+}) {
+  const {
+    items,
+    chunkRanges,
+    footnotesItemIndex,
+    footnotesLine,
+    listRef,
+    positionKey,
+    saved,
+    onTaskListChange,
+  } = props;
+  const lineTarget =
+    saved?.kind === "line" ? resolveRenderedLineTarget(chunkRanges, saved.line) : undefined;
+  const initialScrollIndex =
+    saved?.kind === "footnotes"
+      ? {
+          index: footnotesItemIndex ?? Math.max(items.length - 1, 0),
+          viewPosition: 0,
+          viewOffset: saved.viewOffset,
+        }
+      : saved?.kind === "chunk"
+        ? {
+            index: Math.min(saved.index, Math.max(chunkRanges.length - 1, 0)),
+            viewPosition: 0,
+            viewOffset: saved.viewOffset,
+          }
+        : lineTarget
+          ? { index: lineTarget.index, viewPosition: 0, viewOffset: 0 }
+          : undefined;
+  const lineSyncRef = useRef<PendingLineSync | null>(
+    saved?.kind === "line" && lineTarget
+      ? {
+          line: saved.line,
+          index: lineTarget.index,
+          appliedViewOffset: 0,
+          active: true,
+        }
+      : null,
+  );
+
+  const applyMeasuredFraction = (sync: PendingLineSync, measuredSize: number): boolean => {
+    if (measuredSize <= 0) return false;
+    const resolved = resolveRenderedLineTarget(chunkRanges, sync.line);
+    if (!resolved) return false;
+    const indexChanged = resolved.index !== sync.index;
+    const nextViewOffset =
+      resolved.fraction <= 0 ? 0 : -Math.round(resolved.fraction * measuredSize);
+    if (!indexChanged && Math.abs(nextViewOffset - sync.appliedViewOffset) <= 2) return false;
+    sync.index = resolved.index;
+    sync.appliedViewOffset = nextViewOffset;
+    void listRef.current?.scrollToIndex({
+      index: resolved.index,
+      viewPosition: 0,
+      viewOffset: nextViewOffset,
+      animated: false,
+    });
+    return true;
+  };
+
+  const recordScrollPosition = (allowRefine: boolean) => {
+    const list = listRef.current?.getState();
+    if (!list) return;
+    const sync = lineSyncRef.current;
+    if (sync?.active) {
+      const maxScroll = Math.max(0, list.contentLength - list.scrollLength);
+      const targetScroll = Math.min(
+        Math.max(0, list.positionAtIndex(sync.index) - sync.appliedViewOffset),
+        maxScroll,
+      );
+      if (Math.abs(list.scroll - targetScroll) <= 4) {
+        if (allowRefine) {
+          const resolved = resolveRenderedLineTarget(chunkRanges, sync.line);
+          const measured = resolved ? list.sizeAtIndex(resolved.index) : undefined;
+          if (measured !== undefined) applyMeasuredFraction(sync, measured);
+        }
+        return;
+      }
+      sync.active = false;
+      listRef.current?.cancelScroll();
+    }
+    const itemTop = list.positionAtIndex(list.start);
+    const viewOffset = itemTop - list.scroll;
+    const startItem = items[list.start];
+    renderedMarkdownPositions.set(
+      positionKey,
+      startItem?.kind === "footnotes"
+        ? { kind: "footnotes", viewOffset }
+        : { kind: "chunk", index: list.start, viewOffset },
+    );
+    const line = resolveRenderedTopLine({
+      chunks: chunkRanges,
+      itemIndex: list.start,
+      scroll: list.scroll,
+      itemTop,
+      itemSize: list.sizeAtIndex(list.start),
+      estimatedLinePx: ESTIMATED_LINE_PX,
+      footnotesLine,
+    });
+    if (line !== null) {
+      sourcePreviewPositions.set(positionKey, { kind: "line", line });
+    }
+  };
+
+  useImperativeHandle(props.capturePositionRef, () => () => recordScrollPosition(false));
+
+  return (
+    <LegendList<ChunkItem>
+      ref={listRef}
+      data={items}
+      {...(initialScrollIndex && { initialScrollIndex })}
+      onUserScroll={() => {
+        if (lineSyncRef.current?.active) {
+          lineSyncRef.current.active = false;
+          listRef.current?.cancelScroll();
+        }
+      }}
+      onItemSizeChanged={(info) => {
+        const sync = lineSyncRef.current;
+        if (!sync?.active) return;
+        const resolved = resolveRenderedLineTarget(chunkRanges, sync.line);
+        if (!resolved || info.index !== resolved.index) return;
+        applyMeasuredFraction(sync, info.size);
+      }}
+      onScroll={() => recordScrollPosition(true)}
+      extraData={props.extraData}
+      keyExtractor={(item) => (item.kind === "footnotes" ? "footnotes" : String(item.index))}
+      estimatedItemSize={(props.lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
+      drawDistance={800}
+      recycleItems={false}
+      className="h-full scrollbar-gutter-both"
+      contentContainerClassName="py-5"
+      ListFooterComponent={props.loading ? props.spinner : null}
+      renderItem={({ item }) => {
+        if (item.kind === "footnotes") {
+          return (
+            <div className="pb-5" data-markdown-find-row={item.index}>
+              <FileMarkdownPreview
+                text={item.section.text}
+                cwd={props.cwd}
+                relativePath={props.relativePath}
+                threadRef={props.threadRef}
+                workspaceMutationId={props.workspaceMutationId}
+                className="mx-auto max-w-4xl px-6"
+                extensions={CHUNK_FOOTNOTES_ONLY}
+                onTaskListChange={
+                  onTaskListChange &&
+                  ((input) => {
+                    const markerOffset = item.section.fileOffset(input.markerOffset);
+                    if (markerOffset !== null) {
+                      onTaskListChange({ markerOffset, checked: input.checked });
+                    }
+                  })
+                }
+              />
+            </div>
+          );
+        }
+        if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
+          return (
+            <div className="pb-5" data-markdown-find-row={item.index}>
+              {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
+              <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
+                {item.chunk.text}
+              </pre>
+            </div>
+          );
+        }
+        const prepared = prepareMarkdownChunk(
+          item.chunk.text,
+          item.index,
+          props.definitions,
+          props.footnotes,
+        );
+        return (
+          <div className="pb-5" data-markdown-find-row={item.index}>
+            <FileMarkdownPreview
+              text={prepared.text}
+              cwd={props.cwd}
+              relativePath={props.relativePath}
+              threadRef={props.threadRef}
+              workspaceMutationId={props.workspaceMutationId}
+              className="mx-auto max-w-4xl px-6"
+              extensions={chunkExtensions(prepared.footnotesMode)}
+              onTaskListChange={
+                onTaskListChange &&
+                ((input) =>
+                  onTaskListChange({
+                    markerOffset: item.start + input.markerOffset - prepared.offsetShift,
+                    checked: input.checked,
+                  }))
+              }
+            />
+          </div>
+        );
+      }}
+    />
   );
 }
