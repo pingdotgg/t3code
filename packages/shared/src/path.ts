@@ -227,8 +227,14 @@ function isPastedFolderPath(value: string): boolean {
 /**
  * What a folder box holds after a change. A full path pasted into it replaces the box, even after
  * the text already there, because `~/'/a b'` would create that nested folder.
+ *
+ * `posixDestination` is true only when the machine the path is for is known to be macOS or Linux.
  */
-export function resolvePastedPath(previous: string, next: string): string {
+export function resolvePastedPath(
+  previous: string,
+  next: string,
+  posixDestination = false,
+): string {
   const isTyping = next.startsWith(previous)
     ? next.length === previous.length + 1
     : previous.startsWith(next);
@@ -248,9 +254,14 @@ export function resolvePastedPath(previous: string, next: string): string {
   // Without a trailing separator, `/a` then `/a/b` is a longer path, not one pasted after a folder.
   const afterFolder = /[/\\]$/.test(previous) && next.startsWith(previous);
   const path = afterFolder ? next.slice(previous.length) : next;
-  if (!isPastedFolderPath(path)) return next;
-  // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
-  return isWindowsAbsolutePath(path) ? path : path.replace(SHELL_ESCAPE, "$1");
+  if (isPastedFolderPath(path)) {
+    // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
+    return isWindowsAbsolutePath(path) ? path : path.replace(SHELL_ESCAPE, "$1");
+  }
+  // A path pasted over the folder it starts with reads as that folder plus a name. On Windows
+  // `Projects\#archive` is two folders, so the name's escapes are only read for a POSIX machine.
+  if (!posixDestination || !afterFolder || !previous.endsWith("/")) return next;
+  return previous + path.replace(SHELL_ESCAPE, "$1");
 }
 
 export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {

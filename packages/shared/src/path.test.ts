@@ -50,10 +50,31 @@ describe("resolvePastedPath", () => {
     expect(resolvePastedPath(previous, next)).toBe(next);
   });
 
+  it.each([
+    ["over its parent folder", "/Users/me/", "/Users/me/My\\ Code", "/Users/me/My Code"],
+    ["after ~/", "~/", "~/Bob\\'s\\ Stuff", "~/Bob's Stuff"],
+    [
+      "after a folder typed with a backslash",
+      "/tmp/a\\ b/",
+      "/tmp/a\\ b/My\\ Code",
+      "/tmp/a\\ b/My Code",
+    ],
+  ])("reads the escaped name pasted %s on a POSIX machine", (_case, previous, next, expected) => {
+    expect(resolvePastedPath(previous, next, true)).toBe(expected);
+  });
+
+  it.each([
+    ["/Users/me/", "/Users/me/Projects\\#archive"],
+    ["/Users/me/", "/Users/me/My\\ Code"],
+    ["~/", "~/Projects\\#archive\\repo"],
+  ])("keeps the backslashes pasted after %s when the machine may be Windows", (previous, next) => {
+    expect(resolvePastedPath(previous, next)).toBe(next);
+  });
+
   it.each(["/Users/me/a\\ b", "'/Users/me/My Code'"])(
     "leaves %s typed one character at a time",
     (typed) => {
-      const box = [...typed].reduce((text, char) => resolvePastedPath(text, text + char), "");
+      const box = [...typed].reduce((text, char) => resolvePastedPath(text, text + char, true), "");
       expect(box).toBe(typed);
     },
   );

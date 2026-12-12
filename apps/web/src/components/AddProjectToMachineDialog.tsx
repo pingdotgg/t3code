@@ -405,7 +405,14 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 id={`${id}-path`}
                 value={destinationPath}
                 onChange={(event) => {
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value));
+                  const os = targetEnvironment?.serverConfig?.environment.platform.os;
+                  setPathOverride(
+                    resolvePastedPath(
+                      destinationPath,
+                      event.target.value,
+                      os === "darwin" || os === "linux",
+                    ),
+                  );
                   setError(null);
                 }}
                 spellCheck={false}

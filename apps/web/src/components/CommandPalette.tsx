@@ -1206,7 +1206,10 @@ function OpenCommandPaletteDialog(props: {
       cloneLookupGeneration.current += 1;
       setIsRemoteProjectLookingUp(false);
     }
-    const resolvedQuery = canBrowsePaths ? resolvePastedPath(query, nextQuery) : nextQuery;
+    const browseOs = browseEnvironment?.serverConfig?.environment.platform.os;
+    const resolvedQuery = canBrowsePaths
+      ? resolvePastedPath(query, nextQuery, browseOs === "darwin" || browseOs === "linux")
+      : nextQuery;
     // A rewritten paste has no matching offsets, so its caret lands at the end.
     if (
       source instanceof HTMLInputElement &&
