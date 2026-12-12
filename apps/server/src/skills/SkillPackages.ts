@@ -44,6 +44,7 @@ interface PackageFile {
   readonly path: string;
   readonly hash: string;
   readonly text: string;
+  readonly truncated: boolean;
 }
 export const MAX_SKILL_TEXT_FILE_BYTES = 256 * 1024;
 // Reading a slice of a long document may inspect a bigger file, but never unbounded.
@@ -315,6 +316,7 @@ const make = Effect.gen(function* () {
             path: path.join(relative, name).split(path.sep).join("/"),
             hash: `${info.mode & 0o111}:${digest}`,
             text,
+            truncated: !includeText,
           });
           if (target) {
             yield* fs.writeFile(target, contents);

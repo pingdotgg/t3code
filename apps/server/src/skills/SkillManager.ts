@@ -1007,7 +1007,8 @@ const make = Effect.gen(function* () {
           truncated: selected
             ? ranged
               ? selected.truncated
-              : selected.truncated || data.truncated
+              : selected.truncated ||
+                data.files.some((file) => file.path !== requestedFile && file.truncated)
             : data.truncated,
         };
       }
