@@ -27,7 +27,7 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
     detail: Schema.String,
     /** T3 refused where the server sends its sign-in; no other client may sign it in either. */
     untrusted: Schema.optional(Schema.Boolean),
-    /** The authorization server refused the grant or client; retrying won't help. */
+    /** The authorization server refused the grant; retrying won't help. */
     rejected: Schema.optional(Schema.Boolean),
   },
 ) {}
@@ -101,10 +101,21 @@ const DISCOVERY_TTL_MS = 10 * 60_000;
 /** Metadata and token responses are small JSON; a larger body is not one T3 will hold. */
 const MAX_RESPONSE_BYTES = 256 * 1024;
 /**
- * Token errors that mean the grant itself is gone. A refused client (`invalid_client`,
- * `unauthorized_client`) is a settings problem: fixing the client recovers the same grant.
+ * Error codes that keep a refresh grant (client/request/scope, outage, or HTTP reason phrases).
+ * Any other 400/401/403 error code — `invalid_grant` or AWS `TOKEN_EXPIRED` — drops the grant.
  */
-const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
+const RETAIN_GRANT_OAUTH_ERRORS: ReadonlySet<string> = new Set([
+  "invalid_request",
+  "invalid_client",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+  "server_error",
+  "temporarily_unavailable",
+  "bad request",
+  "unauthorized",
+  "forbidden",
+]);
 const REQUEST_TIMEOUT = "15 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -448,13 +459,15 @@ const make = Effect.gen(function* () {
       };
     }
     // The server's error code only: some descriptions echo the request.
-    const sent = stringOf(response.body?.error);
-    const code = sent !== undefined && OAUTH_ERROR_CODES.has(sent) ? sent : "";
+    const normalized = stringOf(response.body?.error)?.trim().toLowerCase() ?? "";
+    const code = OAUTH_ERROR_CODES.has(normalized) ? normalized : "";
+    const rejected =
+      (response.status === 400 || response.status === 401 || response.status === 403) &&
+      normalized !== "" &&
+      !RETAIN_GRANT_OAUTH_ERRORS.has(normalized);
     return yield* new McpClientOAuthError({
       server: server.name,
-      ...((response.status === 400 || response.status === 401) && TERMINAL_OAUTH_ERRORS.has(code)
-        ? { rejected: true }
-        : {}),
+      ...(rejected ? { rejected: true } : {}),
       detail:
         code === "invalid_client"
           ? `${server.name} didn't accept the client. Check its client ID and secret.`

@@ -387,15 +387,33 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
     assert.strictEqual(yield* oauth.accessToken(server, "first"), "third");
     assert.strictEqual(yield* oauth.accessToken(server), "third");
 
-    // A refused client is a settings problem: the grant stays for when it's fixed.
-    mock.refresh = { status: 401, body: { error: "invalid_client" } };
-    assert.isUndefined(yield* oauth.accessToken(server, "third"));
-    assert.isTrue(yield* oauth.holdsToken(server));
+    // A refused client, a request error, or a non-OAuth/framework 401 keeps the grant.
+    for (const refresh of [
+      { status: 401, body: { error: "invalid_client" } },
+      { status: 400, body: { error: "INVALID_REQUEST" } },
+      { status: 401, body: { message: "Unauthorized" } },
+      { status: 401, body: { error: "Unauthorized" } },
+    ]) {
+      mock.refresh = refresh;
+      assert.isUndefined(yield* oauth.accessToken(server, "third"));
+      assert.isTrue(yield* oauth.holdsToken(server));
+    }
 
     // The issuer says the grant is gone for good: it is forgotten.
     mock.refresh = { status: 400, body: { error: "invalid_grant" } };
     assert.isUndefined(yield* oauth.accessToken(server, "third"));
     assert.isFalse(yield* oauth.holdsToken(server));
+
+    // Issuers such as AWS Sign-In refuse dead refresh tokens with non-RFC 401/403 codes.
+    for (const refresh of [
+      { status: 401, body: { error: "TOKEN_EXPIRED", message: "The refresh token has expired." } },
+      { status: 403, body: { error: "USER_CREDENTIALS_CHANGED" } },
+    ]) {
+      yield* signedIn(server);
+      mock.refresh = refresh;
+      assert.isUndefined(yield* oauth.accessToken(server, "first"));
+      assert.isFalse(yield* oauth.holdsToken(server));
+    }
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
