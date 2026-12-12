@@ -10,6 +10,7 @@ import { type MessageResolver } from "../../i18n/messages";
 import {
   buildKeybindingRows,
   buildWhenVariableOptions,
+  commandMatchesQuery,
   filterKeybindingRows,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
@@ -36,6 +37,21 @@ describe("KeybindingsSettings.logic", () => {
         (row) => row.command,
       ),
     ).toEqual(["chat.new"]);
+  });
+
+  it("finds a pull request command by PR in the row filter and the command picker", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "pullRequest.copyNumber", key: "mod+alt+n" },
+        { command: "chat.new", key: "mod+shift+o" },
+      ]),
+      "Linux x86_64",
+    );
+    expect(
+      filterKeybindingRows(rows, "PR", undefined, "Linux x86_64").map((row) => row.command),
+    ).toEqual(["pullRequest.copyNumber"]);
+    expect(commandMatchesQuery("pullRequest.copyNumber", "PR")).toBe(true);
+    expect(commandMatchesQuery("chat.new", "PR")).toBe(false);
   });
 
   it("finds an accented label from an unaccented or decomposed query", () => {

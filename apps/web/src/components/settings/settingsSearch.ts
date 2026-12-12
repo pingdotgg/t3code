@@ -14,7 +14,7 @@ import { mFallback, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
-import { commandLabel } from "./KeybindingsSettings.logic";
+import { commandLabel, commandSearchAliases } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -134,11 +134,6 @@ export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> =
   "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
 };
 
-/** Words that find every setting on a page, where its title does not spell them out. */
-const SETTINGS_SECTION_SEARCH_ALIASES: Partial<Record<SettingsPath, string>> = {
-  "/settings/diffs": "pr",
-};
-
 type SettingsNavGroup = {
   readonly heading: string;
   readonly headingHidden?: true;
@@ -229,7 +224,7 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     id: keybindingSearchAnchorId(command),
     title: commandLabel(command, untranslated),
     to: "/settings/keybindings" as const,
-    searchTerms: [command, ...(command.startsWith("pullRequest.") ? ["pr"] : []), ...defaultKeys],
+    searchTerms: [command, ...commandSearchAliases(command), ...defaultKeys],
     secondary: true,
     ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
   };
@@ -275,6 +270,9 @@ const SOURCE_CONTROL_HOST_LABELS = sourceControlClients.definitions
 const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
+
+/** The page is "Diffs & pull requests"; its rows that do not mention pull requests are found by "PR" too. */
+const DIFFS_PAGE_ALIAS = "pr";
 
 const SETTINGS_SEARCH_ITEMS = [
   {
@@ -409,6 +407,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/diffs",
     searchTerms: [
       msg("red green blue orange additions deletions changes counts palette colorblind"),
+      DIFFS_PAGE_ALIAS,
     ],
   },
   {
@@ -884,7 +883,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "hide-whitespace-changes",
     title: msg("Hide whitespace changes"),
     to: "/settings/diffs",
-    searchTerms: [msg("diff ignore spaces edits default")],
+    searchTerms: [msg("diff ignore spaces edits default"), DIFFS_PAGE_ALIAS],
   },
   {
     id: "default-diff-file-state",
@@ -896,7 +895,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "diff-layout",
     title: msg("Diff layout"),
     to: "/settings/diffs",
-    searchTerms: [msg("stacked split side by side unified inline view")],
+    searchTerms: [msg("stacked split side by side unified inline view"), DIFFS_PAGE_ALIAS],
   },
   {
     id: "proactive-panels",
@@ -1908,7 +1907,6 @@ export function searchSettings(
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
         normalizeSearchText(displayedNavLabel),
-        SETTINGS_SECTION_SEARCH_ALIASES[item.to] ?? "",
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mFallback(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];

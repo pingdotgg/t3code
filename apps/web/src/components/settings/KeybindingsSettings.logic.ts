@@ -397,12 +397,20 @@ function matchesSearchQuery(text: string, query: string): boolean {
   return foldSearchText(text).includes(foldSearchText(query.trim()));
 }
 
+/** "PR" is in no pull request command id or English label, and people search by it. */
+export function commandSearchAliases(command: KeybindingCommand): ReadonlyArray<string> {
+  return command.startsWith("pullRequest.") ? ["pr"] : [];
+}
+
 export function commandMatchesQuery(
   command: KeybindingCommand,
   query: string,
   resolve: MessageResolver = m,
 ): boolean {
-  return matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query);
+  return matchesSearchQuery(
+    [command, commandLabel(command, resolve), ...commandSearchAliases(command)].join(" "),
+    query,
+  );
 }
 
 export function filterKeybindingRows(
@@ -417,6 +425,7 @@ export function filterKeybindingRows(
     return (
       matches(row.command) ||
       matches(commandLabel(row.command, resolve)) ||
+      commandSearchAliases(row.command).some(matches) ||
       matches(row.key) ||
       // The row shows the platform label ("Ctrl+K"), not the stored "mod+k".
       matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
