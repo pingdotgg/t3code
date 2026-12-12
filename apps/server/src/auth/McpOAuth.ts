@@ -9,7 +9,8 @@ import {
   AuthMcpTokenError,
   type AuthMcpTokenRequest,
   type AuthMcpTokenResult,
-  type AuthMcpClientAccess,
+  AuthMcpClientAccess,
+  AuthSessionId,
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -20,7 +21,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+import { encodeOAuthScope, parseOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -100,7 +101,7 @@ export const authorizationServerMetadata = (
   registration_endpoint: `${urls.issuer}/oauth/mcp/register`,
   revocation_endpoint: `${urls.issuer}/oauth/mcp/revoke`,
   response_types_supported: ["code"],
-  grant_types_supported: ["authorization_code"],
+  grant_types_supported: ["authorization_code", "refresh_token"],
   code_challenge_methods_supported: ["S256"],
   token_endpoint_auth_methods_supported: ["none"],
   scopes_supported: MCP_OAUTH_SCOPES,
@@ -153,10 +154,22 @@ const ClientIdPayload = Schema.Struct({
   r: Schema.Array(Schema.String),
   /** Registered as another T3 Code environment's peer link. */
   p: Schema.optionalKey(Schema.Literal(1)),
+  /** Unique registration id for clients that asked for refresh tokens. */
+  f: Schema.optionalKey(Schema.String),
 });
 const decodeClientIdPayload = Schema.decodeUnknownOption(Schema.fromJsonString(ClientIdPayload));
 
+const RefreshGrant = Schema.Struct({
+  sessionId: AuthSessionId,
+  access: AuthMcpClientAccess,
+  binding: Schema.String,
+  generation: Schema.Int,
+});
+const encodeRefreshGrant = Schema.encodeEffect(Schema.fromJsonString(RefreshGrant));
+const decodeRefreshGrant = Schema.decodeUnknownOption(Schema.fromJsonString(RefreshGrant));
+
 export interface McpOAuthClient {
+  readonly refreshable: boolean;
   readonly clientId: string;
   readonly name: string;
   readonly redirectUris: ReadonlyArray<string>;
@@ -234,7 +247,10 @@ export class McpOAuth extends Context.Service<
     readonly runtimeModeCeiling:
       | { readonly organization: string; readonly maxRuntimeMode: RuntimeMode }
       | undefined;
-    readonly exchangeCode: (input: {
+    readonly revoke: (
+      token: string,
+    ) => Effect.Effect<boolean, EnvironmentAuth.ServerAuthInternalError>;
+    readonly exchangeToken: (input: {
       readonly request: HttpServerRequest.HttpServerRequest;
       readonly urls: McpOAuthUrls;
       readonly token: AuthMcpTokenRequest;
@@ -277,9 +293,20 @@ const make = Effect.gen(function* () {
 
   const sign = (domain: string, payload: string) => signer.sign(`${domain}.${payload}`);
 
-  const signClientId = (name: string, redirectUris: ReadonlyArray<string>, peerLink: boolean) => {
+  const signClientId = (
+    name: string,
+    redirectUris: ReadonlyArray<string>,
+    peerLink: boolean,
+    registration: string | undefined,
+  ) => {
     const body = base64UrlEncode(
-      JSON.stringify({ v: 1, n: name, r: redirectUris, ...(peerLink ? { p: 1 } : {}) }),
+      JSON.stringify({
+        v: 1,
+        n: name,
+        r: redirectUris,
+        f: registration,
+        ...(peerLink ? { p: 1 } : {}),
+      }),
     );
     return sign("mcp-client-id", body).pipe(Effect.map((signature) => `${body}.${signature}`));
   };
@@ -301,6 +328,7 @@ const make = Effect.gen(function* () {
           name: payload.n,
           redirectUris: payload.r,
           peerLink: payload.p === 1,
+          refreshable: payload.f !== undefined && payload.p !== 1,
         })),
       ),
     );
@@ -354,7 +382,9 @@ const make = Effect.gen(function* () {
           error_description: linksDisabled,
         });
       }
-      const clientId = yield* signClientId(name, redirectUris, peerLink);
+      const refreshable = !peerLink && metadata.grant_types?.includes("refresh_token") === true;
+      const registration = refreshable ? yield* random.uuidV4().pipe(Effect.orDie) : undefined;
+      const clientId = yield* signClientId(name, redirectUris, peerLink, registration);
       if (
         redirectUris.length > MAX_UNBOUNDED_CLIENT_ID_REDIRECT_URIS &&
         clientId.length > MAX_CLIENT_ID_LENGTH
@@ -369,6 +399,7 @@ const make = Effect.gen(function* () {
         name,
         redirectUris,
         peerLink,
+        refreshable,
       };
     },
   );
@@ -532,12 +563,72 @@ const make = Effect.gen(function* () {
       iss: authorization.issuer,
     });
 
-  const exchangeCode: McpOAuth["Service"]["exchangeCode"] = Effect.fn("McpOAuth.exchangeCode")(
+  const bindingFor = (clientId: string, resource: string) =>
+    sign("mcp-refresh-binding", JSON.stringify([clientId, resource]));
+
+  const refreshToken = Effect.fnUntraced(function* (grant: typeof RefreshGrant.Type) {
+    const body = base64UrlEncode(yield* encodeRefreshGrant(grant).pipe(Effect.orDie));
+    return `mrt.${body}.${yield* sign("mcp-refresh", body)}`;
+  });
+
+  const readRefresh = Effect.fnUntraced(function* (token: string) {
+    const [prefix, body, signature, extra] = token.split(".");
+    if (prefix !== "mrt" || !body || !signature || extra !== undefined) return undefined;
+    if (!(yield* signer.verify(`mcp-refresh.${body}`, signature))) return undefined;
+    return Option.getOrUndefined(decodeRefreshGrant(base64UrlDecodeUtf8(body)));
+  });
+
+  const revoke = Effect.fn("McpOAuth.revoke")(function* (token: string) {
+    const grant = yield* readRefresh(token);
+    return grant === undefined
+      ? yield* environmentAuth.revokeMcpClientToken(token)
+      : yield* environmentAuth.revokeSession(grant.sessionId);
+  });
+
+  const exchangeToken: McpOAuth["Service"]["exchangeToken"] = Effect.fn("McpOAuth.exchangeToken")(
     function* ({ request, urls, token }) {
       const fail = (error: AuthMcpTokenError["error"], description: string) =>
         new AuthMcpTokenError({ error, error_description: description });
+      if (token.grant_type === "refresh_token") {
+        if (!token.client_id || !token.refresh_token) {
+          return yield* fail("invalid_request", "client_id and refresh_token are required.");
+        }
+        const grant = yield* readRefresh(Redacted.value(token.refresh_token));
+        if (
+          !grant ||
+          !sameResource(urls, token.resource) ||
+          grant.binding !== (yield* bindingFor(token.client_id, urls.resource))
+        ) {
+          return yield* fail("invalid_grant", "Invalid refresh grant.");
+        }
+        const scopes = mcpClientScopes(grant.access);
+        if (token.scope !== undefined) {
+          const requested = parseOAuthScope(token.scope);
+          if (
+            !requested ||
+            requested.length !== scopes.length ||
+            !scopes.every((s) => requested.includes(s))
+          ) {
+            return yield* fail("invalid_scope", "Refresh with the original scope or omit scope.");
+          }
+        }
+        const issued = yield* environmentAuth.rotateMcpSession(grant).pipe(Effect.orDie);
+        if (!issued) {
+          // A consumed generation was presented again. End the whole grant (RFC 9700 §4.14).
+          yield* environmentAuth.revokeSession(grant.sessionId).pipe(Effect.orDie);
+          return yield* fail("invalid_grant", "Refresh grant expired, revoked or already used.");
+        }
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          access_token: issued.token,
+          refresh_token: yield* refreshToken({ ...grant, generation: grant.generation + 1 }),
+          token_type: "Bearer",
+          expires_in: Math.max(0, Math.floor((issued.expiresAt.epochMilliseconds - now) / 1000)),
+          scope: encodeOAuthScope(scopes),
+        };
+      }
       if (token.grant_type !== "authorization_code") {
-        return yield* fail("unsupported_grant_type", "Only authorization_code is supported.");
+        return yield* fail("unsupported_grant_type", "Unsupported grant type.");
       }
       const { redirect_uri: redirectUri, client_id: clientId } = token;
       const code = token.code && Redacted.value(token.code);
@@ -548,7 +639,8 @@ const make = Effect.gen(function* () {
           "code, redirect_uri, client_id and code_verifier are required.",
         );
       }
-      if ((yield* parseClientId(clientId)) === undefined) {
+      const client = yield* parseClientId(clientId);
+      if (client === undefined) {
         return yield* fail("invalid_client", "The client is unknown.");
       }
       // A presented code is spent even when a later check fails (RFC 6749 §4.1.2).
@@ -575,6 +667,7 @@ const make = Effect.gen(function* () {
       const issued = yield* environmentAuth
         .issueMcpClientSession({
           label: pending.clientName,
+          refreshable: client.refreshable,
           access: pending.access,
           peerLink: pending.peerLink,
           client: deriveAuthClientMetadata({ request }),
@@ -593,6 +686,16 @@ const make = Effect.gen(function* () {
         );
       return {
         access_token: issued.token,
+        ...(client.refreshable
+          ? {
+              refresh_token: yield* refreshToken({
+                sessionId: issued.sessionId,
+                access: pending.access,
+                generation: 0,
+                binding: yield* bindingFor(clientId, urls.resource),
+              }),
+            }
+          : {}),
         token_type: "Bearer",
         expires_in: Math.max(0, Math.floor((issued.expiresAt.epochMilliseconds - now) / 1000)),
         scope: encodeOAuthScope(mcpClientScopes(pending.access)),
@@ -612,7 +715,8 @@ const make = Effect.gen(function* () {
     approvingSession,
     approve,
     deny,
-    exchangeCode,
+    exchangeToken,
+    revoke,
   });
 });
 
