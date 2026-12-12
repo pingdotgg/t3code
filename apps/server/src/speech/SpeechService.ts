@@ -398,7 +398,9 @@ const make = Effect.gen(function* () {
         : requestedAcceleration;
     const scheduleAfterLoad = () =>
       scheduleUnload(
-        prewarm && !activeOperation && !activeTranscriptions ? PREPARED_MODEL_IDLE_MS : 0,
+        prewarm && unloadTimeout === "immediately" && !activeOperation && !activeTranscriptions
+          ? PREPARED_MODEL_IDLE_MS
+          : 0,
       );
     // A prewarm may be loading another model or acceleration; wait for it, then check again.
     for (let pending = loading; pending; pending = loading) await pending.catch(() => undefined);

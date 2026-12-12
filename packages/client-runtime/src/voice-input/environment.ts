@@ -381,8 +381,10 @@ export const updateEnvironmentSpeechModelUnloadTimeout = (
     prepared,
     method: "POST",
     path: (urls) => urls.updateModelUnloadTimeout(),
-    run: ({ client, headers }) =>
-      client.updateModelUnloadTimeout({ headers, payload: { timeout } }),
+    run: ({ client, headers }) => {
+      prewarms.delete(prepared);
+      return client.updateModelUnloadTimeout({ headers, payload: { timeout } });
+    },
   });
 
 export const linkEnvironmentSpeechModels = (prepared: PreparedConnection, path: string) =>
@@ -414,7 +416,7 @@ const prewarmEnvironmentSpeechModel = Effect.fn(
   const status = yield* getEnvironmentSpeechStatus(prepared);
   // An exclusive preparation would reject a recording started while the model loads.
   if (!status.supported || !status.supportsConcurrentPreparation) return true;
-  if (status.state === "missing-model") return false;
+  if (status.modelUnloadTimeout === "immediately" || status.state === "missing-model") return false;
   yield* request({
     group: "voice",
     prepared,
