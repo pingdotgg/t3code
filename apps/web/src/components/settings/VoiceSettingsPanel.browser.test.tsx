@@ -600,3 +600,21 @@ it("records from the first connected microphone in the saved order", async () =>
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
 });
+
+it("saves the recording sounds preference from the Voice page", async () => {
+  const previous = getClientSettings();
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => __setClientSettingsForTests(previous));
+  __setClientSettingsForTests({ ...previous, voiceRecordingSounds: false });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  const sounds = screen.getByRole("switch", { name: "Recording sounds" });
+  await expect.element(sounds).not.toBeChecked();
+  sounds.element().focus();
+  await userEvent.keyboard(" ");
+  await vi.waitFor(() => expect(readBrowserClientSettings()?.voiceRecordingSounds).toBe(true));
+});

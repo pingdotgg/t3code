@@ -1494,6 +1494,7 @@ export function VoiceSettingsPanel() {
     "voice-microphone",
     "microphone-test",
     "dictation-shortcut-mode",
+    "voice-recording-sounds",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
@@ -1857,6 +1858,20 @@ export function VoiceSettingsPanel() {
                     ))}
                   </SelectPopup>
                 </Select>
+              }
+            />
+            <SettingsRow
+              {...setting("voice-recording-sounds")}
+              title={gt`Recording sounds`}
+              description={gt`Play a sound when dictation starts and stops.`}
+              control={
+                <Switch
+                  aria-label={gt`Recording sounds`}
+                  checked={settings.voiceRecordingSounds}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ voiceRecordingSounds: checked })
+                  }
+                />
               }
             />
           </AdvancedGroup>

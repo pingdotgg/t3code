@@ -1,3 +1,4 @@
+import { playRecordingSound } from "./recordingSound";
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
@@ -114,6 +115,7 @@ function cleanupContext({ text, selection }: DraftInput): DraftInput {
  * recording belongs to the target that started it, not to whichever editor is mounted now.
  */
 export class VoiceInputSession {
+  private recordingSoundStarted = false;
   readonly key: SessionKey;
   private readonly controller: VoiceInputController;
   private target: VoiceInputTarget | null = null;
@@ -241,7 +243,13 @@ export class VoiceInputSession {
       getTranscriber: () => platform.transcriber,
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
-      releaseRecording: async () => platform.cancelRecording(),
+      releaseRecording: async () => {
+        await platform.cancelRecording();
+        if (this.recordingSoundStarted) {
+          this.recordingSoundStarted = false;
+          playRecordingSound("stop");
+        }
+      },
       deleteRecording: platform.deleteRecording,
       postProcess,
       onPostProcessingError: (error) => {
@@ -267,6 +275,14 @@ export class VoiceInputSession {
       },
       onStateChange: (state) => {
         if (this.disposed) return;
+        if (
+          state.phase === "recording" &&
+          this.snapshot.state.phase !== "recording" &&
+          this.target?.readContext().clientSettings.voiceRecordingSounds
+        ) {
+          this.recordingSoundStarted = true;
+          playRecordingSound("start");
+        }
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
         this.publish({ ...this.snapshot, state, recordingStartedAt });

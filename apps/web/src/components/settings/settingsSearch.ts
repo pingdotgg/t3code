@@ -699,6 +699,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
   },
   {
+    id: "voice-recording-sounds",
+    title: msg("Recording sounds"),
+    to: "/settings/voice",
+    searchTerms: [msg("dictation start stop tone chime beep")],
+  },
+  {
     id: "speech-language",
     title: msg("Transcription language"),
     to: "/settings/voice",
