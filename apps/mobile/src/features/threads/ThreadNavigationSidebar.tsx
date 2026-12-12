@@ -28,11 +28,12 @@ import { GestureDetector, useNativeGesture } from "react-native-gesture-handler"
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
+import { useTabScrollToTop } from "../layout/workspace/useTabScrollToTop";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { useBarInset } from "../../components/ui/useBarInset";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
 import {
@@ -166,10 +167,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const drawerColor = materialTheme["--color-drawer"];
 
   const insets = useSafeAreaInsets();
-  const barInset = useBarInset();
+  const nativeTopInset = useBarOverlap();
   const { fabSize } = useAndroidControlSizing();
   const workspace = useWorkspaceTabControls();
   const listRef = useRef<LegendListRef>(null);
+  // LegendList clamps at the list's own inset, which is 0 under the column's automatic one.
+  useTabScrollToTop("threads", () =>
+    listRef.current?.getNativeScrollRef().scrollTo({ y: -nativeTopInset, animated: true }),
+  );
   const projects = useProjects();
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const searching = props.searchQuery.trim().length > 0;
@@ -441,7 +446,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     listRef,
     listMounted: Platform.OS === "ios" || listItems.length > 0,
     estimatedItemSize: 64,
-    nativeTopInset: Platform.OS === "ios" ? barInset : 0,
+    nativeTopInset,
     paddingBottom: Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom,
     hasShelves: listItems !== baseListItems,
   });
@@ -828,6 +833,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 automaticallyAdjustsScrollIndicatorInsets
                 // The column lays the list under its bar, glass or solid; UIKit insets it past both.
                 contentInsetAdjustmentBehavior="automatic"
+                // The top lies above offset 0 by that inset, where scrollTo would otherwise clamp.
+                scrollToOverflowEnabled
                 contentContainerStyle={[
                   styles.threadListContent,
                   {

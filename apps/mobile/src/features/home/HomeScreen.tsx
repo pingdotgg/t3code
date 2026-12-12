@@ -69,6 +69,7 @@ import {
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
+import { useTabScrollToTop } from "../layout/workspace/useTabScrollToTop";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -342,6 +343,9 @@ export function HomeScreen(props: HomeScreenProps) {
       offset: restoredOffset - contentTopInset,
       animated: false,
     });
+  });
+  useTabScrollToTop("threads", () => {
+    void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: true });
   });
   const swipeRowActivation = createSwipeRowActivation();
   const activateVisibleRows = (rows: ReadonlyArray<HomeListItem>) => {

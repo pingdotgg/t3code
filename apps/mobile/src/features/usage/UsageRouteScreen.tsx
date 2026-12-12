@@ -36,7 +36,9 @@ import {
   type Msg,
 } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { View, type ScrollViewInstance } from "react-native";
+import { useContentTopInset } from "../../components/ui/useBarInset";
+import { useTabScrollToTop } from "../layout/workspace/useTabScrollToTop";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -128,6 +130,13 @@ function UsageScreen(props: {
   }));
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const contentTopInset = useContentTopInset();
+  useTabScrollToTop(
+    "usage",
+    () => scrollRef.current?.scrollTo({ y: -contentTopInset, animated: true }),
+    props.workspace === true,
+  );
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
@@ -276,7 +285,10 @@ function UsageScreen(props: {
     >
       {headerOnly ? null : (
         <ScrollView
+          ref={scrollRef}
           contentInsetAdjustmentBehavior="automatic"
+          // The top lies above offset 0 by that inset, where scrollTo would otherwise clamp.
+          scrollToOverflowEnabled
           showsVerticalScrollIndicator={false}
           className="flex-1"
           contentContainerClassName="px-5 pt-4"
