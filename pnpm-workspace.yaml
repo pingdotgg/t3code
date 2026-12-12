@@ -65,7 +65,7 @@ catalog:
   "@noble/curves": 1.9.1
   "@noble/hashes": 1.8.0
   "@pierre/diffs": 1.7.0-beta.4
-  "@pierre/highlights": 0.5.0
+  "@pierre/highlights": 0.7.0
   "@pierre/trees": 1.0.0
   "@tailwindcss/node": 4.3.3
   "@tailwindcss/oxide": 4.3.3
@@ -143,6 +143,9 @@ overrides:
   react-native-keyboard-controller: 1.23.0
   # 6.1.1 cannot build Android: it downloads PDFium from a release asset that was never published.
   react-native-pdf-jsi: 6.1.0
+  # @pierre/diffs pins 0.5.1, whose Markdown lexer ends a link URL at its first ')'.
+  # Keep it on the catalog version, which mobile's generated native lexer must match.
+  "@pierre/diffs>@pierre/highlights": "catalog:"
   react-native-webview: 14.0.1
   react-native-svg: 15.16.1
   app-builder-lib: 26.16.1
@@ -378,7 +381,6 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo@0.76.2"
   - "@anthropic-ai/claude-agent-sdk@0.3.321"
   - "@pierre/diffs@1.7.0-beta.4"
-  - "@pierre/highlights@0.5.0"
   - "@cursor/sdk-darwin-arm64@1.5.5"
   - "@cursor/sdk-darwin-x64@1.5.5"
   - "@cursor/sdk-linux-arm64@1.5.5"
