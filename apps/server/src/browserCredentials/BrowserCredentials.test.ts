@@ -5,7 +5,9 @@ import type {
   BrowserCredentialId,
   ServerSettings as ServerSettingsShape,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
@@ -24,7 +26,9 @@ type Invocation = {
   readonly args: ReadonlyArray<string>;
   readonly env: Readonly<Record<string, string | undefined>>;
 };
-type CliAnswer = { readonly stdout?: string; readonly code?: number } | "missing";
+type CliAnswer =
+  | { readonly stdout?: string | Effect.Effect<string>; readonly code?: number }
+  | "missing";
 
 /** Answers `op` and `bw` like their CLIs; a test sees each argv and child env. */
 const fakeCli = (answer: (invocation: Invocation) => CliAnswer) => {
@@ -55,6 +59,7 @@ const fakeCli = (answer: (invocation: Invocation) => CliAnswer) => {
           ),
         );
       }
+      const stdout = result.stdout ?? "";
       return Effect.succeed(
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
@@ -67,7 +72,11 @@ const fakeCli = (answer: (invocation: Invocation) => CliAnswer) => {
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
           stdin: Sink.drain,
-          stdout: Stream.make(encoder.encode(result.stdout ?? "")),
+          stdout: Stream.fromEffect(
+            Effect.map(typeof stdout === "string" ? Effect.succeed(stdout) : stdout, (text) =>
+              encoder.encode(text),
+            ),
+          ),
           stderr: Stream.empty,
           all: Stream.empty,
           getInputFd: () => Sink.drain,
@@ -210,6 +219,86 @@ describe("BrowserCredentials", () => {
         [grace!.id],
       );
     }).pipe(Effect.provide(layerFor({}))),
+  );
+
+  it.effect.each(["one_password", "bitwarden"] as const)(
+    "invalidates a selected %s login when its username or origin changes",
+    (manager) => {
+      let username = "ada";
+      let url = "https://example.com/login";
+      const cli = fakeCli(({ args }) => {
+        if (args.includes("unlock")) return { stdout: "session-key" };
+        if (!args.includes("list")) return {};
+        const item =
+          manager === "one_password"
+            ? {
+                id: "item1",
+                vault: { id: "vault1", name: "Private" },
+                urls: [{ href: url }],
+                additional_information: username,
+              }
+            : { id: "item1", type: 1, login: { username, uris: [{ uri: url }] } };
+        return { stdout: JSON.stringify([item]) };
+      });
+      return Effect.gen(function* () {
+        const credentials = yield* BrowserCredentials.BrowserCredentials;
+        if (manager === "bitwarden") {
+          yield* credentials.unlockBitwarden({ masterPassword: "master" });
+        }
+        const sync = Effect.gen(function* () {
+          yield* credentials.sync({ manager });
+          return (yield* credentials.matching(url))[0]!.id;
+        });
+        const fill = (credentialId: BrowserCredentialId) =>
+          credentials.resolveForFill({ credentialId, field: "username", url });
+
+        const original = yield* sync;
+        url = "https://EXAMPLE.com:443/other";
+        assert.strictEqual(yield* sync, original);
+        username = "grace";
+        const changedUsername = yield* sync;
+        assert.strictEqual(yield* reasonOf(fill(original)), "not_found");
+        assert.strictEqual(yield* fill(changedUsername), "grace");
+        url = "https://login.example.com/";
+        const changedOrigin = yield* sync;
+        assert.strictEqual(yield* reasonOf(fill(changedUsername)), "not_found");
+        assert.strictEqual(yield* fill(changedOrigin), "grace");
+      }).pipe(Effect.provide(layerFor({ cli })));
+    },
+  );
+
+  it.effect("discards a password if the login was removed during the manager prompt", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const password = yield* Deferred.make<string>();
+      const url = "https://example.com/";
+      const cli = fakeCli(({ args }) => {
+        if (args.includes("read")) {
+          return {
+            stdout: Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(password)),
+            ),
+          };
+        }
+        return {
+          stdout: JSON.stringify([
+            { id: "item1", vault: { id: "vault1", name: "Private" }, urls: [{ href: url }] },
+          ]),
+        };
+      });
+      yield* Effect.gen(function* () {
+        const credentials = yield* BrowserCredentials.BrowserCredentials;
+        yield* credentials.sync({ manager: "one_password" });
+        const credentialId = (yield* credentials.matching(url))[0]!.id;
+        const fill = yield* credentials
+          .resolveForFill({ credentialId, field: "password", url })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reading);
+        yield* credentials.remove({ credentialIds: [credentialId] });
+        yield* Deferred.succeed(password, "op-secret");
+        assert.strictEqual(yield* reasonOf(Fiber.join(fill)), "not_found");
+      }).pipe(Effect.provide(layerFor({ cli })));
+    }),
   );
 
   it.effect("syncs 1Password logins by reference and reads the password at fill time", () => {

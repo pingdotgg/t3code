@@ -17,7 +17,9 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import CleanMessageSearchIndex from "./Migrations/130_CleanMessageSearchIndex.ts";
+import MuseBridge from "./T4Migrations/001_MuseBridge.ts";
+import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
@@ -39,6 +41,109 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect.each(["129", "MuseBridge", "CleanMessageSearchIndex"])(
+    "upgrades history %s without replaying finished migrations or losing Muse data",
+    (source) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 129 });
+        if (source === "MuseBridge") {
+          yield* MuseBridge;
+          yield* sql`INSERT INTO muse_threads (id, title, created_at) VALUES ('t', 'Plans', '2026-12-01')`;
+          yield* sql`INSERT INTO muse_messages
+            (id, thread_id, direction, content, status, client_request_id, created_at)
+            VALUES ('m', 't', 'outbound', 'Compare quotes', 'claimed', 'r', '2026-12-01'),
+                   ('q', 't', 'outbound', 'Draft reply', 'queued', 's', '2026-12-01')`;
+          yield* sql`INSERT INTO muse_messages
+            (id, thread_id, direction, content, status, reply_kind, in_reply_to, action_url, created_at)
+            VALUES ('a', 't', 'inbound', 'Review', 'sent', 'approval_needed', 'm', 'https://example.test/review', '2026-12-01')`;
+        }
+        if (source === "CleanMessageSearchIndex") yield* CleanMessageSearchIndex;
+        yield* sql`INSERT INTO orchestration_v2_message_search (rowid, text) VALUES (9999, 'orphansearchtoken')`;
+        if (source !== "129") {
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, ${source})`;
+        }
+
+        assert.isTrue(yield* hasPendingMigrations());
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(
+            ([id]) => id > (source === "CleanMessageSearchIndex" ? 130 : 129),
+          ),
+        );
+        const orphan = yield* sql`SELECT rowid FROM orchestration_v2_message_search
+          WHERE orchestration_v2_message_search MATCH 'orphansearchtoken'`;
+        assert.lengthOf(orphan, source === "CleanMessageSearchIndex" ? 1 : 0);
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(yield* sql`SELECT migration_id, name FROM t4_sql_migrations`, [
+          { migration_id: 1, name: "MuseBridge" },
+        ]);
+        assert.deepStrictEqual(
+          yield* sql`SELECT title, content, status, client_request_id FROM muse_threads
+          JOIN muse_messages ON muse_messages.thread_id = muse_threads.id WHERE direction = 'outbound' ORDER BY muse_messages.id`,
+          source === "MuseBridge"
+            ? [
+                {
+                  title: "Plans",
+                  content: "Compare quotes",
+                  status: "claimed",
+                  client_request_id: "r",
+                },
+                {
+                  title: "Plans",
+                  content: "Draft reply",
+                  status: "queued",
+                  client_request_id: "s",
+                },
+              ]
+            : [],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT in_reply_to, action_url FROM muse_messages WHERE reply_kind = 'approval_needed'`,
+          source === "MuseBridge"
+            ? [{ in_reply_to: "m", action_url: "https://example.test/review" }]
+            : [],
+        );
+        yield* sql`PRAGMA query_only = ON`;
+        assert.isFalse(yield* hasPendingMigrations());
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("rolls back the legacy Muse history if upstream search maintenance fails", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 129 });
+      yield* MuseBridge;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'MuseBridge')`;
+      yield* sql`DROP TABLE orchestration_v2_message_search`;
+      yield* sql`CREATE TABLE orchestration_v2_message_search (broken TEXT)`;
+      const before = yield* history;
+      const result = yield* Effect.exit(runMigrations());
+      assert.isTrue(Exit.isFailure(result));
+      assert.deepStrictEqual(yield* history, before);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 't4_sql_migrations'`,
+        [],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("rejects a conflicting T4 migration even when upstream is current", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`UPDATE t4_sql_migrations SET name = 'Unknown' WHERE migration_id = 1`;
+      const result = yield* Effect.exit(runMigrations());
+      assert.isTrue(Exit.isFailure(result));
+      assert.include(String(result), "T4 migration history");
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM t4_sql_migrations WHERE migration_id = 1`,
+        [{ name: "Unknown" }],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

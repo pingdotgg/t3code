@@ -69,6 +69,7 @@ export function toShareExchanges(
   }));
 }
 
+const MUSE_INSTANCE_ID = ProviderInstanceId.make("museBot");
 const BRAIN_FILES = ["company/BRAIN.md", "company/CHANNELS.md", "company/DESIGN.md"] as const;
 const BRAIN_FILE_MAX_CHARS = 8_000;
 const INSTRUCTIONS =
@@ -230,12 +231,14 @@ const make = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
   ) {
     const taken = yield* hub.takeInbox(instanceId);
+    // Sending a task to personal Muse grants no access to company files or metadata.
+    const includeContext = instanceId !== MUSE_INSTANCE_ID;
     const projectCache = new Map<ProjectId, Effect.Success<ReturnType<typeof readProject>>>();
     const tasks = yield* Effect.forEach(taken, (task) =>
       Effect.gen(function* () {
-        const shell = yield* threads
-          .getThreadShell(task.threadId)
-          .pipe(Effect.orElseSucceed(() => null));
+        const shell = includeContext
+          ? yield* threads.getThreadShell(task.threadId).pipe(Effect.orElseSucceed(() => null))
+          : null;
         let project = shell ? projectCache.get(shell.projectId) : undefined;
         if (shell && !project) {
           project = yield* readProject(shell.projectId);
@@ -250,7 +253,7 @@ const make = Effect.gen(function* () {
           messages: task.messages.map((message) => ({
             text: message.text,
             createdAt: DateTime.formatIso(message.createdAt),
-            attachments: message.attachmentNames,
+            attachments: includeContext ? message.attachmentNames : [],
           })),
           brain: project?.brain ?? [],
         } satisfies AgentBridgeInboxTask;

@@ -1,3 +1,5 @@
+import { AgentBridgeHub } from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
+import { createAttachmentId } from "../attachmentStore.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -2560,6 +2562,114 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
   });
+
+  it.effect(
+    "delegates only selected files from the active user message when company sharing allows it",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("museBot");
+        const model = "default";
+        const provider = providerSnapshot({
+          instanceId,
+          driver: ProviderDriverKind.make("agentBridge"),
+          model,
+        });
+        const messageId = MessageId.make("mcp-user");
+        const file = {
+          type: "file",
+          id: createAttachmentId(parentThreadId, "txt")!,
+          name: "hello.txt",
+          mimeType: "text/plain",
+          sizeBytes: 4,
+        };
+        const commands: unknown[] = [];
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          providerInstanceId: instanceId,
+          model,
+          status: "running",
+          result: null,
+        };
+        let files = false;
+        const deps = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(AgentBridgeHub)({
+            direct: {
+              instanceId,
+              projectId: "private",
+              companies: {
+                get: (id) =>
+                  Effect.succeed({
+                    projectId: id,
+                    mode: "automatic",
+                    files,
+                    revision: "test",
+                    active: 0,
+                    reviews: [],
+                  }),
+                change: () => Effect.die("not used"),
+              },
+              request: () => Effect.die("not used"),
+            },
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (id, _fields, filter) =>
+              Effect.sync(() => {
+                if (id !== parentThreadId) return childProjection;
+                const parent = parentProjection(commands.length > 0 ? [task] : []);
+                if (filter?.messageIds) assert.deepEqual(filter.messageIds, [messageId]);
+                return {
+                  ...parent,
+                  runs: parent.runs.map((r) => ({ ...r, userMessageId: messageId })),
+                  messages: filter?.messageIds
+                    ? [{ id: messageId, role: "user", createdBy: "user", attachments: [file] }]
+                    : [],
+                } as never;
+              }),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([provider]),
+            refreshInstance: () => Effect.succeed([provider]),
+          }),
+          adapterRegistryLayer([instanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const delegate = (name: string) =>
+            service.delegateTask(scope, {
+              task: "Read the file.",
+              target: { providerInstanceId: instanceId, model },
+              museAttachmentNames: [name],
+            });
+          const disabled = yield* delegate(file.name).pipe(Effect.flip);
+          assert.match(disabled.message, /sharing.*off/);
+          files = true;
+          yield* delegate("other.txt").pipe(Effect.flip);
+          assert.lengthOf(commands, 0);
+          yield* delegate(file.name);
+          assert.lengthOf(commands, 1);
+          assert.deepInclude(commands[0], { museAttachments: [file] });
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(deps))));
+      }),
+  );
 
   it.effect.each(["already advertised", "newly advertised", "still unavailable"] as const)(
     "rechecks a delegated model that is %s",

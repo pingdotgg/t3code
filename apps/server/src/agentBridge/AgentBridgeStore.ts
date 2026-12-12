@@ -1,6 +1,7 @@
 import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -8,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+import { makeGrokWake } from "./GrokWake.ts";
 
 const StateJson = Schema.fromJsonString(AgentBridgeHub.AgentBridgeHubState);
 const decodeState = Schema.decodeUnknownEffect(StateJson);
@@ -21,7 +23,9 @@ export const layer = Layer.unwrap(
     const path = yield* Path.Path;
     const platform = yield* HostProcess.Platform;
     const filePath = path.join(config.stateDir, "agent-bridge.json");
-    return AgentBridgeHub.layerWithStore({
+    const grok = yield* Config.String("T4_GROK_CONFIG").pipe(Config.withDefault(""), Effect.orDie);
+    const base = AgentBridgeHub.layerWithStore({
+      ...(grok ? { wake: yield* makeGrokWake(grok) } : {}),
       load: Effect.gen(function* () {
         if (!(yield* fs.exists(filePath))) return undefined;
         return yield* decodeState(yield* fs.readFileString(filePath));
@@ -43,5 +47,16 @@ export const layer = Layer.unwrap(
           ),
         ),
     });
+    const file = yield* Config.String("T4_MUSE_CONFIG").pipe(Config.withDefault(""), Effect.orDie);
+    if (!file) return base;
+    const personal = yield* Effect.promise(() => import("../muse/MusePersonal.ts"));
+    return Layer.effect(
+      AgentBridgeHub.AgentBridgeHub,
+      Effect.gen(function* () {
+        const hub = yield* AgentBridgeHub.AgentBridgeHub;
+        const direct = yield* personal.connect(file, config.attachmentsDir).pipe(Effect.orDie);
+        return AgentBridgeHub.AgentBridgeHub.of({ ...hub, direct });
+      }),
+    ).pipe(Layer.provide(base));
   }),
 );

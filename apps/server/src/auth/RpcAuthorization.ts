@@ -130,6 +130,7 @@ export const RPC_REQUIRED_SCOPES = {
   // Names which accounts this machine is signed in to, like the accounts list above.
   [WS_METHODS.connectorsList]: AuthFilesystemReadScope,
   // Muse's replies can quote mail and files, so reading them needs the same scope.
+  [WS_METHODS.museCompanyGet]: AuthAccessWriteScope,
   [WS_METHODS.museList]: AuthFilesystemReadScope,
   [WS_METHODS.museThread]: AuthFilesystemReadScope,
   [WS_METHODS.museBridgeTokenStatus]: AuthSettingsWriteScope,

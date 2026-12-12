@@ -85,7 +85,12 @@ export const AgentBridgeDriver: ProviderDriver<AgentBridgeSettings, AgentBridgeD
     const agentName = displayName ?? "Agent";
     const check = hub.lastSeenAt(instanceId).pipe(
       Effect.flatMap((lastSeenAt) =>
-        agentBridgeSnapshot({ settings: effectiveConfig, agentName, lastSeenAt }),
+        agentBridgeSnapshot({
+          settings: effectiveConfig,
+          agentName,
+          lastSeenAt,
+          direct: hub.direct?.instanceId === instanceId,
+        }),
       ),
       Effect.map(stampIdentity),
     );

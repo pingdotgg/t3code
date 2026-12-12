@@ -89,6 +89,24 @@ beforeEach(() => {
 });
 
 describe("ServerBrowserContexts", () => {
+  it("launches website snapshots offline in their dedicated profile with active content disabled", async () => {
+    const pool = new ServerBrowserContexts(options());
+    const context = makeContext();
+    launches.persistent.mockResolvedValueOnce(context as unknown as BrowserContext);
+    await pool.launchWebsiteSnapshot("/test/website-grants/portal/signed-in");
+    expect(launches.persistent).toHaveBeenCalledWith(
+      "/test/website-grants/portal/signed-in",
+      expect.objectContaining({
+        offline: true,
+        javaScriptEnabled: false,
+        serviceWorkers: "block",
+        acceptDownloads: false,
+      }),
+    );
+    await context.close();
+    await pool.close();
+  });
+
   it("closes the shared browser only after it holds no context for the idle period", async () => {
     vi.useFakeTimers();
     try {

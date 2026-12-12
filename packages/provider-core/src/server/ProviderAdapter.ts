@@ -85,6 +85,11 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  author: OrchestrationV2ConversationMessage.fields.author,
+  hasComposerContext: Schema.optional(Schema.Boolean),
+  bridgeSenderVerified: Schema.optional(Schema.Boolean),
+  bridgeText: Schema.optional(Schema.String),
+  bridgeAttachmentIds: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ProviderAdapterV2TurnMessage = typeof ProviderAdapterV2TurnMessage.Type;
 

@@ -79,6 +79,9 @@ import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
+import { NativeAppAccess, NativeAppsToolkit } from "./toolkits/nativeApps/tools.ts";
+import * as NativeAppsHandlers from "./toolkits/nativeApps/handlers.ts";
+import * as NativeApps from "../nativeApps/NativeApps.ts";
 import { AgentBridgeToolkit } from "./toolkits/agentBridge/tools.ts";
 import * as AgentBridgeHandlers from "./toolkits/agentBridge/handlers.ts";
 import * as AgentBridgeService from "../agentBridge/AgentBridgeService.ts";
@@ -331,6 +334,20 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const enabled = yield* NativeApps.makeEnabled;
+  const nativeAccess = (threadId: ThreadId | undefined) =>
+    !threadId || Option.isNone(projections)
+      ? Effect.succeed(false)
+      : enabled(
+          projections.value.getThreadShell(threadId).pipe(
+            Effect.map((thread) =>
+              thread && !thread.linkOrigin && thread.interactionMode === "default"
+                ? thread.projectId
+                : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        );
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -437,6 +454,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
+      Effect.provideService(NativeAppAccess, yield* nativeAccess(admitted.thread?.threadId)),
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
@@ -1680,6 +1698,9 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  toolkitRegistration(NativeAppsToolkit, NativeAppsHandlers.layer).pipe(
+    Layer.provide(NativeApps.layer),
+  ),
   layerAgentBridgeToolkit,
   layerCompanyChannelsToolkit,
   layerConnectorsToolkit,

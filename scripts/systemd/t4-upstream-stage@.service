@@ -1,0 +1,11 @@
+[Unit]
+Description=Stage upstream T3 changes for review in %f
+
+[Service]
+Type=oneshot
+WorkingDirectory=%f
+EnvironmentFile=%h/.config/t4-upstream-stage/%i.env
+ExecStart=/usr/bin/env node scripts/stage-upstream.ts --fetch --resolve --stable ${T4_STABLE} --output %h/.local/state/t4-upstream-stage/%i
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=15min

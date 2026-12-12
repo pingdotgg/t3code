@@ -1,4 +1,5 @@
 import { type MuseMessage, WS_METHODS } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -7,7 +8,20 @@ import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from
 export function createMuseEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const company = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "muse:company",
+    tag: WS_METHODS.museCompanyGet,
+  });
   return {
+    company,
+    changeCompany: createEnvironmentRpcCommand(runtime, {
+      label: "muse:change-company",
+      tag: WS_METHODS.museCompanyChange,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(company({ environmentId, input: { projectId: input.projectId } })),
+        ),
+    }),
     list: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "muse:list",
       tag: WS_METHODS.museList,

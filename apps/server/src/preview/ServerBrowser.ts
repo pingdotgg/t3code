@@ -92,6 +92,7 @@ import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -100,6 +101,8 @@ import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
+import * as WebsiteForms from "./WebsiteForms.ts";
+import { WebsiteGrants } from "./WebsiteGrants.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
 const SERVER_HOST_CLIENT_ID = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
@@ -383,6 +386,7 @@ export type ProfileReporter = (input: PreviewReportProfilesInput) => Effect.Effe
 export class ServerBrowser extends Context.Service<
   ServerBrowser,
   {
+    readonly readHostedSite?: WebsiteGrants["readHostedSite"];
     readonly attachViewer: (input: {
       readonly threadId: string;
       readonly tabId: string;
@@ -746,6 +750,7 @@ const make = Effect.gen(function* () {
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
   const credentials = yield* BrowserCredentials.BrowserCredentials;
+  const threads = yield* ThreadManagement.ThreadManagementService;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -803,6 +808,14 @@ const make = Effect.gen(function* () {
         if (tab.page.context() === context) dropTab(tab, true);
       }
     },
+  });
+
+  const websites = new WebsiteGrants({
+    directory: NodePath.join(config.stateDir, "server-browser", "website-grants"),
+    thread: (id) => runPromise(threads.getThreadShell(id)),
+    launch: (directory) => contexts.launchWebsiteSnapshot(directory),
+    review: (preview, signal) =>
+      Effect.runPromiseWith(launchServices)(WebsiteForms.reviewForm(preview), { signal }),
   });
 
   // Playwright cannot reload a crashed page, so a fresh page takes over its tab.
@@ -2916,7 +2929,9 @@ const make = Effect.gen(function* () {
   const runOperation = async (
     request: PreviewAutomationRequest,
     deadlineMs: number,
+    signal: AbortSignal,
   ): Promise<unknown> => {
+    if (websites.handles(request)) return websites.run(request, signal);
     const input = request.input;
     switch (request.operation) {
       case "status":
@@ -3362,8 +3377,8 @@ const make = Effect.gen(function* () {
 
   const handleRequest = (connectionId: string, request: PreviewAutomationRequest) =>
     Effect.tryPromise({
-      try: () =>
-        runOperation(request, performance.now() + request.timeoutMs).finally(() =>
+      try: (signal) =>
+        runOperation(request, performance.now() + request.timeoutMs, signal).finally(() =>
           markUsed(request),
         ),
       catch: ServerBrowserPage.toOperationError,
@@ -4023,7 +4038,10 @@ const make = Effect.gen(function* () {
   );
   // The desktop keeps the tabs an agent uses focused until its turn ends, not just per command.
   yield* Stream.fromSubscription(agentTurns).pipe(
-    Stream.runForEach((change) => desktopChannel.turn(change.threadId, change.active)),
+    Stream.runForEach((change) => {
+      if (!change.active) websites.endTurn(change.threadId);
+      return desktopChannel.turn(change.threadId, change.active);
+    }),
     Effect.forkScoped,
   );
   // Reconnect returned pages immediately so all clients keep receiving URL and title changes.
@@ -4079,6 +4097,7 @@ const make = Effect.gen(function* () {
   );
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
+      await websites.close();
       await contexts.close();
     }),
   );
@@ -4090,6 +4109,7 @@ const make = Effect.gen(function* () {
     });
 
   return ServerBrowser.of({
+    readHostedSite: (input) => websites.readHostedSite(input),
     attachViewer,
     clearProfile,
     profileReporter,

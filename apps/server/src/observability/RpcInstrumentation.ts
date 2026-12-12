@@ -112,6 +112,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.museThread]: "muse",
   [WS_METHODS.museSend]: "muse",
   [WS_METHODS.museBridgeTokenStatus]: "muse",
+  [WS_METHODS.museCompanyGet]: "muse",
+  [WS_METHODS.museCompanyChange]: "muse",
   [WS_METHODS.museBridgeTokenIssue]: "muse",
   [WS_METHODS.museBridgeTokenRevoke]: "muse",
   [WS_METHODS.companyBrainListCollections]: "companyBrain",

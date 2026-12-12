@@ -272,6 +272,25 @@ function setup() {
   useBrowserPointerStore.setState({ byTabId: {} });
 }
 
+it("pins an app, opens its clean address in the thread and removes it", async () => {
+  setup();
+  await using _screen = await render(view());
+  const launcher = page.getByRole("button", { name: "Pinned apps" });
+  await launcher.click();
+  await page
+    .getByPlaceholder("https://example.com")
+    .fill("https://supplier.test/quotes?token=hidden#oauth");
+  await page.getByLabelText("App name").fill("Supplier");
+  await page.getByRole("button", { name: "Pin app", exact: true }).click();
+  const link = page.getByRole("button", { name: /Supplier supplier.test/ });
+  await expect.element(link).toBeVisible();
+  await link.click();
+  expect(mocks.navigate).toHaveBeenCalledWith(expect.any(String), "https://supplier.test/quotes");
+  await launcher.click();
+  await page.getByRole("button", { name: "Unpin Supplier" }).click();
+  await expect.element(link).not.toBeInTheDocument();
+});
+
 describe("PreviewView", () => {
   it.each(["mailto:alice@example.com", "http://"])(
     "reports rejected address %s without navigating or recording it",

@@ -124,8 +124,11 @@ export function withCreationProvenance(
       const { respondedBy: _respondedBy, ...rest } = command;
       return author === undefined ? rest : { ...rest, respondedBy: author };
     }
+    case "delegated_task.request": {
+      const { museAttachments: _museAttachments, ...rest } = command;
+      return { ...rest, ...creation };
+    }
     case "thread.merge_back":
-    case "delegated_task.request":
       return { ...command, ...creation };
     default:
       return command;

@@ -14,6 +14,8 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
@@ -164,6 +166,13 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
 }) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const hub = yield* AgentBridgeHub.AgentBridgeHub;
+  const direct = hub.direct?.instanceId === options.instanceId ? hub.direct : undefined;
+  const capabilities = direct
+    ? {
+        ...AgentBridgeProviderCapabilitiesV2,
+        turns: { ...AgentBridgeProviderCapabilitiesV2.turns, supportsActiveSteering: false },
+      }
+    : AgentBridgeProviderCapabilitiesV2;
   const providerHost = yield* ProviderHost.ProviderHost;
   const driver = AGENT_BRIDGE_DRIVER_KIND;
   const protocolError = (
@@ -180,7 +189,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
     instanceId: options.instanceId,
     driver,
     getCapabilities: Effect.fn("AgentBridgeAdapter.getCapabilities")(function () {
-      return Effect.succeed(AgentBridgeProviderCapabilitiesV2);
+      return Effect.succeed(capabilities);
     }),
     planSelectionTransition: Effect.fn("AgentBridgeAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -189,6 +198,8 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
     ) {
       const now = yield* DateTime.now;
+      const scope = yield* Effect.scope;
+      let pending: Fiber.Fiber<void> | undefined;
       let session: OrchestrationV2ProviderSession = {
         id: input.providerSessionId,
         driver,
@@ -196,7 +207,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
         status: "ready",
         cwd: input.runtimePolicy.cwd ?? providerHost.paths.cwd,
         model: input.modelSelection.model,
-        capabilities: AgentBridgeProviderCapabilitiesV2,
+        capabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -406,7 +417,8 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
       });
       const finish = Effect.fnUntraced(function* (
         turn: ActiveTurn,
-        status: "completed" | "interrupted",
+        status: "completed" | "interrupted" | "failed",
+        reason?: string,
       ) {
         if (active !== turn) return;
         active = undefined;
@@ -428,8 +440,13 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
           providerThreadId: turn.providerTurn.providerThreadId,
           providerTurnId: turn.providerTurn.id,
           runOrdinal: turn.input.runOrdinal,
-          status,
-          failure: null,
+          ...(status === "failed"
+            ? {
+                status,
+                failure: makeProviderFailure({ message: reason, retryable: false }),
+                failureItemOrdinal: turn.nextOrdinal++,
+              }
+            : { status, failure: null }),
           threadDisposition: "reusable",
         });
       });
@@ -442,7 +459,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
 
       yield* Effect.addFinalizer(() => {
         const turn = active;
-        if (!turn) return Effect.void;
+        if (!turn || direct) return Effect.void;
         active = undefined;
         return hub.detach({
           instanceId: options.instanceId,
@@ -461,6 +478,8 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
             "The agent already has an open task; queue through the orchestrator",
             "previous_turn_active",
           );
+        const { appThread, message } = turnInput;
+        const directText = message.bridgeText ?? message.text.slice(turnInput.inlineContextLength);
         const startedAt = yield* DateTime.now;
         const turn: ActiveTurn = {
           input: turnInput,
@@ -494,11 +513,115 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
           lastRunOrdinal: turnInput.runOrdinal,
         });
         yield* updateSession("running");
+        let noticeOrdinal: number | undefined;
+        const notice: NonNullable<AgentBridgeHub.DirectTask["notice"]> = Effect.fnUntraced(
+          function* (message, level) {
+            if (active !== turn) return;
+            const now = yield* DateTime.now;
+            const nativeItemId = `${options.instanceId}:${turn.providerTurn.id}:inbox`;
+            yield* emit({
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                type: "system_notice",
+                id: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId }),
+                threadId: turnInput.threadId,
+                runId: turnInput.runId,
+                nodeId: turnInput.rootNodeId,
+                providerThreadId: turn.providerTurn.providerThreadId,
+                providerTurnId: turn.providerTurn.id,
+                nativeItemRef: nativeRef(nativeItemId),
+                parentItemId: null,
+                ordinal: (noticeOrdinal ??= turn.nextOrdinal++),
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                message,
+                level,
+              },
+            });
+          },
+        );
+        if (!direct && message.senderThreadId && message.attachments.length) {
+          return yield* finish(turn, "failed", "The personal Muse connection is unavailable.");
+        }
+        if (direct) {
+          const personal = appThread.projectId === direct.projectId;
+          const owner =
+            message.createdBy === "user" &&
+            !message.author &&
+            !message.senderThreadId &&
+            !appThread.memberId &&
+            ["web", "mobile"].includes(message.creationSource);
+          const agent =
+            message.createdBy === "agent" &&
+            message.creationSource === "mcp" &&
+            message.senderThreadId !== undefined &&
+            message.bridgeSenderVerified === true;
+          const allowed = personal
+            ? owner &&
+              !message.scheduledTaskId &&
+              !appThread.bot &&
+              appThread.createdBy !== "agent" &&
+              appThread.lineage.relationshipToParent !== "subagent"
+            : direct.companies &&
+              (owner ||
+                agent ||
+                (message.scheduledTaskId && !message.author && !appThread.memberId));
+          if (
+            !allowed ||
+            appThread.linkOrigin ||
+            appThread.delegatedFrom ||
+            appThread.workflowRun ||
+            message.hasComposerContext ||
+            message.attachments.some(
+              (attachment) => !message.bridgeAttachmentIds?.includes(attachment.id),
+            ) ||
+            turnInput.resume ||
+            turnInput.restartContinuationOfRunId ||
+            (!directText.trim() && !message.attachments.length)
+          ) {
+            return yield* finish(
+              turn,
+              "failed",
+              "Use a direct message or a local agent in an enabled company. Remove attached workspace context.",
+            );
+          }
+          pending = yield* direct
+            .request(turnInput.threadId, directText, {
+              notice,
+              projectId: appThread.projectId,
+              title: appThread.title,
+              attachments: message.attachments,
+              ...(agent && message.senderThreadId
+                ? { attachmentThreadId: message.senderThreadId }
+                : {}),
+            })
+            .pipe(
+              Effect.matchEffect({
+                onFailure: (reason) =>
+                  notice("Muse request ended without a shared reply.", "warning").pipe(
+                    Effect.andThen(finish(turn, "failed", reason)),
+                  ),
+                onSuccess: Effect.fnUntraced(function* (text) {
+                  if (active !== turn) return;
+                  yield* notice("Muse replied.", "info");
+                  yield* postAssistantMessage(turn, text);
+                  yield* finish(turn, "completed");
+                }),
+              }),
+              Effect.forkIn(scope),
+            );
+          return;
+        }
         yield* hub.open({
           instanceId: options.instanceId,
           threadId: turnInput.threadId,
           providerTurnId: turn.providerTurn.id,
           message: yield* bridgeMessage(turnInput.message),
+          notice,
           reply: Effect.fnUntraced(function* ({ text, done }) {
             if (active !== turn) return;
             if (text.trim()) yield* postAssistantMessage(turn, text);
@@ -576,6 +699,11 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
         interruptTurn: Effect.fn("AgentBridgeAdapter.interruptTurn")(function* (args) {
           const turn = active;
           if (!turn || turn.providerTurn.id !== args.providerTurnId) return;
+          if (direct) {
+            if (pending) yield* Fiber.interrupt(pending);
+            yield* finish(turn, "interrupted");
+            return;
+          }
           const closed = yield* hub.close({
             instanceId: options.instanceId,
             threadId: turn.input.threadId,

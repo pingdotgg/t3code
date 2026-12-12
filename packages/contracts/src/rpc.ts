@@ -69,6 +69,8 @@ import {
   ConnectorSignInWaitInput,
 } from "./connectors.ts";
 import {
+  MuseCompanyAccess,
+  MuseCompanyAction,
   MuseBridgeError,
   MuseBridgeTokenIssued,
   MuseBridgeTokenStatus,
@@ -726,6 +728,8 @@ export const WS_METHODS = {
   museCreateThread: "muse.createThread",
   museThread: "muse.thread",
   museSend: "muse.send",
+  museCompanyGet: "muse.companyGet",
+  museCompanyChange: "muse.companyChange",
   museBridgeTokenStatus: "muse.bridgeTokenStatus",
   museBridgeTokenIssue: "muse.bridgeTokenIssue",
   museBridgeTokenRevoke: "muse.bridgeTokenRevoke",
@@ -1383,6 +1387,16 @@ const WsMuseSendRpc = Rpc.make(WS_METHODS.museSend, {
   error: museErrors,
 });
 
+const WsMuseCompanyGetRpc = Rpc.make(WS_METHODS.museCompanyGet, {
+  payload: CompanyChannelsProjectInput,
+  success: Schema.NullOr(MuseCompanyAccess),
+  error: museErrors,
+});
+const WsMuseCompanyChangeRpc = Rpc.make(WS_METHODS.museCompanyChange, {
+  payload: MuseCompanyAction,
+  success: Schema.Void,
+  error: museErrors,
+});
 const WsMuseBridgeTokenStatusRpc = Rpc.make(WS_METHODS.museBridgeTokenStatus, {
   payload: Schema.Struct({}),
   success: MuseBridgeTokenStatus,
@@ -3081,6 +3095,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsMuseCreateThreadRpc,
   WsMuseThreadRpc,
   WsMuseSendRpc,
+  WsMuseCompanyGetRpc,
+  WsMuseCompanyChangeRpc,
   WsMuseBridgeTokenStatusRpc,
   WsMuseBridgeTokenIssueRpc,
   WsMuseBridgeTokenRevokeRpc,

@@ -171,6 +171,14 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
   typeof OrchestratorMcpTerminalDelegatedTaskStatus.Type;
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
+  museAttachmentNames: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(255)))
+      .check(Schema.isMinLength(1), Schema.isMaxLength(10))
+      .annotate({
+        description:
+          "Local Muse only. Exact attachment names from the user message starting this run. Requires company file sharing. Never paths.",
+      }),
+  ),
   task: OrchestratorMcpPrompt,
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(

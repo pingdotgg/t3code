@@ -6,6 +6,11 @@
  * @module provider-agent-bridge/server/AgentBridgeHub
  */
 import {
+  type ChatAttachment,
+  type ProjectId,
+  type MuseCompanyAction,
+  type MuseCompanyAccess,
+  type MuseBridgeError,
   IsoDateTime,
   MessageId,
   ProviderInstanceId,
@@ -47,6 +52,12 @@ export interface AgentBridgeMessage {
   readonly createdAt: DateTime.Utc;
 }
 
+export interface AgentBridgeDelivery {
+  readonly threadId: ThreadId;
+  readonly providerTurnId: ProviderTurnId;
+  readonly messageId: MessageId;
+}
+
 export interface AgentBridgeTask {
   readonly threadId: ThreadId;
   readonly messages: ReadonlyArray<AgentBridgeMessage>;
@@ -64,6 +75,7 @@ export interface AgentBridgeTurn {
   readonly threadId: ThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly message: AgentBridgeMessage;
+  readonly notice?: (message: string, level: "warning" | "info") => Effect.Effect<void>;
   /** Runs under the hub's lock, so it must not call back into the hub. */
   readonly reply: (input: { readonly text: string; readonly done: boolean }) => Effect.Effect<void>;
   /** Shows an approval card; the user's decision returns to the task as a message. */
@@ -84,6 +96,13 @@ const StoredTask = Schema.Struct({
   instanceId: ProviderInstanceId,
   threadId: ThreadId,
   unread: Schema.Array(StoredMessage),
+  notified: Schema.optional(Schema.Array(MessageId)),
+  delivered: Schema.optional(
+    Schema.Struct({
+      at: IsoDateTime,
+      messages: Schema.Array(StoredMessage),
+    }),
+  ),
   approvals: Schema.Array(
     Schema.Struct({ action: Schema.String, reason: Schema.optional(Schema.String) }),
   ),
@@ -97,6 +116,11 @@ export const AgentBridgeHubState = Schema.Struct({
 export type AgentBridgeHubState = typeof AgentBridgeHubState.Type;
 
 export interface AgentBridgeHubStore {
+  readonly wake?: {
+    readonly instanceId: ProviderInstanceId;
+    readonly send: Effect.Effect<string, string>;
+    readonly collected: string;
+  };
   readonly load: Effect.Effect<AgentBridgeHubState | undefined>;
   readonly save: (state: AgentBridgeHubState) => Effect.Effect<void>;
 }
@@ -107,6 +131,7 @@ export const AGENT_BRIDGE_REDELIVER_AFTER = Duration.minutes(10);
 interface OpenTask {
   readonly turn: AgentBridgeTurn;
   readonly unread: Array<AgentBridgeMessage>;
+  readonly notified?: Set<MessageId>;
   /** Taken but not yet acknowledged by a reply or approval request. */
   delivered:
     | { readonly messages: Array<AgentBridgeMessage>; readonly at: DateTime.Utc }
@@ -114,9 +139,30 @@ interface OpenTask {
   readonly approvals: Map<RuntimeRequestId, AgentBridgeApproval>;
 }
 
+export interface DirectTask {
+  readonly notice?: AgentBridgeTurn["notice"];
+  readonly attachmentThreadId?: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}
+export interface CompanyAccess {
+  readonly get: (id: ProjectId) => Effect.Effect<MuseCompanyAccess | null>;
+  readonly change: (action: MuseCompanyAction) => Effect.Effect<void, MuseBridgeError>;
+}
 export class AgentBridgeHub extends Context.Service<
   AgentBridgeHub,
   {
+    readonly direct?: {
+      readonly instanceId: ProviderInstanceId;
+      readonly projectId: string;
+      readonly companies?: CompanyAccess;
+      readonly request: (
+        threadId: ThreadId,
+        text: string,
+        task: DirectTask,
+      ) => Effect.Effect<string, string>;
+    };
     /** Answers the turn at once with preloaded replies, else waits for the agent. */
     readonly open: (turn: AgentBridgeTurn) => Effect.Effect<void>;
     /** The thread's next turn gets these replies instead of reaching the agent's inbox. */
@@ -163,9 +209,10 @@ export class AgentBridgeHub extends Context.Service<
       readonly instanceId: ProviderInstanceId;
       readonly threadId: ThreadId;
     }) => Effect.Effect<void>;
-    /** Returns each open task's unread messages; they come back if the agent never writes back. */
+    /** A scoped pickup can only take the exact new message, never stale or adjacent work. */
     readonly takeInbox: (
       instanceId: ProviderInstanceId,
+      only?: AgentBridgeDelivery,
     ) => Effect.Effect<ReadonlyArray<AgentBridgeTask>>;
     /** A finishing reply leaves the task open while it has unread messages. */
     readonly reply: (input: {
@@ -173,6 +220,7 @@ export class AgentBridgeHub extends Context.Service<
       readonly threadId: ThreadId;
       readonly text: string;
       readonly done: boolean;
+      readonly inReplyTo?: AgentBridgeDelivery;
     }) => Effect.Effect<
       { readonly completed: boolean; readonly unreadMessages: number },
       AgentBridgeNoOpenTaskError | AgentBridgeTaskInterruptedError
@@ -211,7 +259,25 @@ const fromStoredMessage = (message: AgentBridgeStoredTask["unread"][number]) => 
   createdAt: DateTime.makeUnsafe(message.createdAt),
 });
 
+const toStoredTask = (task: OpenTask): AgentBridgeStoredTask => ({
+  instanceId: task.turn.instanceId,
+  threadId: task.turn.threadId,
+  unread: task.unread.map(toStoredMessage),
+  ...(task.notified && { notified: [...task.notified] }),
+  ...(task.delivered && {
+    delivered: {
+      at: DateTime.formatIso(task.delivered.at),
+      messages: task.delivered.messages.map(toStoredMessage),
+    },
+  }),
+  approvals: [...task.approvals.values()].map((approval) => ({
+    action: approval.action,
+    ...(approval.reason === undefined ? {} : { reason: approval.reason }),
+  })),
+});
+
 const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubStore | undefined) {
+  const scope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const tasks = new Map<string, OpenTask>();
   const interrupted = new Set<string>();
@@ -231,20 +297,11 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
   // Internal helpers share the calling operation's span.
   const persist = Effect.fnUntraced(function* () {
     if (!store) return;
-    const open: Array<AgentBridgeStoredTask> = [...tasks.values()].map((task) => ({
-      instanceId: task.turn.instanceId,
-      threadId: task.turn.threadId,
-      unread: [...(task.delivered?.messages ?? []), ...task.unread].map(toStoredMessage),
-      approvals: [...task.approvals.values()].map((approval) => ({
-        action: approval.action,
-        ...(approval.reason === undefined ? {} : { reason: approval.reason }),
-      })),
-    }));
     yield* store.save({
       seenAt: Object.fromEntries(
         [...seenAt].map(([instanceId, at]) => [instanceId, DateTime.formatIso(at)]),
       ),
-      tasks: [...open, ...detached.values()],
+      tasks: [...Array.from(tasks.values(), toStoredTask), ...detached.values()],
     });
   });
   const seenSignal = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
@@ -263,11 +320,19 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
   const openTask = Effect.fnUntraced(function* (input: {
     readonly instanceId: ProviderInstanceId;
     readonly threadId: ThreadId;
+    readonly inReplyTo?: AgentBridgeDelivery;
   }) {
     yield* markSeen(input.instanceId);
     const key = keyOf(input.instanceId, input.threadId);
     const task = tasks.get(key);
-    if (task) {
+    if (
+      task &&
+      (input.inReplyTo === undefined ||
+        (input.inReplyTo.threadId === input.threadId &&
+          input.inReplyTo.providerTurnId === task.turn.providerTurnId &&
+          task.delivered?.messages.length === 1 &&
+          task.delivered.messages[0]?.messageId === input.inReplyTo.messageId))
+    ) {
       task.delivered = undefined;
       return { key, task };
     }
@@ -286,9 +351,32 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
     return task?.turn.providerTurnId === input.providerTurnId ? { key, task } : undefined;
   };
 
+  // Record the attempt before starting network I/O. Never replay a wake on restart or inbox reads.
+  const enqueue = Effect.fnUntraced(function* (task: OpenTask, message: AgentBridgeMessage) {
+    if (task.notified?.has(message.messageId)) return yield* persist();
+    task.unread.push(message);
+    task.notified?.add(message.messageId);
+    yield* persist();
+    const wake = store?.wake;
+    if (!wake || !task.notified) return;
+    const stillPending = () => current(task.turn)?.task === task && task.unread.at(-1) === message;
+    const report = (text: string, level: "warning" | "info") =>
+      Effect.suspend(() =>
+        stillPending() && task.turn.notice ? task.turn.notice(text, level) : Effect.void,
+      ).pipe(lock.withPermits(1));
+    yield* wake.send.pipe(
+      Effect.matchEffect({
+        onSuccess: (text) => report(text, "info"),
+        onFailure: (text) => report(text, "warning"),
+      }),
+      Effect.forkIn(scope),
+    );
+  });
+
   return AgentBridgeHub.of({
     open: Effect.fn("AgentBridgeHub.open")(function* (turn) {
       const key = keyOf(turn.instanceId, turn.threadId);
+      if (tasks.get(key)?.notified?.has(turn.message.messageId)) return;
       interrupted.delete(key);
       const replies = preloaded.get(key);
       if (replies !== undefined) {
@@ -304,11 +392,20 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
       const resuming = turn.message.messageId.startsWith(AGENT_BRIDGE_RESUME_MESSAGE_PREFIX);
       const task: OpenTask = {
         turn,
-        unread: [
-          ...(saved?.unread.map(fromStoredMessage) ?? []),
-          ...(resuming ? [] : [turn.message]),
-        ],
-        delivered: undefined,
+        unread: saved?.unread.map(fromStoredMessage) ?? [],
+        ...(store?.wake?.instanceId === turn.instanceId && {
+          notified: new Set([
+            ...(saved?.notified ?? []),
+            ...(saved?.unread.map((m) => m.messageId) ?? []),
+            ...(saved?.delivered?.messages.map((m) => m.messageId) ?? []),
+          ]),
+        }),
+        delivered: saved?.delivered
+          ? {
+              at: DateTime.makeUnsafe(saved.delivered.at),
+              messages: saved.delivered.messages.map(fromStoredMessage),
+            }
+          : undefined,
         approvals: new Map(),
       };
       tasks.set(key, task);
@@ -316,7 +413,8 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
         const restored = { action: approval.action, reason: approval.reason };
         task.approvals.set(yield* turn.requestApproval(restored), restored);
       }
-      yield* persist();
+      if (resuming) yield* persist();
+      else yield* enqueue(task, turn.message);
     }, lock.withPermits(1)),
     preload: Effect.fn("AgentBridgeHub.preload")(function (input) {
       return Effect.sync(() => {
@@ -331,16 +429,14 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
     steer: Effect.fn("AgentBridgeHub.steer")(function* (input) {
       const open = current(input);
       if (!open) return false;
-      open.task.unread.push(input.message);
-      yield* persist();
+      yield* enqueue(open.task, input.message);
       return true;
     }, lock.withPermits(1)),
     decide: Effect.fn("AgentBridgeHub.decide")(function* (input) {
       const open = current(input);
       if (!open) return false;
       open.task.approvals.delete(input.requestId);
-      open.task.unread.push(input.message);
-      yield* persist();
+      yield* enqueue(open.task, input.message);
       return true;
     }, lock.withPermits(1)),
     close: Effect.fn("AgentBridgeHub.close")(function* (input) {
@@ -356,18 +452,7 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
       if (!open) return;
       tasks.delete(open.key);
       if (!store) return;
-      // Persist before forgetting: shutdown may not run another save.
-      detached.set(open.key, {
-        instanceId: input.instanceId,
-        threadId: input.threadId,
-        unread: [...(open.task.delivered?.messages ?? []), ...open.task.unread].map(
-          toStoredMessage,
-        ),
-        approvals: [...open.task.approvals.values()].map((approval) => ({
-          action: approval.action,
-          ...(approval.reason === undefined ? {} : { reason: approval.reason }),
-        })),
-      });
+      detached.set(open.key, toStoredTask(open.task));
       yield* persist();
     }, lock.withPermits(1)),
     detached: Effect.sync(() => [...detached.values()]).pipe(lock.withPermits(1)),
@@ -375,15 +460,26 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
       if (!detached.delete(keyOf(input.instanceId, input.threadId))) return;
       yield* persist();
     }, lock.withPermits(1)),
-    takeInbox: Effect.fn("AgentBridgeHub.takeInbox")(function* (instanceId) {
+    takeInbox: Effect.fn("AgentBridgeHub.takeInbox")(function* (instanceId, only) {
       yield* markSeen(instanceId);
       const now = yield* DateTime.now;
       const redeliverBefore = DateTime.subtractDuration(now, AGENT_BRIDGE_REDELIVER_AFTER);
       const inbox: Array<AgentBridgeTask> = [];
       for (const task of tasks.values()) {
         if (task.turn.instanceId !== instanceId) continue;
+        if (
+          only &&
+          (task.turn.threadId !== only.threadId ||
+            task.turn.providerTurnId !== only.providerTurnId ||
+            task.delivered ||
+            task.unread.length !== 1 ||
+            task.unread[0]?.messageId !== only.messageId)
+        )
+          continue;
         const stale =
-          task.delivered && DateTime.isLessThanOrEqualTo(task.delivered.at, redeliverBefore)
+          !task.notified &&
+          task.delivered &&
+          DateTime.isLessThanOrEqualTo(task.delivered.at, redeliverBefore)
             ? task.delivered.messages
             : [];
         if (stale.length === 0 && task.unread.length === 0) continue;
@@ -393,6 +489,9 @@ const make = Effect.fn("AgentBridgeHub.make")(function* (store: AgentBridgeHubSt
           at: now,
         };
         inbox.push({ threadId: task.turn.threadId, messages, redelivered: stale.length > 0 });
+        if (store?.wake && task.notified && task.turn.notice) {
+          yield* task.turn.notice(store.wake.collected, "info");
+        }
       }
       yield* persist();
       return inbox;
