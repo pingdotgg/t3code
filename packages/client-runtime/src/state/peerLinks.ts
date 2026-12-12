@@ -3,31 +3,39 @@ import {
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
+  type PeerLinkCreateInput,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
+import { linkWithMintedCode } from "../linkBatch.ts";
 import {
   followLinkedThread,
   keepLinkedThreadView,
   type LinkedThreadView,
 } from "../linkedThread.ts";
-import { request, subscribe } from "../rpc/client.ts";
+import { getInitialServerConfig, request, subscribe } from "../rpc/client.ts";
 import {
+  type AtomCommandResult,
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   followStreamInEnvironment,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
 } from "./runtime.ts";
-import { createEnvironmentSessionAtoms } from "./session.ts";
 
 // Servers predating the live picker need an explicit refresh on this client's link edits.
 const linkEdits = Atom.family((environmentId: EnvironmentId) =>
@@ -187,6 +195,30 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   };
 }
 
+export async function linkHandoffMachine({
+  environmentId,
+  link,
+  ...options
+}: Omit<Parameters<typeof linkWithMintedCode>[0], "link"> & {
+  readonly environmentId: EnvironmentId;
+  readonly link: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: PeerLinkCreateInput;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+}) {
+  let interrupted = false;
+  const outcome = await linkWithMintedCode({
+    ...options,
+    link: async (input) => {
+      const result = await link({ environmentId, input });
+      if (result._tag === "Success") return Result.succeed(result.value);
+      interrupted = isAtomCommandInterrupted(result);
+      return Result.fail(interrupted ? null : squashAtomCommandFailure(result));
+    },
+  });
+  return interrupted ? ({ kind: "interrupted" } as const) : outcome;
+}
+
 /** Moving threads to linked environments, as one environment's server does it. */
 export function createThreadHandoffEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -203,7 +235,23 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
     tag: WS_METHODS.threadHandoffAdopt,
     concurrency: sameThread,
   });
-  const sessions = createEnvironmentSessionAtoms(runtime);
+  // The live picker and support for deferring manual moves shipped together.
+  const capability = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:thread-handoff:capability",
+    idleTtlMs: 0,
+    execute: () =>
+      getInitialServerConfig().pipe(
+        Effect.map(
+          (config) => config.environment.capabilities.threadHandoffSubscribeOptions === true,
+        ),
+      ),
+  });
+  const canDeferAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.map(
+      capability({ environmentId, input: {} }),
+      (result) => AsyncResult.isSuccess(result) && result.value,
+    ),
+  );
   const destinations = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:thread-handoff:destinations",
     tag: WS_METHODS.threadHandoffSubscribeOptions,
@@ -225,13 +273,17 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
       EnvironmentId | null,
     ];
     const target = { environmentId, input: { threadId } };
+    const supported = capability({ environmentId, input: {} });
     const live = destinations(target);
     const legacy = inspect(target);
     return Atom.readable(
       (get) => {
-        const config = get(sessions.initialConfigValueAtom(environmentId));
-        if (config === null) return AsyncResult.initial(true);
-        if (!config.environment.capabilities.threadHandoffSubscribeOptions) return get(legacy);
+        const support = get(supported);
+        if (support._tag === "Failure") {
+          return AsyncResult.failure<never, Cause.Cause.Error<typeof support.cause>>(support.cause);
+        }
+        if (!AsyncResult.isSuccess(support)) return AsyncResult.initial(true);
+        if (!support.value) return get(legacy);
         const list = get(live);
         if (!AsyncResult.isSuccess(list)) return list;
         const options = list.value.options;
@@ -243,16 +295,25 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
         const checked = get(
           inspect({ environmentId, input: { threadId, environmentId: selected.environmentId } }),
         );
-        if (checked._tag === "Failure") return checked;
-        if (checked.waiting || !AsyncResult.isSuccess(checked)) return list;
-        const match = checked.value.options.find(
-          (option) => option.environmentId === selected.environmentId,
-        );
+        if (checked.waiting || checked._tag === "Initial") return list;
+        const match =
+          checked._tag === "Failure"
+            ? {
+                environmentId: selected.environmentId,
+                label: selected.label,
+                projectId: null,
+                reason:
+                  errorDisplayMessage(Cause.squash(checked.cause)) ?? "Could not load projects.",
+              }
+            : checked.value.options.find(
+                (option) => option.environmentId === selected.environmentId,
+              );
         return AsyncResult.success({
           options: options.flatMap((option) => (option === selected ? (match ?? []) : option)),
         });
       },
       (refresh) => {
+        refresh(supported);
         refresh(live);
         refresh(legacy);
       },
@@ -260,6 +321,7 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
   });
   return {
     adopt,
+    canDeferAtom,
     options: (
       target: {
         readonly environmentId: EnvironmentId;

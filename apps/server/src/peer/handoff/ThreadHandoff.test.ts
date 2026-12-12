@@ -301,7 +301,7 @@ const makeLaptop = (
   laptopRepo: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
-  lostImportReplies?: Ref.Ref<number>,
+  lostReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
   laptopProjects: ReadonlyArray<Project> = [projectAt("project:laptop", laptopRepo)],
   taskFolder?: TaskFolder,
@@ -322,35 +322,37 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined
+      lostReplies === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
             Effect.gen(function* () {
               const peer = yield* PeerForwarding.PeerForwarding;
+              const loseReply = Ref.getAndUpdate(lostReplies, (count) =>
+                Math.max(0, count - 1),
+              ).pipe(
+                Effect.flatMap((count) =>
+                  count > 0
+                    ? Effect.fail(
+                        new OrchestratorMcpFailure({
+                          code: "orchestration_error",
+                          message: "The linked environment stopped answering.",
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              );
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
+                readThread: (...args) => peer.readThread(...args).pipe(Effect.tap(() => loseReply)),
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
-                    Effect.tap(() =>
-                      tool.name === "t3_thread_import"
-                        ? Ref.getAndUpdate(lostImportReplies, (count) =>
-                            Math.max(0, count - 1),
-                          ).pipe(
-                            Effect.flatMap((count) =>
-                              count > 0
-                                ? Effect.fail(
-                                    new OrchestratorMcpFailure({
-                                      code: "orchestration_error",
-                                      message: "The linked environment stopped answering.",
-                                    }),
-                                  )
-                                : Effect.void,
-                            ),
-                          )
-                        : Effect.void,
+                  peer
+                    .call(scope, tool, environmentId, input)
+                    .pipe(
+                      Effect.tap(() =>
+                        tool.name === "t3_thread_import" ? loseReply : Effect.void,
+                      ),
                     ),
-                  ),
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
@@ -567,9 +569,9 @@ it.live("finishes the original thread move after disconnecting during packaging"
 it.live.each([
   { lost: 0, checkoutRemoved: false },
   { lost: 2, checkoutRemoved: false },
-  { lost: 2, checkoutRemoved: true },
+  { lost: 3, checkoutRemoved: true },
 ])(
-  "a thread moves with its conversation and work after $lost lost import replies (checkout removed: $checkoutRemoved)",
+  "a thread moves with its conversation and work after $lost lost replies (checkout removed: $checkoutRemoved)",
   ({ lost, checkoutRemoved }) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -606,16 +608,15 @@ it.live.each([
           },
         ]);
         const start = a.handoff.start({ threadId, environmentId: box.environmentId });
-        if (lost > 0) {
+        if (checkoutRemoved) {
+          // Both imports and the destination lookup lost their replies.
           expect(yield* start).toMatchObject({ state: "departing", phase: "confirming" });
           const before = yield* a.orchestrator.getThreadProjection(threadId);
           expect(before.thread.handoff).toMatchObject({ state: "departing", phase: "confirming" });
-          if (checkoutRemoved) {
-            expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
-            yield* fileSystem.remove(laptopRepo, { recursive: true });
-            // The new session can read the original import but cannot write through its old link.
-            yield* linkTo(a.links, b, "approval-required");
-          }
+          expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
+          yield* fileSystem.remove(laptopRepo, { recursive: true });
+          // The new session can read the original import but cannot write through its old link.
+          yield* linkTo(a.links, b, "approval-required");
           yield* (yield* a.restartHandoff).settle(threadId);
         } else {
           yield* start;
@@ -675,7 +676,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
       const releases = yield* Queue.unbounded<void>();
-      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases), yield* Ref.make(2));
+      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases), yield* Ref.make(3));
       yield* linkTo(a.links, b, "full-access");
       const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
       const asked = (yield* until(a.orchestrator, threadId, (projection) =>

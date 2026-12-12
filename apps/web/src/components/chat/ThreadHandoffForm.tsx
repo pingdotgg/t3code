@@ -3,11 +3,11 @@ import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffActionLabel,
   handoffDestinations,
+  handoffWorkState,
   type HandoffRequestItem,
 } from "@t3tools/client-runtime/handoff-request";
-import { linkBatchFailureLabel, linkWithMintedCode } from "@t3tools/client-runtime/link-batch";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { linkBatchFailureLabel } from "@t3tools/client-runtime/link-batch";
+import { linkHandoffMachine, threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -20,7 +20,6 @@ import {
   type ScopedThreadRef,
   type TurnItemId,
 } from "@t3tools/contracts";
-import * as Result from "effect/Result";
 import { T, useGT, useMessages } from "gt-react";
 import { LinkIcon, MonitorUpIcon, RefreshCwIcon } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
@@ -55,12 +54,12 @@ const LinkEnvironmentDialog = lazy(async () => ({
 }));
 
 type HandoffFormProps = { readonly threadRef: ScopedThreadRef } & (
-  | { readonly request: HandoffRequestItem; readonly onClose?: never }
-  | { readonly request?: never; readonly onClose: () => void }
+  | { readonly request: HandoffRequestItem; readonly onClose?: never; readonly isOpen?: never }
+  | { readonly request?: never; readonly onClose: () => void; readonly isOpen: () => boolean }
 );
 
 /** An agent's request and the user's move dialog share the same picker and permissions. */
-export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormProps) {
+export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: HandoffFormProps) {
   const gt = useGT();
   const m = useMessages();
   const { environmentId, threadId } = threadRef;
@@ -75,7 +74,12 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
   const [error, setError] = useState<string | null>(null);
   // Two clicks can land before a render.
   const inFlight = useRef(false);
-  const hidden = useRef(false);
+  const { waiting, blockedReason } = handoffWorkState(
+    shell,
+    useAtomValue(threadHandoffEnvironment.canDeferAtom(environmentId)),
+    request === undefined,
+    m,
+  );
   const wanted =
     picked ??
     request?.environmentId ??
@@ -127,12 +131,8 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
     setAccess(HANDOFF_LINK_DEFAULT_ACCESS);
     setError(null);
   };
-  const close = () => {
-    hidden.current = true;
-    onClose?.();
-  };
   const fail = (message: string) => {
-    if (!hidden.current) {
+    if (!isOpen || isOpen()) {
       setError(message);
       return;
     }
@@ -143,26 +143,23 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
       | { turnItemId: TurnItemId }
       | { environmentId: EnvironmentId; projectId: ProjectId | undefined },
   ) => {
-    if (inFlight.current || disabled) return;
+    if (inFlight.current || disabled || ("environmentId" in choice && blockedReason)) return;
     inFlight.current = true;
     setError(null);
     if ("environmentId" in choice && toLink) {
       setSubmitting("linking");
-      const outcome = await linkWithMintedCode({
+      const outcome = await linkHandoffMachine({
+        environmentId,
         machine: toLink,
         access,
         mint: mintPairingCodeOn,
-        link: async (input) => {
-          const result = await link({ environmentId, input });
-          return result._tag === "Success"
-            ? Result.succeed(result.value)
-            : Result.fail(squashAtomCommandFailure(result));
-        },
+        link,
       });
-      if (outcome.kind === "failed") {
+      if (outcome.kind !== "linked") {
         inFlight.current = false;
         setSubmitting(null);
-        fail(outcome.detail ?? linkBatchFailureLabel(outcome.failure, m));
+        if (outcome.kind === "failed")
+          fail(outcome.detail ?? linkBatchFailureLabel(outcome.failure, m));
         return;
       }
     }
@@ -185,7 +182,6 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
     if (target) void answer({ environmentId: target.environmentId, projectId });
   };
 
-  const waiting = threadRuntimeIsActive(shell?.runtime) || (shell?.runningSubagentCount ?? 0) > 0;
   const description = (
     <T>
       The thread moves with its conversation and its code, including commits you have not pushed and
@@ -258,6 +254,8 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
         <p className="text-xs text-muted-foreground">
           <T>Only someone who can run agents on this machine can move it or decline.</T>
         </p>
+      ) : blockedReason ? (
+        <p className="text-xs text-muted-foreground">{blockedReason}</p>
       ) : waiting ? (
         <p className="text-xs text-muted-foreground">
           <T>The move will start when this turn and its subagents finish.</T>
@@ -321,7 +319,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
           <T>Not now</T>
         </Button>
       ) : (
-        <Button variant="outline" size="sm" onClick={close}>
+        <Button variant="outline" size="sm" onClick={onClose}>
           {submitting ? <T>Hide</T> : <T>Cancel</T>}
         </Button>
       )}
@@ -330,6 +328,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
         className="max-w-full"
         disabled={
           disabled ||
+          blockedReason !== null ||
           !target ||
           chosen?.checking ||
           (needsProject && !project.projectId && !project.clone)
@@ -371,7 +370,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open) onClose();
       }}
     >
       <DialogPopup className="max-w-lg">
@@ -386,7 +385,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
         {moving ? null : <DialogPanel>{fields}</DialogPanel>}
         <DialogFooter>
           {moving ? (
-            <Button variant="outline" size="sm" onClick={close}>
+            <Button variant="outline" size="sm" onClick={onClose}>
               <T>Hide</T>
             </Button>
           ) : (

@@ -326,6 +326,9 @@ const make = Effect.gen(function* () {
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
 
+  // Older tokens predate link fencing, so only a new pairing can make them usable.
+  const expiresAt = (row: PeerLinkRow) =>
+    DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at);
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
       environmentId: EnvironmentId.make(row.environment_id),
@@ -333,9 +336,7 @@ const make = Effect.gen(function* () {
       urls: yield* decodeUrls(row.urls_json),
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
-      // Its token predates link fencing, so the peer would not fence its work:
-      // like an expired link, only a new pairing code brings it back.
-      expiresAt: DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at),
+      expiresAt: expiresAt(row),
       lastReachedAt: row.last_reached_at === null ? null : DateTime.makeUnsafe(row.last_reached_at),
       lastError: row.last_error,
     } satisfies PeerLink;
@@ -669,13 +670,31 @@ const make = Effect.gen(function* () {
 
   const decodeLinks = (rows: ReadonlyArray<PeerLinkRow>) => Effect.forEach(rows, toLink);
   const storedLinks = readRows.pipe(Effect.flatMap(decodeLinks));
-  // The CLI writes through a separate process. While a picker is open, check the local rows
-  // too. Only a new link or a replacement rotates its secret, never a reachability update.
+  // The CLI writes through a separate process. Refresh open pickers on changes to the
+  // stored link or its eligibility, but not on reachability checks or token renewals.
   const watchStored = SubscriptionRef.changes(revision).pipe(
     Stream.merge(Stream.tick("3 seconds").pipe(Stream.drop(1))),
-    Stream.mapEffect(() => readRows),
+    Stream.mapEffect(() =>
+      readRows.pipe(
+        Effect.zipWith(DateTime.now, (rows, now) =>
+          rows.map((row) => ({
+            ...row,
+            expired: DateTime.isLessThanOrEqualTo(expiresAt(row), now),
+          })),
+        ),
+      ),
+    ),
     Stream.changesWith(
-      (a, b) => a.length === b.length && a.every((row, i) => row.secret_name === b[i]?.secret_name),
+      (a, b) =>
+        a.length === b.length &&
+        a.every((row, i) => {
+          const other = b[i];
+          return (
+            row.secret_name === other?.secret_name &&
+            row.label === other.label &&
+            row.expired === other.expired
+          );
+        }),
     ),
     Stream.mapEffect(decodeLinks),
   );

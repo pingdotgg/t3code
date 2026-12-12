@@ -49,6 +49,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -864,9 +865,9 @@ const make = Effect.gen(function* () {
       if (reply._tag === "Success") return reply.success;
       if (!legacy && reply.failure.refusedHandoffId === handoff.handoffId) {
         confirming = undefined;
-      } else if (confirming && reply.failure.code !== "orchestration_error") {
-        // A new link can read the old link's import but cannot continue it. A refusal
-        // or a failed lookup alone says nothing about whether the first call landed.
+      } else if (confirming) {
+        // Reads may still work after a timeout or over a replacement link. Only a
+        // positive match proves that an earlier attempt landed.
         const landed = yield* findImport;
         if (landed) return landed;
       }
@@ -990,7 +991,11 @@ const make = Effect.gen(function* () {
         return inspectRemoteProject(scopeFor(thread), link.environmentId, thread.projectId).pipe(
           Effect.map((match) => ({ ...destination, ...match })),
           Effect.catch((error) =>
-            Effect.succeed({ ...destination, reason: error.message, relink: true as const }),
+            Effect.succeed({
+              ...destination,
+              reason: error.message,
+              ...(PeerMcpClient.isPeerLinkRejected(error.cause) ? { relink: true as const } : {}),
+            }),
           ),
         );
       },
@@ -1425,7 +1430,8 @@ const make = Effect.gen(function* () {
           Stream.map((event) => event.threadId),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
-              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+              // A failed read at the final work event leaves no further event to wake a pending move.
+              Stream.flatMap(() => Stream.fromIterable([...pending, ...recovering.keys()])),
             ),
           ),
           // Each thread settles on its own fiber: one stalled move must not hold up the others.

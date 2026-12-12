@@ -5,11 +5,11 @@ import {
   handoffActionLabel,
   handoffDestinations,
   handoffRequestDisplay,
+  handoffWorkState,
   type HandoffRequestItem,
 } from "@t3tools/client-runtime/handoff-request";
-import { linkBatchFailureLabel, linkWithMintedCode } from "@t3tools/client-runtime/link-batch";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { linkBatchFailureLabel } from "@t3tools/client-runtime/link-batch";
+import { linkHandoffMachine, threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -25,12 +25,13 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import * as Result from "effect/Result";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import {
   mintPairingCodeOn,
   peerLinkEnvironment,
@@ -47,10 +48,11 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { impactHaptic } from "../../ui/uikit.ts";
+import { alert, impactHaptic } from "../../ui/uikit.ts";
 import { LINK_ACCESS_CHOICES } from "./LinkRequestCard.tsx";
 import { Card, RequestError, RequestNote, RequestOutcome } from "./RequestCards.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
+import { readHandoffBlockReason } from "./readHandoffBlockReason.ts";
 import { useHandoffProject } from "./useHandoffProject.tsx";
 
 const TITLE = msg("Move this thread");
@@ -132,11 +134,23 @@ export function HandoffForm(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef, item } = props;
+  const navigation = useNavigation();
+  const { threadRef, item, onClose } = props;
   const { environmentId, threadId } = threadRef;
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const thread = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const handoff = thread?.handoff;
+  const focused = useIsFocused();
+  const finished = handoff?.state === "departed";
+  useEffect(() => {
+    if (focused && finished) onClose?.();
+  }, [focused, finished, onClose]);
+  const { waiting, blockedReason } = handoffWorkState(
+    thread,
+    useAtomValue(threadHandoffEnvironment.canDeferAtom(environmentId)),
+    item === undefined,
+    m,
+  );
   const wanted =
     picked ??
     item?.environmentId ??
@@ -157,6 +171,10 @@ export function HandoffForm(props: {
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [submitting, setSubmitting] = useState<"linking" | "moving" | "declining" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const fail = (message: string) => {
+    if (navigation.isFocused()) setError(message);
+    else alert(mNow(TITLE), message);
+  };
   const inFlight = useRef(false);
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
     entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
@@ -214,7 +232,7 @@ export function HandoffForm(props: {
 
   const answer = async (
     key: "moving" | "declining",
-    send: () => Promise<AtomCommandResult<unknown, unknown>>,
+    send: () => Promise<AtomCommandResult<object, unknown>>,
   ) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -225,64 +243,65 @@ export function HandoffForm(props: {
       setSubmitting(null);
     });
     if (result._tag === "Success") {
-      if (key === "moving") props.onClose?.();
+      if ("state" in result.value && result.value.state === "pending") onClose?.();
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    setError(
-      failure instanceof Error ? failure.message : mNow(msg("The thread could not be moved.")),
-    );
+    fail(failure instanceof Error ? failure.message : mNow(msg("The thread could not be moved.")));
   };
 
   const submit = async () => {
-    if (inFlight.current || disabled || !target) return;
+    if (inFlight.current || disabled || !target || blockedReason !== null || outboxWaiting) return;
     impactHaptic();
     if (toLink) {
       inFlight.current = true;
       setSubmitting("linking");
       setError(null);
-      const outcome = await linkWithMintedCode({
+      const outcome = await linkHandoffMachine({
+        environmentId,
         machine: toLink,
         access,
         mint: mintPairingCodeOn,
-        link: async (input) => {
-          const result = await runAtomCommand(
-            appAtomRegistry,
-            peerLinkEnvironment.link,
-            { environmentId, input },
-            { reportFailure: false, reportDefect: false },
-          );
-          return result._tag === "Success"
-            ? Result.succeed(result.value)
-            : Result.fail(squashAtomCommandFailure(result));
-        },
+        link: (input) =>
+          runAtomCommand(appAtomRegistry, peerLinkEnvironment.link, input, {
+            reportFailure: false,
+            reportDefect: false,
+          }),
       });
       inFlight.current = false;
       setSubmitting(null);
+      if (outcome.kind === "interrupted") return;
       if (outcome.kind === "failed") {
-        setError(outcome.detail ?? linkBatchFailureLabel(outcome.failure, mNow));
+        fail(outcome.detail ?? linkBatchFailureLabel(outcome.failure, mNow));
         return;
       }
-      const stillQueued = appAtomRegistry
-        .get(threadOutboxAtom)
-        .some((entry) => entry.environmentId === environmentId && entry.threadId === threadId);
-      if (stillQueued) return;
     }
-    if (project.clone) project.clone();
-    else await answer("moving", () => move(target.environmentId));
+    const reason = readHandoffBlockReason(threadRef, item === undefined);
+    if (reason) {
+      if (!navigation.isFocused()) fail(reason);
+      return;
+    }
+    if (project.clone) {
+      if (navigation.isFocused()) project.clone();
+    } else await answer("moving", () => move(target.environmentId));
   };
 
-  if (props.onClose && thread?.handoff?.state === "departing") {
+  if (onClose && finished) return null;
+  if (onClose && thread?.handoff?.state === "departing") {
     return (
       <>
         <ThreadHandoffCard thread={thread} />
-        <Button label={m(msg("Hide"))} tone="text" fullWidth onPress={props.onClose} />
+        <Button label={m(msg("Hide"))} tone="text" fullWidth onPress={onClose} />
       </>
     );
   }
   const choices = [...options, ...unlinked];
-  const waiting = threadRuntimeIsActive(thread?.runtime) || (thread?.runningSubagentCount ?? 0) > 0;
+  const failure =
+    error ??
+    (handoff?.state === "failed" && (picked === null || picked === handoff.environmentId)
+      ? handoff.lastError
+      : null);
   return (
     <>
       <View layout={{ gap: 4 }}>
@@ -309,12 +328,14 @@ export function HandoffForm(props: {
                   )}
         </RequestNote>
       </View>
-      {error !== null ? (
-        <RequestError message={error} />
+      {failure !== null ? (
+        <RequestError message={failure} />
       ) : !canMove ? (
         <RequestNote>
           {m(msg("Only someone who can run agents on this machine can move it or decline."))}
         </RequestNote>
+      ) : blockedReason ? (
+        <RequestNote>{blockedReason}</RequestNote>
       ) : waiting ? (
         <RequestNote>
           {m(msg("The move will start when this turn and its subagents finish."))}
@@ -395,6 +416,7 @@ export function HandoffForm(props: {
         fullWidth
         disabled={
           disabled ||
+          blockedReason !== null ||
           outboxWaiting ||
           target === undefined ||
           chosen?.checking === true ||

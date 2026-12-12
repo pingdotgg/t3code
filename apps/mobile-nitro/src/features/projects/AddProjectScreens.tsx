@@ -36,12 +36,17 @@ import {
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
-import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   CommandId,
   type EnvironmentId,
+  type ProjectCloneSnapshot,
   ProjectId,
   type SourceControlProviderKind,
 } from "@t3tools/contracts";
@@ -65,7 +70,7 @@ import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
-import { threadOutboxAtom } from "../../state/threadOutbox.ts";
+import { readHandoffBlockReason } from "../thread/readHandoffBlockReason.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -717,7 +722,7 @@ export function AddProjectDestinationScreen() {
     ghqDirectoryPath ?? repositoryName,
   );
   const [submitting, setSubmitting] = useState(false);
-  const [clonedProject, setClonedProject] = useState<ProjectId | null>(null);
+  const [clonedProject, setClonedProject] = useState<ProjectCloneSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const handoff = params.handoff;
 
@@ -733,19 +738,9 @@ export function AddProjectDestinationScreen() {
     setError(null);
     const finishHandoff = async (projectId: ProjectId) => {
       if (!handoff || !navigation.isFocused()) return;
-      if (
-        appAtomRegistry
-          .get(threadOutboxAtom)
-          .some(
-            (entry) =>
-              entry.environmentId === handoff.environmentId && entry.threadId === handoff.threadId,
-          )
-      ) {
-        setError(
-          mNow(
-            msg("A message is still waiting to send from this device. Send or discard it first."),
-          ),
-        );
+      const reason = readHandoffBlockReason(handoff, handoff.turnItemId === undefined);
+      if (reason) {
+        setError(reason);
         return;
       }
       const result = await runAtomCommand(
@@ -763,17 +758,28 @@ export function AddProjectDestinationScreen() {
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
-        setError(failureMessage(result));
+        if (isAtomCommandInterrupted(result)) return;
+        const message = failureMessage(result);
+        if (navigation.isFocused()) setError(message);
+        else if (message) alert(mNow(msg("Move this thread")), message);
       } else if (navigation.isFocused()) {
         navigation.goBack();
-        if (handoff.turnItemId === undefined) navigation.goBack();
+        if (handoff.turnItemId === undefined && result.value.state !== "departing")
+          navigation.goBack();
       }
     };
     if (clonedProject !== null && handoff) {
       setSubmitting(true);
-      await finishHandoff(clonedProject);
+      await finishHandoff(clonedProject.projectId);
       setSubmitting(false);
       return;
+    }
+    if (handoff) {
+      const reason = readHandoffBlockReason(handoff, handoff.turnItemId === undefined);
+      if (reason) {
+        setError(reason);
+        return;
+      }
     }
     const resolved = resolveAddProjectPath(
       {
@@ -828,7 +834,7 @@ export function AddProjectDestinationScreen() {
     if (handoff) {
       const clone = await waitForProjectClone(environment.environmentId, projectId, earlierStarts);
       if (clone?.phase === "done") {
-        setClonedProject(projectId);
+        setClonedProject(clone);
         await finishHandoff(projectId);
       } else {
         setError(clone?.error ?? mNow(msg("Could not start the clone.")));
@@ -879,12 +885,18 @@ export function AddProjectDestinationScreen() {
         <EmptyEnvironmentState key="empty" />
       ) : (
         <View key="form" layout={{ gap: 16 }}>
-          <Field
-            inputRef={inputRef}
-            placeholder="~/projects/my-app"
-            defaultValue={seed}
-            onChange={onTextChanged}
-          />
+          {clonedProject ? (
+            <Text fontSize={14} color={theme.secondary}>
+              {clonedProject.destinationPath}
+            </Text>
+          ) : (
+            <Field
+              inputRef={inputRef}
+              placeholder="~/projects/my-app"
+              defaultValue={seed}
+              onChange={onTextChanged}
+            />
+          )}
           <Button
             label={
               clonedProject
@@ -905,7 +917,7 @@ export function AddProjectDestinationScreen() {
           {canClone ? null : <Note>{m(msg("This connection cannot clone projects."))}</Note>}
         </View>
       )}
-      {environment === null ? null : (
+      {environment === null || clonedProject ? null : (
         <FolderBrowser
           key="browser"
           environment={environment}

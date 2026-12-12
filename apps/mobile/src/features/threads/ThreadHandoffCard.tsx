@@ -10,12 +10,13 @@ import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
-import { View } from "react-native";
+import { AccessibilityInfo, Platform, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { environmentCatalog } from "../../connection/catalog";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
@@ -106,6 +107,17 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const screenFocused = useIsFocused();
+  const appActive = useAppActive();
+  const progress = handoff?.state === "departing" ? handoffProgress(handoff, m) : null;
+  const announceProgress = useEffectEvent((message: string) => {
+    if (Platform.OS === "ios" && appActive && screenFocused) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- VoiceOver needs explicit announcements. Android reads the live region.
+  useEffect(() => {
+    if (progress) announceProgress(progress);
+  }, [progress]);
   // A machine the user switched off is not followed; this copy stays.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   const follow = useEffectEvent((reachable: boolean, focused: boolean, off: boolean) => {
@@ -186,7 +198,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         ? gt`This copy is read-only.`
         : handoff.state === "failed"
           ? handoff.lastError
-          : handoffProgress(handoff, m);
+          : progress;
 
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
