@@ -506,3 +506,45 @@ it.effect("emits a single SkillPackages.discover span across nested directories"
     expect(discoverSpans[0]?.status._tag).toBe("Ended");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("emits a single SkillPackages.copy span across nested directories", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-skill-copy-span-" });
+    const skill = `${directory}/skill`;
+    const destination = `${directory}/destination`;
+    yield* fs.makeDirectory(`${skill}/references/nested/deep`, { recursive: true });
+    yield* fs.makeDirectory(`${skill}/scripts/helpers`, { recursive: true });
+    yield* fs.writeFileString(
+      `${skill}/SKILL.md`,
+      "---\nname: nested-copy\ndescription: Nested copy skill\n---\n",
+    );
+    yield* fs.writeFileString(`${skill}/references/nested/deep/guide.md`, "# Guide\n");
+    yield* fs.writeFileString(`${skill}/scripts/helpers/run.sh`, "#!/bin/sh\necho ok\n");
+    const spans: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        spans.push(span);
+        return span;
+      },
+    });
+    const result = yield* Effect.gen(function* () {
+      const packages = yield* SkillPackages.SkillPackages;
+      return yield* packages.inspect(skill, destination);
+    }).pipe(
+      Effect.withTracer(tracer),
+      Effect.provide(
+        SkillPackages.layer.pipe(Layer.provide(ServerConfig.layerTest(directory, directory))),
+      ),
+    );
+    expect(result.files.map((file) => file.path)).toEqual([
+      "SKILL.md",
+      "references/nested/deep/guide.md",
+      "scripts/helpers/run.sh",
+    ]);
+    const copySpans = spans.filter((span) => span.name === "SkillPackages.copy");
+    expect(copySpans).toHaveLength(1);
+    expect(copySpans[0]?.status._tag).toBe("Ended");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
