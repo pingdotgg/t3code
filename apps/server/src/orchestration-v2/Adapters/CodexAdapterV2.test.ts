@@ -3665,6 +3665,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        if (timing === "before") {
+          // A thread can stay idle after loading. Settings must update without a turn.
+          yield* sessions.startupFailureChanges.pipe(
+            Stream.filter((failures) => failures.length === 2),
+            Stream.runHead,
+          );
+        }
         yield* harness.runtime.startTurn(
           makeCodexTestTurnInput({
             threadId: harness.threadId,
@@ -3681,7 +3689,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             : [],
         );
         assert.deepEqual(notices, []);
-        const failures = yield* (yield* McpProviderSessions.McpProviderSessions).startupFailures;
+        const failures = yield* sessions.startupFailures;
         assert.deepEqual(
           failures.map(({ name, signIn }) => [name, signIn]),
           [
