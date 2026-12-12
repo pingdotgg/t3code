@@ -254,6 +254,9 @@ export const layer = layerBase.pipe(Layer.provide(OrchestrationCommandReceipts.l
 
 export const layerFromApplicationReceipts = layerBase;
 
+export const sideChatLifecycleCommandId = (commandId: CommandId, threadId: ThreadId) =>
+  CommandId.make(`${commandId}:side-chat:${threadId}`);
+
 export const cascadeCommandIdLimit = 32;
 
 export const cascadeCommandIdAt = (base: CommandId, retry: number) =>

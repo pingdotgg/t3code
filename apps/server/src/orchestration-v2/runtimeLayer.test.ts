@@ -94,6 +94,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -6069,21 +6070,48 @@ describe("subagent lifecycle cascade", () => {
     Effect.gen(function* () {
       const f = yield* fixture;
       const { side, child } = yield* f.sideChatWithChild();
+      const childless = ThreadId.make("childless");
+      yield* f.sideChat(parent, childless);
+      yield* f.run("archive", childless);
+      yield* f.run("unarchive", childless);
       yield* f.run("archive", app);
       yield* f.run("unarchive", grandchild);
       yield* f.run("archive");
       yield* f.drain;
       assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "111111");
+      yield* f.markUsed(childless);
+      yield* f.renameAndKeep(childless, "after-archive");
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      yield* maintenance.pruneEventStore();
       yield* TestClock.adjust("8 days");
+      assert.isAbove((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
       assert.isAbove(yield* f.outbox.pruneSettled, 0);
       // Rearchive before either the direct or embedded restore reaches its children.
       yield* f.commit("unarchive");
+      assert.equal(yield* f.archived(childless), "0");
       yield* f.commit("archive", parent, "archive-again");
       yield* f.drain;
       yield* f.run("unarchive", parent, "restore-again");
       yield* f.drain;
       assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "010000");
-    }).pipe(Effect.provide(layerTest)),
+
+      // This time the child still belongs to an archive initiated on the side chat itself.
+      yield* f.run("archive", side);
+      yield* f.drain;
+      yield* f.commit("unarchive", side);
+      yield* f.commit("archive", parent, "archive-after-side");
+      yield* f.drain;
+      yield* f.run("unarchive", parent, "restore-after-side");
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, child), "001");
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerTest,
+          ProjectionMaintenance.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ),
+      ),
+    ),
   );
   it.effect("skips a superseded parent action and keeps descendant choices made after it", () =>
     Effect.gen(function* () {

@@ -1009,25 +1009,26 @@ const layerBase: Layer.Layer<
               : { archiveSourceCommandId: input.archiveSourceCommandId }),
           };
           yield* commandReceipts.upsert(receipt);
-          // Generated side-chat cascades need archive ownership after their outbox entries are pruned.
-          for (const effect of input.effects) {
-            if (
-              effect.commandId !== input.commandId &&
-              effect.request.type === "subagent-threads.cascade"
-            ) {
+          // Inline side-chat choices must outlive event pruning even when no child needs a job.
+          if (input.commandType === "thread.archive" || input.commandType === "thread.unarchive") {
+            const transition =
+              input.commandType === "thread.archive" ? "thread.archived" : "thread.unarchived";
+            for (const { event } of storedEvents) {
+              if (event.type !== transition || event.threadId === input.threadId) continue;
+              const commandId = CommandReceiptStore.sideChatLifecycleCommandId(
+                input.commandId,
+                event.threadId,
+              );
               const reserved = yield* commandReceipts.insertIfAbsent({
                 ...receipt,
-                commandId: effect.commandId,
-                threadId: effect.threadId,
-                commandType: effect.request.operation,
-                ...(effect.request.operation === "thread.archive"
-                  ? { archiveSourceCommandId: input.commandId }
-                  : {}),
+                commandId,
+                threadId: event.threadId,
+                archiveSourceCommandId: input.commandId,
               });
               if (!reserved) {
                 return yield* new CommandReceiptStore.CommandReceiptStoreWriteError({
-                  commandId: effect.commandId,
-                  cause: "Generated side-chat cascade command ID is already in use.",
+                  commandId,
+                  cause: "Generated side-chat command ID is already in use.",
                 });
               }
             }

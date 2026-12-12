@@ -160,6 +160,7 @@ import {
   archivedByCascade,
   CommandReceiptStoreV2,
   type CommandReceiptV2,
+  sideChatLifecycleCommandId,
   supersedesCascade,
 } from "./CommandReceiptStore.ts";
 import {
@@ -2157,9 +2158,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projectionStore
       .findThread(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-
-  const sideChatLifecycleCommandId = (commandId: CommandId, threadId: ThreadId) =>
-    CommandId.make(`${commandId}:side-chat:${threadId}`);
 
   // A cascade walks the whole subtree itself, so its own commands start none.
   const subagentCascadeEffects = Effect.fn("Orchestrator.subagentCascadeEffects")(function* (
@@ -18096,7 +18094,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .pipe(mapDispatchError(command))
             : null;
         const limit = yield* DispatchModeLimit;
-        let archivedTogether: Set<ThreadId> | undefined;
         for (const threadId of cascadeIds) {
           const sideChat = yield* findThread(threadId);
           if (!sideChat || (limit && exceededDispatchModeLimit(limit, sideChat))) continue;
@@ -18125,42 +18122,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               DateTime.toEpochMillis(sideChatArchivedAt) < DateTime.toEpochMillis(parentArchivedAt)
             )
               continue;
-            const sideChatArchive = yield* commandReceipts
-              .getLatestLifecycle(threadId, ["thread.archive"])
+            const latest = yield* commandReceipts
+              .getLatestLifecycle(threadId, ["thread.archive", "thread.unarchive"])
               .pipe(mapDispatchError(command));
-            if (
-              sideChatArchive !== null &&
-              parentArchive !== null &&
-              sideChatArchive.resultSequence > parentArchive.resultSequence
-            )
-              continue;
-            // A childless side chat has no generated receipt. Resolve tied timestamps from the
-            // parent batch because an older receipt can precede a separate restore.
-            if (
-              parentArchive !== null &&
-              sideChatArchive !== null &&
-              sideChatArchive.resultSequence < parentArchive.resultSequence &&
-              DateTime.toEpochMillis(sideChatArchivedAt) ===
-                DateTime.toEpochMillis(parentArchivedAt)
-            ) {
-              archivedTogether ??= yield* eventSink
-                .readByCommandId({ commandId: parentArchive.commandId })
-                .pipe(
-                  Stream.filter(({ event }) => event.type === "thread.archived"),
-                  Stream.map(({ event }) => event.threadId),
-                  Stream.runCollect,
-                  Effect.map((ids) => new Set(ids)),
-                  mapDispatchError(command),
-                );
-              if (!archivedTogether.has(threadId)) continue;
+            if (parentArchive !== null && latest?.commandType === "thread.archive") {
+              if (
+                latest.resultSequence !== parentArchive.resultSequence ||
+                latest.commandId !== sideChatLifecycleCommandId(parentArchive.commandId, threadId)
+              )
+                continue;
+              archiveCommandId = latest.commandId;
             }
-            archiveCommandId =
-              parentArchive !== null &&
-              sideChatArchive?.commandId ===
-                sideChatLifecycleCommandId(parentArchive.commandId, threadId) &&
-              sideChatArchive.resultSequence === parentArchive.resultSequence
-                ? sideChatArchive.commandId
-                : undefined;
           }
           const sideChatCommand = {
             ...command,
@@ -18745,8 +18717,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // A child can still be busy. Recording the refusal would consume a cascade ID on
-          // every retry, even after the delegated work ends.
+          // Modes, open questions and busy children can change. Recording a rejection would
+          // block a retry with the same command ID or consume a cascade ID.
           if (
             cascadeThread !== undefined ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
