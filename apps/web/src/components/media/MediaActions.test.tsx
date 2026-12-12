@@ -22,6 +22,10 @@ vi.mock("react", async (importOriginal) => ({
   useState: <A,>(initial: A) => [initial, () => {}],
 }));
 vi.mock("../../hooks/useCopyToClipboard", () => ({ writeTextToClipboard: state.copyText }));
+vi.mock("../../fileContextMenu", () => ({
+  useFileContextMenu: () => ({ buildItems: () => [] }),
+  hostFileContextMenuTarget: () => null,
+}));
 vi.mock("../../localApi", () => ({
   readLocalApi: () => ({ contextMenu: { show: state.showMenu } }),
 }));

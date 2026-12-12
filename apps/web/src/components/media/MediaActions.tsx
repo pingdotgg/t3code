@@ -1,4 +1,5 @@
 import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { isAbsolutePath } from "@t3tools/shared/path";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import {
@@ -24,6 +25,11 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
+import {
+  type FileContextMenuAction,
+  hostFileContextMenuTarget,
+  useFileContextMenu,
+} from "../../fileContextMenu";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -146,9 +152,14 @@ export function MediaActions({
   showTooltip?: boolean;
 }) {
   const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
+  const fileMenu = useFileContextMenu(source.asset?.environmentId ?? null);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
+  const fileTarget =
+    source.asset !== undefined && reference?.kind === "file" && isAbsolutePath(reference.path)
+      ? hostFileContextMenuTarget(source.asset.environmentId, reference.path)
+      : null;
   const tooltip = reference?.kind === "file" ? reference.path : (reference?.url ?? source.name);
 
   const showMenu = async (position: { x: number; y: number }, menuSource: ContextMenuSource) => {
@@ -165,7 +176,8 @@ export function MediaActions({
         typeof navigator !== "undefined" &&
         Boolean(focusedClipboard()?.write) &&
         typeof ClipboardItem !== "undefined";
-      const items: ContextMenuItem<MediaActionId>[] = [];
+      const fileMenuItems = fileTarget === null ? [] : fileMenu.buildItems(fileTarget);
+      const items: ContextMenuItem<MediaActionId | FileContextMenuAction>[] = [];
       if (reference?.kind === "file") {
         items.push({ id: "copy-full-path", label: m(msg("Copy full path")) });
         if (reference.relativePath)
@@ -179,6 +191,7 @@ export function MediaActions({
           label: m(msg("Open in file viewer")),
           disabled: !canReadMedia,
         });
+      items.push(...fileMenuItems);
       items.push({
         id: "save",
         label: isImage ? m(msg("Save image")) : m(msg("Save video")),
@@ -194,6 +207,14 @@ export function MediaActions({
 
       const action = await api.contextMenu.show(items, position, menuSource);
       if (!action) return;
+      // Open-with submenu ids are absent from the top-level item list.
+      if (
+        fileTarget !== null &&
+        (fileMenuItems.some((entry) => entry.id === action) || action.startsWith("editor:"))
+      ) {
+        await fileMenu.activate(action as FileContextMenuAction, fileTarget);
+        return;
+      }
       failureTitle =
         action === "copy-full-path"
           ? m(msg("Could not copy full path"))
