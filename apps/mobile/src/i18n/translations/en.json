@@ -12787,7 +12787,6 @@
   "a94f4f487f873c7c": "Draft",
   "79e1c2414afe8ab5": "Sends on reconnect",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "dcdf040dcbb09692": "Retry workspace preparation",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],

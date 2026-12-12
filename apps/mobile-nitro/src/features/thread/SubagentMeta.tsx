@@ -162,30 +162,39 @@ export function useSubagentProvider(
 
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
 
+export function SubagentProviderMark(props: {
+  readonly provider: SubagentProvider;
+  readonly size: number;
+}) {
+  const theme = useTheme();
+  const { provider, showBadge, driver } = props.provider;
+  const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
+  return showBadge && provider && name !== null ? (
+    <ProviderInstanceIcon
+      driver={provider.driver}
+      iconUrl={provider.iconUrl}
+      size={props.size}
+      displayName={name}
+      accentColor={provider.accentColor}
+      showBadge
+    />
+  ) : driver === undefined ? (
+    <Icon name="cpu" size={props.size - 1} color={theme.iconMuted} />
+  ) : (
+    <ProviderIcon driver={driver} iconUrl={provider?.iconUrl} size={props.size} />
+  );
+}
+
 /** The provider's icon, then its name and the given labels as one truncating line. */
 export function SubagentProviderSegment(props: {
   readonly provider: SubagentProvider;
   readonly labels: ReadonlyArray<string>;
 }) {
-  const theme = useTheme();
-  const { provider, showBadge, driver } = props.provider;
+  const { provider } = props.provider;
   const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
   return (
     <View layout={SEGMENT_LAYOUT}>
-      {showBadge && provider && name !== null ? (
-        <ProviderInstanceIcon
-          driver={provider.driver}
-          iconUrl={provider.iconUrl}
-          size={12}
-          displayName={name}
-          accentColor={provider.accentColor}
-          showBadge
-        />
-      ) : driver === undefined ? (
-        <Icon name="cpu" size={11} color={theme.iconMuted} />
-      ) : (
-        <ProviderIcon driver={driver} iconUrl={provider?.iconUrl} size={12} />
-      )}
+      <SubagentProviderMark provider={props.provider} size={12} />
       <MetaText shrink>{[...(name === null ? [] : [name]), ...props.labels].join(" · ")}</MetaText>
     </View>
   );
