@@ -688,6 +688,50 @@ it.effect(
   },
 );
 
+it.effect(
+  "the citation comment editor's Send button saves the comment and sends, as apps/web (#51933)",
+  () => {
+    const sent: Array<SendPromptInput> = [];
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedThreadView, {
+        threadId,
+        environmentId: memoryEnvironmentId,
+        projectTitle: "codething-mvp",
+        cwd: "",
+        modelOptions: [],
+        diffPanelOpen: false,
+        terminalOpen: false,
+        theme: "dark",
+      });
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.mounted(
+        WatchCiteSelection,
+        CiteSelectionReport.Selected({ citation: answerCitation, placement }),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Cite selection in composer" }));
+      yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+      yield* play.type(HtmlLocator.label("Comment on selected text"), "Why here?");
+      yield* play.click(HtmlLocator.role("button", { name: "Send" }));
+      yield* play.expect(HtmlLocator.label("Message Timeline thread")).toExist();
+      assert.strictEqual(
+        sent[0]?.text,
+        serializeAssistantCitation({ ...answerCitation, comment: "Why here?" }),
+      );
+    }).pipe(
+      Effect.provide(
+        threadTestLayer(
+          Layer.mergeAll(
+            ThreadApiFixtures.makeMemory({
+              snapshots: { [threadId]: projectThreadSnapshot(projection) },
+            }),
+            ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
 it.effect("a response's selection starts a side chat with the quote left in its draft", () => {
   const forked: Array<string> = [];
   const sent: Array<SendPromptInput> = [];

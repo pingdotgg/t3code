@@ -13,7 +13,9 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { localeOf } from "../../i18n/messages.ts";
-import { Button, Popover } from "../../ui/index.ts";
+import { Button, Popover, Tooltip } from "../../ui/index.ts";
+import { currentPlatform } from "../../lib/keybindings.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { SpeechControls } from "./ComposerVoice.ts";
 import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
 import { resolveAssistantCitationRange } from "../../lib/assistantTextSelection.ts";
@@ -44,6 +46,9 @@ export interface CommentVoice {
   /** Another draft's dictation holds the microphone. */
   readonly busyElsewhere: boolean;
 }
+
+const SAVE_SHORTCUT = "↵";
+const sendShortcut = () => (isMacPlatform(currentPlatform()) ? "⌘↵" : "Ctrl+↵");
 
 const commentEditor = (
   h: H,
@@ -144,11 +149,11 @@ const commentEditor = (
             .on("keydown", escape, { preventDefault: true })
             .children(m(msg("Keep editing"))),
         ),
-      // Wrap as a pair so Save never lands alone on a new row under Cancel.
+      // Wrap as a group so Save never lands alone on a new row under Cancel.
       !confirmingDiscard &&
-        h.div.class("flex gap-2").children(
+        h.div.class("flex items-center gap-1.5").children(
           Button(h, {
-            variant: "outline",
+            variant: "ghost-muted",
             size: "xs",
             onPress: ComposerMessage.CancelledCitationComment(),
           })
@@ -156,17 +161,52 @@ const commentEditor = (
             .attr("tabindex", "-1")
             .on("pointerdown", () => undefined, { preventDefault: "always" })
             .children(m(msg("Cancel"))),
-          Button(h, {
-            size: "xs",
-            disabled: tooLong,
-            onPress: ComposerMessage.SubmittedCitationComment({ send: false }),
-          })
-            .on("pointerdown", () => undefined, { preventDefault: "always" })
-            .children(
-              tooLong
-                ? m(msg("Shorten comment"))
-                : m(msg({ context: "verb, saves the comment" })`Save`),
-            ),
+          tooLong
+            ? Button(h, { size: "xs", disabled: true }).children(m(msg("Shorten comment")))
+            : Tooltip.Trigger(h, {
+                key: "tooltip-citation-save",
+                label: m(msg`Save to composer (${{ shortcut: SAVE_SHORTCUT }})`),
+                render: (trigger) =>
+                  trigger(
+                    Button(h, {
+                      size: "xs",
+                      onPress: ComposerMessage.SubmittedCitationComment({ send: false }),
+                    })
+                      .on("pointerdown", () => undefined, { preventDefault: "always" })
+                      .children(
+                        m(msg({ context: "verb, saves the comment" })`Save`),
+                        h.span
+                          .attr("aria-hidden", "true")
+                          .class("text-primary-foreground/70")
+                          .children(SAVE_SHORTCUT),
+                      ),
+                  ),
+              }),
+          !tooLong &&
+            Tooltip.Trigger(h, {
+              key: "tooltip-citation-send",
+              label: m(msg`Save and send (${{ shortcut: sendShortcut() }})`),
+              render: (trigger) =>
+                trigger(
+                  Button(h, {
+                    variant: "outline",
+                    size: "xs",
+                    onPress: ComposerMessage.SubmittedCitationComment({ send: true }),
+                  })
+                    .on("pointerdown", () => undefined, { preventDefault: "always" })
+                    .children(
+                      m(
+                        msg({
+                          context: "verb, saves the citation comment and sends the message",
+                        })`Send`,
+                      ),
+                      h.span
+                        .attr("aria-hidden", "true")
+                        .class("text-muted-foreground")
+                        .children(sendShortcut()),
+                    ),
+                ),
+            }),
         ),
     ),
   );
