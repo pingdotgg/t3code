@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import { vi } from "vite-plus/test";
 
@@ -569,6 +570,46 @@ describe("DesktopShellEnvironment", () => {
       assert.equal(env.DO_NOT_TRACK, "1");
       assert.isTrue(prepared);
     }),
+  );
+
+  it.effect("replaces launchd's SSH agent with the profile's socket on macOS", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      // Unix socket paths are capped near 100 bytes, shorter than the default macOS temp dir.
+      const dir = yield* fs.makeTempDirectoryScoped({ directory: "/tmp", prefix: "t3-ssh-" });
+      const socket = `${dir}/agent.sock`;
+      const file = `${dir}/not-a-socket`;
+      yield* fs.writeFileString(file, "");
+      yield* Effect.acquireRelease(
+        Effect.callback<NodeNet.Server>((resume) => {
+          const server = NodeNet.createServer();
+          server.listen(socket, () => resume(Effect.succeed(server)));
+        }),
+        (server) => Effect.sync(() => server.close()),
+      );
+      const launchd = "/private/tmp/com.apple.launchd.AbC123/Listeners";
+      const forwarded = "/tmp/ssh-forwarded/agent.123";
+
+      for (const [inherited, profile, expected] of [
+        [launchd, socket, socket],
+        ["/var/run/com.apple.launchd.AbC123/Listeners", socket, socket],
+        [launchd, `${dir}/missing`, launchd],
+        [launchd, file, launchd],
+        [forwarded, socket, forwarded],
+      ] as const) {
+        const env: NodeJS.ProcessEnv = {
+          SHELL: "/bin/zsh",
+          PATH: "/usr/bin",
+          SSH_AUTH_SOCK: inherited,
+        };
+        yield* runShellEnvironment({
+          env,
+          platform: "darwin",
+          handler: () => envOutput({ PATH: "/usr/bin", SSH_AUTH_SOCK: profile }),
+        });
+        assert.equal(env.SSH_AUTH_SOCK, expected, `${inherited} with ${profile}`);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("falls back to a UTF-8 LC_CTYPE when no locale is available on macOS", () =>
