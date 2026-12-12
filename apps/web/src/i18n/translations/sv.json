@@ -23905,5 +23905,11 @@
   "9bcd5d376f71671d": "Den här webbläsarfliken finns i huvudfönstret",
   "8d5cae422ef84b98": "Återgå till huvudfönstret för att visa webbläsaren",
   "33f48a29f21532b7": "Tråd: öppna i eget fönster",
-  "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn."
+  "4d8fc9313e363b2d": "Öppna en tråd i ett eget fönster från titelmenyn eller högerklicksmenyn.",
+  "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Flytta upp",
+  "020d18c320e5dd3f": "Flytta ned",
+  "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
+  "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]]
 }

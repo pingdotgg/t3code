@@ -16,7 +16,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { CalendarRangeIcon, GaugeIcon, Minimize2Icon, TimerIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -192,19 +192,19 @@ export function ThreadDetailsContext({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const maxTokens = usage?.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage?.usedPercentage != null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
   const threshold = usage?.autoCompactThreshold ?? null;
+  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage ?? {};
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
-  const formattingLocale = useFormattingLocale();
-  const usedTokens = usage ? formatContextWindowTokens(usage.usedTokens, formattingLocale) : null;
+  const usedTokens = usage ? formatContextWindowTokens(usage.usedTokens, locale) : null;
   return (
     <ThreadDetailsSection title={gt`Context window`} variant="usage">
       <UsageRow
@@ -251,8 +251,18 @@ export function ThreadDetailsContext({
                 {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
               </span>
             ) : null}
+            {inputTokens !== null ? (
+              <span>
+                {cachedInputTokens !== null && cachedInputTokens > 0
+                  ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} cached`
+                  : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
+              </span>
+            ) : null}
+            {outputTokens !== null ? (
+              <span>{gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}</span>
+            ) : null}
             {threshold !== null && threshold > 0 ? (
-              <span>{formatContextWindowCompactionMessage(threshold, m)}</span>
+              <span>{formatContextWindowCompactionMessage(threshold, m, locale)}</span>
             ) : null}
             {compactDisabled && compactDisabledReason ? <span>{compactDisabledReason}</span> : null}
           </>
