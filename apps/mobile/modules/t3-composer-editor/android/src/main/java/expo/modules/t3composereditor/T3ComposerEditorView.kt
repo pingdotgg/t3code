@@ -7,9 +7,11 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.InputFilter
@@ -642,6 +644,10 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
   emptyList()
 }
 
+// An IME sends a hardware Return back before the key is released, about 30 ms after the press on
+// Samsung Keyboard. The grace after the key-up covers a resend that loses the race with it.
+private const val IME_RESEND_GRACE_MS = 100L
+
 internal class SelectionAwareEditText(
   context: Context,
   private val currentActivity: () -> Activity? = { context as? Activity }
@@ -654,6 +660,8 @@ internal class SelectionAwareEditText(
   var submitListener: ((Boolean) -> Unit)? = null
   var submitEnabled = false
   var returnSends = true
+  private var hardwareKeyDown: KeyEvent? = null
+  private var hardwareKeyUpAt: Long? = null
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
@@ -743,19 +751,19 @@ internal class SelectionAwareEditText(
 
   // Mirrors the iOS key commands with Ctrl for Command. Returns `alternate`, or null to type Return.
   // No composing-text guard: some IMEs keep a composing region over the last word while hardware typing.
-  private fun returnSubmission(keyCode: Int, event: KeyEvent): Boolean? {
+  private fun returnSubmission(keyCode: Int, key: KeyEvent): Boolean? {
     val isReturn = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-    if (!isReturn || !canSubmit() || !isFromPhysicalKeyboard(event)) return null
+    if (!isReturn || !canSubmit()) return null
     return if (returnSends) {
       when {
-        event.hasNoModifiers() -> false
-        event.hasModifiers(KeyEvent.META_CTRL_ON) -> true
+        key.hasNoModifiers() -> false
+        key.hasModifiers(KeyEvent.META_CTRL_ON) -> true
         else -> null
       }
     } else {
       when {
-        event.hasModifiers(KeyEvent.META_CTRL_ON) -> false
-        event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) -> true
+        key.hasModifiers(KeyEvent.META_CTRL_ON) -> false
+        key.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) -> true
         else -> null
       }
     }
@@ -773,11 +781,46 @@ internal class SelectionAwareEditText(
       device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
   }
 
+  // Samsung Keyboard takes a hardware Return and sends it back as a soft keyboard key. The key is
+  // seen here first with its real device, so remember it; the IME still decides what Return does.
+  override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_DOWN) {
+      hardwareKeyDown = event.takeIf { isFromPhysicalKeyboard(it) }
+      hardwareKeyUpAt = null
+    } else if (event.action == KeyEvent.ACTION_UP && keyCode == hardwareKeyDown?.keyCode) {
+      hardwareKeyUpAt = SystemClock.uptimeMillis()
+    }
+    return super.onKeyPreIme(keyCode, event)
+  }
+
+  // The hardware key behind this Return: the event itself, or the one its IME is sending back.
+  // Once the key is up and the grace has passed, a Return from the IME was tapped on screen.
+  private fun hardwareKey(keyCode: Int, event: KeyEvent): KeyEvent? {
+    val pending = hardwareKeyDown
+    hardwareKeyDown = null
+    if (isFromPhysicalKeyboard(event)) return event
+    val upAt = hardwareKeyUpAt
+    val current = upAt == null || SystemClock.uptimeMillis() - upAt <= IME_RESEND_GRACE_MS
+    return pending?.takeIf { it.keyCode == keyCode && current }
+  }
+
+  // The key-up of a press goes wherever focus is by then, so a press cannot outlive this focus.
+  override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+    if (!focused) hardwareKeyDown = null
+    super.onFocusChanged(focused, direction, previouslyFocusedRect)
+  }
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    if (!hasWindowFocus) hardwareKeyDown = null
+    super.onWindowFocusChanged(hasWindowFocus)
+  }
+
   override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-    val alternate = returnSubmission(keyCode, event)
-    if (alternate != null) {
+    val key = hardwareKey(keyCode, event)
+    val alternate = key?.let { returnSubmission(keyCode, it) }
+    if (key != null && alternate != null) {
       // A held Return repeats; send once and swallow the repeats instead of typing newlines.
-      if (event.repeatCount == 0) submitListener?.invoke(alternate)
+      if (key.repeatCount == 0) submitListener?.invoke(alternate)
       return true
     }
     val handled = when (keyCode) {
