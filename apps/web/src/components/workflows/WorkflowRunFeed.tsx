@@ -2043,6 +2043,7 @@ function WorkflowQuestionCard({
             size="sm"
             autoFocus
             value={reason}
+            dir={textDirection(reason) ?? "auto"}
             disabled={busy || !canAnswer}
             aria-label={gt("Reason for {title}", { title: view.title })}
             placeholder={gt("Why, in a sentence. It goes with whichever answer you pick.")}
