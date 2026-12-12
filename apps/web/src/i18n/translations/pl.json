@@ -25056,5 +25056,12 @@
       }
     ],
     ")"
+  ],
+  "280d8b28ae234677": "Microsoft otrzymuje tekst odczytywany za pośrednictwem tego środowiska. Klucz API nie jest wymagany.",
+  "906e30ea45609468": [
+    ["provider"],
+    " przez ",
+    ["environment"],
+    ". Microsoft otrzymuje tekst odczytywany za pośrednictwem tego środowiska. Klucz API nie jest wymagany."
   ]
 }

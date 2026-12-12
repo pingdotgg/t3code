@@ -23251,5 +23251,12 @@
       }
     ],
     ")"
+  ],
+  "280d8b28ae234677": "Microsoft tar emot text som läses upp via den här miljön. Ingen API-nyckel krävs.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". Microsoft tar emot text som läses upp via den här miljön. Ingen API-nyckel krävs."
   ]
 }

@@ -23,6 +23,10 @@ describe("EdgeSpeechSynthesis helpers", () => {
     const tokenB = generateEdgeSecMsGec(1_765_470_250);
     const tokenNextWindow = generateEdgeSecMsGec(1_765_470_305);
 
+    // Cross-checked with edge-tts's independent v2 generator at this timestamp.
+    expect(tokenA).toBe(
+      "8C328FD749D76417-49333BD28771C9AFBD141E01AA9166B8372F99B72D8E45D28A6E74AB41A821A5",
+    );
     expect(tokenA).toMatch(/^[0-9A-F]{16}-[0-9A-F]{64}$/);
     expect(tokenA).toBe(tokenB);
     expect(tokenA).not.toBe(tokenNextWindow);
@@ -39,6 +43,7 @@ describe("EdgeSpeechSynthesis helpers", () => {
     expect(escapeEdgeSsmlText(`A & B <tag> "ok" 'yes'\u0000\u0007\nline`)).toBe(
       "A &amp; B &lt;tag&gt; &quot;ok&quot; &apos;yes&apos;  \nline",
     );
+    expect(escapeEdgeSsmlText("a\uFFFE\uFFFF\uD800😀")).toBe("a   😀");
   });
 
   it("auto-selects Uzbek, Russian, or multilingual English voices when voice is empty", () => {
@@ -48,6 +53,9 @@ describe("EdgeSpeechSynthesis helpers", () => {
     expect(selectEdgeVoice("Салом, бу ўзбекча матн.", "", "auto")).toBe("uz-UZ-MadinaNeural");
     expect(selectEdgeVoice("Привет, это ответ агента.", "", "auto")).toBe("ru-RU-SvetlanaNeural");
     expect(selectEdgeVoice("Hello, your response is ready.", "", "auto")).toBe(
+      "en-US-EmmaMultilingualNeural",
+    );
+    expect(selectEdgeVoice("The dog's ball rolled away.", "", "auto")).toBe(
       "en-US-EmmaMultilingualNeural",
     );
     expect(selectEdgeVoice("Hello", "uz-UZ-SardorNeural", "auto")).toBe("uz-UZ-SardorNeural");
@@ -110,18 +118,24 @@ describe("Edge speech stream", () => {
         static OPEN = 1;
         static CONNECTING = 0;
         readyState = 1;
+        messages: string[] = [];
         constructor() {
           super();
-          queueMicrotask(() => {
+          queueMicrotask(() => this.dispatchEvent(new Event("open")));
+        }
+        send(message: string) {
+          this.messages.push(message);
+          if (this.messages.length === 2) {
+            expect(this.messages[0]).toContain("Path:speech.config");
+            expect(this.messages[1]).toContain("Path:ssml");
             const header = new TextEncoder().encode("Path:audio");
             const bytes = new Uint8Array([0, header.length, ...header, 42]);
             this.dispatchEvent(new MessageEvent("message", { data: new Blob([bytes]) }));
             if (endNormally)
               this.dispatchEvent(new MessageEvent("message", { data: "Path:turn.end" }));
             else this.dispatchEvent(new Event("close"));
-          });
+          }
         }
-        send() {}
         close() {
           this.readyState = 3;
         }

@@ -531,6 +531,41 @@ function LocalSpeechModelBrowser({
   );
 }
 
+function EdgeChoice({ environmentId, label }: { environmentId: EnvironmentId; label: string }) {
+  const gt = useGT();
+  const prepared = Option.getOrNull(usePreparedConnection(environmentId));
+  const [supportedConnection, setSupportedConnection] = useState<typeof prepared>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Older servers reject the Edge catalog request.
+  useEffect(() => {
+    if (!prepared) return;
+    const abort = new AbortController();
+    void runEnvironmentSpeech(getSpeechSynthesisModels(prepared, "edge"), {
+      signal: abort.signal,
+    }).then(
+      () => {
+        if (!abort.signal.aborted) setSupportedConnection(prepared);
+      },
+      () => {
+        if (!abort.signal.aborted) setSupportedConnection(null);
+      },
+    );
+    return () => abort.abort();
+  }, [prepared]);
+  if (!prepared || supportedConnection !== prepared) return null;
+  return (
+    <SelectItem
+      value={`edge:${environmentId}`}
+      aria-label={gt`${{ provider: READ_ALOUD_LABELS.edge }} via ${{ environment: label }}. Microsoft receives the text played through this environment. No API key is required.`}
+    >
+      <span className="flex items-center gap-2">
+        <SpeechProviderIcon provider="edge" />
+        {READ_ALOUD_LABELS.edge}
+        <span className="text-xs text-muted-foreground">{gt`Microsoft receives the text played through this environment. No API key is required.`}</span>
+      </span>
+    </SelectItem>
+  );
+}
+
 export function ReadAloudSettingsSection() {
   const gt = useGT();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
@@ -765,16 +800,11 @@ export function ReadAloudSettingsSection() {
                           Cloud via <Var>{environment.label}</Var>
                         </T>
                       </SelectGroupLabel>
-                      <SelectItem
+                      <EdgeChoice
                         key="edge"
-                        value={`edge:${environment.environmentId}`}
-                        aria-label={gt`${{ provider: READ_ALOUD_LABELS.edge }} via ${{ environment: environment.label }}`}
-                      >
-                        <span className="flex items-center gap-2">
-                          <SpeechProviderIcon provider="edge" />
-                          {READ_ALOUD_LABELS.edge}
-                        </span>
-                      </SelectItem>
+                        environmentId={environment.environmentId}
+                        label={environment.label}
+                      />
                       {CloudSpeechSynthesisProvider.literals.map((provider) => (
                         <SelectItem
                           key={provider}

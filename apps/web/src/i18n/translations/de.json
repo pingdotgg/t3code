@@ -23480,5 +23480,12 @@
       }
     ],
     ")"
+  ],
+  "280d8b28ae234677": "Microsoft erhält den über diese Umgebung vorgelesenen Text. Kein API-Schlüssel erforderlich.",
+  "906e30ea45609468": [
+    ["provider"],
+    " über ",
+    ["environment"],
+    ". Microsoft erhält den über diese Umgebung vorgelesenen Text. Kein API-Schlüssel erforderlich."
   ]
 }

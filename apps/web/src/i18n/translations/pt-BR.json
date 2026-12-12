@@ -23418,5 +23418,12 @@
       }
     ],
     ")"
+  ],
+  "280d8b28ae234677": "A Microsoft recebe o texto reproduzido por este ambiente. Não é necessária uma chave de API.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". A Microsoft recebe o texto reproduzido por este ambiente. Não é necessária uma chave de API."
   ]
 }

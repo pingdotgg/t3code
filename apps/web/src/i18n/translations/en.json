@@ -23110,5 +23110,12 @@
       }
     ],
     ")"
+  ],
+  "280d8b28ae234677": "Microsoft receives the text played through this environment. No API key is required.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". Microsoft receives the text played through this environment. No API key is required."
   ]
 }

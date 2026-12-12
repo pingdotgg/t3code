@@ -23517,5 +23517,12 @@
       }
     ],
     ")"
+  ],
+  "280d8b28ae234677": "Microsoft reçoit le texte lu via cet environnement. Aucune clé API n’est requise.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". Microsoft reçoit le texte lu via cet environnement. Aucune clé API n’est requise."
   ]
 }
