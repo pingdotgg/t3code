@@ -284,10 +284,14 @@ export const readPublishedThemes = Effect.fn(function* (
   let examined = 0;
   let totalBytes = 0;
   for (const entry of entries.toSorted()) {
-    if (!entry.endsWith(THEME_FILE_SUFFIX)) continue;
+    if (!entry.toLowerCase().endsWith(THEME_FILE_SUFFIX)) continue;
     const id = entry.slice(0, -THEME_FILE_SUFFIX.length);
     // Reserved ids shadow built-ins or capture clients that never chose them.
     if (!isEnvironmentThemeId(id) || UNPUBLISHABLE_THEME_IDS.has(id)) continue;
+    // Prefer the name written by publishers and never serve the same id twice.
+    const canonicalEntry = `${id}${THEME_FILE_SUFFIX}`;
+    if (entry !== canonicalEntry && entryNames.has(canonicalEntry)) continue;
+    if (themes.some((theme) => theme.id === id)) continue;
 
     // Cap examined files, not accepted themes, to bound work on malformed directories.
     examined += 1;

@@ -112,6 +112,21 @@ describe("t3 theme", () => {
       }),
   );
 
+  it.effect("lists and sets a directly installed theme with an uppercase JSON extension", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themesDir = NodePath.join(baseDir, "userdata", "themes");
+      NodeFS.mkdirSync(themesDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(themesDir, "nightfall.JSON"), NIGHTFALL_THEME_JSON);
+
+      yield* runCli(["theme", "show", "--base-dir", baseDir]);
+      assert.include((yield* TestConsole.logLines).join("\n"), "Published themes: nightfall.");
+
+      yield* runCli(["theme", "set", "nightfall", "--base-dir", baseDir]);
+      assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
+    }),
+  );
+
   it.effect("rejects a file that is not a theme and sets nothing", () =>
     Effect.gen(function* () {
       const baseDir = makeBaseDir();
