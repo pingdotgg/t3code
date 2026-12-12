@@ -23424,6 +23424,13 @@
     ". Ajoutez-en une avec le bouton de clé."
   ],
   "281d3070965b1ad3": "Lisez les réponses terminées avec le bouton de lecture à côté de Copier. Les fournisseurs hébergés reçoivent le texte via l’environnement sélectionné ; un modèle local s’y exécute.",
+  "280d8b28ae234677": "Microsoft reçoit le texte lu via cet environnement. Aucune clé API n’est requise.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". Microsoft reçoit le texte lu via cet environnement. Aucune clé API n’est requise."
+  ],
   "6245b7bc0bbe2c25": "Fournisseur de lecture à voix haute",
   "16686b85fec51704": "Voix du système",
   "dae732e30148d98c": "Désactivé",

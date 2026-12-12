@@ -23153,6 +23153,13 @@
     ". Lägg till en med nyckelknappen."
   ],
   "281d3070965b1ad3": "Läs upp färdiga svar med uppspelningsknappen bredvid Kopiera. Värdbaserade leverantörer tar emot svarstexten via den valda miljön; en lokal modell körs på den.",
+  "280d8b28ae234677": "Microsoft tar emot text som läses upp via den här miljön. Ingen API-nyckel krävs.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". Microsoft tar emot text som läses upp via den här miljön. Ingen API-nyckel krävs."
+  ],
   "6245b7bc0bbe2c25": "Uppläsningsleverantör",
   "16686b85fec51704": "Systemröster",
   "dae732e30148d98c": "Av",

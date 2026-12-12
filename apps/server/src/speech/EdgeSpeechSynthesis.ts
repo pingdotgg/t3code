@@ -14,6 +14,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -173,7 +174,6 @@ const PREFERRED_VOICE_ORDER = [
 
 const UZBEK_LATIN_MARKERS =
   /\b(uchun|bilan|kerak|qilish|mumkin|bo['‘’ʻ]?ladi|emas|yoki|lekin|shuning|masalan|javob|o['‘’ʻ]qib|beradi|qilsa|boshqa|hozir|keyin|ham|bu|men|siz|biz|ular)\b/iu;
-const UZBEK_APOSTROPHE_DIGRAPH = /\b[a-z]*[og]['‘’ʻ][a-z]+/iu;
 const UZBEK_CYRILLIC = /[ўқғҳЎҚҒҲ]/u;
 const CYRILLIC_CHAR = /[\u0400-\u04FF]/gu;
 const LATIN_CHAR = /[A-Za-z]/gu;
@@ -366,14 +366,18 @@ export function formatEdgeRate(speed: number): string {
 }
 
 export function escapeEdgeSsmlText(text: string): string {
-  // XML 1.0 forbids C0 control characters outside tab, LF, and CR.
   let clean = "";
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
+  for (const character of text) {
+    const code = character.codePointAt(0)!;
     clean +=
-      (code >= 0 && code <= 8) || code === 11 || code === 12 || (code >= 14 && code <= 31)
-        ? " "
-        : text[index]!;
+      code === 9 ||
+      code === 10 ||
+      code === 13 ||
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff)
+        ? character
+        : " ";
   }
   return clean
     .replaceAll("&", "&amp;")
@@ -392,8 +396,7 @@ export function selectEdgeVoice(text: string, voice: string, language: string): 
   const cyrillicCount = text.match(CYRILLIC_CHAR)?.length ?? 0;
   const latinCount = text.match(LATIN_CHAR)?.length ?? 0;
   if (cyrillicCount > 0 && cyrillicCount >= latinCount) return "ru-RU-SvetlanaNeural";
-  if (UZBEK_LATIN_MARKERS.test(text) || UZBEK_APOSTROPHE_DIGRAPH.test(text))
-    return "uz-UZ-MadinaNeural";
+  if (UZBEK_LATIN_MARKERS.test(text)) return "uz-UZ-MadinaNeural";
   return "en-US-EmmaMultilingualNeural";
 }
 
@@ -480,8 +483,8 @@ function buildSsml(text: string, voice: string, speed: number): string {
   const lang = voiceLocale(voice);
   const rate = formatEdgeRate(speed);
   return (
-    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${lang}'>` +
-    `<voice name='${voice}'>` +
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${escapeEdgeSsmlText(lang)}'>` +
+    `<voice name='${escapeEdgeSsmlText(voice)}'>` +
     `<prosody pitch='+0Hz' rate='${rate}' volume='+0%'>${escapeEdgeSsmlText(text)}</prosody>` +
     `</voice></speak>`
   );
@@ -522,6 +525,12 @@ const make = Effect.gen(function* () {
 
   const localNowSeconds = () => clock.currentTimeMillisUnsafe() / 1000;
   const nowSeconds = () => localNowSeconds() + clockSkewSeconds;
+  const updateClockSkew = (header: string | undefined) => {
+    if (!header) return;
+    const parsed = DateTime.make(header);
+    if (Option.isSome(parsed))
+      clockSkewSeconds = DateTime.toEpochMillis(parsed.value) / 1000 - localNowSeconds();
+  };
 
   const refreshClockSkew = Effect.fnUntraced(function* () {
     const response = yield* http
@@ -534,10 +543,7 @@ const make = Effect.gen(function* () {
         Effect.timeout("10 seconds"),
         Effect.orElseSucceed(() => null),
       );
-    const dateHeader = response?.headers["date"];
-    if (!dateHeader) return;
-    const serverSeconds = Date.parse(dateHeader) / 1000;
-    if (Number.isFinite(serverSeconds)) clockSkewSeconds = serverSeconds - localNowSeconds();
+    updateClockSkew(response?.headers["date"]);
   });
 
   const loadCatalog = Effect.fn("EdgeSpeechSynthesis.loadCatalog")(function* () {
@@ -550,11 +556,7 @@ const make = Effect.gen(function* () {
         HttpClientRequest.setHeader("Accept-Language", "en-US,en;q=0.9"),
       ),
     );
-    const dateHeader = response.headers["date"];
-    if (dateHeader) {
-      const serverSeconds = Date.parse(dateHeader) / 1000;
-      if (Number.isFinite(serverSeconds)) clockSkewSeconds = serverSeconds - localNowSeconds();
-    }
+    updateClockSkew(response.headers["date"]);
     if (response.status < 200 || response.status >= 300) return buildEdgeCatalog(FALLBACK_VOICES);
     const voices = yield* response.text.pipe(Effect.flatMap(decodeEdgeVoices));
     return buildEdgeCatalog(voices.length ? voices : FALLBACK_VOICES);
@@ -605,6 +607,7 @@ const make = Effect.gen(function* () {
         let receivedAudio = false;
         let totalBytes = 0;
         let pendingMessages = Promise.resolve();
+        const pendingWords: SpeechSynthesisWord[] = [];
 
         const finish = (error?: SpeechSynthesisError) => {
           if (settled) return;
@@ -667,7 +670,10 @@ const make = Effect.gen(function* () {
                       const matched = matchWord(spoken, offset, duration);
                       if (matched) words.push(matched);
                     }
-                    if (words.length) Queue.offerUnsafe(queue, { words });
+                    if (words.length) {
+                      if (receivedAudio) Queue.offerUnsafe(queue, { words });
+                      else pendingWords.push(...words);
+                    }
                   } catch {
                     // Ignore malformed optional metadata frames; audio continues uninterrupted.
                   }
@@ -702,11 +708,14 @@ const make = Effect.gen(function* () {
               }
               receivedAudio = true;
               Queue.offerUnsafe(queue, audio);
+              if (pendingWords.length) Queue.offerUnsafe(queue, { words: pendingWords.splice(0) });
             })
             .catch((cause) => finish(unavailable(cause)));
         });
 
-        socket.addEventListener("error", (event) => finish(unavailable(event)));
+        socket.addEventListener("error", (event) => {
+          pendingMessages = pendingMessages.then(() => finish(unavailable(event)));
+        });
         socket.addEventListener("close", () => {
           void pendingMessages.then(() => finish(unavailable("Edge TTS WebSocket closed early.")));
         });
@@ -756,8 +765,23 @@ const make = Effect.gen(function* () {
   const stream = (request: SpeechSynthesisRequest) =>
     Stream.suspend(() => {
       const voice = selectEdgeVoice(request.text, request.voice, request.language);
+      const validateVoice = request.voice.trim()
+        ? cachedCatalog.pipe(
+            Effect.flatMap((catalog) =>
+              catalog.models.some((model) => model.voices.includes(voice))
+                ? Effect.void
+                : Effect.fail(unavailable("Unknown Edge TTS voice.")),
+            ),
+          )
+        : Effect.void;
       let elapsed = 0;
-      return Stream.fromIterable(splitReadAloudSpans(request.text, EDGE_TEXT_LIMIT)).pipe(
+      let totalBytes = 0;
+      return Stream.unwrap(
+        Effect.as(
+          validateVoice,
+          Stream.fromIterable(splitReadAloudSpans(request.text, EDGE_TEXT_LIMIT)),
+        ),
+      ).pipe(
         Stream.flatMap((span) =>
           Stream.suspend(() => {
             const offset = elapsed;
@@ -794,6 +818,11 @@ const make = Effect.gen(function* () {
               ),
             );
           }),
+        ),
+        Stream.mapEffect((part) =>
+          part instanceof Uint8Array && (totalBytes += part.byteLength) > MAX_SYNTHESIS_BYTES
+            ? Effect.fail(unavailable("Edge TTS audio exceeded size limit."))
+            : Effect.succeed(part),
         ),
       );
     });

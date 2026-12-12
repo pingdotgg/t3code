@@ -23316,6 +23316,13 @@
     ". Añade una con el botón de la llave."
   ],
   "281d3070965b1ad3": "Lee las respuestas completadas con el botón de reproducir junto a Copiar. Los proveedores alojados reciben el texto a través del entorno seleccionado; un modelo local se ejecuta en él.",
+  "280d8b28ae234677": "Microsoft recibe el texto reproducido a través de este entorno. No se necesita una clave de API.",
+  "906e30ea45609468": [
+    ["provider"],
+    " mediante ",
+    ["environment"],
+    ". Microsoft recibe el texto reproducido a través de este entorno. No se necesita una clave de API."
+  ],
   "6245b7bc0bbe2c25": "Proveedor de lectura en voz alta",
   "16686b85fec51704": "Voces del sistema",
   "dae732e30148d98c": "Desactivado",

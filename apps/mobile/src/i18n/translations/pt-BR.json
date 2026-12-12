@@ -13902,6 +13902,7 @@
   ],
   "2c4482a559531ded": "Não foi possível remover a chave de API.",
   "086ef2384b10a2f5": "Provedores hospedados recebem o texto pelo ambiente selecionado, usam cobrança por API e compartilham chaves com o ditado. Um modelo local é executado nesse ambiente. A reprodução para quando você sai da conversa.",
+  "280d8b28ae234677": "A Microsoft recebe o texto reproduzido por este ambiente. Não é necessária uma chave de API.",
   "261386581f512a13": "Provedor de voz",
   "38a217dd7e45602f": "Ambiente indisponível",
   "dae732e30148d98c": "Desativado",

@@ -13685,6 +13685,7 @@
   ],
   "2c4482a559531ded": "Could not remove the API key.",
   "086ef2384b10a2f5": "Hosted providers receive response text through your selected environment, use API billing, and share keys with dictation. A local model runs on that environment. Playback stops when you leave the thread.",
+  "280d8b28ae234677": "Microsoft receives the text played through this environment. No API key is required.",
   "261386581f512a13": "Speech provider",
   "38a217dd7e45602f": "Unavailable environment",
   "dae732e30148d98c": "Off",

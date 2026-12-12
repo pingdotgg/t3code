@@ -13959,6 +13959,7 @@
   ],
   "2c4482a559531ded": "Impossible de supprimer la clé d’API.",
   "086ef2384b10a2f5": "Les fournisseurs hébergés reçoivent le texte via l’environnement sélectionné, utilisent la facturation d’API et partagent leurs clés avec la dictée. Un modèle local s’exécute sur cet environnement. La lecture s’arrête lorsque vous quittez le fil.",
+  "280d8b28ae234677": "Microsoft reçoit le texte lu via cet environnement. Aucune clé API n’est requise.",
   "261386581f512a13": "Fournisseur vocal",
   "38a217dd7e45602f": "Environnement indisponible",
   "dae732e30148d98c": "Désactivé",

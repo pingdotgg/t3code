@@ -23018,6 +23018,13 @@
     " API key. Add one with the key button."
   ],
   "281d3070965b1ad3": "Read completed replies with the play button beside Copy. Hosted providers receive the response text through the selected environment; a local model runs on it.",
+  "280d8b28ae234677": "Microsoft receives the text played through this environment. No API key is required.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". Microsoft receives the text played through this environment. No API key is required."
+  ],
   "6245b7bc0bbe2c25": "Read-aloud provider",
   "16686b85fec51704": "System voices",
   "dae732e30148d98c": "Off",
