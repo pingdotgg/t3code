@@ -5,6 +5,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { parse as parseYamlDocument } from "yaml";
 
 import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
@@ -46,7 +47,9 @@ const SKILL_READ_CHUNK_BYTES = 1024;
 const SkillFrontmatter = Schema.Struct({
   name: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
+  "disable-model-invocation": Schema.optional(Schema.Unknown),
 });
+const YAML_TRUE_SCALARS = new Set(["true", "True", "TRUE"]);
 const decodeSkillFrontmatter = Schema.decodeUnknownSync(SkillFrontmatter);
 const SkillConfigEntry = Schema.Struct({
   path: Schema.String,
@@ -155,10 +158,37 @@ function parseSkillFrontmatter(contents: string, fileName: string) {
     const description = frontmatter.description?.trim();
     // Native names are not trimmed. Do not rename one to fit the picker contract.
     if (!name || name !== name.trim()) return undefined;
-    return { name, ...(description ? { description } : {}) };
+    const disableModelInvocation = frontmatter["disable-model-invocation"];
+    // failsafe YAML parses plain booleans as strings; agy uses YAML 1.2 (yaml/v3).
+    const userInvocationOnly =
+      disableModelInvocation === true ||
+      (typeof disableModelInvocation === "string" && YAML_TRUE_SCALARS.has(disableModelInvocation));
+    return {
+      name,
+      ...(description ? { description } : {}),
+      ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
+    };
   } catch {
     return undefined;
   }
+}
+
+export function hasAntigravitySkillMention(text: string): boolean {
+  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+}
+
+/** Enabled skills the text mentions, once each, in mention order. */
+export function antigravityMentionedSkills(
+  text: string,
+  skills: ReadonlyArray<ServerProviderSkill>,
+): ReadonlyArray<ServerProviderSkill> {
+  const byName = new Map(skills.flatMap((skill) => (skill.enabled ? [[skill.name, skill]] : [])));
+  const mentioned = new Set<ServerProviderSkill>();
+  for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
+    const skill = byName.get(match[2] ?? "");
+    if (skill !== undefined) mentioned.add(skill);
+  }
+  return [...mentioned];
 }
 
 /** The native loader orders child paths with Go's URL.EscapedPath encoding. */
@@ -264,7 +294,7 @@ function resolveSkillsConfigPath(path: Path.Path, rawPath: string, baseDir: stri
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
   readonly cwd: string;
   readonly userHome: string;
-  /** The instance's GEMINI_HOME, where agy loads plugins from. */
+  /** The instance's GEMINI_HOME, where agy loads plugins and user skills from. */
   readonly profileDirectory: string;
 }): Effect.fn.Return<
   ReadonlyArray<ServerProviderSkill>,
@@ -277,10 +307,38 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     path.join(input.userHome, ".gemini"),
   );
-  const roots = [
-    { directory: configSkills, scope: "user" },
+  // Usually links to the ~/.gemini folders above; a real folder holds skills only agy sees.
+  const [profileConfigSkills, profileCliSkills] = antigravityUserSkillDirectories(
+    path,
+    input.profileDirectory,
+  );
+  // Untraced: shares the enclosing discoverAntigravitySkills span.
+  const userRootPair = Effect.fnUntraced(function* (profileDir: string, userDir: string) {
+    const [resolvedProfile, resolvedUser] = yield* Effect.all([
+      readIfPresent(fileSystem.realPath(profileDir), profileDir),
+      readIfPresent(fileSystem.realPath(userDir), userDir),
+    ]);
+    if (resolvedProfile !== undefined && resolvedProfile === resolvedUser) {
+      return [{ directory: userDir, resolved: resolvedUser, scope: "user" }];
+    }
+    return [
+      ...(resolvedProfile === undefined
+        ? []
+        : [{ directory: profileDir, resolved: resolvedProfile, scope: "user" }]),
+      ...(resolvedUser === undefined
+        ? []
+        : [{ directory: userDir, resolved: resolvedUser, scope: "user" }]),
+    ];
+  });
+  const roots: ReadonlyArray<{
+    readonly directory: string;
+    readonly scope: string;
+    readonly resolved?: string;
+    readonly agentRoot?: boolean;
+  }> = [
+    ...(yield* userRootPair(profileConfigSkills, configSkills)),
     { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
-    { directory: cliSkills, scope: "user" },
+    ...(yield* userRootPair(profileCliSkills, cliSkills)),
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
   ];
@@ -421,8 +479,16 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     }
   });
 
+  const scannedRoots = new Set<string>();
   for (const root of roots) {
-    yield* scanDirectory(root.directory, root.scope, root.agentRoot ? "agent-root" : "directory");
+    const mode = root.agentRoot ? "agent-root" : "directory";
+    const resolvedRoot =
+      root.resolved ?? (yield* readIfPresent(fileSystem.realPath(root.directory), root.directory));
+    // Include scan mode so a symlink between `.gemini/skills` and `.agents/skills` still runs both.
+    const rootKey = resolvedRoot === undefined ? undefined : `${mode}:${resolvedRoot}`;
+    if (rootKey === undefined || scannedRoots.has(rootKey)) continue;
+    scannedRoots.add(rootKey);
+    yield* scanDirectory(root.directory, root.scope, mode);
   }
 
   for (const config of [

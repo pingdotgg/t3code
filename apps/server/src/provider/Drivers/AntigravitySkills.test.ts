@@ -183,6 +183,109 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }),
   );
 
+  it.effect(
+    "reads user skills kept in the instance profile, prefers them over ~/.gemini duplicates, and marks disable-model-invocation skills as user-only",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const otterPath = yield* writeSkill(
+          path.join(input.profileDirectory, "config", "skills", "otter"),
+          "---\nname: otter\ndisable-model-invocation: false\n---\n",
+        );
+        const profileShipPath = yield* writeSkill(
+          path.join(input.profileDirectory, "config", "skills", "ship"),
+          "---\nname: ship\ndescription: Profile ship.\ndisable-model-invocation: true\n---\n",
+        );
+        yield* writeSkill(
+          path.join(input.userHome, ".gemini", "config", "skills", "ship"),
+          "---\nname: ship\ndescription: Global ship.\n---\n",
+        );
+        const globalOnlyPath = yield* writeSkill(
+          path.join(input.userHome, ".gemini", "config", "skills", "triage"),
+          "---\nname: triage\ndisable-model-invocation: TRUE\n---\n",
+        );
+
+        assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          { name: "otter", path: otterPath, scope: "user", enabled: true },
+          {
+            name: "ship",
+            description: "Profile ship.",
+            path: profileShipPath,
+            scope: "user",
+            enabled: true,
+            userInvocationOnly: true,
+          },
+          {
+            name: "triage",
+            path: globalOnlyPath,
+            scope: "user",
+            enabled: true,
+            userInvocationOnly: true,
+          },
+        ]);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "scans a symlinked profile skill root once while keeping distinct scan modes on symlinked project roots",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const sharedRoot = path.join(input.userHome, ".gemini", "config", "skills");
+        const skillPath = yield* writeSkill(
+          path.join(sharedRoot, "ship"),
+          "---\nname: ship\n---\n",
+        );
+        const profileSkillsLink = path.join(input.profileDirectory, "config", "skills");
+        yield* fileSystem.makeDirectory(path.dirname(profileSkillsLink), { recursive: true });
+        yield* fileSystem.symlink(sharedRoot, profileSkillsLink);
+
+        const agentsRoot = path.join(input.cwd, ".agents", "skills");
+        const rootSkillPath = yield* writeSkill(agentsRoot, "---\nname: root-skill\n---\n");
+        const nestedSkillPath = yield* writeSkill(
+          path.join(agentsRoot, "review"),
+          "---\nname: review\n---\n",
+        );
+        const geminiProjectLink = path.join(input.cwd, ".gemini", "skills");
+        yield* fileSystem.makeDirectory(path.dirname(geminiProjectLink), { recursive: true });
+        yield* fileSystem.symlink(agentsRoot, geminiProjectLink);
+
+        const realSharedRoot = yield* fileSystem.realPath(sharedRoot);
+        let sharedRootReads = 0;
+        const countingFileSystem = FileSystem.makeNoop({
+          ...fileSystem,
+          readDirectory: (directory, options) =>
+            fileSystem.realPath(directory).pipe(
+              Effect.tap((resolved) =>
+                Effect.sync(() => {
+                  if (resolved === realSharedRoot) sharedRootReads += 1;
+                }),
+              ),
+              Effect.ignore,
+              Effect.andThen(fileSystem.readDirectory(directory, options)),
+            ),
+        });
+
+        const skills = yield* discoverAntigravitySkills(input).pipe(
+          Effect.provideService(FileSystem.FileSystem, countingFileSystem),
+        );
+        assert.deepEqual(skills, [
+          { name: "review", path: nestedSkillPath, scope: "project", enabled: true },
+          {
+            name: "root-skill",
+            path: path.join(geminiProjectLink, path.basename(rootSkillPath)),
+            scope: "project",
+            enabled: true,
+          },
+          { name: "ship", path: skillPath, scope: "user", enabled: true },
+        ]);
+        assert.equal(sharedRootReads, 1);
+      }),
+  );
+
   it.effect("keeps a skill whose plain description contains ': ', as agy does", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
