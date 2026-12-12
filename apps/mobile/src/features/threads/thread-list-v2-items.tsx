@@ -634,7 +634,7 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
         accessibilityLabel={folderLabel}
         accessibilityRole="button"
         accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
-        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
+        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2 android:min-h-[48px]"
         disabled={props.disabled}
         onPress={() => props.onToggle(scope.key)}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -671,7 +671,7 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
           accessibilityRole="button"
-          className="h-10 w-8 items-center justify-center"
+          className="h-10 w-8 items-center justify-center android:h-[48px] android:w-[48px]"
           onPress={() => onNewThreadInProject(targetProject)}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
@@ -681,7 +681,7 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
       <Pressable
         accessibilityElementsHidden
         importantForAccessibility="no"
-        className="h-10 w-7 items-center justify-center"
+        className="h-10 w-7 items-center justify-center android:h-[48px] android:w-[40px]"
         disabled={props.disabled}
         onPress={() => props.onToggle(scope.key)}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -2588,18 +2588,16 @@ function ThreadWorktreeSymbol(props: {
   readonly tintColorClassName: string;
 }) {
   const badgeSize = Math.max(7, Math.round((9 * props.size) / 16));
+  const badgeOverflow = Math.round(props.size / 6);
   return (
-    <View style={{ width: props.size, height: props.size }}>
+    <View style={{ width: props.size + badgeOverflow, height: props.size }}>
       <SymbolView
         name="folder"
         size={props.size}
         tintColorClassName={props.tintColorClassName}
         type="monochrome"
       />
-      <View
-        className="absolute"
-        style={{ right: -Math.round(props.size / 6), bottom: -Math.round(props.size / 6) }}
-      >
+      <View className="absolute" style={{ right: 0, bottom: -badgeOverflow }}>
         <SymbolView
           name="arrow.triangle.branch"
           size={badgeSize}

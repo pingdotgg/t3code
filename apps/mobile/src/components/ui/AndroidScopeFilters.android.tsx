@@ -14,6 +14,7 @@ export interface AndroidScopeFilter {
   readonly label: string;
   readonly accessibilityValue?: string;
   readonly active: boolean;
+  readonly selectionIcon?: AppSymbolName;
   readonly actions: MenuProps["actions"];
   readonly selectionMode?: "single" | "multiple";
 }
@@ -73,6 +74,7 @@ function ScopeFilterMenu(props: {
           active={filter.active}
           expanded={sheetOpen}
           icon={props.icon}
+          selectionIcon={filter.selectionIcon}
           pill={props.pill}
           onPress={() => setSheetOpen(true)}
         />
@@ -112,6 +114,7 @@ function ScopeFilterMenu(props: {
           active={filter.active}
           expanded={expanded}
           icon={props.icon}
+          selectionIcon={filter.selectionIcon}
           pill={props.pill}
           onPress={open}
         />

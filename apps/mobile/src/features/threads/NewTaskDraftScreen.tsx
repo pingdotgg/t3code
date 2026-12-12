@@ -850,14 +850,22 @@ export function NewTaskDraftScreen(props: {
             accessibilityRole="button"
             disabled={isComposerInteractionLocked}
             onPress={chooseProject}
-            className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
+            className={cn(
+              "min-h-[44px] min-w-0 max-w-[250px] justify-center active:opacity-65 android:min-h-[48px]",
+              headingLead.length > 0 && !/\s$/.test(headingLead) && "ml-1",
+              headingAfter.length > 0 &&
+                !/^(?:\s|[?!.,;:)\]}>"'？！。，、；：）】》」』])/.test(headingAfter) &&
+                "mr-1",
+            )}
           >
-            <Text
-              className="text-2xl font-t3-medium tracking-tight text-foreground"
-              numberOfLines={1}
-            >
-              {selectedProjectLabel ?? selectedProject.title}
-            </Text>
+            <View className="border-b border-foreground-muted pb-0.5">
+              <Text
+                className="text-2xl font-t3-medium tracking-tight text-foreground"
+                numberOfLines={1}
+              >
+                {selectedProjectLabel ?? selectedProject.title}
+              </Text>
+            </View>
           </Pressable>
           <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
             {headingAfter}

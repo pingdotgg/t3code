@@ -9,15 +9,17 @@ vi.mock("react-native", () => ({
 vi.mock("../../lib/useUiTranslation", () => ({ useUiTranslation: () => (text: string) => text }));
 vi.mock("../layout/workspace/ListFilterMenu", () => ({
   ListFilterMenu: ({
+    selectionIcon,
     actions,
     onSelect,
   }: {
-    actions: ReadonlyArray<{ id: string; title: string }>;
+    selectionIcon?: string;
+    actions: ReadonlyArray<{ id: string; title: string; image?: string }>;
     onSelect: (id: string) => void;
   }) => (
-    <div>
+    <div data-selection-icon={selectionIcon ?? ""}>
       {actions.map((action) => (
-        <button key={action.id} onClick={() => onSelect(action.id)}>
+        <button key={action.id} data-image={action.image ?? ""} onClick={() => onSelect(action.id)}>
           {action.title}
         </button>
       ))}
@@ -58,6 +60,37 @@ it("selects an environment named all without resetting the scope", () => {
         .click(),
     );
     expect(changes).toEqual(["all", null]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("forwards environment machine icons to menu actions and selectionIcon", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const laptopId = EnvironmentId.make("laptop");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        <HomeListFilterMenus
+          environments={[{ environmentId: laptopId, label: "MacBook", icon: "laptopcomputer" }]}
+          projects={[]}
+          selectedEnvironmentId={laptopId}
+          selectedProjectKeys={[]}
+          onEnvironmentChange={() => {}}
+          onProjectsChange={() => {}}
+          onOpenEnvironments={() => {}}
+        />,
+      ),
+    );
+    const menus = container.querySelectorAll("[data-selection-icon]");
+    expect(menus[0]?.getAttribute("data-selection-icon")).toBe("laptopcomputer");
+    const laptopButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "MacBook",
+    );
+    expect(laptopButton?.getAttribute("data-image")).toBe("laptopcomputer");
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

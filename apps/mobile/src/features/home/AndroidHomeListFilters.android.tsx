@@ -69,12 +69,20 @@ export function AndroidHomeListFilters(
     offlineLabel: gt`Offline`,
   });
   const useEnvironmentSheet = shouldUseSearchableScopeSheet(environmentOptions.length);
-  const environmentActions = environmentOptions.map((item) => ({
-    id: actionId("environment", item.environmentId),
-    title: item.title,
-    ...(item.subtitle ? { subtitle: item.subtitle } : {}),
-    state: item.selected ? ("on" as const) : ("off" as const),
-  }));
+  const iconByEnvironmentId = new Map(
+    props.environments.map((item) => [item.environmentId, item.icon] as const),
+  );
+  const environmentActions = environmentOptions.map((item) => {
+    const icon =
+      item.environmentId === null ? undefined : iconByEnvironmentId.get(item.environmentId);
+    return {
+      id: actionId("environment", item.environmentId),
+      title: item.title,
+      ...(item.subtitle ? { subtitle: item.subtitle } : {}),
+      ...(icon ? { image: icon } : {}),
+      state: item.selected ? ("on" as const) : ("off" as const),
+    };
+  });
   const projectActions = [
     {
       id: ALL_PROJECTS,
@@ -134,6 +142,7 @@ export function AndroidHomeListFilters(
             active={environment !== undefined}
             expanded={environmentSheetOpen}
             icon={props.compact ? "desktopcomputer" : undefined}
+            selectionIcon={environment?.icon}
             pill={props.pill}
             onPress={() => setEnvironmentSheetOpen(true)}
           />
@@ -169,6 +178,7 @@ export function AndroidHomeListFilters(
               active={environment !== undefined}
               expanded={expanded}
               icon={props.compact ? "desktopcomputer" : undefined}
+              selectionIcon={environment?.icon}
               pill={props.pill}
               onPress={open}
             />

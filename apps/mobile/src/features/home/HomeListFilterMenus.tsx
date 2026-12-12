@@ -25,6 +25,7 @@ export function HomeListFilterMenus(
       <ListFilterMenu
         flexible
         label={selectedEnvironment?.label ?? t("All environments")}
+        selectionIcon={selectedEnvironment?.icon}
         accessibilityLabel={t("Filter threads by environment")}
         active={selectedEnvironment !== undefined}
         actions={[
@@ -36,6 +37,7 @@ export function HomeListFilterMenus(
           ...props.environments.map((environment) => ({
             id: JSON.stringify(environment.environmentId),
             title: environment.label,
+            ...(environment.icon ? { image: environment.icon } : {}),
             state:
               environment.environmentId === props.selectedEnvironmentId
                 ? ("on" as const)

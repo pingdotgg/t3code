@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { formatProjectDisplayName } from "@t3tools/shared/projectPresentation";
 import { useGT, useMessages } from "gt-react-native";
@@ -5,6 +6,7 @@ import { useMemo } from "react";
 
 import { useProjectPresentation } from "../../lib/useProjectPresentation";
 import { useProjects } from "../../state/entities";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useLaunchingThreads } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
@@ -31,7 +33,11 @@ export function useHomeListScopeOptions(): HomeListSelection {
     useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),
   );
   const { environments: workspaceEnvironments } = useWorkspaceState();
-  const environments = homeListFilterEnvironments(workspaceEnvironments);
+  const machines = useAtomValue(
+    threadListEnvironmentsAtom,
+    (state) => state.machineByEnvironmentId,
+  );
+  const environments = homeListFilterEnvironments(workspaceEnvironments, machines);
   const availableEnvironmentIds = useMemo(
     () => new Set(environments.map((environment) => environment.environmentId)),
     [environments],

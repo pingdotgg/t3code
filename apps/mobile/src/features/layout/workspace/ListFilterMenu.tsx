@@ -1,4 +1,5 @@
 import { Platform, Pressable } from "react-native";
+import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import { Chip } from "../../../components/ui/Chip";
 import { Menu } from "../../../components/ui/Menu";
 import type { MenuProps } from "../../../components/ui/Menu.types";
@@ -9,6 +10,7 @@ export function ListFilterMenu(props: {
   readonly accessibilityLabel: string;
   readonly active?: boolean;
   readonly icon?: boolean;
+  readonly selectionIcon?: AppSymbolName;
   /** Lets the chip shrink inside a header title, truncating a long label. */
   readonly flexible?: boolean;
   readonly actions: MenuProps["actions"];
@@ -36,7 +38,7 @@ export function ListFilterMenu(props: {
         <Chip
           label={props.label}
           selected={props.active}
-          icon={props.icon ? "line.3.horizontal.decrease" : undefined}
+          icon={props.icon ? "line.3.horizontal.decrease" : props.selectionIcon}
           trailingIcon={props.icon ? undefined : "chevron.down"}
           flexible={props.flexible}
           glass

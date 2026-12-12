@@ -1,20 +1,36 @@
 import { canCreateProjectInEnvironment } from "@t3tools/client-runtime/operations/projects";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
+import type { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+
+// Keep a runtime-free copy here so unit tests of this module do not pull in react-native.
+const MACHINE_SYMBOLS = {
+  server: "server.rack",
+  cloud: "cloud",
+  linux: "terminal",
+  desktop: "desktopcomputer",
+  laptop: "laptopcomputer",
+  "mac-mini": "macmini",
+  "mac-studio": "macstudio",
+} as const satisfies typeof ENVIRONMENT_MACHINE_SYMBOLS;
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly icon?: (typeof ENVIRONMENT_MACHINE_SYMBOLS)[EnvironmentMachineKind];
   readonly displayUrl?: string;
   readonly connectionState?: WorkspaceEnvironment["connectionState"];
   readonly isPinned?: boolean;
 }
 
-export function homeListFilterEnvironments(environments: ReadonlyArray<WorkspaceEnvironment>) {
+export function homeListFilterEnvironments(
+  environments: ReadonlyArray<WorkspaceEnvironment>,
+  machineByEnvironmentId?: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>,
+) {
   return orderPinnedEnvironmentsFirst(
     Arr.sort(
       environments
@@ -22,6 +38,13 @@ export function homeListFilterEnvironments(environments: ReadonlyArray<Workspace
         .map((environment) => ({
           environmentId: environment.environmentId,
           label: environment.environmentLabel,
+          ...(machineByEnvironmentId
+            ? {
+                icon: MACHINE_SYMBOLS[
+                  machineByEnvironmentId.get(environment.environmentId) ?? "server"
+                ],
+              }
+            : {}),
           displayUrl: environment.displayUrl || undefined,
           connectionState: environment.connectionState,
           isPinned: environment.isPinned,
