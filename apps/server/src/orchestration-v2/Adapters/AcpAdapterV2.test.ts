@@ -5824,8 +5824,20 @@ describe("AcpAdapterV2", () => {
         Stream.runHead,
       );
       yield* harness.natives[0]!.notify("_test/exit", {});
-      const [exited] = yield* harness.terminals(1);
-      assert.equal(exited?.status, "failed");
+      const ending = yield* harness.runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      const exited = ending.at(-1);
+      if (exited?.type !== "turn.terminal") throw new Error("Expected a turn terminal");
+      assert.equal(exited.status, "failed");
+      // Nothing can answer the approval now, so it ends with the turn.
+      assert.deepEqual(
+        ending.flatMap((event) =>
+          event.type === "runtime_request.updated" ? [event.runtimeRequest.status] : [],
+        ),
+        ["cancelled"],
+      );
 
       // The replacement's silent prompt still times out.
       yield* harness.startTurn(2);
