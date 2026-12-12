@@ -1,5 +1,5 @@
 import type { buildPreviewAnnotationPayload } from "./annotator.ts";
-import { makeOpError, SHARED_HANDOVER_THREAD_ID } from "./engineShared.ts";
+import { isOriginAllowedByLists, makeOpError, SHARED_HANDOVER_THREAD_ID } from "./engineShared.ts";
 import type { HudHistoryEntry, HudUpdate } from "./hud.ts";
 import type { OwnedTabRecord, PendingOriginApprovalRecord } from "./types.ts";
 
@@ -81,6 +81,17 @@ export interface EngineTab {
   autoAllowOrigins: boolean;
   hudNonce: string;
   recentActions: HudHistoryEntry[];
+  handoffWaiter: {
+    readonly resolve: (outcome: "user-hand-back" | "auto-login-detected" | "cancelled") => void;
+  } | null;
+}
+
+interface PendingApproval<T> {
+  readonly tab: T;
+  readonly record: PendingOriginApprovalRecord;
+  readonly waiters: Array<(allowed: boolean) => void>;
+  readonly timer: ReturnType<typeof setTimeout>;
+  resolving: boolean;
 }
 
 // Tab ownership, grouping and the visible action history are independent of the browser driver.
@@ -88,7 +99,7 @@ export abstract class BrowserTabEngine<T extends EngineTab> {
   protected readonly callbacks: EngineCallbacks;
   protected readonly tabsByExternalId = new Map<string, T>();
   protected readonly tabsByChromeId = new Map<number, T>();
-  protected readonly approvals = new Map<string, PendingOriginApprovalRecord>();
+  private readonly approvals = new Map<string, PendingApproval<T>>();
   protected readonly activeTabByWindow = new Map<number, { current: number; previous?: number }>();
   protected platformOs = "linux";
   protected readonly refNamespace = crypto.randomUUID().slice(0, 6);
@@ -182,11 +193,112 @@ export abstract class BrowserTabEngine<T extends EngineTab> {
 
   listPendingApprovals(environmentId?: string): Array<PendingOriginApprovalRecord> {
     const out: Array<PendingOriginApprovalRecord> = [];
-    for (const approval of this.approvals.values()) {
-      if (environmentId && approval.environmentId !== environmentId) continue;
-      out.push(approval);
+    for (const { record } of this.approvals.values()) {
+      if (environmentId && record.environmentId !== environmentId) continue;
+      out.push(record);
     }
     return out;
+  }
+
+  protected isOriginAllowed(rt: T, origin: string): boolean {
+    const policy = this.callbacks.getEnvPolicy(rt.record.environmentId);
+    return isOriginAllowedByLists(
+      origin,
+      rt.autoAllowOrigins,
+      rt.record.allowedOrigins,
+      policy.allowedOrigins,
+    );
+  }
+
+  // Concurrent requests from the same tab share one prompt and one deadline.
+  protected requestOriginApproval(tab: T, origin: string, url: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      for (const pending of this.approvals.values()) {
+        if (pending.tab === tab && pending.record.origin === origin) {
+          pending.waiters.push(resolve);
+          return;
+        }
+      }
+      const { environmentId, threadId, externalTabId, chromeTabId } = tab.record;
+      const approvalId = `apr:${crypto.randomUUID().slice(0, 10)}`;
+      const record = {
+        approvalId,
+        environmentId,
+        threadId,
+        externalTabId,
+        chromeTabId,
+        origin,
+        url,
+        requestedAt: new Date().toISOString(),
+      };
+      const timer = setTimeout(() => {
+        this.finishApproval(approvalId, false);
+        this.callbacks.onStateChanged(environmentId);
+      }, 60_000);
+      this.approvals.set(approvalId, { tab, record, waiters: [resolve], timer, resolving: false });
+      this.callbacks.onStateChanged(environmentId);
+    });
+  }
+
+  private finishApproval(approvalId: string, allowed: boolean): void {
+    const pending = this.approvals.get(approvalId);
+    if (!pending) return;
+    this.approvals.delete(approvalId);
+    clearTimeout(pending.timer);
+    for (const resolve of pending.waiters) resolve(allowed);
+  }
+
+  protected cancelTabRequests(tab: T): void {
+    for (const [id, pending] of this.approvals) {
+      if (pending.tab === tab) this.finishApproval(id, false);
+    }
+    tab.handoffWaiter?.resolve("cancelled");
+    tab.handoffWaiter = null;
+  }
+
+  cancelPendingApprovals(environmentId: string): void {
+    const count = this.approvals.size;
+    for (const [id, { record }] of this.approvals) {
+      if (record.environmentId === environmentId) this.finishApproval(id, false);
+    }
+    if (count !== this.approvals.size) this.callbacks.onStateChanged(environmentId);
+  }
+
+  async resolveOriginApproval(
+    approvalId: string,
+    decision: "allow-thread" | "allow-always" | "deny",
+    environmentId?: string,
+  ): Promise<void> {
+    const pending = this.approvals.get(approvalId);
+    if (!pending || pending.resolving) return;
+    const { record, tab } = pending;
+    if (environmentId !== undefined && record.environmentId !== environmentId) return;
+    pending.resolving = true;
+    let allowed = false;
+    try {
+      if (decision !== "allow-thread" && decision !== "allow-always") return;
+      if (decision === "allow-always") {
+        await this.callbacks.addAlwaysAllowedOrigin(record.environmentId, record.origin);
+      }
+      // A close, timeout or disconnect may have retired this prompt while the policy was saved.
+      if (
+        this.approvals.get(approvalId) !== pending ||
+        this.tabsByChromeId.get(record.chromeTabId) !== tab
+      ) {
+        return;
+      }
+      if (!tab.record.allowedOrigins.includes(record.origin)) {
+        tab.record = {
+          ...tab.record,
+          allowedOrigins: [...tab.record.allowedOrigins, record.origin],
+        };
+        await this.persistOwnedTabs();
+      }
+      allowed = true;
+    } finally {
+      this.finishApproval(approvalId, allowed);
+      this.callbacks.onStateChanged(record.environmentId);
+    }
   }
 
   async restoreFromSession(): Promise<void> {

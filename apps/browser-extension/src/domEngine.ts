@@ -11,7 +11,6 @@ import {
   findTargetWindowId,
   focusCredentialFieldInPage,
   inspectAuthFormInPage,
-  isOriginAllowedByLists,
   makeOpError,
   MAX_SCREENSHOT_WIDTH,
   MAX_SNAPSHOT_CHARS,
@@ -55,10 +54,6 @@ interface DomTabRuntime extends EngineTab {
   queue: Promise<unknown>;
   navVersion: number;
   refs: Map<string, DomRefMeta>;
-  pendingApprovalWaiters: Map<string, { resolve: (allowed: boolean) => void; url: string }>;
-  handoffWaiter: {
-    readonly resolve: (outcome: "user-hand-back" | "auto-login-detected" | "cancelled") => void;
-  } | null;
 }
 
 const tabsUpdateRaw = (tabId: number, props: Record<string, unknown>): Promise<chrome.tabs.Tab> =>
@@ -1030,7 +1025,6 @@ export class DomEngine extends BrowserTabEngine<DomTabRuntime> {
       assignedGroupId: null,
       suppressGroupDetachUntilMs: 0,
       refs: new Map(),
-      pendingApprovalWaiters: new Map(),
       handoffWaiter: null,
       autoAllowOrigins: false,
       hudNonce: crypto.randomUUID(),
@@ -1106,16 +1100,7 @@ export class DomEngine extends BrowserTabEngine<DomTabRuntime> {
     const rt = this.tabsByChromeId.get(chromeTabId);
     if (!rt) return;
     this.stopScreencastTimers(rt);
-    for (const [approvalId, waiter] of rt.pendingApprovalWaiters) {
-      this.approvals.delete(approvalId);
-      waiter.resolve(false);
-    }
-    rt.pendingApprovalWaiters.clear();
-    if (rt.handoffWaiter) {
-      const waiter = rt.handoffWaiter;
-      rt.handoffWaiter = null;
-      waiter.resolve("cancelled");
-    }
+    this.cancelTabRequests(rt);
     this.forgetTab(rt);
     void this.persistOwnedTabs();
     this.callbacks.onStateChanged(rt.record.environmentId);
@@ -1369,16 +1354,7 @@ export class DomEngine extends BrowserTabEngine<DomTabRuntime> {
 
   async releaseOwnedTab(rt: DomTabRuntime): Promise<void> {
     this.stopScreencastTimers(rt);
-    for (const [approvalId, waiter] of rt.pendingApprovalWaiters) {
-      this.approvals.delete(approvalId);
-      waiter.resolve(false);
-    }
-    rt.pendingApprovalWaiters.clear();
-    if (rt.handoffWaiter) {
-      const waiter = rt.handoffWaiter;
-      rt.handoffWaiter = null;
-      waiter.resolve("cancelled");
-    }
+    this.cancelTabRequests(rt);
     await this.removeHud(rt);
     this.forgetTab(rt);
     this.annotatorNonces.delete(rt.record.chromeTabId);
@@ -1398,16 +1374,7 @@ export class DomEngine extends BrowserTabEngine<DomTabRuntime> {
 
   async closeOwnedTab(rt: DomTabRuntime): Promise<void> {
     this.stopScreencastTimers(rt);
-    for (const [approvalId, waiter] of rt.pendingApprovalWaiters) {
-      this.approvals.delete(approvalId);
-      waiter.resolve(false);
-    }
-    rt.pendingApprovalWaiters.clear();
-    if (rt.handoffWaiter) {
-      const waiter = rt.handoffWaiter;
-      rt.handoffWaiter = null;
-      waiter.resolve("cancelled");
-    }
+    this.cancelTabRequests(rt);
     this.forgetTab(rt);
     this.annotatorNonces.delete(rt.record.chromeTabId);
     await syncTabLoopbackBlockRule(rt.record.chromeTabId, false);
@@ -1500,116 +1467,6 @@ export class DomEngine extends BrowserTabEngine<DomTabRuntime> {
     await this.persistOwnedTabs();
     this.callbacks.onStateChanged(input.environmentId);
     return runtime;
-  }
-
-  private isOriginAllowed(rt: DomTabRuntime, origin: string): boolean {
-    const policy = this.callbacks.getEnvPolicy(rt.record.environmentId);
-    return isOriginAllowedByLists(
-      origin,
-      rt.autoAllowOrigins,
-      rt.record.allowedOrigins,
-      policy.allowedOrigins,
-    );
-  }
-
-  private async requestOriginApproval(
-    rt: DomTabRuntime,
-    origin: string,
-    url: string,
-  ): Promise<boolean> {
-    const existing = Array.from(this.approvals.values()).find(
-      (item) =>
-        item.environmentId === rt.record.environmentId &&
-        item.chromeTabId === rt.record.chromeTabId &&
-        item.origin === origin,
-    );
-    const approvalId = existing?.approvalId ?? `apr:${crypto.randomUUID().slice(0, 10)}`;
-    if (!existing) {
-      this.approvals.set(approvalId, {
-        approvalId,
-        environmentId: rt.record.environmentId,
-        threadId: rt.record.threadId,
-        externalTabId: rt.record.externalTabId,
-        chromeTabId: rt.record.chromeTabId,
-        origin,
-        url,
-        requestedAt: new Date().toISOString(),
-      });
-      this.callbacks.onStateChanged(rt.record.environmentId);
-    }
-    return await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => {
-        rt.pendingApprovalWaiters.delete(approvalId);
-        this.approvals.delete(approvalId);
-        this.callbacks.onStateChanged(rt.record.environmentId);
-        resolve(false);
-      }, 60_000);
-      const prevWaiter = rt.pendingApprovalWaiters.get(approvalId);
-      rt.pendingApprovalWaiters.set(approvalId, {
-        url,
-        resolve: (allowed) => {
-          clearTimeout(timer);
-          prevWaiter?.resolve(allowed);
-          resolve(allowed);
-        },
-      });
-    });
-  }
-
-  cancelPendingApprovals(environmentId: string): void {
-    let changed = false;
-    for (const [approvalId, record] of this.approvals) {
-      if (record.environmentId !== environmentId) continue;
-      this.approvals.delete(approvalId);
-      changed = true;
-      const rt = this.tabsByChromeId.get(record.chromeTabId);
-      const waiter = rt?.pendingApprovalWaiters.get(approvalId);
-      if (waiter && rt) {
-        rt.pendingApprovalWaiters.delete(approvalId);
-        waiter.resolve(false);
-      }
-    }
-    if (changed) {
-      this.callbacks.onStateChanged(environmentId);
-    }
-  }
-
-  async resolveOriginApproval(
-    approvalId: string,
-    decision: "allow-thread" | "allow-always" | "deny",
-    environmentId?: string,
-  ): Promise<void> {
-    const record = this.approvals.get(approvalId);
-    if (!record) return;
-    if (environmentId !== undefined && record.environmentId !== environmentId) return;
-    this.approvals.delete(approvalId);
-    const rt = this.tabsByChromeId.get(record.chromeTabId);
-    const allowed = decision !== "deny";
-    if (allowed) {
-      if (decision === "allow-always") {
-        await this.callbacks.addAlwaysAllowedOrigin(record.environmentId, record.origin);
-      }
-      if (rt && !rt.record.allowedOrigins.includes(record.origin)) {
-        rt.record = {
-          ...rt.record,
-          allowedOrigins: [...rt.record.allowedOrigins, record.origin],
-        };
-        await this.persistOwnedTabs();
-      }
-    }
-    const waiter = rt?.pendingApprovalWaiters.get(approvalId);
-    if (waiter && rt) {
-      rt.pendingApprovalWaiters.delete(approvalId);
-      waiter.resolve(allowed);
-    }
-    this.callbacks.onStateChanged(record.environmentId);
-  }
-
-  async resolveApproval(
-    approvalId: string,
-    decision: "allow-thread" | "allow-always" | "deny",
-  ): Promise<void> {
-    await this.resolveOriginApproval(approvalId, decision);
   }
 
   async syncEnvFullAccess(environmentId: string, allowAllOrigins: boolean): Promise<void> {

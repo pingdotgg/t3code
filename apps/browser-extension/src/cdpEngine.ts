@@ -16,7 +16,6 @@ import {
   downscaleImageBase64,
   findTargetWindowId,
   FOCUS_CREDENTIAL_FIELD_EXPRESSION,
-  isOriginAllowedByLists,
   makeOpError,
   MAX_SCREENSHOT_WIDTH,
   MAX_SNAPSHOT_CHARS,
@@ -88,13 +87,6 @@ interface TabRuntime extends EngineTab {
     timestamp: string;
   }>;
   pendingRequests: Map<string, { url: string; method: string }>;
-  pendingApprovalWaiters: Map<
-    string,
-    { resolve: (allowed: boolean) => void; url: string; method?: string }
-  >;
-  handoffWaiter: {
-    readonly resolve: (outcome: "user-hand-back" | "auto-login-detected" | "cancelled") => void;
-  } | null;
 }
 
 const HIGHLIGHT_CONFIG = {
@@ -354,7 +346,6 @@ export class CdpEngine extends BrowserTabEngine<TabRuntime> {
       consoleEntries: [],
       networkEntries: [],
       pendingRequests: new Map(),
-      pendingApprovalWaiters: new Map(),
       handoffWaiter: null,
       autoAllowOrigins: false,
       hudNonce: crypto.randomUUID(),
@@ -519,26 +510,17 @@ export class CdpEngine extends BrowserTabEngine<TabRuntime> {
     return runtime.record;
   }
 
-  async releaseOwnedTab(rt: TabRuntime): Promise<void> {
+  private stopTabWork(rt: TabRuntime): void {
     if (rt.idleDetachTimer) clearTimeout(rt.idleDetachTimer);
     if (rt.overlayClearTimer) clearTimeout(rt.overlayClearTimer);
-    if (rt.screencastLeaseTimer) {
-      clearTimeout(rt.screencastLeaseTimer);
-      rt.screencastLeaseTimer = null;
-    }
     if (rt.screencastLeaseTimer) clearTimeout(rt.screencastLeaseTimer);
     rt.screencastLeaseTimer = null;
     rt.screencastEnabled = false;
-    for (const [approvalId, waiter] of rt.pendingApprovalWaiters) {
-      this.approvals.delete(approvalId);
-      waiter.resolve(false);
-    }
-    rt.pendingApprovalWaiters.clear();
-    if (rt.handoffWaiter) {
-      const waiter = rt.handoffWaiter;
-      rt.handoffWaiter = null;
-      waiter.resolve("cancelled");
-    }
+    this.cancelTabRequests(rt);
+  }
+
+  async releaseOwnedTab(rt: TabRuntime): Promise<void> {
+    this.stopTabWork(rt);
     if (rt.attached) {
       await sendCdp(rt.record.chromeTabId, "Overlay.hideHighlight").catch(() => {});
       await this.removeHud(rt);
@@ -748,116 +730,6 @@ export class CdpEngine extends BrowserTabEngine<TabRuntime> {
     }, IDLE_DETACH_MS);
   }
 
-  private isOriginAllowed(rt: TabRuntime, origin: string): boolean {
-    const policy = this.callbacks.getEnvPolicy(rt.record.environmentId);
-    return isOriginAllowedByLists(
-      origin,
-      rt.autoAllowOrigins,
-      rt.record.allowedOrigins,
-      policy.allowedOrigins,
-    );
-  }
-
-  private async requestOriginApproval(
-    rt: TabRuntime,
-    origin: string,
-    url: string,
-    method = "GET",
-  ): Promise<boolean> {
-    const existing = Array.from(this.approvals.values()).find(
-      (item) =>
-        item.environmentId === rt.record.environmentId &&
-        item.chromeTabId === rt.record.chromeTabId &&
-        item.origin === origin,
-    );
-    const approvalId = existing?.approvalId ?? `apr:${crypto.randomUUID().slice(0, 10)}`;
-    if (!existing) {
-      this.approvals.set(approvalId, {
-        approvalId,
-        environmentId: rt.record.environmentId,
-        threadId: rt.record.threadId,
-        externalTabId: rt.record.externalTabId,
-        chromeTabId: rt.record.chromeTabId,
-        origin,
-        url,
-        requestedAt: new Date().toISOString(),
-      });
-      this.callbacks.onStateChanged(rt.record.environmentId);
-    }
-    return await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => {
-        rt.pendingApprovalWaiters.delete(approvalId);
-        this.approvals.delete(approvalId);
-        this.callbacks.onStateChanged(rt.record.environmentId);
-        resolve(false);
-      }, 60_000);
-      const prevWaiter = rt.pendingApprovalWaiters.get(approvalId);
-      rt.pendingApprovalWaiters.set(approvalId, {
-        url,
-        method,
-        resolve: (allowed) => {
-          clearTimeout(timer);
-          prevWaiter?.resolve(allowed);
-          resolve(allowed);
-        },
-      });
-    });
-  }
-
-  cancelPendingApprovals(environmentId: string): void {
-    let changed = false;
-    for (const [approvalId, record] of this.approvals) {
-      if (record.environmentId !== environmentId) continue;
-      this.approvals.delete(approvalId);
-      changed = true;
-      const rt = this.tabsByChromeId.get(record.chromeTabId);
-      const waiter = rt?.pendingApprovalWaiters.get(approvalId);
-      if (waiter && rt) {
-        rt.pendingApprovalWaiters.delete(approvalId);
-        waiter.resolve(false);
-      }
-    }
-    if (changed) {
-      this.callbacks.onStateChanged(environmentId);
-    }
-  }
-
-  async resolveOriginApproval(
-    approvalId: string,
-    decision: "allow-thread" | "allow-always" | "deny",
-    environmentId?: string,
-  ): Promise<void> {
-    const record = this.approvals.get(approvalId);
-    if (!record) return;
-    if (environmentId !== undefined && record.environmentId !== environmentId) return;
-    this.approvals.delete(approvalId);
-    const rt = this.tabsByChromeId.get(record.chromeTabId);
-    const allowed = decision !== "deny";
-    if (allowed) {
-      if (decision === "allow-always") {
-        await this.callbacks.addAlwaysAllowedOrigin(record.environmentId, record.origin);
-      }
-      if (rt && !rt.record.allowedOrigins.includes(record.origin)) {
-        rt.record = {
-          ...rt.record,
-          allowedOrigins: [...rt.record.allowedOrigins, record.origin],
-        };
-        await this.persistOwnedTabs();
-      }
-    }
-    const waiter = rt?.pendingApprovalWaiters.get(approvalId);
-    if (waiter && rt) {
-      rt.pendingApprovalWaiters.delete(approvalId);
-      waiter.resolve(allowed);
-    } else if (allowed && rt && (!waiter || waiter.method === "GET")) {
-      // Only replay idempotent GET navigations triggered outside navigate(); never convert POST to GET.
-      void this.ensureAttached(rt)
-        .then(() => sendCdp(rt.record.chromeTabId, "Page.navigate", { url: record.url }))
-        .catch(() => {});
-    }
-    this.callbacks.onStateChanged(record.environmentId);
-  }
-
   async syncEnvFullAccess(environmentId: string, allowAllOrigins: boolean): Promise<void> {
     for (const rt of this.tabsByExternalId.values()) {
       if (rt.record.environmentId !== environmentId) continue;
@@ -964,25 +836,7 @@ export class CdpEngine extends BrowserTabEngine<TabRuntime> {
   }
 
   async closeOwnedTab(rt: TabRuntime): Promise<void> {
-    if (rt.idleDetachTimer) clearTimeout(rt.idleDetachTimer);
-    if (rt.overlayClearTimer) clearTimeout(rt.overlayClearTimer);
-    if (rt.screencastLeaseTimer) {
-      clearTimeout(rt.screencastLeaseTimer);
-      rt.screencastLeaseTimer = null;
-    }
-    if (rt.screencastLeaseTimer) clearTimeout(rt.screencastLeaseTimer);
-    rt.screencastLeaseTimer = null;
-    rt.screencastEnabled = false;
-    for (const [approvalId, waiter] of rt.pendingApprovalWaiters) {
-      this.approvals.delete(approvalId);
-      waiter.resolve(false);
-    }
-    rt.pendingApprovalWaiters.clear();
-    if (rt.handoffWaiter) {
-      const waiter = rt.handoffWaiter;
-      rt.handoffWaiter = null;
-      waiter.resolve("cancelled");
-    }
+    this.stopTabWork(rt);
     if (rt.attached) {
       rt.attached = false;
       rt.hudWorldId = null;
@@ -1009,24 +863,8 @@ export class CdpEngine extends BrowserTabEngine<TabRuntime> {
   handleChromeTabRemoved(chromeTabId: number): void {
     const rt = this.tabsByChromeId.get(chromeTabId);
     if (!rt) return;
-    if (rt.idleDetachTimer) clearTimeout(rt.idleDetachTimer);
-    if (rt.overlayClearTimer) clearTimeout(rt.overlayClearTimer);
-    if (rt.screencastLeaseTimer) {
-      clearTimeout(rt.screencastLeaseTimer);
-      rt.screencastLeaseTimer = null;
-    }
+    this.stopTabWork(rt);
     rt.attached = false;
-    rt.screencastEnabled = false;
-    for (const [approvalId, waiter] of rt.pendingApprovalWaiters) {
-      this.approvals.delete(approvalId);
-      waiter.resolve(false);
-    }
-    rt.pendingApprovalWaiters.clear();
-    if (rt.handoffWaiter) {
-      const waiter = rt.handoffWaiter;
-      rt.handoffWaiter = null;
-      waiter.resolve("cancelled");
-    }
     void syncTabLoopbackBlockRule(chromeTabId, false);
     this.forgetTab(rt);
     void this.persistOwnedTabs();
@@ -1219,7 +1057,7 @@ export class CdpEngine extends BrowserTabEngine<TabRuntime> {
 
     if (method === "Fetch.requestPaused") {
       const requestId = params["requestId"] as string | undefined;
-      const req = params["request"] as { url?: string; method?: string } | undefined;
+      const req = params["request"] as { url?: string } | undefined;
       const frameId = params["frameId"] as string | undefined;
       if (!requestId) return;
       // Never block user browsing while paused, and never gate embedded subframes (Stripe, OAuth, YouTube).
@@ -1247,7 +1085,7 @@ export class CdpEngine extends BrowserTabEngine<TabRuntime> {
           requestId,
           errorReason: "BlockedByClient",
         }).catch(() => {});
-        void this.requestOriginApproval(rt, parsed.origin, url, req?.method ?? "GET");
+        void this.requestOriginApproval(rt, parsed.origin, url);
         return;
       }
       void sendCdp(rt.record.chromeTabId, "Fetch.continueRequest", { requestId }).catch(() => {});
