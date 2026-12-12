@@ -561,6 +561,9 @@ export default function PdfViewer(props: {
           ? pageLeft(width) + (point.left * width) / anchor.width - point.x
           : node.scrollLeft,
       });
+      // A parent re-render from onViewChange can land before the scroll event; without this it reads
+      // the old width as a resize and moves back to the old top.
+      setScrolled({ top: node.scrollTop, width, pdf });
     } else if (resized) node.scrollTo({ top: scrollTop });
     saveView(node, anchor !== null);
   });
