@@ -12,7 +12,7 @@ import {
   type ThreadHandoffProjectChoice,
   type TurnItemId,
 } from "@t3tools/contracts";
-import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
+import { repositoryCloneUrl } from "@t3tools/shared/cloneUrl";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -58,11 +58,7 @@ export function useHandoffProject(
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
     ) ?? (matches.length === 1 ? matches[0] : undefined);
-  const remoteUrl = withoutRemoteUrlCredentials(
-    source?.repositoryIdentity?.origin?.remoteUrl ??
-      source?.repositoryIdentity?.locator.remoteUrl ??
-      "",
-  );
+  const remoteUrl = repositoryCloneUrl(source?.repositoryIdentity);
 
   return {
     projectId: project?.id,
