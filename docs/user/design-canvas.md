@@ -12,15 +12,18 @@ A one-off chart or diagram still appears in the reply as a [visual reply](./html
 ## Work on boards
 
 - **Pan and zoom**: drag the empty canvas, scroll, or pinch. The buttons in the corner zoom and fit every board.
-- **Move a board**: drag its title.
+- **Move a board**: drag its title. Boards snap to align with nearby boards and keep a gap between them so they do not overlap.
+- **Tidy up**: select **Tidy up** in the bottom-right corner to arrange every board into neat, non-overlapping rows.
 - **Retype text**: double-click a heading, paragraph or button label, type, and press `Enter`. `Esc` cancels. Only an element that holds just text can be retyped; ask the agent for anything else.
 - **Comment**: click an element and write what should change. **Add to message** puts the comment in the composer, tied to that element, so you can collect several before you send them.
-- **Download or delete**: hover a board's title. Downloads are the board's own HTML file. Deleting asks first and cannot be undone, but the agent can draw the board again.
+- **Download, copy or delete**: hover a board's title. Open the image menu to save the board as a PNG or copy it to the clipboard, or use the HTML button to download the board's own HTML file. Deleting asks first and cannot be undone, but the agent can draw the board again.
+- **Full screen**: hover a board's title and choose **Full screen** to view it scaled to the window. Use the header buttons or `←`/`→` to move between boards, save or copy a PNG, and keep retyping text or commenting as on the canvas. Press `Esc` to close and return to the canvas as you left it.
 
 If the agent changes a board while you retype its text, your edit is refused with **Text not saved** and the board reloads with the agent's version.
 
 ## Limits
 
 - Boards are static HTML and CSS. Scripts do not run, and images must be `https` or `data:` URLs.
+- Exported PNG images render with system fonts and inline remote images when the host allows cross-origin access; remote images that block cross-origin loading can be missing from an exported image on the web.
 - Each thread has its own canvas. Forking a thread, rolling it back or moving it to another environment leaves the canvas where it was. Deleting the thread deletes its canvas.
 - On mobile, `/design` also asks the agent to draw on the canvas, and the paintbrush button in a thread's header opens its boards once it has some. Tap a board to see it alone and pinch to zoom. Moving, retyping and commenting are only on web and desktop.

@@ -12,6 +12,7 @@ import {
   type DesignThreadInput,
   type ThreadId,
 } from "@t3tools/contracts";
+import { MIN_BOARD_GAP, resolveBoardPosition } from "@t3tools/shared/designLayout";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -24,8 +25,6 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { boardContentSecurityPolicy, replaceElementText, serveBoard } from "./designHtml.ts";
 import * as DesignStore from "./DesignStore.ts";
-
-const BOARD_GAP = 80;
 
 type Change =
   | { readonly type: "upsert"; readonly board: DesignBoard }
@@ -106,7 +105,7 @@ const rightOf = (boards: ReadonlyArray<DesignBoard>) =>
   boards.length === 0
     ? { x: 0, y: 0 }
     : {
-        x: Math.max(...boards.map((board) => board.x + board.width)) + BOARD_GAP,
+        x: Math.max(...boards.map((board) => board.x + board.width)) + MIN_BOARD_GAP,
         y: Math.min(...boards.map((board) => board.y)),
       };
 
@@ -227,14 +226,25 @@ const make = Effect.gen(function* () {
           if (input.baseRevision !== existing.revision) {
             return yield* staleRevision(existing, input.baseRevision);
           }
+          const others = boards.filter((board) => board.id !== existing.id);
+          const position = resolveBoardPosition(
+            {
+              x: input.x ?? existing.x,
+              y: input.y ?? existing.y,
+              width: input.width,
+              height: input.height,
+            },
+            others,
+            MIN_BOARD_GAP,
+          );
           return yield* save({
             board: {
               ...existing,
               title: input.title,
               width: input.width,
               height: input.height,
-              x: input.x ?? existing.x,
-              y: input.y ?? existing.y,
+              x: position.x,
+              y: position.y,
               revision: existing.revision + 1,
               updatedAt: now,
             },
@@ -247,13 +257,23 @@ const make = Effect.gen(function* () {
           });
         }
         const place = rightOf(boards);
+        const position = resolveBoardPosition(
+          {
+            x: input.x ?? place.x,
+            y: input.y ?? place.y,
+            width: input.width,
+            height: input.height,
+          },
+          boards,
+          MIN_BOARD_GAP,
+        );
         return yield* save({
           board: {
             id: input.boardId ?? freeBoardId(input.title, boards),
             threadId: input.threadId,
             title: input.title,
-            x: input.x ?? place.x,
-            y: input.y ?? place.y,
+            x: position.x,
+            y: position.y,
             width: input.width,
             height: input.height,
             revision: 1,
@@ -295,9 +315,22 @@ const make = Effect.gen(function* () {
       return yield* writes.withPermits(1)(
         Effect.gen(function* () {
           const stored = yield* load(input.threadId, input.boardId);
+          const others = (yield* store.listThread(input.threadId)).filter(
+            (board) => board.id !== stored.board.id,
+          );
+          const position = resolveBoardPosition(
+            {
+              x: input.x,
+              y: input.y,
+              width: stored.board.width,
+              height: stored.board.height,
+            },
+            others,
+            MIN_BOARD_GAP,
+          );
           return yield* save({
             ...stored,
-            board: { ...stored.board, x: input.x, y: input.y, updatedAt: yield* nowIso },
+            board: { ...stored.board, x: position.x, y: position.y, updatedAt: yield* nowIso },
           });
         }),
       );

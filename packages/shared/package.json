@@ -747,6 +747,10 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./designLayout": {
+      "types": "./src/designLayout.ts",
+      "import": "./src/designLayout.ts"
     }
   },
   "scripts": {
