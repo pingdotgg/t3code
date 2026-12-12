@@ -5723,6 +5723,9 @@ function isClaudeConversationNotFoundResult(message: SDKMessage): boolean {
   );
 }
 
+const CLAUDE_USAGE_LIMIT_MESSAGE =
+  "Claude usage limit reached. Send the message again once the limit resets.";
+
 // A session-task lifecycle result: it can precede a wake's real turn and ends no turn.
 function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
   return (
@@ -5732,6 +5735,26 @@ function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
     message.num_turns === 0 &&
     message.result.length === 0 &&
     terminalStatusFromResult(message) === "completed"
+  );
+}
+
+function isClaudeRateLimitOverageAllowed(info: SDKRateLimitInfo): boolean {
+  return (
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true
+  );
+}
+
+// An allowed rate_limit_event ends any usage limit the session remembers.
+function isClaudeRateLimitAllowedEvent(message: SDKMessage): boolean {
+  if (message.type !== "rate_limit_event" || !message.rate_limit_info) return false;
+  const info = message.rate_limit_info;
+  return (
+    info.status === "allowed" ||
+    info.status === "allowed_warning" ||
+    isClaudeRateLimitOverageAllowed(info)
   );
 }
 
@@ -6254,6 +6277,8 @@ interface ClaudeLiveQueryContext {
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
   transcriptPath: string | undefined;
+  // The CLI sends an unchanged rejection once, so a later wake turn cannot see it on its own.
+  usageLimitResetAt: string | null;
 }
 
 interface ActiveClaudeToolCall {
@@ -12530,6 +12555,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 checkedAt: DateTime.formatIso(now),
               });
             }
+            const allowed = isClaudeRateLimitAllowedEvent(message);
+            // Clear on arrival: an idle frame may be dropped behind a retired wake latch.
+            if (allowed) liveQuery.usageLimitResetAt = null;
             const context = yield* Ref.get(activeTurn);
             if (context === null) {
               yield* bufferWakeMessage({
@@ -12539,12 +12567,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               return;
             }
-            const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
-            const blocked = rateLimitInfo.status === "rejected" && !overageAllowed;
+            const blocked =
+              rateLimitInfo.status === "rejected" &&
+              !isClaudeRateLimitOverageAllowed(rateLimitInfo);
             const limitType = rateLimitInfo.rateLimitType ?? "unknown";
             if (blocked) {
               context.rejectedRateLimitTypes.add(limitType);
@@ -12552,11 +12577,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 limitType,
                 claudeUsageLimitResetAt(rateLimitInfo.resetsAt),
               );
-            } else if (
-              rateLimitInfo.status === "allowed" ||
-              rateLimitInfo.status === "allowed_warning" ||
-              overageAllowed
-            ) {
+            } else if (allowed) {
               context.rejectedRateLimitTypes.delete(limitType);
               context.rateLimitResetTimes.delete(limitType);
             }
@@ -12655,6 +12676,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 });
               }
             } else {
+              // A model turn ran, so the limit lifted; a retired wake may drop this result unread.
+              if (
+                message.type === "result" &&
+                message.subtype === "success" &&
+                message.num_turns > 0 &&
+                message.local_command === undefined &&
+                !message.is_error &&
+                terminalStatusFromResult(message) === "completed"
+              ) {
+                liveQuery.usageLimitResetAt = null;
+              }
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
                 message,
@@ -14052,13 +14084,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const failureHint = permissionDenied
               ? message.result
               : (context.authenticationFailureMessage ??
-                (usageLimited
-                  ? "Claude usage limit reached. Send the message again once the limit resets."
-                  : rewrittenVersionError));
+                (usageLimited ? CLAUDE_USAGE_LIMIT_MESSAGE : rewrittenVersionError));
             // Usage-limited /compact reports success; fail it so queued messages wait for the limit to clear.
             const limitedCompaction =
               usageLimited && message.subtype === "success" && message.local_command === "compact"
                 ? context.compactionFailure
+                : null;
+            // A wake while the limit holds ends with an empty success that never reached the model.
+            // Use the run's own time: recovery only arms a reset still ahead of the run.
+            const limitedWakeResetAt =
+              !interrupted &&
+              !usageLimited &&
+              isClaudeProviderContinuationTurn(context.input) &&
+              isClaudeEmptyTaskNotificationSuccess(message) &&
+              liveQuery.usageLimitResetAt !== null &&
+              Date.parse(liveQuery.usageLimitResetAt) > DateTime.toEpochMillis(completedAt)
+                ? liveQuery.usageLimitResetAt
                 : null;
             const resultFailure = interrupted
               ? null
@@ -14068,12 +14109,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     message: limitedCompaction.message ?? failureHint,
                     code: "compaction_failed",
                   })
-                : providerFailureFromResult(
-                    message,
-                    bufferedResultArrivals.get(message) ?? completedAt,
-                    failureHint,
-                    usageLimited,
-                  );
+                : limitedWakeResetAt !== null
+                  ? makeProviderFailure({
+                      class: "usage_limit",
+                      message: CLAUDE_USAGE_LIMIT_MESSAGE,
+                      code: "usage_limit_wake",
+                      retryable: true,
+                      resetAt: limitedWakeResetAt,
+                    })
+                  : providerFailureFromResult(
+                      message,
+                      bufferedResultArrivals.get(message) ?? completedAt,
+                      failureHint,
+                      usageLimited,
+                    );
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
             // An untyped rejection without a reset is the gateway's own 429; its text names the reset.
@@ -14102,9 +14151,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : resultFailure;
             const status = interrupted
               ? "interrupted"
-              : limitedCompaction !== null
+              : limitedCompaction !== null || limitedWakeResetAt !== null
                 ? "failed"
                 : terminalStatusFromResult(message, failureHint);
+            if (terminalFailure?.class === "usage_limit") {
+              liveQuery.usageLimitResetAt = terminalFailure.resetAt ?? null;
+            } else if (message.num_turns > 0) {
+              liveQuery.usageLimitResetAt = null;
+            }
             // Claude answers a steer it has not read yet as the next native turn, which echoes
             // the steer. A result without echoes cannot prove that turn will come.
             if (
@@ -15557,6 +15611,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
+            usageLimitResetAt: null,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
@@ -16173,6 +16228,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }
                 if (lastResult !== undefined && !emptyTurnBeforeNextTurn) {
                   yield* handleSdkMessage({ query: querySession.query, message: lastResult });
+                  // Results replay last, so the rate-limit frame that arrived after this one still wins.
+                  const laterRateLimit = drained
+                    .slice(drained.indexOf(lastResult) + 1)
+                    .findLast((entry) => entry.type === "rate_limit_event");
+                  if (
+                    laterRateLimit !== undefined &&
+                    isClaudeRateLimitAllowedEvent(laterRateLimit)
+                  ) {
+                    querySession.usageLimitResetAt = null;
+                  }
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                   return;
                 }
