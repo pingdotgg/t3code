@@ -66,6 +66,8 @@ export class DesktopTelemetryPublisher extends Context.Service<
     readonly latest: Effect.Effect<Option.Option<DesktopHostTelemetrySnapshot>>;
     readonly changes: Stream.Stream<DesktopHostTelemetrySnapshot>;
     readonly encoded: Stream.Stream<Uint8Array>;
+    /** Update reports alone, encoded one per string, for a backend without a control fd (WSL). */
+    readonly encodedUpdateReports: Stream.Stream<string>;
     readonly handleControlForSource: (
       sourceId: string,
       message: DesktopTelemetryControlMessage,
@@ -423,6 +425,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
     latest: Ref.get(latest),
     changes: Stream.fromPubSub(changes),
     encoded,
+    encodedUpdateReports: updateReports.pipe(Stream.map((report) => encodeMessage(report))),
     handleControlForSource,
     removeControlSource,
     publishUpdateReport,

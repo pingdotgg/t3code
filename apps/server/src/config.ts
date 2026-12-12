@@ -123,6 +123,11 @@ export class ServerConfig extends Context.Service<
 export const sampleRoutineSpans = (config: ServerConfig["Service"]) =>
   config.traceTimingEnabled && LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info");
 
+/** A control fd, or for a backend that cannot inherit one (WSL), the control socket a launch secret guards. */
+export const hasDesktopControlChannel = (config: ServerConfig["Service"]) =>
+  config.mode === "desktop" &&
+  (config.desktopTelemetryControlFd !== undefined || config.desktopReadinessSecret !== undefined);
+
 export const make = (config: ServerConfig["Service"]) => ServerConfig.of(config);
 
 export const otlpResource = (

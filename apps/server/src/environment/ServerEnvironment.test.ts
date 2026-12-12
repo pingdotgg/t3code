@@ -127,11 +127,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
-    { desktopAppUpdate: false, advertised: undefined },
-    { desktopAppUpdate: true, advertised: true },
+    { desktopAppUpdate: false, channel: { desktopTelemetryControlFd: 5 }, advertised: undefined },
+    { desktopAppUpdate: true, channel: { desktopTelemetryControlFd: 5 }, advertised: true },
+    // WSL backends cannot inherit a control fd and use the control socket instead.
+    { desktopAppUpdate: true, channel: { desktopReadinessSecret: "launch" }, advertised: true },
   ])(
-    "advertises desktop app updates only when the desktop can install them ($desktopAppUpdate)",
-    ({ desktopAppUpdate, advertised }) =>
+    "advertises desktop app updates only when the desktop can install them ($desktopAppUpdate, $channel)",
+    ({ desktopAppUpdate, channel, advertised }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -149,7 +151,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
                 ServerConfig.layer({
                   ...config,
                   mode: "desktop",
-                  desktopTelemetryControlFd: 5,
+                  ...channel,
                   desktopAppUpdate,
                 }),
               ),

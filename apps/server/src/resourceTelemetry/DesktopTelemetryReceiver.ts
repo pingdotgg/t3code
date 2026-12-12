@@ -31,6 +31,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Socket from "effect/socket/Socket";
 import * as Ndjson from "effect/encoding/Ndjson";
 
 import { eventVersion as messageVersion } from "./NativeTelemetryClient.ts";
@@ -146,9 +147,21 @@ export class DesktopTelemetryControlStalled extends Schema.TaggedError<DesktopTe
   }
 }
 
+export class DesktopControlSocketUnavailable extends Schema.TaggedError<DesktopControlSocketUnavailable>()(
+  "DesktopControlSocketUnavailable",
+  {
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "The desktop app is not connected to this server's control socket.";
+  }
+}
+
 export type DesktopTelemetryControlError =
   | DesktopTelemetryControlFailed
-  | DesktopTelemetryControlStalled;
+  | DesktopTelemetryControlStalled
+  | DesktopControlSocketUnavailable;
 
 export interface DesktopTelemetryReceiverHealth {
   readonly status: ResourceTelemetrySourceStatus;
@@ -213,6 +226,10 @@ export class DesktopTelemetryReceiver extends Context.Service<
       never,
       Scope.Scope
     >;
+    /** Carries update requests and reports for a desktop that could not pass a control fd (WSL). */
+    readonly serveDesktopControlSocket: (
+      socket: Socket.Socket,
+    ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/resourceTelemetry/DesktopTelemetryReceiver") {}
 
@@ -281,6 +298,9 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
 }
 
 const decodeMessage = Schema.decodeUnknownEffect(DesktopHostTelemetryMessage);
+const decodeMessageJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(DesktopHostTelemetryMessage),
+);
 const encodeControlMessage = Schema.encodeEffect(
   Schema.fromJsonString(DesktopTelemetryControlMessage),
 );
@@ -500,6 +520,68 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         );
       }),
     );
+  const publishUpdateReport = (report: DesktopUpdateStatusReport) =>
+    Ref.set(latestUpdateReport, Option.some(report)).pipe(
+      Effect.andThen(PubSub.publish(updateReportChanges, report)),
+      Effect.asVoid,
+    );
+
+  const controlSocket = yield* Ref.make(Option.none<Socket.Writer>());
+  // Only update traffic uses the socket: the rest of the protocol (shell environment, host power
+  // intervals, revealing files) describes the Windows host and must not cross into WSL.
+  const sendUpdateControlMessage = (
+    message: DesktopTelemetryControlMessage,
+  ): Effect.Effect<void, DesktopTelemetryControlError> =>
+    config.desktopTelemetryControlFd !== undefined
+      ? sendControlMessage(message)
+      : Effect.gen(function* () {
+          const writer = yield* Ref.get(controlSocket);
+          if (Option.isNone(writer)) return yield* new DesktopControlSocketUnavailable({});
+          const encoded = yield* encodeControlMessage(message).pipe(
+            Effect.mapError((cause) => new DesktopControlSocketUnavailable({ cause })),
+          );
+          yield* writer.value
+            .write(encoded)
+            .pipe(Effect.mapError((cause) => new DesktopControlSocketUnavailable({ cause })));
+        });
+
+  const serveDesktopControlSocket: DesktopTelemetryReceiver["Service"]["serveDesktopControlSocket"] =
+    Effect.fn("DesktopTelemetryReceiver.serveDesktopControlSocket")(
+      function* (socket) {
+        const writer = yield* socket.writer;
+        // A reconnecting desktop replaces its previous socket.
+        yield* Effect.acquireRelease(Ref.set(controlSocket, Option.some(writer)), () =>
+          Ref.update(controlSocket, (current) =>
+            Option.isSome(current) && current.value === writer ? Option.none() : current,
+          ),
+        );
+        const pull = yield* Socket.readerString(socket);
+        return yield* pull.pipe(
+          Effect.flatMap((frames) =>
+            Effect.forEach(
+              frames,
+              (frame) =>
+                decodeMessageJson(frame).pipe(
+                  Effect.flatMap((message) =>
+                    message.type === "desktopUpdateStatus"
+                      ? publishUpdateReport(message)
+                      : Effect.void,
+                  ),
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Ignored an invalid desktop control socket message", {
+                      cause: Cause.pretty(cause),
+                    }),
+                  ),
+                ),
+              { discard: true },
+            ),
+          ),
+          Effect.forever,
+        );
+      },
+      (effect) => Effect.ignore(effect),
+    );
+
   const setDiagnosticsDemand: DesktopTelemetryReceiver["Service"]["setDiagnosticsDemand"] = (
     enabled,
   ) =>
@@ -628,11 +710,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         }
 
         if (message.type === "desktopUpdateStatus") {
-          return recordContact.pipe(
-            Effect.andThen(Ref.set(latestUpdateReport, Option.some(message))),
-            Effect.andThen(PubSub.publish(updateReportChanges, message)),
-            Effect.asVoid,
-          );
+          return recordContact.pipe(Effect.andThen(publishUpdateReport(message)));
         }
 
         const sampledAt = DateTime.makeUnsafe(message.sampledAtUnixMs);
@@ -750,7 +828,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     ),
     requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(
       function (requestId, trackSwitch) {
-        return sendControlMessage({
+        return sendUpdateControlMessage({
           version: 1,
           type: "requestDesktopUpdate",
           requestId,
@@ -760,12 +838,12 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     ),
     commitDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.commitDesktopUpdate")(
       function (requestId) {
-        return sendControlMessage({ version: 1, type: "commitDesktopUpdate", requestId });
+        return sendUpdateControlMessage({ version: 1, type: "commitDesktopUpdate", requestId });
       },
     ),
     cancelDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.cancelDesktopUpdate")(
       function (requestId) {
-        return sendControlMessage({ version: 1, type: "cancelDesktopUpdate", requestId });
+        return sendUpdateControlMessage({ version: 1, type: "cancelDesktopUpdate", requestId });
       },
     ),
     revealItemInFolder: Effect.fn("DesktopTelemetryReceiver.revealItemInFolder")(function* (path) {
@@ -781,6 +859,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         changes: Stream.fromSubscription(subscription),
       };
     }),
+    serveDesktopControlSocket,
   });
 });
 
@@ -843,6 +922,11 @@ export const layerTest = (
           latest: Option.none<DesktopUpdateStatusReport>(),
           changes: Stream.empty,
         }),
+      serveDesktopControlSocket: Effect.fn("DesktopTelemetryReceiver.serveDesktopControlSocket")(
+        function () {
+          return Effect.void;
+        },
+      ),
       ...overrides,
     }),
   );
