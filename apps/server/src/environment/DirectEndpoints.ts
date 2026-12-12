@@ -221,6 +221,15 @@ export const make = Effect.gen(function* () {
       : endpoints;
   });
 
+  // The loopback address Serve proxies to, as the server publishes it at startup.
+  const serveTarget = {
+    host:
+      config.host && !isWildcardHost(config.host)
+        ? config.host.replace(/^\[|\]$/gu, "")
+        : "127.0.0.1",
+    port: config.port,
+  };
+
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
@@ -232,9 +241,11 @@ export const make = Effect.gen(function* () {
             magicDnsName,
             servePort: config.tailscaleServePort,
           });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-          );
+          return probeTailscaleHttpsEndpoint({
+            baseUrl: httpBaseUrl,
+            environmentId,
+            target: serveTarget,
+          }).pipe(Effect.map((reachable) => (reachable ? httpBaseUrl : null)));
         }),
         Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
         Effect.map(Option.flatMap(Option.fromNullishOr)),

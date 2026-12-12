@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
@@ -901,7 +901,13 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   return configured.published;
 });
 
-export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHttpsEndpoint")(
+/**
+ * What answers at a Serve URL: this server, something else, or nothing, when this machine cannot
+ * connect to it at all.
+ */
+export type TailscaleHttpsEndpointAnswer = "this-server" | "other" | "unreachable";
+
+export const checkTailscaleHttpsEndpoint = Effect.fn("tailscale.checkTailscaleHttpsEndpoint")(
   function* (input: {
     readonly baseUrl: string;
     readonly environmentId: string;
@@ -917,7 +923,44 @@ export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHt
       return yield* HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)(response);
     }).pipe(Effect.timeoutOption(input.timeout ?? TAILSCALE_PROBE_TIMEOUT));
 
-    return Option.isSome(descriptor) && descriptor.value.environmentId === input.environmentId;
+    return Option.isSome(descriptor) && descriptor.value.environmentId === input.environmentId
+      ? ("this-server" as const)
+      : ("other" as const);
   },
-  Effect.orElseSucceed(() => false),
+  Effect.catch((error) =>
+    Effect.succeed<TailscaleHttpsEndpointAnswer>(
+      HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError"
+        ? "unreachable"
+        : "other",
+    ),
+  ),
+);
+
+/**
+ * Whether the Serve URL `baseUrl` answers as `environmentId`. On macOS, the open-source
+ * `tailscaled` drops connections from its own machine to its Serve listener, so when this machine
+ * cannot connect at all, a root route for that host and port proxying to `target` answers instead.
+ */
+export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHttpsEndpoint")(
+  function* (input: {
+    readonly baseUrl: string;
+    readonly environmentId: string;
+    readonly target: { readonly host: string; readonly port: number };
+    readonly timeout?: Duration.Input;
+  }) {
+    const answer = yield* checkTailscaleHttpsEndpoint(input);
+    if (answer !== "unreachable") return answer === "this-server";
+    const url = new URL(input.baseUrl);
+    const servePort = Number(url.port || DEFAULT_TAILSCALE_SERVE_PORT);
+    const routes = yield* readTailscaleServeRoutesTo(input.target).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    return routes.some(
+      (route) =>
+        route.servePort === servePort &&
+        route.mount === "/" &&
+        route.ambiguous === undefined &&
+        route.host?.toLowerCase() === url.hostname.toLowerCase(),
+    );
+  },
 );

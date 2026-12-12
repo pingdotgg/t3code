@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -189,23 +190,41 @@ const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
 });
 
-const layerTailscaleUp = Layer.succeed(
-  ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() =>
-    Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
+// Answers `tailscale status` and `tailscale serve status`, each as JSON.
+const layerTailscaleServing = (serveStatus: object = {}) =>
+  Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make((command) => {
+      const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+      const stdout = args[0] === "serve" ? JSON.stringify(serveStatus) : TAILSCALE_STATUS_JSON;
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.make(new TextEncoder().encode(stdout)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    }),
+  );
+
+const layerTailscaleUp = layerTailscaleServing();
+
+// tailscaled on macOS closes a connection from its own machine to its Serve listener before TLS.
+const layerServeUnreachableFromSelf = Layer.succeed(
+  HttpClient.HttpClient,
+  HttpClient.make((request) =>
+    Effect.fail(
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({ request }),
       }),
     ),
   ),
@@ -406,6 +425,34 @@ describe("DirectEndpoints Tailscale Serve", () => {
 
         yield* Deferred.succeed(finishOlderResolveBridge, undefined);
         expect(yield* Fiber.join(olderResolve)).toEqual(expectedThird);
+      }),
+  );
+
+  effectIt.effect(
+    "advertises a Serve URL this machine cannot reach when its root route proxies to this server",
+    () =>
+      Effect.gen(function* () {
+        const resolveWith = (proxy: string) =>
+          Effect.gen(function* () {
+            return yield* (yield* DirectEndpoints.make).resolve();
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerServeConfig(),
+                NodeFileSystem.layer,
+                layerTailscaleServing({
+                  Web: { "bb-1.tail1234.ts.net:443": { Handlers: { "/": { Proxy: proxy } } } },
+                }),
+                layerServeUnreachableFromSelf,
+              ),
+            ),
+          );
+
+        expect(yield* resolveWith("http://127.0.0.1:3773")).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        // The route serves another app, so the URL is not this server's.
+        expect(yield* resolveWith("http://127.0.0.1:5173")).toEqual([]);
       }),
   );
 });
