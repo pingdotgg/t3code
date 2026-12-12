@@ -1026,7 +1026,10 @@ it.effect("a microphone that failed to open offers Record again, which records a
           start: () =>
             starts++ === 0
               ? Effect.fail(
-                  new ComposerApi.VoiceCaptureError({ stage: "microphone", cause: "denied" }),
+                  new ComposerApi.VoiceCaptureError({
+                    stage: "microphone",
+                    cause: { name: "NotAllowedError" },
+                  }),
                 )
               : Effect.void,
         },
@@ -1034,6 +1037,34 @@ it.effect("a microphone that failed to open offers Record again, which records a
     ),
   );
 });
+
+it.effect("a missing microphone says so and offers Voice settings, as apps/web (#53894)", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* play.expect(Locator.text("No mic found")).toExist();
+    yield* play.expect(HtmlLocator.role("status", { name: "No microphone found." })).toExist();
+    yield* play
+      .expect(HtmlLocator.role("link", { name: "Open voice settings" }))
+      .toHaveAttribute("href", "/settings/voice");
+    yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      composerLayers({
+        voice: {
+          start: () =>
+            Effect.fail(
+              new ComposerApi.VoiceCaptureError({
+                stage: "microphone",
+                cause: { name: "NotFoundError" },
+              }),
+            ),
+        },
+      }),
+    ),
+  ),
+);
 
 it.effect("a cloud choice records at once and transcribes with that provider", () => {
   const started: Array<ComposerApi.CloudVoiceTarget | null> = [];

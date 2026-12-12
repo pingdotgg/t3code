@@ -444,8 +444,18 @@ export const voiceErrorOf = (
         code: error.reason === undefined ? "start-failed" : null,
         recording,
       };
-    case "microphone":
-      return { message: error.message, code: "microphone-blocked", recording };
+    // apps/web's controller: only a refused permission is a blocked microphone.
+    case "microphone": {
+      const name =
+        typeof error.cause === "object" && error.cause !== null && "name" in error.cause
+          ? error.cause.name
+          : undefined;
+      return name === "NotAllowedError"
+        ? { message: error.message, code: "microphone-blocked", recording }
+        : name === "NotFoundError"
+          ? { message: msg("No microphone found."), code: "microphone-missing", recording }
+          : { message: msg("Could not start voice recording."), code: "start-failed", recording };
+    }
     case "record":
       return { message: error.message, code: "start-failed", recording };
     case "transcribe":

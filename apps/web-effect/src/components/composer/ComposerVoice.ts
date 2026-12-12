@@ -14,6 +14,7 @@ import {
   Button,
   buttonClass,
   Dialog,
+  LinkButton,
   LucideIcon,
   NativeSelect,
   Spinner,
@@ -28,6 +29,7 @@ import {
 } from "./composerState.ts";
 import { preferredMicrophone } from "../../domain/composer/microphones.ts";
 import { VoiceOwners } from "./voiceOwners.ts";
+import { AppRoute } from "../../routes.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -467,6 +469,8 @@ const voiceErrorLabel = (code: VoiceErrorCode | null, m: M) => {
   switch (code) {
     case "microphone-blocked":
       return m(msg("Mic blocked"));
+    case "microphone-missing":
+      return m(msg("No mic found"));
     case "start-failed":
       return m(msg("Couldn’t start"));
     case "language-unsupported":
@@ -502,8 +506,11 @@ export const VoiceErrorPill = <Msg = ComposerMessage>(
   const compact = options.size === "compact";
   const message = m(error.message);
   const dismissLabel = m(msg("Dismiss voice input error"));
-  const action =
-    error.code === "transcription-failed"
+  // apps/web's "settings" error action: a missing microphone is fixed in Voice settings.
+  const openSettings = error.code === "microphone-missing";
+  const action = openSettings
+    ? { label: m(msg("Open voice settings")), text: m(msg("Settings")) }
+    : error.code === "transcription-failed"
       ? {
           label: m(msg("Retry transcription")),
           text: m(msg({ context: "verb, retries transcription" })`Retry`),
@@ -550,12 +557,20 @@ export const VoiceErrorPill = <Msg = ComposerMessage>(
             h.span.class("truncate").children(voiceErrorLabel(error.code, m)),
           ),
       }),
-      Button(h, {
-        variant: "outline",
-        size: compact ? "xs-pill" : "sm-pill",
-        disabled: options.disabled,
-        onPress: options.onRetry,
-      })
+      (openSettings
+        ? LinkButton(h, {
+            variant: "outline",
+            size: compact ? "xs-pill" : "sm-pill",
+            href: AppRoute.print(AppRoute.SettingsSection({ params: { section: "voice" } })),
+            external: false,
+          }).on("click", () => options.onDismiss)
+        : Button(h, {
+            variant: "outline",
+            size: compact ? "xs-pill" : "sm-pill",
+            disabled: options.disabled,
+            onPress: options.onRetry,
+          })
+      )
         .attr("aria-label", action.label)
         .class("ms-auto shrink-0")
         .on("pointerdown", () => undefined, { preventDefault: "always" })

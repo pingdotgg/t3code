@@ -381,6 +381,7 @@ export type VoiceState = typeof VoiceState.Type;
 /** client-runtime's VoiceInputErrorCode values web-effect's dictation reports. */
 export const VoiceErrorCode = Schema.Literals([
   "microphone-blocked",
+  "microphone-missing",
   "start-failed",
   "language-unsupported",
   "unavailable",
