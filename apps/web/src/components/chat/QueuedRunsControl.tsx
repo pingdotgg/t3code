@@ -29,11 +29,11 @@ import {
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
+  ArrowDownIcon,
   ArrowUpIcon,
   GripVerticalIcon,
   CalendarClockIcon,
   ChevronDownIcon,
-  ChevronUpIcon,
   Clock3Icon,
   MessagesSquareIcon,
   PencilIcon,
@@ -438,7 +438,8 @@ export function QueuedRunsControl({
                 // Puts the grip's ink, not its padding, on the composer's text line.
                 className="-ms-2 sm:-ms-1.5"
                 aria-label={gt`Reorder queued message ${{ position: position + 1 }}`}
-                disabled={!canDrag}
+                disabled={moves.length === 0}
+                aria-disabled={!canDrag}
                 draggable={canDrag}
                 onDragStart={(event) => {
                   if (!canDrag || !item.runId) return;
@@ -469,35 +470,27 @@ export function QueuedRunsControl({
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
+                moveControls={moves.map(({ id, title, beforeRunId }) => (
+                  <SharedTooltipTrigger
+                    key={id}
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={title}
+                        disabled={busyRunId !== null || beforeRunId === undefined}
+                        onClick={() => {
+                          if (item.runId === null || beforeRunId === undefined) return;
+                          void move(item.runId, beforeRunId, id === "moveDown" && lastCollapsedRow);
+                        }}
+                      />
+                    }
+                    label={title}
+                  >
+                    {id === "moveUp" ? <ArrowUpIcon /> : <ArrowDownIcon />}
+                  </SharedTooltipTrigger>
+                ))}
               >
-                {moves.length > 0 ? (
-                  <span className="flex shrink-0 opacity-0 transition-opacity pointer-coarse:opacity-100 group-focus-within/queued:opacity-100 group-hover/queued:opacity-100">
-                    {moves.map(({ id, title, beforeRunId }) => (
-                      <SharedTooltipTrigger
-                        key={id}
-                        render={
-                          <Button
-                            size="icon-xs"
-                            variant="ghost-muted"
-                            aria-label={title}
-                            disabled={busyRunId !== null || beforeRunId === undefined}
-                            onClick={() => {
-                              if (item.runId === null || beforeRunId === undefined) return;
-                              void move(
-                                item.runId,
-                                beforeRunId,
-                                id === "moveDown" && lastCollapsedRow,
-                              );
-                            }}
-                          />
-                        }
-                        label={title}
-                      >
-                        {id === "moveUp" ? <ChevronUpIcon /> : <ChevronDownIcon />}
-                      </SharedTooltipTrigger>
-                    ))}
-                  </span>
-                ) : null}
                 {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
@@ -698,6 +691,7 @@ function QueuedMessage(props: {
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+  readonly moveControls: ReadonlyArray<ReactNode>;
   readonly children: ReactNode;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
@@ -835,6 +829,20 @@ function QueuedMessage(props: {
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-0.5 text-meta text-dim-foreground">
+        {props.moveControls.length > 0 ? (
+          <span
+            className={cn(
+              "flex shrink-0 transition-opacity",
+              !expanded && [
+                "pointer-fine:[@media(hover:hover)]:pointer-events-none pointer-fine:[@media(hover:hover)]:absolute pointer-fine:[@media(hover:hover)]:opacity-0",
+                "group-hover/queued:pointer-events-auto group-hover/queued:static group-hover/queued:opacity-100",
+                "group-focus-within/queued:pointer-events-auto group-focus-within/queued:static group-focus-within/queued:opacity-100",
+              ],
+            )}
+          >
+            {props.moveControls}
+          </span>
+        ) : null}
         {props.message ? (
           <span className="flex items-center gap-1">
             {attribution === "agent" &&
