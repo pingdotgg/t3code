@@ -27,7 +27,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  createSharedMathRenderingAtom,
+  editMathRendering,
   filterSharedServerPatch,
+  incomingMathRenderingPatch,
   splitSharedServerPatch,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
@@ -51,7 +54,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
-import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
+import {
+  environmentServerConfigsAtom,
+  primaryServerSettingsAtom,
+  serverEnvironment,
+} from "~/state/server";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
@@ -98,7 +105,15 @@ function getClientSettingsSnapshot(): ClientSettings {
 }
 
 function replaceClientSettingsSnapshot(settings: ClientSettings): void {
-  clientSettingsSnapshot = settings;
+  // Another tab's full snapshot or a queued patch can predate the last math edit.
+  const { mathRenderingEnabled, mathRenderingUpdatedAt } = clientSettingsSnapshot;
+  const newerMath = incomingMathRenderingPatch(
+    settings,
+    mathRenderingUpdatedAt === undefined
+      ? undefined
+      : { enabled: mathRenderingEnabled, updatedAt: mathRenderingUpdatedAt },
+  );
+  clientSettingsSnapshot = newerMath ? { ...settings, ...newerMath } : settings;
   emitClientSettingsChange();
 }
 
@@ -398,6 +413,22 @@ export function startModelPreferencesMigration(): () => void {
   migrateModelPreferences();
   return () => {
     for (const unsubscribe of unsubscribes) unsubscribe();
+  };
+}
+
+export function startMathRenderingSync(): () => void {
+  const shared = createSharedMathRenderingAtom(environmentServerConfigsAtom);
+  const adopt = () => {
+    if (!isClientSettingsHydrated()) return;
+    const patch = incomingMathRenderingPatch(getClientSettings(), appAtomRegistry.get(shared));
+    if (patch) void persistClientSettingsPatch(patch);
+  };
+  const unsubscribe = appAtomRegistry.subscribe(shared, adopt);
+  const unsubscribeHydration = subscribeClientSettingsHydration(adopt);
+  adopt();
+  return () => {
+    unsubscribe();
+    unsubscribeHydration();
   };
 }
 
@@ -800,6 +831,20 @@ export function useUpdateEnvironmentSettings(environmentId: EnvironmentId | null
 
 export function useUpdatePrimarySettings() {
   return useUpdateSettingsTarget(usePrimaryEnvironment()?.environmentId ?? null);
+}
+
+export function useUpdateMathRendering() {
+  // Appearance has no scope picker. Share explicit edits, never an incoming server update.
+  const update = useUpdateEnvironmentSettings(null);
+  const targets = useSharedSettingsSyncTargetIds(true);
+  return (enabled: boolean) => {
+    const { clientPatch, serverPatch } = editMathRendering(
+      getClientSettings(),
+      enabled,
+      Date.now(),
+    );
+    update(targets.length ? { ...clientPatch, ...serverPatch } : clientPatch);
+  };
 }
 
 export function updateClientSettings(patch: ClientSettingsPatch): Promise<void> {

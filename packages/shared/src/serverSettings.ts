@@ -6,6 +6,7 @@ import {
   defaultInstanceIdForDriver,
   globalIdleCompaction,
   type IdleCompactionMode,
+  type MathRenderingPreference,
   isProviderAvailable,
   isUnconfiguredDefaultInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
@@ -384,6 +385,18 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+// Two servers can receive the same edits in opposite orders. Break timestamp ties consistently.
+export function isNewerMathRendering(
+  incoming: MathRenderingPreference,
+  current: MathRenderingPreference | undefined,
+): boolean {
+  return (
+    !current ||
+    incoming.updatedAt > current.updatedAt ||
+    (incoming.updatedAt === current.updatedAt && current.enabled && !incoming.enabled)
+  );
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -392,6 +405,7 @@ export function applyServerSettingsPatch(
   const selectionPatch = patch.textGenerationModelSelection;
   const {
     migrateModelPreferences,
+    mathRendering,
     setModelFavorites,
     setModelsHidden,
     setProviderModelOrder,
@@ -506,6 +520,9 @@ export function applyServerSettingsPatch(
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
+    ...(mathRendering && isNewerMathRendering(mathRendering, current.mathRendering)
+      ? { mathRendering }
+      : {}),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined
