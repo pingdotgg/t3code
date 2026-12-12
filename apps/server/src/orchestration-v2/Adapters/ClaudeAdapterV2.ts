@@ -5387,6 +5387,26 @@ export function claudeApprovalPresentation(input: {
   };
 }
 
+/** Identifies the ask rule that forced a prompt, for remembering a session grant the CLI cannot keep. */
+function claudeAskRuleGrantKey(
+  toolName: string,
+  callbackOptions: Parameters<CanUseTool>[2],
+): string | undefined {
+  if (callbackOptions.suppressAlwaysAllowRule === true) return undefined;
+  const rule = callbackOptions.matchedAskRule;
+  if (rule !== undefined) {
+    return [toolName, rule.source, rule.toolName, rule.ruleContent ?? ""].join("\u0000");
+  }
+  // The CLI sends a plain ask-rule prompt as decision_reason_type "rule" without naming the rule,
+  // and the SDK forwards it undeclared in its types. Only an MCP tool's name identifies its rule;
+  // other tools' rules carry content (such as a Bash prefix) the grant cannot tell apart.
+  return toolName.startsWith("mcp__") &&
+    "decisionReasonType" in callbackOptions &&
+    callbackOptions.decisionReasonType === "rule"
+    ? `${toolName}\u0000rule`
+    : undefined;
+}
+
 export function permissionResultFromDecision(input: {
   readonly toolName: string;
   readonly decision: ProviderApprovalDecision;
@@ -7164,6 +7184,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           new Map<string, PendingClaudeRuntimeRequest>(),
         );
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
+        // Claude ranks a permissions.ask rule above the session allow rule a session approval
+        // returns, so T3 remembers whole-tool session grants per matched ask rule itself.
+        const askRuleSessionGrants = yield* Ref.make(new Set<string>());
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
           new Map<
@@ -14564,7 +14587,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          if (!requiresClaudeApproval(context)) {
+          const askRuleGrantKey = claudeAskRuleGrantKey(toolName, callbackOptions);
+          if (
+            !requiresClaudeApproval(context) ||
+            (askRuleGrantKey !== undefined &&
+              (yield* Ref.get(askRuleSessionGrants)).has(askRuleGrantKey))
+          ) {
             return {
               behavior: "allow",
               updatedInput: toolInput,
@@ -14660,7 +14688,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
 
-          return permissionResultFromDecision({
+          const result = permissionResultFromDecision({
             toolName,
             ...resolvedDecision,
             toolInput,
@@ -14670,6 +14698,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { suggestions: callbackOptions.suggestions }),
           });
+          if (
+            askRuleGrantKey !== undefined &&
+            result.behavior === "allow" &&
+            result.updatedPermissions?.some(
+              (update) =>
+                update.type === "addRules" &&
+                update.behavior === "allow" &&
+                update.rules.some(
+                  (rule) => rule.toolName === toolName && rule.ruleContent === undefined,
+                ),
+            ) === true
+          ) {
+            yield* Ref.update(askRuleSessionGrants, (current) =>
+              new Set(current).add(askRuleGrantKey),
+            );
+          }
+          return result;
         });
 
         const canUseTool: CanUseTool = (toolName, toolInput, callbackOptions) =>
