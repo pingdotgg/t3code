@@ -212,7 +212,7 @@ type TerminalTaskStatus = Extract<
 export interface OrchestratorMcpServiceShape {
   readonly capabilities: (
     scope: McpInvocationScope,
-    input?: OrchestratorMcpCapabilitiesInput,
+    input?: OrchestratorMcpCapabilitiesInput & { readonly projectId?: ProjectId },
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
@@ -3071,18 +3071,16 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
-      const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
+      const named = input.projectId ? yield* requireProject(input.projectId) : undefined;
+      const projectId = named?.id ?? parent?.thread.projectId;
+      const cwd = named?.workspaceRoot ?? (parent && (yield* parentWorkspaceCwd(parent)));
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const enabledForCaller = (provider: ServerProvider) =>
-        parent === undefined ||
-        resolveProjectProviderInstanceEnabled(
-          settings,
-          parent.thread.projectId,
-          provider.instanceId,
-        );
+        projectId === undefined ||
+        resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
       const cachedProviders = yield* loadProviders;
       // Periodic health checks need a client lease, so a headless or peer-driven host re-probes here.
       const unhealthy = cachedProviders.filter(
@@ -3105,7 +3103,9 @@ const make = Effect.gen(function* () {
           : machineProviders.filter(
               (provider) =>
                 provider.enabled &&
-                !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd),
+                // No thread keeps a named project's snapshot current; the registry skips a fresh one.
+                (named !== undefined ||
+                  !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)),
             );
       if (cwd !== undefined && unscanned.length > 0) {
         yield* Effect.forEach(unscanned, (provider) => scanWorkspace(provider.instanceId, cwd), {

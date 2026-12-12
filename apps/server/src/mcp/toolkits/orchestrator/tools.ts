@@ -38,6 +38,7 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
+  ProjectId,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
   TrimmedNonEmptyString,
@@ -90,6 +91,24 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const ProjectModelsTool = Tool.make("t3_project_models", {
+  description:
+    "List providers, models, and options for a project's threads, including models its own provider config adds. Short list. `search` finds others.",
+  parameters: Schema.Struct({
+    projectId: ProjectId,
+    search: OrchestratorMcpCapabilitiesInput.fields.search,
+  }),
+  success: OrchestratorMcpCapabilitiesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List a project's models")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  // A thread's agent lists its own project's models with `orchestrator_capabilities`.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
@@ -399,6 +418,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
+  ProjectModelsTool,
   DelegateTaskTool,
   TaskStatusTool,
   TaskCancelTool,
