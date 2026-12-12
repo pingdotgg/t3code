@@ -1443,4 +1443,43 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.assertClosed;
     }),
   );
+
+  it.effect.skipIf(windowsHost)(
+    "keeps text generation available in an isolated profile when global MCP or hooks exist",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ signedIn: true });
+        const configDir = h.path.join(h.profileDirectory, "config");
+        yield* h.fs.makeDirectory(configDir, { recursive: true });
+        yield* h.fs.writeFileString(
+          h.path.join(configDir, "mcp_config.json"),
+          '{"mcpServers":{"figma":{"serverUrl":"https://mcp.figma.com/mcp"}}}',
+        );
+        yield* h.fs.writeFileString(
+          h.path.join(configDir, "hooks.json"),
+          '{"default":{"PreInvocation":[{"command":"do-not-run"}]}}',
+        );
+
+        yield* h.refresh();
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.status).toBe("ready");
+        expect(snapshot.supportsTextGeneration).toBe(true);
+
+        const launchesBefore = h.launches.length;
+        yield* h.instance.textGeneration
+          .generateThreadTitle({
+            cwd: h.profileDirectory,
+            message: "Name this thread",
+            modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+          })
+          .pipe(Effect.ignore);
+
+        const textLaunch = h.launches.slice(launchesBefore).find((launch) => launch.agent);
+        expect(textLaunch).toBeDefined();
+        expect(textLaunch?.profileDirectory).toBeDefined();
+        expect(textLaunch?.profileDirectory).not.toBe(h.profileDirectory);
+        expect(yield* h.fs.exists(textLaunch!.profileDirectory!)).toBe(false);
+        yield* h.assertClosed;
+      }),
+  );
 });

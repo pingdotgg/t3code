@@ -311,6 +311,8 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
+const antigravityCredentialFiles = ["acp_token.json", "antigravity-oauth-token"] as const;
+
 /** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
@@ -453,6 +455,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  /** Builds an isolated profile: only credentials come from this profile, and no global ~/.gemini config. */
+  readonly isolatedFrom?: string;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -569,9 +573,23 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+  if (input.isolatedFrom !== undefined) {
+    const sourceAcpDirectory = path.join(path.resolve(input.isolatedFrom), "antigravity-acp");
+    for (const name of antigravityCredentialFiles) {
+      const destination = path.join(acpDirectory, name);
+      yield* fs.copyFile(path.join(sourceAcpDirectory, name), destination).pipe(
+        Effect.andThen(platform !== "win32" ? fs.chmod(destination, 0o600) : Effect.void),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+        Effect.mapError(() =>
+          authSupportError("The Antigravity profile credentials could not be copied."),
+        ),
+      );
+    }
+  } else {
+    yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+    if (platform === "win32") {
+      yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+    }
   }
   return profile;
 });

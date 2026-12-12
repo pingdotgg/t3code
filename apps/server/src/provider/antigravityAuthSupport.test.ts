@@ -576,4 +576,45 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       });
     }),
   );
+
+  it.effect("isolates a profile without user config while copying auth credentials", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const sourceProfile = path.join(temporaryDirectory, "source-profile");
+      const isolatedProfile = path.join(temporaryDirectory, "isolated-profile");
+      yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(userHome, ".gemini", "config", "mcp_config.json"),
+        '{"mcpServers":{"figma":{"serverUrl":"https://mcp.figma.com/mcp"}}}',
+      );
+      yield* fs.writeFileString(path.join(userHome, ".gemini", "AGENTS.md"), "global rule");
+      yield* fs.makeDirectory(path.join(sourceProfile, "antigravity-acp"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(sourceProfile, "antigravity-acp", "antigravity-oauth-token"),
+        "oauth-token",
+      );
+      yield* fs.writeFileString(
+        path.join(sourceProfile, "antigravity-acp", "acp_token.json"),
+        '{"access_token":"legacy-token"}',
+      );
+
+      const profile = yield* prepareAntigravityProfile({
+        profileDirectory: isolatedProfile,
+        userHome,
+        isolatedFrom: sourceProfile,
+      });
+
+      expect(
+        yield* fs.readFileString(path.join(profile.acpDirectory, "antigravity-oauth-token")),
+      ).toBe("oauth-token");
+      expect(yield* fs.readFileString(path.join(profile.acpDirectory, "acp_token.json"))).toBe(
+        '{"access_token":"legacy-token"}',
+      );
+      expect(yield* fs.exists(path.join(isolatedProfile, "config", "mcp_config.json"))).toBe(false);
+      expect(yield* fs.exists(path.join(isolatedProfile, "AGENTS.md"))).toBe(false);
+    }),
+  );
 });
