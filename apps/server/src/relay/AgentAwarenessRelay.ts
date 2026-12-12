@@ -185,6 +185,7 @@ function agentAwarenessPublishIdentity(
 }
 
 const CLEARED_PUBLISH_IDENTITY = agentAwarenessPublishIdentity(null);
+const MAX_PUBLISHED_TOMBSTONES = 512;
 
 // A published tombstone stays recorded so repeats are skipped, but it is not live state.
 function hasLivePublishedState(
@@ -457,26 +458,19 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
-  const MAX_PUBLISHED_TOMBSTONES = 512;
   const publishedStateByThread = new Map<ThreadId, string>();
+  // Cleared threads, oldest first. Forgetting one only costs a redundant tombstone later.
   const publishedTombstones = new Set<ThreadId>();
   const recordPublishedState = (threadId: ThreadId, identity: string) => {
     publishedStateByThread.set(threadId, identity);
-    if (identity === CLEARED_PUBLISH_IDENTITY) {
-      publishedTombstones.delete(threadId);
-      publishedTombstones.add(threadId);
-      if (publishedTombstones.size > MAX_PUBLISHED_TOMBSTONES) {
-        const oldest = publishedTombstones.values().next().value;
-        if (oldest !== undefined) {
-          publishedTombstones.delete(oldest);
-          if (publishedStateByThread.get(oldest) === CLEARED_PUBLISH_IDENTITY) {
-            publishedStateByThread.delete(oldest);
-          }
-        }
-      }
-    } else {
-      publishedTombstones.delete(threadId);
-    }
+    publishedTombstones.delete(threadId);
+    if (identity !== CLEARED_PUBLISH_IDENTITY) return;
+    publishedTombstones.add(threadId);
+    if (publishedTombstones.size <= MAX_PUBLISHED_TOMBSTONES) return;
+    const [oldest] = publishedTombstones;
+    if (oldest === undefined) return;
+    publishedTombstones.delete(oldest);
+    publishedStateByThread.delete(oldest);
   };
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
@@ -586,7 +580,6 @@ export const make = Effect.gen(function* () {
     heldCompletions.clear();
     heartbeatDueByWorkingThread.clear();
     publishedWaitByThread.clear();
-    childAlertByThread.clear();
     publishedStateByThread.clear();
     publishedTombstones.clear();
   });
@@ -828,7 +821,7 @@ export const make = Effect.gen(function* () {
     }).pipe(withRelayClientTracing);
     if (state !== null && childRequestId !== undefined) {
       childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
-    } else if (state === null || pendingSubagentRequest === null) {
+    } else if (pendingSubagentRequest === null) {
       childAlertByThread.delete(threadId);
     }
     publishConfirmDeadlines.delete(threadId);
