@@ -352,6 +352,7 @@ const make = Effect.gen(function* () {
         return yield* new AuthMcpRegistrationError({
           error: "invalid_client_metadata",
           error_description: linksDisabled,
+          t3_reason: "linked_environments_off",
         });
       }
       const clientId = yield* signClientId(name, redirectUris, peerLink);

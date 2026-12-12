@@ -603,6 +603,7 @@ export class AuthMcpRegistrationError extends Schema.Error<AuthMcpRegistrationEr
   {
     error: Schema.Literals(["invalid_client_metadata", "invalid_redirect_uri"]),
     error_description: Schema.String,
+    t3_reason: Schema.optionalKey(Schema.Literal("linked_environments_off")),
   },
   { httpApiStatus: 400 },
 ) {

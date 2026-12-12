@@ -1,5 +1,9 @@
 import { NodeHttpServer } from "@effect/platform-node";
-import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  type ExecutionEnvironmentDescriptor,
+  managedPolicyDeniedMessage,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -75,8 +79,16 @@ const probeHandlers = McpToolAccess.toLayer(ProbeToolkit, {
   ),
 });
 
-const serveB = (descriptor: ExecutionEnvironmentDescriptor) =>
-  servePeer(descriptor, McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers));
+const serveB = (
+  descriptor: ExecutionEnvironmentDescriptor,
+  settings = ServerSettings.layerTest(),
+) =>
+  servePeer(
+    descriptor,
+    McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
+    Layer.empty,
+    settings,
+  );
 
 /** Environment A, which links to B. */
 const makeA = (
@@ -200,6 +212,29 @@ it.effect("the peer names a linked environment by its current name after it is r
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a peer whose policy disables linked environments fails with reason disabled", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const policy = {
+        organization: "Example Corp",
+        lockedSettings: [],
+        limits: { linkedEnvironments: false },
+      };
+      const b = yield* serveB(box, ServerSettings.layerTest({}, policy));
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      const refusedThere = yield* a.links
+        .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+        .pipe(Effect.flip);
+      expect(refusedThere).toMatchObject({
+        reason: "disabled",
+        message: managedPolicyDeniedMessage(policy.organization, "linked environments"),
+      });
+      expect(yield* linkedSessions(b)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 /** A bare HTTP server on a socket of its own, answering with `handle`. */
 const serveRaw = <E, R>(
   handle: (
@@ -254,6 +289,42 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
         .pipe(Effect.flip);
       expect(yield* Ref.get(received)).toEqual([]);
       expect(yield* a.links.list).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a peer from before the structured reason still reads as Linked environments off", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const legacy =
+        'Linked environments is off on that machine. Turn it on in its Settings → Labs, or without a desktop, set "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).';
+      const front = yield* serveRaw((request) =>
+        request.url.startsWith("/.well-known/t3/environment")
+          ? HttpClient.get(`${b.url}${request.url}`).pipe(
+              Effect.flatMap((response) => response.text),
+              Effect.map((body) =>
+                HttpServerResponse.text(body, { contentType: "application/json" }),
+              ),
+              Effect.provide(FetchHttpClient.layer),
+              Effect.orDie,
+            )
+          : Effect.succeed(
+              HttpServerResponse.jsonUnsafe(
+                request.url.startsWith("/oauth/mcp/register")
+                  ? { error: "invalid_client_metadata", error_description: legacy }
+                  : { error: "invalid_redirect_uri", error_description: "Nope." },
+                { status: 400 },
+              ),
+            ),
+      );
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      expect(
+        yield* a.links
+          .link({ url: front, pairingCode: pairing.credential, access: "auto" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "disabled", message: legacy });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

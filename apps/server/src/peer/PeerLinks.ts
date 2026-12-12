@@ -91,6 +91,11 @@ export interface ResolvedPeerLink {
 /** What a link's session is called in the peer's Connections, before this environment's label. */
 export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
 
+const peerLinksOff = (error: AuthMcpRegistrationError) =>
+  error.t3_reason === "linked_environments_off" ||
+  (error.error === "invalid_client_metadata" &&
+    error.error_description.startsWith("Linked environments is off"));
+
 /**
  * Links from this environment to others. Linking signs this environment in to
  * the peer's `/mcp` as an outside agent with a pairing code from the peer, the
@@ -365,10 +370,12 @@ const make = Effect.gen(function* () {
           // A plain Schema.Error has no tag to catch by.
           Effect.catchIf(Schema.is(AuthMcpRegistrationError), (error) =>
             Effect.fail(
-              new PeerLinkError({
-                reason: "pairing_rejected",
-                message: `The peer refused to register this environment: ${error.message}`,
-              }),
+              peerLinksOff(error)
+                ? new PeerLinkError({ reason: "disabled", message: error.message })
+                : new PeerLinkError({
+                    reason: "pairing_rejected",
+                    message: `The peer refused to register this environment: ${error.message}`,
+                  }),
             ),
           ),
         );

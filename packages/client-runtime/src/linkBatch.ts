@@ -185,6 +185,8 @@ export const linkBatchFailureLabel = (
       return resolve(msg("Pairing code refused"));
     case "wrong_environment":
       return resolve(msg("Another environment answered"));
+    case "disabled":
+      return resolve(msg("Linked environments is off"));
     case "no_code":
       return resolve(msg("Could not get a pairing code there"));
     case "other":
