@@ -674,15 +674,16 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             // Keep the healthy baseline until the switch succeeds so a failed edit rolls back
             // cleanly instead of leaving the skill stuck in pending/applying.
+            const { pendingActivation: _pending, ...committedSkill } = updatedSkill;
             const desired: ManagedSkill = {
-              ...updatedSkill,
+              ...committedSkill,
               pendingActivation: { digest: nextPkg.digest, workKey: nextWorkKey },
               status: "pending",
               phase: "applying",
             };
             yield* replace(desired);
             const linked = yield* switchActive({
-              ...updatedSkill,
+              ...committedSkill,
               activeDigest: nextPkg.digest,
               workKey: nextWorkKey,
             }).pipe(Effect.tapError(() => replace(skill)));
@@ -1945,10 +1946,20 @@ const make = Effect.gen(function* () {
                   reason: "needs-source",
                 });
             }
-            const preserveNonOriginFailure =
-              skill.bindings.some((binding) => binding.status !== "linked") ||
+            const hasUnlinkedBindings = skill.bindings.some(
+              (binding) => binding.status !== "linked",
+            );
+            const hasNonOriginFailureReason =
               skill.failureReason === "conflict" ||
-              skill.failureReason === "local-changes";
+              skill.failureReason === "local-changes" ||
+              skill.failureReason === "target-disabled";
+            const preserveNonOriginFailure = hasUnlinkedBindings || hasNonOriginFailureReason;
+            const canRecoverReady =
+              skill.status === "pending" ||
+              (skill.status === "failed" &&
+                skill.activeDigest !== null &&
+                !preserveNonOriginFailure);
+            const restoreBindingConflict = hasUnlinkedBindings && !hasNonOriginFailureReason;
             yield* replace({
               ...skill,
               sourceId: source.id,
@@ -1958,12 +1969,25 @@ const make = Effect.gen(function* () {
               snapshotOnly: false,
               checkedAt: null,
               availableDigest: null,
-              ...((skill.status === "pending" ||
-                (skill.status === "failed" && skill.activeDigest && !preserveNonOriginFailure)) && {
-                status: "ready",
-                phase: "prepared",
-              }),
-              ...(!preserveNonOriginFailure ? { failure: null, failureReason: null } : {}),
+              choices: [],
+              ...(canRecoverReady
+                ? {
+                    status: "ready",
+                    phase: "prepared",
+                    failure: null,
+                    failureReason: null,
+                    failureDiagnostics: null,
+                  }
+                : restoreBindingConflict
+                  ? {
+                      failure:
+                        "Some targets could not be linked. Resolve conflicts and retry the bindings.",
+                      failureReason: "conflict",
+                      failureDiagnostics: null,
+                    }
+                  : !preserveNonOriginFailure && skill.status !== "failed"
+                    ? { failure: null, failureReason: null, failureDiagnostics: null }
+                    : {}),
               cancelledDigest: null,
             });
             if (skill.status === "pending") {
@@ -2514,6 +2538,9 @@ const make = Effect.gen(function* () {
       yield* jobLock.withPermits(1)(
         Effect.gen(function* () {
           const operations = input.type === "batch" ? input.operations : [input];
+          for (const action of operations) {
+            if (action.type === "edit") yield* validateEditInput(action);
+          }
           const seen = new Set<string>();
           for (let action of operations) {
             if (seen.has(actionKey(action))) continue;

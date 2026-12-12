@@ -116,7 +116,7 @@ it("validates agent view and edit parameters", () => {
   ])
     expect(Exit.isFailure(manage({ operation })), JSON.stringify(operation)).toBe(true);
   expect(
-    Exit.isSuccess(
+    Exit.isFailure(
       manage({ operation: { type: "batch", operations: [edit, { ...edit, file: "notes.txt" }] } }),
     ),
   ).toBe(true);
