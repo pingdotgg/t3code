@@ -81,8 +81,16 @@ struct GitCommitFile: Sendable {
 }
 
 struct GitStagingReview: Sendable {
+    struct Change: Sendable {
+        let stage: Bool
+        let input: JSON
+
+        var title: String { stage ? String(localized: "Stage file") : String(localized: "Unstage file") }
+        var version: String { stage ? String(localized: "Working files") : String(localized: "Staged changes") }
+    }
+
     let patches: [GitPatch]
-    let change: (stage: Bool, input: JSON)?
+    let change: Change?
 
     static func load(_ target: GitDiffBookmark, rpc: RPCClient, socket: Int) async throws -> Self {
         let path = target.path
@@ -111,7 +119,7 @@ struct GitStagingReview: Sendable {
         let action = response["files"].array?.first?["stagingAction"].string
         guard action == "unstage" || (action == "stage" && target.page != .staged) else { throw GitCommitFile.Changed() }
         let stage = action == "stage"
-        return Self(patches: [patch], change: (stage, [
+        return Self(patches: [patch], change: Change(stage: stage, input: [
             "cwd": .string(cwd), "path": .string(path), "version": .string(version),
             "expectedBranch": .string(target.branch), "staged": .bool(stage),
         ]))
@@ -239,7 +247,7 @@ final class GitCommitReview: UIViewController {
 
     static let olderHost = String(localized: "This host can push later commits or hook changes. Update the host to verify the destination and contents.")
     let list = List(style: .grouped)
-    var patch: GitDiffViewController?
+    private var patch: UIViewController?
     let button = UIButton(configuration: .filled())
     private let warning = promptLabel("", style: .footnote, color: .warningInk)
     private var performAction: (() -> Void)?
@@ -277,6 +285,45 @@ final class GitCommitReview: UIViewController {
             actions.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
+    }
+
+    func showStaging(_ review: GitStagingReview, target: GitDiffBookmark, destination: String,
+                     from diff: GitDiffViewController, perform: @escaping (GitStagingReview.Change) -> Void) {
+        title = visibleApprovalText(target.branch)
+        navigationItem.setCheckoutSubtitle(destination)
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+            self?.dismiss(animated: true)
+        })
+        // A shortened row can still have its entire patch. Missing bytes must block staging.
+        if let change = review.change, review.patches.count == 1, let file = review.patches.first,
+           !file.isPartial, let text = file.textForLongLines {
+            let reader = diff.textReader(text)
+            patch = reader
+            title = visibleApprovalText(file.path)
+            navigationItem.setCheckoutSubtitle(destination + " · " + visibleApprovalText(target.branch))
+            navigationItem.rightBarButtonItem = reader.searchButton
+            let summary = change.version + "   +\(file.additions.formatted())  −\(file.deletions.formatted())"
+            setAction(change.title, enabled: true, notice: summary, informational: true) { perform(change) }
+            return
+        }
+
+        let preview = GitDiffViewController(title: target.path) { [review] in review.patches }
+        patch = preview
+        guard let change = review.change else {
+            preview.comparesStaging = true
+            let notice = review.patches.count > 1 ? String(localized: "The staged copy differs from disk. Both copies were kept.")
+                : String(localized: "Only Git has these edits. They stayed staged.")
+            setAction(String(localized: "Done"), enabled: true, notice: notice) { [weak self] in
+                self?.dismiss(animated: true)
+            }
+            return
+        }
+        preview.revisionLabel = change.version
+        let partial = review.patches.contains(where: \.partialReview)
+        let notice = partial ? String(localized: "Partial diff. Review the full change in Terminal.")
+            : String(localized: "The file on disk stays unchanged.")
+        setAction(change.title, notice: notice, informational: !partial) { perform(change) }
+        preview.onPartialChange = { [weak self] partial in self?.button.isEnabled = !partial }
     }
 
     func setAction(_ title: String, enabled: Bool = false, notice: String? = nil,

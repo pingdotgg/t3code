@@ -486,10 +486,18 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         }
     }
 
-    private func showText(_ text: Substring, title: String, revision: String?, partial: Bool = false) {
+    func textReader(_ text: Substring) -> GitTextReader {
         let reader = GitTextReader()
         reader.workspace = workspace
         reader.display(String(text))
+        if let search = columns.search, !search.isHidden, search.searchQuery() != nil {
+            reader.find.show(restoring: search.input)
+        }
+        return reader
+    }
+
+    private func showText(_ text: Substring, title: String, revision: String?, partial: Bool = false) {
+        let reader = textReader(text)
         let warning = partial ? String(localized: "Partial diff") : nil
         reader.title = [warning, revision, visibleApprovalText(title)].compactMap { $0 }.joined(separator: " · ")
         if let source = navigationController?.topViewController?.navigationItem {
@@ -497,9 +505,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             else { reader.navigationItem.prompt = source.prompt }
         }
         reader.navigationItem.rightBarButtonItem = reader.searchButton
-        if let search = columns.search, !search.isHidden, search.searchQuery() != nil {
-            reader.find.show(restoring: search.input)
-        }
         navigationController?.pushViewController(reader, animated: true)
     }
 

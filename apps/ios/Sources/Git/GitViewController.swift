@@ -689,30 +689,9 @@ extension GitViewController {
 
     private func showStaging(_ review: GitStagingReview, target: GitDiffBookmark, from diff: GitDiffViewController, socket: Int) {
         let page = GitCommitReview()
-        page.title = visibleApprovalText(target.branch)
-        page.navigationItem.setCheckoutSubtitle(destination)
-        page.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak page] _ in
-            page?.dismiss(animated: true)
-        })
-        let patch = GitDiffViewController(title: target.path) { [review] in review.patches }
-        page.patch = patch
-        guard let change = review.change else {
-            patch.comparesStaging = true
-            let notice = review.patches.count > 1 ? String(localized: "The staged copy differs from disk. Both copies were kept.")
-                : String(localized: "Only Git has these edits. They stayed staged.")
-            page.setAction(String(localized: "Done"), enabled: true, notice: notice) { [weak page] in
-                page?.dismiss(animated: true)
-            }
-            diff.presentWorkspaceSheet(page)
-            return
-        }
-        patch.revisionLabel = change.stage ? String(localized: "Working files") : String(localized: "Staged changes")
-        let label = change.stage ? String(localized: "Stage file") : String(localized: "Unstage file")
-        let partial = review.patches.contains(where: \.partialReview)
-        let notice = partial ? String(localized: "Partial diff. Review the full change in Terminal.")
-            : String(localized: "The file on disk stays unchanged.")
-        page.setAction(label, notice: notice, informational: !partial) { [weak page, weak self, weak diff] in
+        page.showStaging(review, target: target, destination: destination, from: diff) { [weak page, weak self, weak diff] change in
             guard let page, let self, let diff else { return }
+            let label = change.title
             guard stagingSocket(for: target, from: diff) == socket, navigationController?.topViewController === diff,
                   activity == nil else {
                 page.setAction(label, notice: Self.stagingChanged)
@@ -741,7 +720,6 @@ extension GitViewController {
                 }
             }
         }
-        patch.onPartialChange = { [weak page] partial in page?.button.isEnabled = !partial }
         diff.presentWorkspaceSheet(page)
     }
 
