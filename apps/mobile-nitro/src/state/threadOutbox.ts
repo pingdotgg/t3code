@@ -40,6 +40,7 @@ import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
+import { onEnvironmentRemoved } from "../connection/platform.ts";
 import { issues } from "./forge.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -412,8 +413,12 @@ function finish(chat: QueuedNewChat) {
   const { linkedIssue } = chat;
   const links = readPendingIssueLinks();
   const commandId = CommandId.make(`${chat.commandId}:link-issue`);
+  // A removed environment's link would never send, and would come back on every start.
   const queueLink =
     linkedIssue !== undefined &&
+    appAtomRegistry
+      .get(workspaceConnections.environmentsAtom)
+      .some((environment) => environment.environmentId === environmentId) &&
     !threadHasLinkedIssue(environmentId, threadId, linkedIssue) &&
     !links.some((link) => link.commandId === commandId);
   return setOutbox(
@@ -526,6 +531,11 @@ async function deliver(chat: QueuedNewChat) {
 }
 
 function scheduleIssueLinkRetry(commandId: CommandId, attempt: number) {
+  // Its environment was removed while it was sending.
+  if (!readPendingIssueLinks().some((link) => link.commandId === commandId)) {
+    setIssueLinkDeliveryState(commandId, null);
+    return;
+  }
   const nextAttempt = attempt + 1;
   const timer = setTimeout(() => {
     const current = appAtomRegistry.get(pendingIssueLinkDeliveryAtom)[commandId];
@@ -682,8 +692,24 @@ function drainPendingIssueLinks(links: ReadonlyArray<PendingIssueLink>) {
 
 let started: Promise<void> | undefined;
 
+/** Drops a removed environment's pending issue links and their retry timers. */
+async function clearEnvironmentIssueLinks(environmentId: EnvironmentId): Promise<void> {
+  // After the saved file is read, so a removed link is not restored from it later.
+  await startThreadOutbox();
+  const links = readPendingIssueLinks();
+  const removed = links.filter((link) => link.environmentId === environmentId);
+  if (removed.length === 0) return;
+  const written = setOutbox(
+    readOutbox(),
+    links.filter((link) => link.environmentId !== environmentId),
+  );
+  for (const link of removed) setIssueLinkDeliveryState(link.commandId, null);
+  await written;
+}
+
 /** Reads the saved outbox and sends whatever can go. Call once at app start. */
 export function startThreadOutbox(): Promise<void> {
+  if (started === undefined) onEnvironmentRemoved(clearEnvironmentIssueLinks);
   started ??= t3Platform()
     .readCacheFile(OUTBOX_FILE)
     .catch(() => undefined)

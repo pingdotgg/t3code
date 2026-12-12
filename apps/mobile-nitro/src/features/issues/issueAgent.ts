@@ -80,7 +80,9 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
   );
   const connected = useIssueConnected(params.environmentId);
   const canOperate = useEnvironmentScope(params.environmentId, AuthOrchestrationOperateScope);
-  const canAsk = !connected || canOperate;
+  // A read-only issue is read through another project's credentials; a new thread there would
+  // work in that project's checkout.
+  const canAsk = (!connected || canOperate) && detail?.writable !== false;
   const loading = connected && listsThreads && relations.waiting && !hasLoadedRelations;
   const disabled = detail === null || loading;
   const hasActiveThread = threads.some((thread) => !thread.settled && thread.archivedAt === null);

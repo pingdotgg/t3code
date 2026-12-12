@@ -754,7 +754,7 @@ export function IssueDetailPanel({
   };
 
   const startNewIssueThread = async () => {
-    if (startingThreadRef.current || !canOperate) return;
+    if (startingThreadRef.current || !canOperate || !detail.writable) return;
     startingThreadRef.current = true;
     setStartingThread(true);
     const projectRef = scopeProjectRef(environmentId, reference.projectId);
@@ -823,7 +823,7 @@ export function IssueDetailPanel({
       }
       label={gt`Add ${{ issue: detail.displayKey }} to the composer`}
     />
-  ) : linkedThreads.length === 0 ? (
+  ) : linkedThreads.length === 0 && !detail.writable ? null : linkedThreads.length === 0 ? (
     <SharedTooltipTrigger
       render={
         <Button
@@ -879,12 +879,20 @@ export function IssueDetailPanel({
             </span>
           </MenuItem>
         ))}
-        {activeLinkedThreads.length > 0 ? <MenuSeparator /> : null}
-        <MenuItem disabled={startingThread} onClick={() => void startNewIssueThread()}>
-          <PlusIcon aria-hidden className="size-3.5 shrink-0" />
-          <T>Start a new thread</T>
-        </MenuItem>
-        {otherLinkedThreads.length > 0 ? <MenuSeparator /> : null}
+        {/* A read-only issue is read through another project's credentials; a new thread there
+            would work in that project's checkout. */}
+        {detail.writable ? (
+          <>
+            {activeLinkedThreads.length > 0 ? <MenuSeparator /> : null}
+            <MenuItem disabled={startingThread} onClick={() => void startNewIssueThread()}>
+              <PlusIcon aria-hidden className="size-3.5 shrink-0" />
+              <T>Start a new thread</T>
+            </MenuItem>
+          </>
+        ) : null}
+        {otherLinkedThreads.length > 0 && (detail.writable || activeLinkedThreads.length > 0) ? (
+          <MenuSeparator />
+        ) : null}
         {otherLinkedThreads.map((candidate) => (
           <MenuItem key={candidate.id} onClick={() => openLinkedThread(candidate.id)}>
             <MessageSquareIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />

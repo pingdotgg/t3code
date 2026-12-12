@@ -241,6 +241,12 @@ describe("threadOutbox pending issue links", () => {
     vi.doMock("../ui/uikit.ts", () => ({ alert: () => {} }));
     vi.doMock("./vcs.ts", () => ({ gitEnvironment: {} }));
     vi.doMock("../i18n/messages.ts", () => ({ m: String }));
+    const removalHandlers: Array<(environmentId: EnvironmentId) => Promise<void>> = [];
+    vi.doMock("../connection/platform.ts", () => ({
+      onEnvironmentRemoved: (clear: (environmentId: EnvironmentId) => Promise<void>) => {
+        removalHandlers.push(clear);
+      },
+    }));
 
     const outbox = await import("./threadOutbox.ts");
     const linkedIssue: DraftLinkedIssue = {
@@ -283,6 +289,7 @@ describe("threadOutbox pending issue links", () => {
       startTurnCommand,
       outbox,
       chat,
+      removalHandlers,
     };
   }
 
@@ -377,6 +384,49 @@ describe("threadOutbox pending issue links", () => {
     expect(linkAttempts).toBe(2);
     const latest = await clearedWrite;
     expect(latest.pendingIssueLinks).toBeUndefined();
+    registry.dispose();
+  });
+
+  it("drops a backing-off issue link when its environment is removed, and never sends it again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const {
+      registry,
+      nextWriteMatching,
+      runAtomCommand,
+      startTurnCommand,
+      linkIssueCommand,
+      outbox,
+      chat,
+      removalHandlers,
+    } = await loadOutboxHarness();
+    const firstAttemptSettled = Promise.withResolvers<void>();
+    let linkAttempts = 0;
+    runAtomCommand.mockImplementation((_reg, command) => {
+      if (command === startTurnCommand) return Promise.resolve({ _tag: "Success", value: {} });
+      if (command === linkIssueCommand) {
+        linkAttempts += 1;
+        // What linkThreadIssue fails with when the host never answers.
+        const timedOut = {
+          _tag: "EnvironmentRpcUnavailableError",
+          environmentId: "env",
+          message: "env did not answer in time",
+        };
+        const failure = Promise.resolve({ _tag: "Failure", cause: Cause.fail(timedOut) });
+        void failure.then(() => queueMicrotask(() => firstAttemptSettled.resolve()));
+        return failure;
+      }
+      throw new Error("Unexpected command");
+    });
+
+    await outbox.enqueueNewChat(chat);
+    await firstAttemptSettled.promise;
+    await nextWriteMatching((payload) => (payload.pendingIssueLinks?.length ?? 0) === 1);
+
+    const clearedWrite = nextWriteMatching((payload) => payload.pendingIssueLinks === undefined);
+    await Promise.all(removalHandlers.map((clear) => clear(EnvironmentId.make("env"))));
+    expect((await clearedWrite).pendingIssueLinks).toBeUndefined();
+    await vi.runAllTimersAsync();
+    expect(linkAttempts).toBe(1);
     registry.dispose();
   });
 });

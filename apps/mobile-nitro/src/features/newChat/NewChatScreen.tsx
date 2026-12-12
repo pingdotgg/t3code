@@ -178,12 +178,19 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     });
   }, [awaitsRepositoryChoice]);
 
+  const { linkedIssue, ...draftWithoutIssue } = draft;
   const effective: NewChatDraft = {
-    ...draft,
+    ...draftWithoutIssue,
     environmentId,
     projectId: project?.id ?? null,
     workspaceMode,
     baseBranch,
+    // A fallback project or environment is not the one the issue was opened on.
+    ...(linkedIssue !== undefined &&
+    environmentId === draft.environmentId &&
+    project?.id === draft.projectId
+      ? { linkedIssue }
+      : {}),
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
 

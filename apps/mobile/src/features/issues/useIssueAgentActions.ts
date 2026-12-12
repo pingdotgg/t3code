@@ -90,7 +90,9 @@ export function useIssueAgentActions(params: IssueParams, detail: IssueDetail | 
   );
   const connected = usePullRequestConnected(params.environmentId);
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const canAsk = !connected || canOperate;
+  // A read-only issue is read through another project's credentials; a new thread there would
+  // work in that project's checkout.
+  const canAsk = (!connected || canOperate) && detail?.writable !== false;
   const navigation = useNavigation();
   const gt = useGT();
   const resolve = useMessages();
