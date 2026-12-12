@@ -17,7 +17,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   ProjectId,
   type ProviderApprovalDecision,
@@ -10070,6 +10069,27 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   const RESUME_CHILD_TURN_2 = "native-codex-resume-child-turn-2";
   const RESUME_PROMPT = "Spawn a sub-agent, nudge it, and reply NUDGED.";
 
+  const nativeChildStarted = (model?: string | null) => ({
+    type: "emit_inbound" as const,
+    label: "item/completed/subAgentActivity-started",
+    frame: {
+      method: "item/completed",
+      params: {
+        item: {
+          type: "subAgentActivity",
+          id: "call-codex-resume-spawn",
+          kind: "started",
+          ...(model === undefined ? {} : { model }),
+          agentThreadId: RESUME_CHILD_THREAD,
+          agentPath: "/root/resume_agent",
+        },
+        threadId: RESUME_NATIVE_THREAD,
+        turnId: RESUME_NATIVE_TURN,
+        completedAtMs: 1782622441000,
+      },
+    },
+  });
+
   const childAgentMessage = (input: {
     readonly id: string;
     readonly text: string;
@@ -10141,25 +10161,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         nativeTurnId: RESUME_NATIVE_TURN,
         prompt: RESUME_PROMPT,
       }),
-      {
-        type: "emit_inbound",
-        label: "item/completed/subAgentActivity-started",
-        frame: {
-          method: "item/completed",
-          params: {
-            item: {
-              type: "subAgentActivity",
-              id: "call-codex-resume-spawn",
-              kind: "started",
-              agentThreadId: RESUME_CHILD_THREAD,
-              agentPath: "/root/resume_agent",
-            },
-            threadId: RESUME_NATIVE_THREAD,
-            turnId: RESUME_NATIVE_TURN,
-            completedAtMs: 1782622441000,
-          },
-        },
-      },
+      nativeChildStarted(),
       childTurnStarted(RESUME_CHILD_TURN_1),
       childAgentMessage({
         id: "child-first-answer",
@@ -10222,6 +10224,82 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       childTurnCompleted(RESUME_CHILD_TURN_2),
     ],
   });
+
+  it.effect("keeps the launch model when metadata reads fail and accepts a later reroute", () =>
+    Effect.gen(function* () {
+      const launchModel = "gpt-6.2-astra";
+      const reroutedModel = "gpt-6.1-sol";
+      const completedChildTurn = yield* Deferred.make<OrchestrationV2ProviderTurn>();
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-subagent-start-model",
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId: RESUME_NATIVE_THREAD,
+            nativeTurnId: RESUME_NATIVE_TURN,
+            prompt: RESUME_PROMPT,
+          }),
+          nativeChildStarted(launchModel),
+          childTurnStarted(RESUME_CHILD_TURN_1),
+          childTurnCompleted(RESUME_CHILD_TURN_1),
+          {
+            type: "emit_inbound",
+            label: "model/rerouted/child",
+            frame: {
+              method: "model/rerouted",
+              params: {
+                threadId: RESUME_CHILD_THREAD,
+                turnId: RESUME_CHILD_TURN_2,
+                fromModel: launchModel,
+                toModel: reroutedModel,
+                reason: "highRiskCyberActivity",
+              },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        (event) =>
+          event.type === "provider_turn.updated" &&
+          event.providerTurn.nativeTurnRef?.nativeId === RESUME_CHILD_TURN_1 &&
+          event.providerTurn.status === "completed"
+            ? Deferred.succeed(completedChildTurn, event.providerTurn)
+            : Effect.void,
+        () => Effect.void,
+        () => Effect.fail(CodexError.CodexAppServerRequestError.internalError("Failed metadata")),
+        (entry) =>
+          entry.label === "model/rerouted/child"
+            ? Deferred.await(completedChildTurn).pipe(Effect.asVoid)
+            : Effect.void,
+      );
+
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-codex-child-model"),
+          text: RESUME_PROMPT,
+        }),
+      );
+      yield* harness.until(
+        () => harness.subagentUpdates().at(-1)?.subagent.model === reroutedModel,
+      );
+
+      assert.equal(harness.subagentUpdates()[0]?.subagent.model, launchModel);
+      const turn = yield* Deferred.await(completedChildTurn);
+      assert.isUndefined(turn.model);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   it.effect("wakes the parent when a native child finishes after the parent's turn", () =>
     Effect.gen(function* () {
@@ -10490,19 +10568,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["activity", "spawn", "activity then spawn"] as const)(
+  it.effect.each(["activity", "spawn", "activity then spawn", "spawn then activity"] as const)(
     "creates a child from %s without the parent's effort",
     (source) =>
       Effect.gen(function* () {
         const created = yield* Deferred.make<OrchestrationV2AppThread>();
-        const completed = yield* Deferred.make<OrchestrationV2Subagent>();
-        const activity = {
-          type: "subAgentActivity",
-          id: "call-codex-resume-spawn",
-          kind: "started",
-          agentThreadId: RESUME_CHILD_THREAD,
-          agentPath: "/root/resume_agent",
-        };
+        const launchModel =
+          source === "activity then spawn" || source === "spawn then activity"
+            ? "gpt-6.2-astra"
+            : undefined;
+        const activity = nativeChildStarted(launchModel).frame.params.item;
         const spawn = {
           type: "collabAgentToolCall",
           id: "call-codex-resume-spawn",
@@ -10514,8 +10589,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           reasoningEffort: "high",
           agentsStates: { [RESUME_CHILD_THREAD]: { status: "completed", message: "finished" } },
         };
-        const items =
-          source === "activity" ? [activity] : source === "spawn" ? [spawn] : [activity, spawn];
+        const items = {
+          activity: [activity],
+          spawn: [spawn],
+          "activity then spawn": [activity, spawn],
+          "spawn then activity": [spawn, activity],
+        }[source];
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario: RESUME_SCENARIO,
@@ -10538,14 +10617,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   },
                 },
               })),
+              resumeSubagentTranscript.entries.find(
+                (entry) => entry.type === "emit_inbound" && entry.label === "turn/completed/root",
+              )!,
             ],
           }),
           (event) =>
             event.type === "app_thread.created"
               ? Deferred.succeed(created, event.appThread)
-              : event.type === "subagent.updated" && event.subagent.status === "completed"
-                ? Deferred.succeed(completed, event.subagent)
-                : Effect.void,
+              : Effect.void,
         );
         yield* harness.runtime.startTurn({
           ...makeCodexTestTurnInput({
@@ -10561,14 +10641,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           },
         });
         const child = yield* Deferred.await(created);
+        if (source === "activity then spawn") {
+          assert.equal(child.modelSelection.model, launchModel);
+        }
         assert.equal(
           child.modelSelection.options?.find(({ id }) => id === "reasoningEffort")?.value,
-          source === "spawn" ? "high" : undefined,
+          source === "spawn" || source === "spawn then activity" ? "high" : undefined,
         );
         if (source !== "activity") {
-          const task = yield* Deferred.await(completed);
+          yield* harness.awaitTerminal(1);
+          const task = harness.subagentUpdates().at(-1)?.subagent;
+          assert.equal(task?.status, "completed");
+          assert.equal(task?.model, launchModel ?? spawn.model);
           assert.equal(
-            task.modelSelection?.options?.find(({ id }) => id === "reasoningEffort")?.value,
+            task?.modelSelection?.options?.find(({ id }) => id === "reasoningEffort")?.value,
             "high",
           );
           assert.lengthOf(

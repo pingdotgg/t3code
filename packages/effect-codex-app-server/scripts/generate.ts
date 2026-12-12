@@ -210,7 +210,7 @@ function openStringEnum(schema: Schema.Json): Schema.Json {
 
 // Newer Codex identifies a generated image by `fileId` and omits the inline `result`.
 // Requiring `result` fails the whole notification decode and drops the finished image.
-function acceptImageFileIds(schema: Schema.Json): Schema.Json {
+function acceptThreadItemCompatibility(schema: Schema.Json): Schema.Json {
   if (!isJsonSchemaNode(schema) || !Array.isArray(schema.oneOf)) return schema;
   return {
     ...schema,
@@ -219,7 +219,21 @@ function acceptImageFileIds(schema: Schema.Json): Schema.Json {
         !isJsonSchemaNode(variant) ||
         !isJsonSchemaNode(variant.properties) ||
         !isJsonSchemaNode(variant.properties.type) ||
-        !Array.isArray(variant.properties.type.enum) ||
+        !Array.isArray(variant.properties.type.enum)
+      ) {
+        return variant;
+      }
+      // Some Codex app-server versions include the launch model although the pinned schema omits it.
+      if (variant.properties.type.enum.includes("subAgentActivity")) {
+        return {
+          ...variant,
+          properties: {
+            ...variant.properties,
+            model: { anyOf: [{ type: "string" }, { type: "null" }] },
+          },
+        };
+      }
+      if (
         !variant.properties.type.enum.includes("imageGeneration") ||
         !Array.isArray(variant.required)
       ) {
@@ -749,7 +763,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
             (OpenStringEnumDefinitions.has(definitionName)
               ? openStringEnum(definitionSchema)
               : definitionName === "ThreadItem"
-                ? acceptImageFileIds(definitionSchema)
+                ? acceptThreadItemCompatibility(definitionSchema)
                 : definitionName === "Account"
                   ? acceptGcpAccount(definitionSchema)
                   : definitionSchema),

@@ -10,8 +10,10 @@ import { CodexOrchestratorReplayHarness } from "../Adapters/CodexAdapterV2.testk
 import {
   findReplayFixture,
   itRunsReplayFixtures,
+  readReplayFixtureTranscript,
   runReplayFixture,
 } from "./ProviderReplayFixtures.ts";
+import { projectionFor } from "./fixtures/shared.ts";
 
 /** A transcript borrowed from another scenario names the thread after that scenario's title. */
 const renameRecordedThread =
@@ -51,6 +53,134 @@ describe("Codex replay fixtures", () => {
             ),
           }),
     }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
+  );
+
+  it.effect("projects the model from a native Codex child start", () =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("subagent_v2")!;
+      const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+      const model = "gpt-6.2-astra";
+      const result = yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver,
+        harness: CodexOrchestratorReplayHarness,
+        materializeWorkspace: (transcript, workspace) =>
+          Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+        // This older recording omits the launch model. Add it on the completed start item.
+        transformTranscript: (transcript) => ({
+          ...transcript,
+          entries: transcript.entries.map((entry) => {
+            if (entry.type !== "emit_inbound" || !Predicate.isObject(entry.frame)) return entry;
+            const { method, params } = entry.frame;
+            if (method !== "item/completed" || !Predicate.isObject(params)) return entry;
+            const { item } = params;
+            if (
+              !Predicate.isObject(item) ||
+              item.type !== "subAgentActivity" ||
+              item.kind !== "started"
+            )
+              return entry;
+            return {
+              ...entry,
+              frame: { ...entry.frame, params: { ...params, item: { ...item, model } } },
+            };
+          }),
+        }),
+      });
+      const subagent = projectionFor(result, fixture.name).subagents[0]!;
+      const child = result.shellSnapshot.threads.find(
+        (thread) => thread.id === subagent.childThreadId,
+      );
+      assert.equal(subagent.model, model);
+      assert.equal(child?.modelSelection.model, model);
+    }),
+  );
+
+  it.effect("recovers an omitted Codex launch model from recorded thread metadata", () =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("subagent_v2")!;
+      const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+      const metadata = yield* readReplayFixtureTranscript(
+        new URL("./fixtures/thread_rollback/codex_transcript.ndjson", import.meta.url),
+      );
+      const request = metadata.entries.find(
+        (entry) => entry.type === "expect_outbound" && entry.label === "thread/read",
+      );
+      const response = metadata.entries.find(
+        (entry) => entry.type === "emit_inbound" && entry.label === "thread/read",
+      );
+      if (request?.type !== "expect_outbound" || response?.type !== "emit_inbound") {
+        return yield* Effect.die("Missing recorded thread/read exchange.");
+      }
+      const requestFrame = request.frame;
+      const responseFrame = response.frame;
+      if (
+        !Predicate.isObject(requestFrame) ||
+        !Predicate.isObject(responseFrame) ||
+        requestFrame.id !== responseFrame.id
+      ) {
+        return yield* Effect.die("Mismatched recorded thread/read exchange.");
+      }
+      const requestParams = requestFrame.params;
+      const responseResult = responseFrame.result;
+      if (!Predicate.isObject(requestParams) || !Predicate.isObject(responseResult)) {
+        return yield* Effect.die("Missing recorded thread/read payloads.");
+      }
+      const responseThread = responseResult.thread;
+      if (!Predicate.isObject(responseThread)) return yield* Effect.die("Missing recorded thread.");
+
+      yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver: {
+          ...driver,
+          assertOutput: (result, transcript) => {
+            const subagent = projectionFor(result, transcript.scenario).subagents[0]!;
+            assert.equal(subagent.model, "gpt-6-luna");
+          },
+        },
+        harness: CodexOrchestratorReplayHarness,
+        materializeWorkspace: (transcript, workspace) =>
+          Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+        transformTranscript: (transcript) => ({
+          ...transcript,
+          entries: transcript.entries.flatMap((entry) => {
+            if (entry.type !== "emit_inbound" || !Predicate.isObject(entry.frame)) return [entry];
+            const { method, params } = entry.frame;
+            if (method !== "item/started" || !Predicate.isObject(params)) return [entry];
+            const { item } = params;
+            if (
+              !Predicate.isObject(item) ||
+              item.type !== "subAgentActivity" ||
+              item.kind !== "started" ||
+              typeof item.agentThreadId !== "string"
+            )
+              return [entry];
+
+            assert.notProperty(item, "model");
+            // Rebind the recorded exchange to the child and to the request after turn/start (6).
+            const id = 7;
+            const threadId = item.agentThreadId;
+            return [
+              entry,
+              {
+                ...request,
+                frame: { ...requestFrame, id, params: { ...requestParams, threadId } },
+              },
+              {
+                ...response,
+                frame: {
+                  ...responseFrame,
+                  id,
+                  result: { ...responseResult, thread: { ...responseThread, id: threadId } },
+                },
+              },
+            ];
+          }),
+        }),
+      });
+    }),
   );
 
   it.effect.each([true, false])("records prompt delivery after Stop (received: %s)", (received) =>
