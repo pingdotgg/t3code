@@ -372,9 +372,10 @@ describe("DesktopClerk", () => {
         {
           type: "question",
           message: "Switch to T3 Code (Nightly)?",
-          detail: "T3 Code (Beta) is already running and shares this profile.",
+          detail:
+            "Switching will close T3 Code (Beta). Commands in local terminals will stop, and running agents may be interrupted.",
           buttons: ["Switch to T3 Code (Nightly)", "Cancel"],
-          defaultId: 0,
+          defaultId: 1,
           cancelId: 1,
         },
         mainWindow,
