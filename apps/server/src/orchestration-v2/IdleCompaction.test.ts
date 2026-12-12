@@ -326,7 +326,10 @@ describe("IdleCompactionService", () => {
     },
   );
 
-  it.effect("keeps the latest run's compaction when an earlier run reports completed again", () =>
+  it.effect.each([
+    { label: "an earlier run reports completed again", queued: false },
+    { label: "a message still queued at completion is removed", queued: true },
+  ] as const)("keeps the latest run's compaction when $label", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const base = records({ cacheExpiresInMs: 10 * MINUTE_MS });
@@ -347,6 +350,7 @@ describe("IdleCompactionService", () => {
         status: "cancelled" as const,
         startedAt: null,
       };
+      const queuedRun = { ...cancelledRun, status: "queued" as const, completedAt: null };
       const data: OrchestrationV2ThreadProjection = {
         ...base,
         runs: [earlierRun, laterRun, cancelledRun],
@@ -366,8 +370,8 @@ describe("IdleCompactionService", () => {
         visibleTurnItems: [],
         updatedAt: at(),
       };
-      const completed = (run: typeof earlierRun) => ({
-        id: EventId.make(`completed-${run.id}`),
+      const updated = (run: typeof earlierRun) => ({
+        id: EventId.make(`updated-${run.id}`),
         type: "run.updated" as const,
         threadId,
         runId: run.id,
@@ -375,11 +379,21 @@ describe("IdleCompactionService", () => {
         payload: run,
       });
       const dispatched: Array<string> = [];
+      let reads = 0;
+      const firstRead = yield* Deferred.make<void>();
       const streamDone = yield* Deferred.make<void>();
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
-          // A delegated completion on the earlier run lands after the later run completed.
-          streamDomainEvents: Stream.make(completed(laterRun), completed(earlierRun)).pipe(
+          // After the later run's check has read the thread, a delegated completion lands on the
+          // earlier run, or the message that was still queued is removed.
+          streamDomainEvents: Stream.make(updated(laterRun)).pipe(
+            Stream.concat(
+              Stream.fromEffect(
+                Deferred.await(firstRead).pipe(
+                  Effect.as(updated(test.queued ? cancelledRun : earlierRun)),
+                ),
+              ),
+            ),
             Stream.ensuring(Deferred.succeed(streamDone, undefined)),
           ),
           dispatch: (command) =>
@@ -391,14 +405,17 @@ describe("IdleCompactionService", () => {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(data.thread),
           getThreadRecords: (_threadId, _keys, options) =>
-            Effect.succeed({
-              ...data,
-              messages: data.messages.filter(
-                (message) =>
-                  options?.messageRunIds === undefined ||
-                  (message.runId !== null && options.messageRunIds.includes(message.runId)),
-              ),
-            }),
+            Deferred.succeed(firstRead, undefined).pipe(
+              Effect.map(() => ({
+                ...data,
+                runs: test.queued && reads++ === 0 ? [earlierRun, laterRun, queuedRun] : data.runs,
+                messages: data.messages.filter(
+                  (message) =>
+                    options?.messageRunIds === undefined ||
+                    (message.runId !== null && options.messageRunIds.includes(message.runId)),
+                ),
+              })),
+            ),
           getMessagesById: () => Effect.succeed(new Map()),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
