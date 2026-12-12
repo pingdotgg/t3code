@@ -53,6 +53,7 @@ export function PressableButton(props: PressableButtonProps) {
         props.fullWidth ? "w-full" : "self-start",
         props.stretch && "grow",
         disabled ? "bg-subtle-strong" : containerClassName,
+        props.disabled && "opacity-50",
       )}
     >
       {props.loading ? (

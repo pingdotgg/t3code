@@ -6402,11 +6402,11 @@
     ]
   ],
   "4154f5c8bf043bb9": "Bot queue",
+  "b98ce3351e212423": "Open supervision",
   "2105740b46cddc71": "Needs decision",
   "94e28c48e3ca85f0": "Running tasks",
   "869e07928ed8d357": "View",
   "ac29b0467dc525e8": "Recent",
-  "b98ce3351e212423": "Open supervision",
   "7d4593286ecf3e9f": "Router",
   "5d43dbd3c3bc4903": "Lanes",
   "f33394d811e7d388": "Watchdog",
@@ -9909,34 +9909,17 @@
       }
     ]
   ],
-  "4a498d0b15b91d52": "User input needed",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " question"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " questions"
-        ]
-      },
-      "t": "p"
-    }
-  },
+  "a42873ec14e92426": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " question"],
+        "other": [["count"], " questions"]
+      }
+    ]
+  ],
+  "d6b5637818cf8693": "Select all that apply",
   "870b48c4ace8376f": ["Cancelled cloning ", ["name"]],
   "0d56a11efaf66ce6": ["Failed to clone ", ["name"]],
   "24072b0c95f5549b": [
