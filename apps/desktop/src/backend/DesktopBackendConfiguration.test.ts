@@ -424,6 +424,32 @@ describe("DesktopBackendConfiguration", () => {
     );
   });
 
+  // wsl.exe --exec sets SHELL to the exec'd program (`env`), and terminals spawn $SHELL.
+  it.effect("resolveWsl keeps wsl.exe's SHELL=env out of the server environment", () =>
+    withPackagedWslHarness(
+      {
+        archiveHash: "a".repeat(64),
+        wsl: () => ({
+          prepareRuntime: () => ({ ok: true, linuxAppRoot: "/runtime" }),
+          probeRuntime: () => ({ ok: true, resolvedPath: "/usr/bin:/bin", t3Home: null }),
+        }),
+      },
+      () =>
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+          const envArgs = config.args.slice(
+            config.args.indexOf("env") + 1,
+            config.args.indexOf("/runtime/t3"),
+          );
+          const unsetsShell =
+            envArgs.includes("--unset=SHELL") ||
+            envArgs.some((arg, index) => arg === "-u" && envArgs[index + 1] === "SHELL");
+          assert.isTrue(unsetsShell, `env args: ${JSON.stringify(envArgs)}`);
+        }),
+    ),
+  );
+
   it.effect("resolveWsl changes the cache id when the packaged archive changes", () => {
     const firstHash = "a".repeat(64);
     const secondHash = "b".repeat(64);
