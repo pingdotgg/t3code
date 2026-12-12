@@ -2067,6 +2067,13 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(imageCall.result?.content).toEqual(
         expect.arrayContaining([expect.objectContaining({ type: "image", mimeType: "image/png" })]),
       );
+      // tool_search too: agents that evict large schemas can drop it while keeping tool_call.
+      expect(
+        (yield* proxying.call("tool_call", {
+          name: "tool_search",
+          arguments: { query: "browser" },
+        })).result?.structuredContent,
+      ).toEqual(proxySearch.result?.structuredContent);
       const blockedMeta = yield* proxying.call("tool_call", { name: "tool_call", arguments: {} });
       expect(blockedMeta.error?.message).toContain("Cannot invoke 'tool_call'");
       const blockedDisabled = yield* proxying.call("tool_call", {
