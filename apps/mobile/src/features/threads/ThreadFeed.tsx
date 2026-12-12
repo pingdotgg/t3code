@@ -212,6 +212,7 @@ import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, {
   FadeIn,
   FadeInDown,
+  useAnimatedRef,
   useSharedValue,
   type SharedValue,
 } from "react-native-reanimated";
@@ -4292,14 +4293,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
-  // The top of the unobscured viewport in LegendList's item space, where row positions live.
-  const htmlRenderViewportTop = useSharedValue(0);
+  const htmlRenderFeedTop = useAnimatedRef<Animated.View>();
+  const htmlRenderScrollOffset = useSharedValue(0);
   const htmlRenderFeedScroll = useMemo(
     () => ({
-      viewportTop: htmlRenderViewportTop,
-      positionOf: (key: string) => listRef.current?.getState().positionByKey(key),
+      feedTop: htmlRenderFeedTop,
+      coveredTop: anchorTopInset,
+      scrollOffset: htmlRenderScrollOffset,
     }),
-    [htmlRenderViewportTop, listRef],
+    [htmlRenderFeedTop, anchorTopInset, htmlRenderScrollOffset],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
   useEffect(
@@ -4554,12 +4556,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { nativeEvent } = event;
-    const listState = listRef.current?.getState();
-    if (listState) {
-      htmlRenderViewportTop.set(
-        listState.scroll + anchorTopInset - FEED_PADDING_TOP - headerSizeRef.current,
-      );
-    }
+    htmlRenderScrollOffset.set(nativeEvent.contentOffset.y);
     reportHeaderMaterialVisibility(
       nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
@@ -5184,6 +5181,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {perfProbe && !settling && props.feed.length > 0 ? (
             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
           ) : null}
+          <Animated.View
+            ref={htmlRenderFeedTop}
+            collapsable={false}
+            pointerEvents="none"
+            style={{ position: "absolute", top: 0, left: 0, width: 0, height: 0 }}
+          />
           <HtmlRenderFeedScrollContext value={htmlRenderFeedScroll}>
             {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
             <KeyboardAwareLegendList

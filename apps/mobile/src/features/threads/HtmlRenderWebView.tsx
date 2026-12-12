@@ -12,12 +12,13 @@ import {
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react-native";
-import { useViewabilityAmount } from "@legendapp/list/react-native";
 import { createContext, use, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
 import Animated, {
+  measure,
+  useAnimatedRef,
   useAnimatedStyle,
-  useSharedValue,
+  type AnimatedRef,
   type SharedValue,
 } from "react-native-reanimated";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -37,10 +38,11 @@ const FULL_SCREEN_GUTTER = 16;
 const EXPAND_BUTTON_SIZE = 28;
 const STICKY_BUTTON_GAP = 8;
 
-/** The feed's unobscured viewport top and its rows' positions, in LegendList's item space. */
+/** A marker at the feed's top, how much of it the header covers, and its scroll offset. */
 export const HtmlRenderFeedScrollContext = createContext<{
-  readonly viewportTop: SharedValue<number>;
-  readonly positionOf: (key: string) => number | undefined;
+  readonly feedTop: AnimatedRef<Animated.View>;
+  readonly coveredTop: number;
+  readonly scrollOffset: SharedValue<number>;
 } | null>(null);
 
 export function htmlRenderRowHeight(frameHeight: number) {
@@ -237,16 +239,17 @@ export function ThreadHtmlRender(props: {
   const asset = useAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
   const feedScroll = use(HtmlRenderFeedScrollContext);
-  const viewportTop = feedScroll?.viewportTop;
-  const rowTop = useSharedValue<number | null>(null);
-  useViewabilityAmount((token) => {
-    rowTop.set(token.sizeVisible > 0 ? (feedScroll?.positionOf(token.key) ?? null) : null);
-  });
+  const rowRef = useAnimatedRef<Animated.View>();
   // Like the web frame's sticky button: it rides down the page while the row's top is scrolled away.
   const maxButtonOffset = ACTION_ROW_HEIGHT + height - EXPAND_BUTTON_SIZE - STICKY_BUTTON_GAP;
   const stickyStyle = useAnimatedStyle(() => {
-    const top = rowTop.get();
-    const hidden = top === null || viewportTop === undefined ? 0 : viewportTop.get() - top;
+    let hidden = 0;
+    if (feedScroll !== null) {
+      feedScroll.scrollOffset.get();
+      const feed = measure(feedScroll.feedTop);
+      const row = measure(rowRef);
+      if (feed !== null && row !== null) hidden = feed.pageY + feedScroll.coveredTop - row.pageY;
+    }
     return {
       transform: [
         { translateY: Math.max(0, Math.min(hidden + STICKY_BUTTON_GAP, maxButtonOffset)) },
@@ -273,40 +276,8 @@ export function ThreadHtmlRender(props: {
   };
 
   return (
-    <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
-      <View
-        style={{ height: ACTION_ROW_HEIGHT, zIndex: 1 }}
-        className="flex-row items-start justify-end"
-      >
-        {uri !== null && !failed ? (
-          <Animated.View style={stickyStyle}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Open ${{ title }}`}
-              hitSlop={8}
-              className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-              onPress={() =>
-                navigation.navigate("ThreadAttachment", {
-                  environmentId: String(props.environmentId),
-                  threadId: String(props.threadId),
-                  attachmentId,
-                  name: fileName,
-                  mimeType: "text/html",
-                  sizeBytes: "0",
-                  htmlRender: "1",
-                })
-              }
-            >
-              <SymbolView
-                name="arrow.up.left.and.arrow.down.right"
-                size={12}
-                tintColor={props.iconColor}
-                type="monochrome"
-              />
-            </Pressable>
-          </Animated.View>
-        ) : null}
-      </View>
+    <Animated.View ref={rowRef} collapsable={false} style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
+      <View style={{ height: ACTION_ROW_HEIGHT }} />
       <View style={{ height }}>
         {uri !== null && !failed ? (
           <HtmlRenderWebView
@@ -337,6 +308,46 @@ export function ThreadHtmlRender(props: {
           </View>
         )}
       </View>
-    </View>
+      {uri !== null && !failed ? (
+        // Last child so it draws over the WebView, and as tall as the row so it stays tappable.
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            left: 0,
+            height: ACTION_ROW_HEIGHT + height,
+          }}
+        >
+          <Animated.View style={[{ position: "absolute", top: 0, right: 0 }, stickyStyle]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Open ${{ title }}`}
+              hitSlop={8}
+              className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+              onPress={() =>
+                navigation.navigate("ThreadAttachment", {
+                  environmentId: String(props.environmentId),
+                  threadId: String(props.threadId),
+                  attachmentId,
+                  name: fileName,
+                  mimeType: "text/html",
+                  sizeBytes: "0",
+                  htmlRender: "1",
+                })
+              }
+            >
+              <SymbolView
+                name="arrow.up.left.and.arrow.down.right"
+                size={12}
+                tintColor={props.iconColor}
+                type="monochrome"
+              />
+            </Pressable>
+          </Animated.View>
+        </View>
+      ) : null}
+    </Animated.View>
   );
 }
