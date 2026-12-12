@@ -16984,8 +16984,6 @@
     ]
   ],
   "fef2638aa5e797f4": "Show full error",
-  "66900542779613c5": ["\"", ["font"], "\" isn't monospace"],
-  "dda62607690bac8e": "Code and terminal need a fixed-width font, so the current font was kept.",
   "6a328224de0502b9": "default",
   "3a6db4ed8fb7bb53": "Search fonts…",
   "ea08337bcadd35b4": "No fonts found.",
