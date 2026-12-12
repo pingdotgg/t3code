@@ -1527,6 +1527,53 @@ describe("PreviewManager", () => {
     }).pipe(Effect.provide(managerLayer())),
   );
 
+  effectIt.effect("credits a download to the person who clicked right after agent page input", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+      const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+      const lines = yield* Queue.unbounded<string>();
+      yield* host.events.pipe(
+        Stream.runForEach((line) => Queue.offer(lines, new TextDecoder().decode(line))),
+        Effect.forkScoped,
+      );
+      let humanInput: ((input: unknown) => void) | undefined;
+      const contents = Object.assign(
+        makeTestPreviewWebContents(async () => {
+          throw new Error("unused");
+        }, 42),
+        { isDevToolsOpened: () => false, getUserAgent: () => "Electron" },
+      );
+      contents.ipc.on = (channel, callback) => {
+        if (channel === "preview:human-input")
+          humanInput = (input) => callback({} as Electron.IpcMainEvent, input);
+        return contents.ipc;
+      };
+      fromId.mockReturnValue(contents);
+      const manager = yield* PreviewManager.PreviewManager;
+      yield* manager.createTab("tab_1", { serverTab });
+      yield* manager.registerWebview("tab_1", 42);
+      expect(yield* Queue.take(lines)).toContain('"type":"attached"');
+      yield* host.handleCommandLine(
+        JSON.stringify({
+          type: "cdp",
+          ...serverTab,
+          message: JSON.stringify({
+            id: 1,
+            method: "Page.navigate",
+            params: { url: "about:blank" },
+          }),
+        }),
+      );
+      yield* Effect.yieldNow;
+      expect(host.humanStartedDownload(contents)).toBe(false);
+
+      humanInput?.({ kind: "pointer", x: 10, y: 20, button: 0 });
+      yield* Effect.yieldNow;
+
+      expect(host.humanStartedDownload(contents)).toBe(true);
+    }).pipe(Effect.provide(managerLayer())),
+  );
+
   effectIt.effect(
     "asks the client to paint a navigated server tab while the agent captures it, and to size it for a viewer",
     () =>
