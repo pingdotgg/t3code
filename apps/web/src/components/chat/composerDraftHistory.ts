@@ -204,7 +204,11 @@ export function restoreComposerDraftEditorState(input: {
   targetPlugins: readonly Plugin[];
 }): EditorState | null {
   const entry = draftHistoryByKey.get(input.draftKey);
-  if (!entry?.editorState) return null;
+  if (!entry?.editorState) {
+    // No history to undo into, so deleted chips can no longer come back.
+    entry?.retained?.clear();
+    return null;
+  }
 
   const savedState = entry.editorState;
   const matchesDraft =
@@ -233,13 +237,38 @@ export function restoreComposerDraftEditorState(input: {
   return rehydrated;
 }
 
-export function clearComposerDraftHistory(draftKey: string): void {
-  if (draftKey.length === 0) return;
-  const keys = draftKey.endsWith(QUESTION_ANSWER_SUFFIX)
+function draftKeyWithAnswer(draftKey: string): string[] {
+  return draftKey.endsWith(QUESTION_ANSWER_SUFFIX)
     ? [draftKey]
     : [draftKey, `${draftKey}${QUESTION_ANSWER_SUFFIX}`];
-  for (const key of keys) {
-    deleteEntry(key);
+}
+
+export function clearComposerDraftHistory(draftKey: string): void {
+  if (draftKey.length === 0) return;
+  for (const key of draftKeyWithAnswer(draftKey)) deleteEntry(key);
+}
+
+/**
+ * Drops the saved history of a draft whose content was cleared. Its chip payloads stay, since a
+ * mounted editor keeps its live history and can still undo the clear.
+ */
+export function forgetComposerDraftEditorState(draftKey: string): void {
+  if (draftKey.length === 0) return;
+  for (const key of draftKeyWithAnswer(draftKey)) {
+    const entry = draftHistoryByKey.get(key);
+    if (!entry) continue;
+    entry.editorState = null;
+    entry.mode = null;
+  }
+}
+
+/** `draftKey` is the base key: a question answer's key is passed without its suffix. */
+export function clearComposerDraftHistoryWhere(matches: (draftKey: string) => boolean): void {
+  for (const key of draftHistoryByKey.keys()) {
+    const baseKey = key.endsWith(QUESTION_ANSWER_SUFFIX)
+      ? key.slice(0, -QUESTION_ANSWER_SUFFIX.length)
+      : key;
+    if (matches(baseKey)) deleteEntry(key);
   }
 }
 

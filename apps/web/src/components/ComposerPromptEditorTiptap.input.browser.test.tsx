@@ -8,7 +8,7 @@ import {
 } from "./chat/composerContextUndo";
 import {
   clearAllComposerDraftHistory,
-  clearComposerDraftHistory,
+  forgetComposerDraftEditorState,
 } from "./chat/composerDraftHistory";
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
@@ -710,7 +710,7 @@ describe("composer context undo lifetime", () => {
     });
   }
 
-  it("restores a deleted chip and its file bytes on same-draft undo, then releases them when draft history clears", async () => {
+  it("restores a deleted chip and its file bytes on same-draft undo, including after the store clears the draft", async () => {
     await using composer = await mountComposer();
     await composer.deleteDraft();
     expect(composer.draft()).toEqual({ value: "", files: [] });
@@ -723,9 +723,12 @@ describe("composer context undo lifetime", () => {
     expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
     expect(composer.draft().files[0]?.file).toBe(file.file);
 
+    // Sending clears the draft in the store while this editor keeps its undo history.
     await composer.deleteDraft();
-    clearComposerDraftHistory("a");
-    expect(retained.files.size).toBe(0);
+    forgetComposerDraftEditorState("a");
+    await composer.undo();
+    expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
+    expect(composer.draft().files[0]?.file).toBe(file.file);
   });
 
   it("isolates undo in another chat and restores the original chat's undo, redo, and deleted chip after returning", async () => {
