@@ -6043,31 +6043,54 @@ describe("subagent lifecycle cascade", () => {
     (recovery) =>
       Effect.gen(function* () {
         const f = yield* fixture;
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const { dispatch } = orchestrator;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
         const { side, child } = yield* f.sideChatWithChild();
-        {
-          using _failure = vi.spyOn(orchestrator, "dispatch").mockImplementation((command) =>
-            command.type === "thread.archive" && command.threadId === app
-              ? Effect.fail(
-                  new Orchestrator.OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                  }),
-                )
-              : dispatch(command),
-          );
-          const incomplete = yield* f.run("archive").pipe(Effect.flip);
-          assert.equal(incomplete._tag, "OrchestratorCascadePendingError");
-          assert.equal(Option.getOrThrow(yield* receipt("archive:parent")).status, "accepted");
-          assert.equal(yield* f.archived(parent, app, native, side, child), "10111");
+        const nodeId = NodeId.make("delegation");
+        const setTask = (status: "running" | "completed") =>
+          store.apply({
+            id: EventId.make(`delegation:${status}`),
+            type: "subagent.updated",
+            threadId: app,
+            nodeId,
+            driver,
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: f.now,
+            payload: {
+              id: nodeId,
+              threadId: app,
+              runId: null,
+              parentNodeId: NodeId.make("root"),
+              origin: "app_owned",
+              createdBy: "agent",
+              driver,
+              providerInstanceId: modelSelection.instanceId,
+              providerThreadId: null,
+              childThreadId: grandchild,
+              nativeTaskRef: null,
+              prompt: "Review",
+              title: null,
+              model: null,
+              status,
+              result: null,
+              startedAt: f.now,
+              completedAt: status === "running" ? null : f.now,
+              updatedAt: f.now,
+            },
+          });
+        yield* setTask("running");
+        const incomplete = yield* f.run("archive").pipe(Effect.flip);
+        assert.equal(incomplete._tag, "OrchestratorCascadePendingError");
+        assert.equal(Option.getOrThrow(yield* receipt("archive:parent")).status, "accepted");
+        assert.equal(yield* f.archived(parent, app, native, side, child), "10111");
+        yield* f.drain;
+        for (const delay of [100, 200, 400, 800]) {
+          yield* TestClock.adjust(delay);
           yield* f.drain;
-          for (const delay of [100, 200, 400, 800]) {
-            yield* TestClock.adjust(delay);
-            yield* f.drain;
-          }
-          assert.equal((yield* f.cascade).status, "failed");
         }
+        assert.equal((yield* f.cascade).status, "failed");
+        const childReceipt = receipt("archive:parent:subagent:app");
+        assert.isTrue(Option.isNone(yield* childReceipt));
+        yield* setTask("completed");
         if (recovery === "restore") {
           yield* f.commit("unarchive");
           assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 0);
@@ -6089,6 +6112,7 @@ describe("subagent lifecycle cascade", () => {
           assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 0);
         }
         assert.equal((yield* f.cascade).status, "succeeded");
+        assert.equal(Option.getOrThrow(yield* childReceipt).status, "accepted");
         assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "111111");
         assert.deepEqual(yield* receipt("archive:parent:subagent:native"), healthy);
         yield* f.commit("unarchive");
@@ -6209,6 +6233,25 @@ describe("subagent lifecycle cascade", () => {
       yield* f.commit("archive", parent, "archive-deleted");
       yield* f.set(parent, { deletedAt: f.now }).pipe(Effect.andThen(f.drain));
       assert.isTrue(Option.isNone(yield* receipt("archive-deleted:subagent:native")));
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("stops both child paths when the parent exceeds the limit before delivery", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const { side, child } = yield* f.sideChatWithChild();
+      const limit = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
+      for (const id of [parent, native, side, child]) yield* f.set(id, limit);
+      yield* f.commit("archive").pipe(Effect.provideService(DispatchModeLimit, limit));
+      yield* f.set(parent, { interactionMode: "default" });
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, native, child), "1100");
+      yield* f.run("unarchive");
+      yield* f.set(parent, limit);
+      yield* f
+        .commit("archive", parent, "eligible")
+        .pipe(Effect.provideService(DispatchModeLimit, limit));
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, native, child), "1111");
     }).pipe(Effect.provide(layerTest)),
   );
   it.effect("stops lifecycle changes at an intermediate above the caller's mode limit", () =>

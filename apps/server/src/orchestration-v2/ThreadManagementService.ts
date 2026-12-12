@@ -2254,6 +2254,7 @@ const make = Effect.gen(function* () {
               sideChat.parentThreadId,
               [],
             );
+            if (limit && exceededDispatchModeLimit(limit, parent)) return;
             if (current.projectId !== parent.projectId || current.projectId !== sideChat.projectId)
               return;
           }
