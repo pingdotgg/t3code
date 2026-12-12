@@ -136,7 +136,7 @@ export function ModelRowContent(
             </Text>
           ) : null}
         </View>
-        {props.trailingSelection}
+        <View className="w-[30px] shrink-0 items-center">{props.trailingSelection}</View>
       </Pressable>
       {props.onToggleHidden ? (
         <Pressable
@@ -147,7 +147,7 @@ export function ModelRowContent(
           }
           accessibilityRole="button"
           accessibilityState={{ disabled: props.hiddenUpdatePending === true }}
-          className="min-h-[44px] min-w-[44px] items-center justify-center android:min-h-[48px] android:min-w-[48px]"
+          className="-ml-2 min-h-[44px] w-[30px] items-center justify-center android:min-h-[48px]"
           disabled={props.hiddenUpdatePending}
           onPress={props.onToggleHidden}
         >
@@ -167,7 +167,11 @@ export function ModelRowContent(
         }
         accessibilityRole="button"
         accessibilityState={{ disabled: !props.favoritesLoaded, selected: props.isFavorite }}
-        className="min-h-[44px] min-w-[44px] items-center justify-center android:min-h-[48px] android:min-w-[48px]"
+        className={cn(
+          "min-h-[44px] w-[30px] items-center justify-center android:min-h-[48px]",
+          "-mr-[5.5px]",
+          props.onToggleHidden ? "ml-0" : "-ml-2",
+        )}
         disabled={!props.favoritesLoaded}
         onPress={props.onToggleFavorite}
       >

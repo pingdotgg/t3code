@@ -1,7 +1,9 @@
 import { msg } from "gt-react-native";
+import { useSyncExternalStore } from "react";
 import { Alert } from "react-native";
 
 import { m } from "../../i18n/messages";
+import { SelectedTextPrompt } from "./SelectedTextPrompt";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
@@ -21,7 +23,33 @@ export function confirm(request: ConfirmDialogRequest): void {
   ]);
 }
 
+// Alert.prompt cannot preselect its text, so such a request shows its own modal from the Host.
+let presentedPrompt: { readonly id: number; readonly request: TextInputDialogRequest } | null =
+  null;
+let nextPromptId = 0;
+const promptListeners = new Set<() => void>();
+
+function setPresentedPrompt(next: typeof presentedPrompt) {
+  presentedPrompt = next;
+  for (const listener of promptListeners) listener();
+}
+
+function subscribePrompt(listener: () => void) {
+  promptListeners.add(listener);
+  return () => {
+    promptListeners.delete(listener);
+  };
+}
+
+function getPresentedPrompt() {
+  return presentedPrompt;
+}
+
 export function prompt(request: TextInputDialogRequest): void {
+  if (request.selectInitialValue) {
+    setPresentedPrompt({ id: ++nextPromptId, request });
+    return;
+  }
   Alert.prompt(
     request.title,
     request.message,
@@ -35,5 +63,31 @@ export function prompt(request: TextInputDialogRequest): void {
 }
 
 export function Host() {
-  return null;
+  const current = useSyncExternalStore(subscribePrompt, getPresentedPrompt, getPresentedPrompt);
+  if (!current) return null;
+  const { id, request } = current;
+  const close = () => {
+    if (presentedPrompt?.id === id) setPresentedPrompt(null);
+  };
+  return (
+    <SelectedTextPrompt
+      key={id}
+      title={request.title}
+      message={request.message}
+      icon={request.icon}
+      summary={request.summary}
+      initialValue={request.initialValue}
+      placeholder={request.placeholder ?? ""}
+      cancelText={request.cancelText ?? m(msg("Cancel"))}
+      confirmText={request.confirmText}
+      onCancel={() => {
+        close();
+        request.onCancel?.();
+      }}
+      onConfirm={(value) => {
+        close();
+        request.onConfirm(value);
+      }}
+    />
+  );
 }

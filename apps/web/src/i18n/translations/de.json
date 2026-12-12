@@ -16005,7 +16005,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23455,5 +23464,11 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7b425a4cf6b37b8c": "Angeheftete Modelle",
+  "1ffc42682c343aaf": "Spitzname für angeheftetes Modell",
+  "b7a46cdc438207a5": "Modell anheften",
+  "439f2c7bd662b08d": [["model"], " auswählen"],
+  "b3b87fb870e58948": "Loslösen",
+  "bbfcc1d161e9b2ad": "Auswählen"
 }

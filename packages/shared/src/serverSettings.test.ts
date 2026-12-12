@@ -581,8 +581,139 @@ describe("synchronized model preferences", () => {
   const provider = ProviderInstanceId.make("codex_work");
   const legacy = {
     favorites: [{ provider, model: "sol" }],
+    pins: [
+      {
+        provider,
+        model: "sol",
+        options: [
+          { id: "reasoningEffort", value: "high" },
+          { id: "serviceTier", value: "fast" },
+        ],
+      },
+    ],
     providerModelPreferences: { [provider]: { hiddenModels: ["astra"], modelOrder: ["sol"] } },
   };
+
+  it("keeps concurrent adds and removes of the same pin idempotent and distinguishes options", () => {
+    const fastHighOptions = [
+      { id: "reasoningEffort", value: "high" },
+      { id: "serviceTier", value: "fast" },
+    ];
+    const standardHighOptions = [
+      { id: "reasoningEffort", value: "high" },
+      { id: "serviceTier", value: "default" },
+    ];
+    const addFast = {
+      setModelPins: [{ provider, model: "sol", options: fastHighOptions, pin: true }],
+    };
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, addFast);
+    expect(applyServerSettingsPatch(first, addFast).pins).toEqual([
+      { provider, model: "sol", options: fastHighOptions },
+    ]);
+    const withStandard = applyServerSettingsPatch(first, {
+      setModelPins: [{ provider, model: "sol", options: standardHighOptions, pin: true }],
+    });
+    expect(withStandard.pins).toEqual([
+      { provider, model: "sol", options: fastHighOptions },
+      { provider, model: "sol", options: standardHighOptions },
+    ]);
+    const removeFast = {
+      setModelPins: [{ provider, model: "sol", options: fastHighOptions, pin: false }],
+    };
+    const removed = applyServerSettingsPatch(withStandard, removeFast);
+    expect(applyServerSettingsPatch(removed, removeFast).pins).toEqual([
+      { provider, model: "sol", options: standardHighOptions },
+    ]);
+    const renamed = applyServerSettingsPatch(removed, {
+      setModelPins: [
+        { provider, model: "sol", options: standardHighOptions, label: "My Fast Sol", pin: true },
+      ],
+    });
+    expect(renamed.pins).toEqual([
+      { provider, model: "sol", options: standardHighOptions, label: "My Fast Sol" },
+    ]);
+    const clearedLabel = applyServerSettingsPatch(renamed, {
+      setModelPins: [
+        { provider, model: "sol", options: standardHighOptions, label: null, pin: true },
+      ],
+    });
+    expect(clearedLabel.pins).toEqual([{ provider, model: "sol", options: standardHighOptions }]);
+    const staleRename = applyServerSettingsPatch(removed, {
+      setModelPins: [
+        {
+          provider,
+          model: "sol",
+          options: fastHighOptions,
+          label: "Gone",
+          pin: true,
+          renameOnly: true,
+        },
+      ],
+    });
+    expect(staleRename.pins).toEqual(removed.pins);
+  });
+
+  it("allows duplicate model pins with distinct ids and renames/removes them independently", () => {
+    const fastHighOptions = [
+      { id: "reasoningEffort", value: "high" },
+      { id: "serviceTier", value: "fast" },
+    ];
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      setModelPins: [{ id: "pin-1", provider, model: "sol", options: fastHighOptions, pin: true }],
+    });
+    const duplicated = applyServerSettingsPatch(first, {
+      setModelPins: [{ id: "pin-2", provider, model: "sol", options: fastHighOptions, pin: true }],
+    });
+    expect(duplicated.pins).toEqual([
+      { id: "pin-1", provider, model: "sol", options: fastHighOptions },
+      { id: "pin-2", provider, model: "sol", options: fastHighOptions },
+    ]);
+    const renamedSecond = applyServerSettingsPatch(duplicated, {
+      setModelPins: [
+        {
+          id: "pin-2",
+          provider,
+          model: "sol",
+          options: fastHighOptions,
+          label: "Second",
+          pin: true,
+        },
+      ],
+    });
+    expect(renamedSecond.pins).toEqual([
+      { id: "pin-1", provider, model: "sol", options: fastHighOptions },
+      { id: "pin-2", provider, model: "sol", options: fastHighOptions, label: "Second" },
+    ]);
+    const removedFirst = applyServerSettingsPatch(renamedSecond, {
+      setModelPins: [{ id: "pin-1", provider, model: "sol", options: fastHighOptions, pin: false }],
+    });
+    expect(removedFirst.pins).toEqual([
+      { id: "pin-2", provider, model: "sol", options: fastHighOptions, label: "Second" },
+    ]);
+  });
+
+  it("reorders model pins without overwriting concurrent renames, additions, or removals", () => {
+    const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      setModelPins: [
+        { id: "pin-1", provider, model: "sol", label: "Renamed on server", pin: true },
+        { id: "pin-2", provider, model: "astra", pin: true },
+        { id: "pin-4", provider, model: "nova", pin: true },
+      ],
+    });
+    // Stale client drags pin-2 before pin-1 while still referencing a deleted pin-3 and lacking pin-4.
+    const reordered = applyServerSettingsPatch(initial, {
+      setModelPinOrder: [
+        { id: "pin-2", provider, model: "astra" },
+        { id: "pin-3", provider, model: "deleted" },
+        { id: "pin-1", provider, model: "sol" },
+      ],
+    });
+    expect(reordered.pins).toEqual([
+      { id: "pin-2", provider, model: "astra" },
+      { id: "pin-1", provider, model: "sol", label: "Renamed on server" },
+      { id: "pin-4", provider, model: "nova" },
+    ]);
+  });
 
   it("preserves unrelated models and providers during bulk visibility and order edits", () => {
     const otherProvider = ProviderInstanceId.make("claude_work");
@@ -625,7 +756,10 @@ describe("synchronized model preferences", () => {
     const migrated = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, patch);
     expect(resolveModelPreferences(migrated)).toEqual(legacy);
     expect(modelPreferencesMigrationPatch(migrated, legacy)).toBeNull();
-    const favoritesOnly = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { favorites: [] });
+    const favoritesOnly = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      favorites: [],
+      pins: [],
+    });
     expect(modelPreferencesMigrationPatch(favoritesOnly, legacy)).toEqual({
       migrateModelPreferences: { providerModelPreferences: legacy.providerModelPreferences },
     });

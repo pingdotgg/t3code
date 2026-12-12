@@ -17289,7 +17289,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25027,5 +25032,11 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7b425a4cf6b37b8c": "Przypięte modele",
+  "1ffc42682c343aaf": "Nazwa przypiętego modelu",
+  "b7a46cdc438207a5": "Przypnij model",
+  "439f2c7bd662b08d": ["Wybierz ", ["model"]],
+  "b3b87fb870e58948": "Odepnij",
+  "bbfcc1d161e9b2ad": "Wybierz"
 }
