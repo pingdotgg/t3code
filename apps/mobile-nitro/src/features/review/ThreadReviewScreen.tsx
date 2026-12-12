@@ -33,7 +33,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -54,6 +54,7 @@ import {
   getReviewSectionIdForCheckpoint,
   type ReviewGitSectionKind,
   resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
 } from "./reviewModel.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -134,7 +135,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     rootName: projectName,
     resolve: m,
   });
-  const selectedId = resolveReviewSelectedSectionId(baseSections, storedSectionId);
+  const defaultSection = useAtomValue(preferencesAtom, (p) => p.reviewDefaultSection);
+  const selectedId = resolveReviewSelectedSectionId(baseSections, storedSectionId, defaultSection);
   const checkpoint =
     checkpoints.find((item) => getReviewSectionIdForCheckpoint(item) === selectedId) ?? null;
 
@@ -442,6 +444,13 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             if (baseSections.some((option) => option.id === id)) {
               clearSelection();
               setStoredSectionId(id);
+              const reviewDefaultSection = reviewDefaultSectionFor(baseSections, id);
+              if (
+                reviewDefaultSection !== null &&
+                readPreferences().reviewDefaultSection !== reviewDefaultSection
+              ) {
+                void savePreferences({ reviewDefaultSection });
+              }
             }
           },
         }}

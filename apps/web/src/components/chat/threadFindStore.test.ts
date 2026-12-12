@@ -11,8 +11,10 @@ import {
   openThreadFindOnQuery,
   retainThreadFindForRoute,
   setThreadFindQuery,
+  threadFindStoreOf,
   useThreadFindStore,
 } from "./threadFindStore";
+import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 
 const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
 const otherRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
@@ -83,6 +85,27 @@ describe("thread find store", () => {
     retainThreadFindForRoute({ modalPage: false, threadRef: null });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
   });
+
+  it("gives a thread in its own window a find the main window's leaves alone", () => {
+    setup();
+    const popoutWindow = {} as Window;
+    const popoutKey = "env-1:thread-2";
+    const popout = { key: popoutKey, threadRef: otherRef, window: popoutWindow } as ThreadPopout;
+    useThreadPopoutStore.setState({ popouts: [popout] });
+    openThreadFindOnQuery(threadKey, { query: "main" });
+    openThreadFindOnQuery(popoutKey, { query: "popout" });
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey, query: "main" });
+    expect(threadFindStoreOf(popoutWindow).getState()).toMatchObject({
+      threadKey: popoutKey,
+      query: "popout",
+    });
+
+    // The route is the main window's, so leaving its thread closes its find only.
+    retainThreadFindForRoute({ modalPage: false, threadRef: null });
+    expect(useThreadFindStore.getState().threadKey).toBeNull();
+    expect(threadFindStoreOf(popoutWindow).getState().query).toBe("popout");
+    useThreadPopoutStore.setState({ popouts: [] });
+  });
 });
 
 describe("findForMessageMatch", () => {
@@ -92,6 +115,9 @@ describe("findForMessageMatch", () => {
     expect(countThreadSearchOccurrences("le cafeteria", find.query)).toBe(0);
     const phrase = "First deploy the test build. Then deploy Café after approval.";
     expect(findForMessageMatch({ snippet: phrase }, "deploy cafe").query).toBe("deploy Café");
+    // The snippet joins paragraphs that find searches apart, so it opens on a word instead.
+    const parted = { snippet: "The alpha bravo update", quality: 1.1 };
+    expect(findForMessageMatch(parted, "alpha bravo").query).toBe("alpha");
   });
 
   it("opens on the whole word, else a word start, not an earlier hit inside a word", () => {
@@ -102,6 +128,13 @@ describe("findForMessageMatch", () => {
     expect(
       findForMessageMatch({ snippet: "Check autoresume before résumés" }, "resume").query,
     ).toBe("résumé");
+  });
+
+  it("opens on the longest word the snippet shows when it ends before the longest", () => {
+    // "configuración" follows past the snippet's end, and find cannot match it unaccented.
+    const cut = "Please fix the sidebar…";
+    expect(findForMessageMatch({ snippet: cut }, "fix configuracion").query).toBe("fix");
+    expect(findForMessageMatch({ snippet: cut }, "fix sidebar").query).toBe("sidebar");
   });
 
   it("starts at the snippet's hit, which the message can hold earlier too", () => {
