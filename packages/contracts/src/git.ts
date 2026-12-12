@@ -197,6 +197,8 @@ export const VcsCreateRefInput = Schema.Struct({
   cwd: NonBlankString,
   refName: GitRefName,
   switchRef: Schema.optional(Schema.Boolean),
+  /** Starts the new branch from this branch, and fails unless it is still checked out at `cwd`. */
+  expectedBranch: Schema.optional(GitRefName),
 });
 export type VcsCreateRefInput = typeof VcsCreateRefInput.Type;
 
@@ -237,8 +239,8 @@ const VcsStatusLocalShape = {
    * is `origin`, and `remote.pushDefault` is unset.
    */
   pushRemoteChoices: Schema.optional(Schema.Array(GitRefName)),
-  /** Where the current branch already pushes, when `pushRemoteChoices` is present and it is known. */
-  pushRemote: Schema.optional(GitRefName),
+  /** True when the current branch already has somewhere to push, so nothing needs asking. */
+  hasPushRemote: Schema.optional(Schema.Boolean),
   isDefaultRef: Schema.Boolean,
   refName: Schema.NullOr(GitRefName),
   hasWorkingTreeChanges: Schema.Boolean,

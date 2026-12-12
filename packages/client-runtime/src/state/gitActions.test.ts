@@ -60,7 +60,7 @@ describe("pushRemoteChoicesFor", () => {
   });
 
   it("asks again for a new feature branch, which has no remote of its own", () => {
-    const status = { pushRemoteChoices: choices, pushRemote: "fork" };
+    const status = { pushRemoteChoices: choices, hasPushRemote: true };
     expect(pushRemoteChoicesFor({ action: "commit_push" }, status)).toBeNull();
     expect(pushRemoteChoicesFor({ action: "commit_push", featureBranch: true }, status)).toBe(
       choices,

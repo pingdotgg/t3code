@@ -429,7 +429,7 @@ function toLocalStatusPart(status: VcsStatusResult): VcsStatusLocalResult {
       : {}),
     hasPrimaryRemote: status.hasPrimaryRemote,
     ...(status.pushRemoteChoices ? { pushRemoteChoices: status.pushRemoteChoices } : {}),
-    ...(status.pushRemote ? { pushRemote: status.pushRemote } : {}),
+    ...(status.hasPushRemote ? { hasPushRemote: true } : {}),
     isDefaultRef: status.isDefaultRef,
     refName: status.refName,
     hasWorkingTreeChanges: status.hasWorkingTreeChanges,

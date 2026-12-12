@@ -111,6 +111,6 @@ it("describes the action it runs on the branch that is checked out", async () =>
   await act(async () => screen.featureBranchButton.onPress());
   expect(state.ran).toEqual([
     { action: "commit_push", expectedBranch: "main" },
-    { action: "commit_push", featureBranch: true },
+    { action: "commit_push", featureBranch: true, expectedBranch: "main" },
   ]);
 });

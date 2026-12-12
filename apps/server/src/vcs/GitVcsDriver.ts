@@ -496,8 +496,8 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
     /**
      * The remotes to ask between before publishing a branch: null unless there are several, none
-     * is `origin`, and `remote.pushDefault` is unset. `currentRemoteName` is where `branch` already
-     * pushes, or null when its push needs the answer.
+     * is `origin`, and `remote.pushDefault` is unset. `hasPushRemote` is false when a push of
+     * `branch` needs the answer.
      */
     readonly resolvePushRemoteChoices: (
       cwd: string,
@@ -510,7 +510,7 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<
       {
         readonly remoteNames: ReadonlyArray<string>;
-        readonly currentRemoteName: string | null;
+        readonly hasPushRemote: boolean;
       } | null,
       GitCommandError
     >;

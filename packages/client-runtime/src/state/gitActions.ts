@@ -452,11 +452,11 @@ export function requiresDefaultBranchConfirmation(
  */
 export function pushRemoteChoicesFor(
   input: Pick<GitActionRequestInput, "action" | "featureBranch" | "pushRemote">,
-  gitStatus: Pick<VcsStatusResult, "pushRemote" | "pushRemoteChoices"> | null | undefined,
+  gitStatus: Pick<VcsStatusResult, "hasPushRemote" | "pushRemoteChoices"> | null | undefined,
 ): ReadonlyArray<string> | null {
   if (input.action === "commit" || input.pushRemote || !gitStatus?.pushRemoteChoices) return null;
   // A new feature branch does not inherit the current branch's push remote.
-  return input.featureBranch || !gitStatus.pushRemote ? gitStatus.pushRemoteChoices : null;
+  return input.featureBranch || !gitStatus.hasPushRemote ? gitStatus.pushRemoteChoices : null;
 }
 
 export function resolveDefaultBranchActionDialogCopy(

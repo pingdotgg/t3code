@@ -1623,9 +1623,7 @@ export const make = Effect.gen(function* () {
       ...(pushRemoteChoices
         ? {
             pushRemoteChoices: pushRemoteChoices.remoteNames,
-            ...(pushRemoteChoices.currentRemoteName
-              ? { pushRemote: pushRemoteChoices.currentRemoteName }
-              : {}),
+            ...(pushRemoteChoices.hasPushRemote ? { hasPushRemote: true } : {}),
           }
         : {}),
       isDefaultRef: details.isDefaultBranch,

@@ -69,7 +69,7 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
 export async function withChosenPushRemote<Input extends GitActionRequestInput>(
   input: Input,
   gitStatus:
-    | Pick<VcsStatusResult, "pushRemote" | "pushRemoteChoices" | "refName">
+    | Pick<VcsStatusResult, "hasPushRemote" | "pushRemoteChoices" | "refName">
     | null
     | undefined,
 ): Promise<Input | null> {
@@ -88,8 +88,7 @@ export async function withChosenPushRemote<Input extends GitActionRequestInput>(
   );
   if (!pushRemote) return null;
   // The answer waited on the user, so the push stays on the branch they started from.
-  const expectedBranch =
-    input.expectedBranch ?? (input.featureBranch ? undefined : (gitStatus?.refName ?? undefined));
+  const expectedBranch = input.expectedBranch ?? gitStatus?.refName ?? undefined;
   return { ...input, pushRemote, ...(expectedBranch ? { expectedBranch } : {}) };
 }
 
@@ -351,14 +350,19 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     );
   };
 
-  const onCreateSelectedThreadBranch = async (branch: string) => {
+  const onCreateSelectedThreadBranch = async (branch: string, expectedBranch?: string) => {
     return runSelectedThreadGitMutation(
       "create_ref",
       m(msg("Creating branch")),
       async ({ thread, cwd }) => {
         const result = await createRef({
           environmentId: thread.environmentId,
-          input: { cwd, refName: branch, switchRef: true },
+          input: {
+            cwd,
+            refName: branch,
+            switchRef: true,
+            ...(expectedBranch !== undefined ? { expectedBranch } : {}),
+          },
         });
         if (AsyncResult.isFailure(result)) {
           return result;

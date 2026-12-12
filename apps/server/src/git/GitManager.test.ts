@@ -888,7 +888,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         hasPrimaryRemote: true,
         pushRemoteChoices: ["fork", "mirror"],
       });
-      expect(several.pushRemote).toBeUndefined();
+      expect(several.hasPushRemote).toBeUndefined();
       expect((yield* manager.localStatus({ cwd: repoDir })).hasPrimaryRemote).toBe(false);
 
       const result = yield* runStackedAction(manager, {
@@ -899,7 +899,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
       expect(result.push).toMatchObject({ status: "pushed", upstreamBranch: "mirror/topic" });
       yield* manager.invalidateLocalStatus(worktreeDir);
-      expect((yield* manager.localStatus({ cwd: worktreeDir })).pushRemote).toBe("mirror");
+      expect((yield* manager.localStatus({ cwd: worktreeDir })).hasPushRemote).toBe(true);
+
+      // A push destination can be a URL with credentials in it; status says only that one exists.
+      const secret = "https://user:hunter2@example.invalid/repo.git";
+      yield* runGit(worktreeDir, ["switch", "-c", "private"]);
+      yield* runGit(worktreeDir, ["config", "branch.private.pushRemote", secret]);
+      yield* manager.invalidateLocalStatus(worktreeDir);
+      const withUrl = yield* manager.localStatus({ cwd: worktreeDir });
+      expect(withUrl).toMatchObject({
+        pushRemoteChoices: ["fork", "mirror"],
+        hasPushRemote: true,
+      });
+      expect(JSON.stringify(withUrl)).not.toContain("hunter2");
     }),
   );
 

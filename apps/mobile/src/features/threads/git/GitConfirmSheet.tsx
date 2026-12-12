@@ -104,10 +104,11 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   };
 
   const movePendingActionToFeatureBranch = useCallback(async () => {
-    if (!canCreateFeatureBranch || !confirmAction || !copy) return;
-    // Asked before the branch exists, so cancelling leaves the checkout as it was.
+    if (!canCreateFeatureBranch || !confirmAction || !copy || !branchName) return;
+    // Asked before the branch exists, so cancelling leaves the checkout as it was. The server
+    // then refuses if the checkout left the confirmed branch while the question was open.
     const chosen = await withChosenPushRemote<GitActionRequestInput>(
-      { action: confirmAction, featureBranch: true },
+      { action: confirmAction, featureBranch: true, expectedBranch: branchName },
       gitStatus.data,
     );
     if (chosen === null) return;
@@ -121,7 +122,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     const branches = await gitActions.refreshSelectedThreadBranches();
     if (branches === null) return;
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
-    const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
+    const created = await gitActions.onCreateSelectedThreadBranch(newBranchName, branchName);
     if (created === null) return;
     await gitActions.onRunSelectedThreadGitAction({
       action: confirmAction,
@@ -131,6 +132,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
         : {}),
     });
   }, [
+    branchName,
     canCreateFeatureBranch,
     confirmAction,
     copy,

@@ -5462,7 +5462,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cwd,
         args: ["push"],
       }),
-      detail: `${branch} now pushes to ${destination?.remoteName ?? "no remote"}, not ${chosenRemoteName}. Nothing was pushed.`,
+      detail: `${branch} no longer pushes to ${chosenRemoteName}. Nothing was pushed.`,
     });
   });
 
@@ -5496,7 +5496,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : yield* resolvePushDestination(cwd, current.branch, current.hasUpstream).pipe(
               Effect.orElseSucceed(() => null),
             );
-      return { remoteNames, currentRemoteName: destination?.remoteName ?? null };
+      // Only whether one exists leaves here: a configured push destination can be a URL.
+      return { remoteNames, hasPushRemote: destination !== null };
     });
 
   const pushCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pushCurrentBranch"] = Effect.fn(
@@ -10092,10 +10093,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
+      if (
+        input.expectedBranch !== undefined &&
+        (yield* readCurrentBranch("GitVcsDriver.createRef.branch", input.cwd)) !==
+          input.expectedBranch
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.createRef",
+            cwd: input.cwd,
+            args: ["branch"],
+          }),
+          detail: `${input.expectedBranch} is no longer checked out at ${input.cwd}. Nothing was changed.`,
+        });
+      }
+      // Named by its full ref, so a checkout that moves after the check cannot change the start.
+      const startPoint =
+        input.expectedBranch !== undefined
+          ? `refs/heads/${input.expectedBranch}`
+          : input.startPoint;
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
-        ["branch", "--", input.refName, ...(input.startPoint ? [input.startPoint] : [])],
+        ["branch", "--", input.refName, ...(startPoint ? [startPoint] : [])],
         {
           timeoutMs: 10_000,
           fallbackErrorDetail: "git branch create failed",

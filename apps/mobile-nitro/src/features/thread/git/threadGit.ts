@@ -269,7 +269,11 @@ export function checkoutThreadBranch(target: ThreadGitTarget, branch: string) {
   );
 }
 
-export function createThreadBranch(target: ThreadGitTarget, branch: string) {
+export function createThreadBranch(
+  target: ThreadGitTarget,
+  branch: string,
+  expectedBranch?: string,
+) {
   return mutate(
     target,
     "create_ref",
@@ -280,7 +284,12 @@ export function createThreadBranch(target: ThreadGitTarget, branch: string) {
         vcsEnvironment.createRef,
         {
           environmentId: target.environmentId,
-          input: { cwd: target.cwd, refName: branch, switchRef: true },
+          input: {
+            cwd: target.cwd,
+            refName: branch,
+            switchRef: true,
+            ...(expectedBranch !== undefined ? { expectedBranch } : {}),
+          },
         },
         { reportFailure: false },
       );
@@ -365,8 +374,7 @@ export async function withChosenPushRemote<Input extends GitActionRequestInput>(
   const pushRemote = choices[index];
   if (pushRemote === undefined) return null;
   // The answer waited on the user, so the push stays on the branch they started from.
-  const expectedBranch =
-    input.expectedBranch ?? (input.featureBranch ? undefined : (status?.refName ?? undefined));
+  const expectedBranch = input.expectedBranch ?? status?.refName ?? undefined;
   return { ...input, pushRemote, ...(expectedBranch ? { expectedBranch } : {}) };
 }
 
@@ -569,11 +577,15 @@ export async function continueDefaultBranchAction(
 ) {
   if (featureBranch ? !git.canChangeBranch : !git.canWrite) return;
   // Asked while GitConfirm is still up and before a feature branch exists, so cancelling
-  // leaves both the sheet and the checkout as they were.
+  // leaves both the sheet and the checkout as they were. The server then refuses if the
+  // checkout left the confirmed branch while the question was open.
+  const startBranch = expectedBranch ?? git.status?.refName ?? undefined;
   const chosen = await withChosenPushRemote<GitActionRequestInput>(
-    featureBranch
-      ? { action, featureBranch: true }
-      : { action, ...(expectedBranch !== undefined ? { expectedBranch } : {}) },
+    {
+      action,
+      ...(featureBranch ? { featureBranch: true } : {}),
+      ...(startBranch !== undefined ? { expectedBranch: startBranch } : {}),
+    },
     git.status,
   );
   if (chosen === null) return;
@@ -585,7 +597,7 @@ export async function continueDefaultBranchAction(
   const branches = await readLocalBranches(git.target);
   if (branches === null) return;
   const branchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
-  const created = await createThreadBranch(git.target, branchName);
+  const created = await createThreadBranch(git.target, branchName, startBranch);
   if (created === null) return;
   await runThreadGitAction(
     git.target,

@@ -9390,7 +9390,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.deepEqual(yield* driver.resolvePushRemoteChoices(cwd, current), {
           remoteNames: ["fork", "mirror"],
-          currentRemoteName: null,
+          hasPushRemote: false,
         });
         const refused = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
         assert.include(refused.detail, "several remotes");
@@ -9411,14 +9411,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* git(fork, ["--git-dir=.", "for-each-ref", "refs/heads"]), "");
         assert.deepEqual(
           yield* driver.resolvePushRemoteChoices(cwd, { ...current, hasUpstream: true }),
-          { remoteNames: ["fork", "mirror"], currentRemoteName: "mirror" },
+          { remoteNames: ["fork", "mirror"], hasPushRemote: true },
         );
 
         // An answer given before the branch got its own remote must not redirect the push.
         const stale = yield* driver
           .pushCurrentBranch(cwd, null, { chosenRemoteName: "fork" })
           .pipe(Effect.flip);
-        assert.include(stale.detail, "now pushes to mirror, not fork");
+        assert.include(stale.detail, "no longer pushes to fork");
+
+        // A feature branch is cut from the branch the user confirmed, or not at all.
+        yield* driver.createRef({ cwd, refName: "other" });
+        yield* driver.switchRef({ cwd, refName: "other" });
+        const moved = yield* driver
+          .createRef({ cwd, refName: "feature/next", expectedBranch: "feature/push" })
+          .pipe(Effect.flip);
+        assert.include(moved.detail, "feature/push is no longer checked out");
+        assert.equal(yield* git(cwd, ["branch", "--list", "feature/next"]), "");
 
         yield* git(cwd, ["config", "remote.pushDefault", "fork"]);
         assert.isNull(yield* driver.resolvePushRemoteChoices(cwd, current));
