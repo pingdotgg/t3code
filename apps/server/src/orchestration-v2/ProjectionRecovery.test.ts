@@ -404,15 +404,20 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
       WHERE thread_id = ${queued} AND ordinal = 1
     `;
-    assert.deepEqual(yield* projections.getRecoveryThreadIds("queued-runs"), [queued]);
-    for (const [kind, expected, index] of [
+    for (const [kind, expected, ...indexes] of [
       [
         "runtime",
-        [queued, archived, blocked, background, outboxOnly, requestOnly],
+        [archived, background, blocked, outboxOnly, queued, requestOnly],
         "nodes_live_idx",
+        "runs_recovery_idx",
+        "provider_threads_pending_tasks_idx",
+        "subagents_settled_idx",
       ],
+      ["queued-runs", [queued], "runs_recovery_idx"],
+      ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
+      ["unread-steers", [], "turn_items_active_run_idx"],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
-      ["subagent-results", [], "threads_subagent_result_idx"],
+      ["subagent-results", [], "threads_subagent_result_idx", "runs_delegated_task_idx"],
     ] as const) {
       const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
       const observe: Statement.Transformer = (statement) => {
@@ -420,19 +425,19 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         return Effect.succeed(statement);
       };
       assert.deepEqual(
-        new Set(
-          yield* projections
-            .getRecoveryThreadIds(kind)
-            .pipe(Effect.provideService(Statement.CurrentTransformer, observe)),
-        ),
-        new Set<ThreadId>(expected),
+        yield* projections
+          .getRecoveryThreadIds(kind)
+          .pipe(Effect.provideService(Statement.CurrentTransformer, observe)),
+        expected,
       );
       const [query, params] = statements[0]!;
       const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
-      assert.isTrue(
-        plan.some((row) => row.detail.includes(index)),
-        JSON.stringify(plan),
-      );
+      for (const index of indexes) {
+        assert.isTrue(
+          plan.some((row) => row.detail.includes(index)),
+          `Expected ${kind} to use ${index}. Plan was ${JSON.stringify(plan)}`,
+        );
+      }
     }
     const recoveryState = yield* projections.getRuntimeRecoveryProjection(queued);
     assert.deepEqual(
