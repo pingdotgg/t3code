@@ -2520,6 +2520,7 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Szybki checkout worktree",
   "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
+  "bfe8496c33b2169d": "Kompaktowanie w tle",
   "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "115808deb6cce3ae": "Beta: Feedback agentów",
@@ -4617,6 +4618,11 @@
     "Polityka organizacji ",
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
+  ],
+  "7f077a6f7a5a8548": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
   ],
   "5d32a2f2dc3fa825": "Użyj domyślnych",
   "9166fb07e13f1ba7": "Gdy wrócisz",
@@ -9020,6 +9026,7 @@
   "8863b8ff85b21afd": "Transkrypcja głosowa jest niedostępna.",
   "2f7255bb3a8f19cc": "Do wprowadzania głosowego wymagany jest dostęp do mikrofonu.",
   "9f7fb2408b2b8d4c": "Nie udało się rozpocząć nagrywania głosu.",
+  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "1772cf06f647b1bf": "Nagrywanie głosu zostało przerwane.",
   "5b8c82da953a2290": "Wprowadzanie głosowe zatrzymało się, gdy aplikacja przeszła w tło.",
   "1d14864a4e15c953": "Nie udało się zakończyć nagrywania głosu.",
@@ -12281,8 +12288,6 @@
   "52df2c66071357de": "Filtruj wątki według projektu",
   "e0b74d6b4e32d3af": "Resetuj filtry wątków",
   "f046283284b14165": "Otwiera ustawienia środowiska",
-  "c690eb4cecfe1ee0": "Pokazuj wątki z każdego środowiska",
-  "95777969dc4e701b": "Pokazuj wątki z każdego projektu",
   "c9490daa2b447b64": "Odrzucić szkic?",
   "002002033d8524aa": ["“", ["title"], "” zostanie usunięty."],
   "1abf6226cbbaa6cb": "Odrzuć",
@@ -13243,6 +13248,7 @@
   "b97458947ebf9019": "klonuj do folderów hosta",
   "a9030c9eba6d00fd": "połącz maszynę",
   "1760c55a7a195c2c": "pamięć podręczna klonów",
+  "356b52cd742988fa": "kompaktowanie w tle",
   "e35396ecf826c594": "Nie udało się zaimportować udostępnionej treści",
   "e081de9587c0d7b0": "Nie udało się zapisać udostępnionej treści.",
   "d7bbfa130e6339e5": "Anuluj import",
@@ -15206,6 +15212,7 @@
     },
     "% wykorzystano do tej pory"
   ],
+  "675ace56292fd9f2": "Filtruj według projektu",
   "7a101aceb8045610": [
     [
       "count",
@@ -15232,5 +15239,24 @@
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Usuń z kolejki",
+  "a8edc9a3b31cf829": "Usuń z kolejki?"
 }

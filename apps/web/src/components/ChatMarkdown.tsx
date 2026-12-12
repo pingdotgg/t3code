@@ -94,6 +94,8 @@ import React, {
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
+import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -156,6 +158,8 @@ import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primar
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { useDiffPanelStore } from "../diffPanelStore";
+import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
   preloadIssueDetailPanel,
@@ -163,7 +167,7 @@ import {
 } from "./chat/rightPanelSurfacePreload";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
-import { readThreadShell, useProjects } from "../state/entities";
+import { readThreadCheckpointSummaries, readThreadShell, useProjects } from "../state/entities";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
@@ -992,16 +996,20 @@ function useChatMarkdownState(
     }
     return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
   };
+  const threadPanelRoot = (ref: ScopedThreadRef) => {
+    const shell = readThreadShell(ref);
+    return (
+      shell?.worktreePath ??
+      projects.find(
+        (project) => project.environmentId === environmentId && project.id === shell?.projectId,
+      )?.workspaceRoot
+    );
+  };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
     // checkout of its repository, which can be another folder.
-    const shell = readThreadShell(threadRef);
-    const panelRoot =
-      shell?.worktreePath ??
-      projects.find(
-        (project) => project.environmentId === environmentId && project.id === shell?.projectId,
-      )?.workspaceRoot;
+    const panelRoot = threadPanelRoot(threadRef);
     const openAt = (path: string) =>
       useRightPanelStore
         .getState()
@@ -1033,6 +1041,43 @@ function useChatMarkdownState(
         return;
       openAt(match ?? panelPath);
     })();
+  };
+  // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
+  // offers no diff. A bare name (`user.ts`) can mean a file anywhere in the tree, as the files viewer
+  // reads it, so it counts when exactly one changed file ends with it; a path must match exactly.
+  const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
+    const linkPath = fileLinkMeta.workspaceRelativePath;
+    if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
+    if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
+    for (const summary of readThreadCheckpointSummaries(threadRef).toReversed()) {
+      const paths = new Set([
+        ...summary.files.map((file) => file.path),
+        ...(summary.repositories ?? []).flatMap(({ relativePath, files }) =>
+          relativePath === undefined || relativePath.startsWith("../")
+            ? []
+            : files.map((file) => repositoryFilePath(relativePath, file.path)),
+        ),
+      ]);
+      const found: ReadonlyArray<string> = paths.has(linkPath)
+        ? [linkPath]
+        : needsWorkspaceBasenameLookup(linkPath)
+          ? [...paths].filter((changed) => changed.endsWith(`/${linkPath}`))
+          : [];
+      // A turn that lists only some of its files can hide another file with the same name.
+      const truncated =
+        summary.filesTotal !== undefined ||
+        summary.repositories?.some((repository) => repository.filesTotal !== undefined);
+      const [path] = found;
+      if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
+        return () => {
+          useDiffPanelStore.getState().selectTurn(threadRef, summary.runId, path);
+          useRightPanelStore.getState().open(threadRef, "diff");
+        };
+      }
+      // Never fall back to an older turn past an ambiguous or incomplete one.
+      if (found.length > 0 || truncated) return null;
+    }
+    return null;
   };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,
@@ -1113,6 +1158,7 @@ function useChatMarkdownState(
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
         onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
@@ -1441,6 +1487,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
         renderContextReference({ ...contextReference, label, leading, trailing })
       ) : (
         <span>{label}</span>
+      );
+    }
+    const workflowRun = href ? parseWorkflowRunHref(href) : null;
+    if (workflowRun) {
+      return (
+        <Link
+          to="/workflows"
+          search={{ env: workflowRun.environmentId, run: workflowRun.runId }}
+          className={props.className}
+          data-markdown-image-link={!hastHasText(node) || undefined}
+        >
+          <MarkdownLinkContext value>{children}</MarkdownLinkContext>
+        </Link>
       );
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
