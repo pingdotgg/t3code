@@ -23,7 +23,7 @@ export interface ElementContextSelection {
   styles: string;
 }
 
-function truncateString(value: string, limit: number): string {
+export function truncateString(value: string, limit: number): string {
   if (value.length <= limit) return value;
   const cut = Math.max(0, limit - 1);
   return `${value.slice(0, splitsSurrogatePair(value, cut) ? cut - 1 : cut)}…`;

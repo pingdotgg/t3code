@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   MousePointer2Icon,
   PaintbrushIcon,
@@ -434,14 +435,15 @@ export function ThemeEditorPanel({
   }
 
   const nameTargetId = themeIdFromName(name);
-  const normalizedName = name.trim().toLowerCase();
+  const normalizedName = name.trim().normalize("NFC").toLowerCase();
   const mergeTarget =
     normalizedName === ""
       ? null
       : (getCustomThemes().find(
           (theme) =>
             theme.id !== editingTheme?.id &&
-            (theme.id === nameTargetId || theme.label.trim().toLowerCase() === normalizedName),
+            (theme.id === nameTargetId ||
+              theme.label.trim().normalize("NFC").toLowerCase() === normalizedName),
         ) ?? null);
   const takenAppearances = mergeTarget ? getThemeModes(mergeTarget) : [];
   // A merge keeps the target's CSS when this draft has none.
@@ -959,7 +961,7 @@ export function ThemeEditorPanel({
           setName(event.currentTarget.value);
           setError(null);
         }}
-        placeholder={isEditing ? gt`Theme name` : gt`e.g. Aurora`}
+        placeholder={isEditing ? gt`Theme name` : gt`e.g. Rosewood`}
         value={name}
       />
     </label>
@@ -1070,17 +1072,18 @@ export function ThemeEditorPanel({
   );
 
   const renderColorFields = () => {
-    const query = roleQuery.trim().normalize("NFC").toLowerCase();
+    const query = foldSearchText(roleQuery.trim());
     const groups = THEME_EDITOR_ROLE_GROUPS.map((group) => ({
       ...group,
       families: group.families.filter(
         (family) =>
           !query ||
-          [messages(family.label), ...family.roles.map((role) => getThemeRoleLabel(role, messages))]
-            .join(" ")
-            .normalize("NFC")
-            .toLowerCase()
-            .includes(query),
+          foldSearchText(
+            [
+              messages(family.label),
+              ...family.roles.map((role) => getThemeRoleLabel(role, messages)),
+            ].join(" "),
+          ).includes(query),
       ),
     })).filter((group) => group.families.length > 0);
     return isAdvanced ? (

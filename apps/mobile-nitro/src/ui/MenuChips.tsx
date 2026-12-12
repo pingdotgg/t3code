@@ -72,21 +72,22 @@ export function FilterMenuChip(props: {
   readonly onSelect: (id: string) => void;
   readonly active?: boolean;
   readonly icon?: boolean;
+  readonly selectionIcon?: string;
 }) {
   const theme = useTheme();
   const active = props.active === true;
   const tint = active ? theme.primaryForeground : theme.iconMuted;
+  const icon = props.icon ? "line.3.horizontal.decrease" : props.selectionIcon;
   const { onSelect } = props;
   return (
     <View layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
-      {props.icon === true ? (
-        <Icon name="line.3.horizontal.decrease" size={15} color={tint} />
-      ) : null}
+      {icon ? <Icon name={icon} size={15} color={tint} /> : null}
       <Text
         fontSize={13}
         fontWeight="medium"
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
+        iosRenderer="core-text"
       >
         {props.label}
       </Text>
@@ -103,10 +104,12 @@ export function FilterMenuChip(props: {
 /** A filter chip, like apps/mobile's list chips: its selection and a chevron, opening a native menu. */
 function MenuChip(props: { readonly group: FilterGroup }) {
   const { group } = props;
-  const label = group.items.find((item) => item.on)?.title ?? group.items[0]?.title ?? "";
+  const selected = group.items.find((item) => item.on);
+  const label = selected?.title ?? group.items[0]?.title ?? "";
   return (
     <FilterMenuChip
       label={label}
+      selectionIcon={selected?.systemImage}
       accessibilityTitle={`${group.items[0]?.group ?? ""}: ${label}`}
       items={group.items}
       onSelect={(id) => {
@@ -116,13 +119,15 @@ function MenuChip(props: { readonly group: FilterGroup }) {
   );
 }
 
-/** A chip that opens a screen of its own (a searchable picker) instead of a menu. */
+/** A chip that opens a screen of its own (a searchable picker) or toggles an action. */
 export interface ChipButton {
   readonly id: string;
   readonly label: string;
   readonly onPress: () => void;
   /** Filled like an active FilterMenuChip. */
   readonly active?: boolean;
+  /** Optional leading SF Symbol; replaces the trailing chevron. */
+  readonly icon?: string;
   /** Pressing removes what the chip shows, so it carries a cross where a picker has a chevron. */
   readonly dismisses?: boolean;
 }
@@ -130,21 +135,32 @@ export interface ChipButton {
 export function ButtonChip(props: { readonly chip: ChipButton }) {
   const theme = useTheme();
   const active = props.chip.active === true;
+  const hasLeadingIcon = props.chip.icon !== undefined;
   return (
     <Pressable onPress={props.chip.onPress} layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
+      {props.chip.icon ? (
+        <Icon
+          name={props.chip.icon}
+          size={14}
+          color={active ? theme.primaryForeground : theme.iconMuted}
+        />
+      ) : null}
       <Text
         fontSize={13}
         fontWeight="medium"
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
+        iosRenderer="core-text"
       >
         {props.chip.label}
       </Text>
-      <Icon
-        name={props.chip.dismisses === true ? "xmark" : "chevron.down"}
-        size={11}
-        color={active ? theme.primaryForeground : theme.iconMuted}
-      />
+      {hasLeadingIcon && !props.chip.dismisses ? null : (
+        <Icon
+          name={props.chip.dismisses === true ? "xmark" : "chevron.down"}
+          size={11}
+          color={active ? theme.primaryForeground : theme.iconMuted}
+        />
+      )}
     </Pressable>
   );
 }
@@ -239,7 +255,14 @@ export function MenuChips(props: {
         "onPress" in group ? (
           <ButtonChip key={group.id} chip={group} />
         ) : (
-          <MenuChip key={group.items[0]?.group ?? ""} group={group} />
+          <MenuChip
+            key={
+              group.items.find((item) => item.on && item.systemImage)?.id ??
+              group.items[0]?.group ??
+              ""
+            }
+            group={group}
+          />
         ),
       )}
     </ChipRow>

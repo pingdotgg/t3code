@@ -28,6 +28,7 @@ import { Children, type CSSProperties, isValidElement, type ReactNode, useState 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
@@ -63,7 +64,9 @@ export function PullRequestLabelChip({
       {...(focusable && label.description ? { tabIndex: 0 } : {})}
       {...(color ? { style: { "--label": color } as CSSProperties } : {})}
     >
-      <span className="truncate">{label.name}</span>
+      <span className="truncate" dir={textDirection(label.name)}>
+        {label.name}
+      </span>
       {label.description ? <span className="sr-only">: {label.description}</span> : null}
       {children}
     </Badge>
@@ -564,13 +567,22 @@ export function PullRequestDiffStat({
   deletions: number;
   className?: string;
 }) {
+  const gt = useGT();
   if (additions === 0 && deletions === 0) {
     return null;
   }
   return (
-    <span className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}>
-      <span className="text-diff-addition-foreground">+{formatDiffCount(additions)}</span>
-      <span className="text-diff-deletion">-{formatDiffCount(deletions)}</span>
+    <span
+      role="group"
+      aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
+      className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
+    >
+      <span aria-hidden="true" className="text-diff-addition-foreground">
+        +{formatDiffCount(additions)}
+      </span>
+      <span aria-hidden="true" className="text-diff-deletion">
+        -{formatDiffCount(deletions)}
+      </span>
     </span>
   );
 }

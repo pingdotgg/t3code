@@ -11,7 +11,8 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   detectComposerPullRequestTrigger,
-  isCurrencyAmountQuery,
+  detectComposerPathTrigger,
+  detectComposerSkillTrigger,
   isPathWord,
 } from "@t3tools/shared/composerTrigger";
 import {
@@ -68,7 +69,7 @@ export function composerSubmissionIntentForKey(input: {
   event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
   keybindings: ResolvedKeybindingsConfig;
   /** The when-clause context ChatView's shortcut listeners see, so both resolve Enter alike. */
-  context: Partial<ShortcutMatchContext>;
+  context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
   platform?: string;
   isSoftwareKeyboardOpen: boolean;
   isDraftThread: boolean;
@@ -85,14 +86,23 @@ export function composerSubmissionIntentForKey(input: {
     return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
     ...(input.platform === undefined ? {} : { platform: input.platform }),
-    context: {
-      ...input.context,
+    ...(event.key === "Enter"
+      ? {}
+      : {
+          matchCommand: (candidate) =>
+            candidate === "composer.sendAlternate" ||
+            candidate === "composer.sendBackground" ||
+            candidate === "composer.sendAndNewThread" ||
+            candidate === "composer.sendAndNextThread",
+        }),
+    readContext: () => ({
+      ...(typeof input.context === "function" ? input.context() : input.context),
       composerFocus: true,
       editableFocus: true,
       draftThreadRoute: input.isDraftThread,
       turnRunning: input.isRunning === true,
       composerRequiresModifier: composerRequiresModifier(input.sendShortcut, input.prompt ?? ""),
-    },
+    }),
   });
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";
@@ -287,26 +297,9 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
   }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
-  const skillPrefix = /^\p{Sc}/u.exec(token);
-  if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
-    return {
-      kind: "skill",
-      query: token.slice(skillPrefix[0].length),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  if (!token.startsWith("@")) {
-    return null;
-  }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 export function pastedPathQueryLength(

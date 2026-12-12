@@ -33,6 +33,8 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
+  /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
+  readonly startsOwnTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -218,6 +220,7 @@ export function deriveThreadQueueWorkflowState(
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
+      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -238,6 +241,23 @@ export function deriveThreadQueueWorkflowState(
       (hasSteerableProviderTurn && canSteer),
     promoteSkipsCompaction,
   };
+}
+
+/** A move inserts before the destination's successor. Null appends, undefined disables. */
+export function queuedRunMoves(
+  queued: ReadonlyArray<{ readonly run: Pick<Run, "id"> }>,
+  index: number,
+  resolve: M = mFallback,
+) {
+  if (queued.length < 2 || !queued[index]) return [];
+  return [
+    { id: "moveUp", title: resolve(msg("Move up")), beforeRunId: queued[index - 1]?.run.id },
+    {
+      id: "moveDown",
+      title: resolve(msg("Move down")),
+      beforeRunId: queued[index + 1] ? (queued[index + 2]?.run.id ?? null) : undefined,
+    },
+  ] as const;
 }
 
 export function canForkProjectedAssistantItem(input: {

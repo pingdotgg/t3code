@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes a static HTML report.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes a static HTML report.
 
 import * as NodePath from "node:path";
 

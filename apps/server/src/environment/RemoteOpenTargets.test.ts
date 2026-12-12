@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- replace the native OS lookup and sync its ESM bindings.
 import * as NodeModule from "node:module";
 import { it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -19,6 +18,7 @@ afterEach(() => {
 });
 
 const encoder = new TextEncoder();
+const LAN_ADDRESS = "192.168.10.20";
 
 const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
@@ -61,6 +61,7 @@ const layerNet = (input: {
   readonly ipv4: boolean;
   readonly ipv6: boolean;
   readonly tailnet?: boolean;
+  readonly lan?: boolean;
 }) =>
   Layer.succeed(NetService.NetService, {
     canListenOnHost: () => Effect.succeed(true),
@@ -68,18 +69,17 @@ const layerNet = (input: {
     isPortAvailableOnLoopback: () => Effect.succeed(true),
     hasListenerOnHost: (_port, host) =>
       Effect.succeed(
-        host === "127.0.0.1"
-          ? input.ipv4
-          : host === "::1"
-            ? input.ipv6
-            : (host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") && input.tailnet === true,
+        (host === "127.0.0.1" && input.ipv4) ||
+          (host === "::1" && input.ipv6) ||
+          ((host === LAN_ADDRESS || host === "bb-1.local") && input.lan === true) ||
+          ((host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") && input.tailnet === true),
       ),
     reserveLoopbackPort: () => Effect.succeed(40_000),
     findAvailablePort: (preferred) => Effect.succeed(preferred),
   });
 
 const resolveTargets = (input: {
-  readonly sshd: { readonly ipv4: boolean; readonly ipv6: boolean; readonly tailnet?: boolean };
+  readonly sshd: Parameters<typeof layerNet>[0];
   readonly tailscale: { readonly status: CommandResult; readonly prefs: CommandResult };
   readonly hostname: string;
   readonly username?: string | null;
@@ -87,7 +87,12 @@ const resolveTargets = (input: {
   const resolve = Effect.flatMap(RemoteOpenTargets.RemoteOpenTargets, (service) =>
     service.resolveTargets(),
   ).pipe(
+    Effect.provideService(HostProcess.Platform, "linux"),
     Effect.provideService(HostProcess.Hostname, input.hostname),
+    Effect.provideService(
+      HostProcess.Addresses,
+      Effect.succeed(new Set(["127.0.0.1", "::1", LAN_ADDRESS])),
+    ),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
         Layer.provide(Layer.mergeAll(layerNet(input.sshd), layerSpawner(input.tailscale))),
@@ -114,6 +119,22 @@ const TAILSCALE_UP = { status: STATUS_UP, prefs: prefsJson({ RunSSH: false, Want
 const TAILSCALE_SSH = { status: STATUS_UP, prefs: prefsJson({ RunSSH: true, WantRunning: true }) };
 
 describe("RemoteOpenTargets", () => {
+  it.effect.each([
+    { binding: "LAN address only", ipv4: false, lan: true },
+    { binding: "loopback only", ipv4: true, lan: false },
+  ])("matches LAN editor availability to sshd on the $binding", ({ ipv4, lan }) =>
+    Effect.gen(function* () {
+      const noTailscale = { exitCode: 1, stdout: "" };
+      const targets = yield* resolveTargets({
+        sshd: { ipv4, ipv6: false, lan },
+        tailscale: { status: noTailscale, prefs: noTailscale },
+        hostname: "bb-1",
+        username: "t3-user",
+      });
+      expect(targets.length > 0).toBe(lan);
+    }),
+  );
+
   it.effect("advertises nothing when no sshd accepts and Tailscale SSH is off", () =>
     Effect.gen(function* () {
       const targets = yield* resolveTargets({
@@ -143,7 +164,7 @@ describe("RemoteOpenTargets", () => {
   it.effect("drops the tailnet name after `tailscale down` while sshd listens", () =>
     Effect.gen(function* () {
       const targets = yield* resolveTargets({
-        sshd: { ipv4: true, ipv6: false },
+        sshd: { ipv4: true, ipv6: false, lan: true },
         tailscale: {
           // After `tailscale down`, status still exits 0 and keeps Self from the last netmap.
           status: {

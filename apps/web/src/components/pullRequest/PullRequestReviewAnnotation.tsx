@@ -16,20 +16,28 @@ import {
   CircleCheckIcon,
   CircleIcon,
 } from "lucide-react";
-import { T, useGT, plural, part } from "gt-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
+import { markdownProseDirection } from "~/textDirection";
+import {
+  SpeechTextField,
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+} from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import {
   editPullRequestThreadComment,
   mergePullRequestThreadComments,
+  trimCommentBody,
   visibleBody,
 } from "./pullRequestDetail.logic";
 import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPresentation";
@@ -46,9 +54,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 interface UnsentReply {
   readonly text: string;
   readonly open: boolean;
+  readonly edit?: { readonly id: string; readonly text: string } | null;
 }
 const NO_REPLY: UnsentReply = { text: "", open: false };
-// The diff viewer remounts a file's conversations when a push re-keys it, so replies live outside.
+// The diff viewer remounts a file's conversations when a push re-keys it, so drafts live outside.
 // A send that finishes after such a remount clears the reply the new card shows.
 const unsentReplies = new Map<string, UnsentReply>();
 const unsentReplyListeners = new Set<() => void>();
@@ -60,7 +69,7 @@ const subscribeUnsentReplies = (listener: () => void) => {
 };
 const keepUnsentReply = (key: string, change: Partial<UnsentReply>) => {
   const next = { ...(unsentReplies.get(key) ?? NO_REPLY), ...change };
-  if (next.text === "" && !next.open) unsentReplies.delete(key);
+  if (next.text === "" && !next.open && !next.edit) unsentReplies.delete(key);
   else unsentReplies.set(key, next);
   for (const listener of unsentReplyListeners) listener();
 };
@@ -91,6 +100,13 @@ function submitKeys(input: {
       input.onSubmit();
     }
   };
+}
+
+export function explainUnanchoredReviewSelection() {
+  toastManager.add({
+    type: "info",
+    title: m(msg("Comments must be anchored to a line within the diff.")),
+  });
 }
 
 export function toViewerSide(side: PullRequestDiffSide) {
@@ -143,7 +159,12 @@ export function PendingReviewCommentCard({
           <Trash2Icon className="size-3.5" />
         </Button>
       </div>
-      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{comment.body}</p>
+      <p
+        className="mt-2 whitespace-pre-wrap leading-relaxed"
+        dir={markdownProseDirection(comment.body)}
+      >
+        {comment.body}
+      </p>
     </div>
   );
 }
@@ -267,13 +288,16 @@ export function ReviewThreadCard({
     reference.number,
     thread.id,
   ]);
-  const { text: reply, open: replying } = useSyncExternalStore(
-    subscribeUnsentReplies,
-    () => unsentReplies.get(replyKey) ?? NO_REPLY,
-  );
+  const {
+    text: reply,
+    open: replying,
+    edit,
+  } = useSyncExternalStore(subscribeUnsentReplies, () => unsentReplies.get(replyKey) ?? NO_REPLY);
   const setReply = (text: string) => keepUnsentReply(replyKey, { text });
   const setReplying = (open: boolean) => keepUnsentReply(replyKey, { open });
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingId = edit?.id ?? null;
+  const setEdit = (next: { id: string; text: string } | null) =>
+    keepUnsentReply(replyKey, { edit: next });
   const [savingEdit, setSavingEdit] = useState(false);
   const sendingRef = useRef(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
@@ -301,12 +325,14 @@ export function ReviewThreadCard({
             }
           : previous,
       );
-      setEditingId(null);
+      // A remounted card may hold a newer draft than the one this save sent.
+      const current = unsentReplies.get(replyKey)?.edit;
+      if (current?.id === commentId && current.text === body) setEdit(null);
     }
   };
 
   const send = async (text: string) => {
-    const trimmed = text.trim();
+    const trimmed = trimCommentBody(text);
     if (trimmed.length === 0 || pending || sendingRef.current) return;
     sendingRef.current = true;
     const result = await settlePromise(() => onReply(trimmed));
@@ -439,14 +465,15 @@ export function ReviewThreadCard({
                 {editingId === comment.id ? (
                   <PullRequestMarkdownEditor
                     className="mt-1"
-                    value={comment.body}
+                    value={edit?.text ?? comment.body}
+                    onDraftChange={(text) => setEdit({ id: comment.id, text })}
                     cwd={workspaceRoot}
                     environmentId={environmentId}
                     completionScope={completionScope}
                     label={gt`Edit comment`}
                     saving={savingEdit}
                     onSave={(body) => void saveEdit(comment.id, body)}
-                    onCancel={() => setEditingId(null)}
+                    onCancel={() => setEdit(null)}
                   />
                 ) : (
                   <div className="mt-1 flex items-start gap-1">
@@ -459,7 +486,7 @@ export function ReviewThreadCard({
                     {canEditComment(comment) ? (
                       <PullRequestEditButton
                         aria-label={gt`Edit comment`}
-                        onClick={() => setEditingId(comment.id)}
+                        onClick={() => setEdit({ id: comment.id, text: comment.body })}
                       />
                     ) : null}
                   </div>
@@ -493,25 +520,27 @@ export function ReviewThreadCard({
               >
                 {(speech) => (
                   <div className="mt-2">
-                    <PullRequestMarkdownTextarea
-                      ref={replyRef}
-                      readOnly={speech.freezesEditor}
-                      autoFocus
-                      size="sm"
-                      completionScope={completionScope}
-                      value={reply}
-                      placeholder={gt({ context: "noun, placeholder" })`Reply`}
-                      aria-label={gt`Reply to this conversation`}
-                      onValueChange={setReply}
-                      onKeyDown={submitKeys({
-                        value: reply,
-                        pending,
-                        allowEmpty: speech.blocksSubmission,
-                        onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
-                        onCancel: () =>
-                          speech.state.phase === "idle" ? setReplying(false) : speech.cancel(),
-                      })}
-                    />
+                    <TextFieldDictationCover speech={speech}>
+                      <PullRequestMarkdownTextarea
+                        ref={replyRef}
+                        readOnly={speech.freezesEditor}
+                        autoFocus
+                        size="sm"
+                        completionScope={completionScope}
+                        value={reply}
+                        placeholder={gt({ context: "noun, placeholder" })`Reply`}
+                        aria-label={gt`Reply to this conversation`}
+                        onValueChange={setReply}
+                        onKeyDown={submitKeys({
+                          value: reply,
+                          pending,
+                          allowEmpty: speech.blocksSubmission,
+                          onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
+                          onCancel: () =>
+                            speech.state.phase === "idle" ? setReplying(false) : speech.cancel(),
+                        })}
+                      />
+                    </TextFieldDictationCover>
                     <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
                       <TextFieldSpeechControls speech={speech} disabled={pending} />
                       <Button size="xs" variant="ghost" onClick={() => setReplying(false)}>

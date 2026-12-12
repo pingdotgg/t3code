@@ -337,8 +337,8 @@ export function ThreadRowsScreen() {
             onPress={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
             layout={{ flexDirection: "row", alignItems: "center", gap: 4, padding: 8 }}
           >
-            <Icon name="arrow.clockwise" size={13} color={theme.primary} />
-            <Text fontSize={14} fontWeight="medium" color={theme.primary}>
+            <Icon name="arrow.clockwise" size={13} color={theme.primaryText} />
+            <Text fontSize={14} fontWeight="medium" color={theme.primaryText}>
               {randomizeLabel}
             </Text>
           </Pressable>
@@ -370,6 +370,7 @@ export function ThreadRowsScreen() {
                   fontWeight={active ? "bold" : "medium"}
                   color={active ? theme.foreground : theme.muted}
                   numberOfLines={1}
+                  iosRenderer="core-text"
                 >
                   {value ? m(msg("Multiple environments")) : m(msg("One environment"))}
                 </Text>
@@ -492,6 +493,7 @@ export function ThreadRowsScreen() {
                         fontWeight="medium"
                         color={line === "hidden" ? theme.secondary : theme.foreground}
                         numberOfLines={1}
+                        iosRenderer="core-text"
                       >
                         {tokenShortLabel(token, m)}
                       </Text>
@@ -524,8 +526,8 @@ export function ThreadRowsScreen() {
             paddingRight: 18,
           }}
         >
-          <Icon name="plus" size={14} color={theme.primary} />
-          <Text fontSize={15} fontWeight="medium" color={theme.primary}>
+          <Icon name="plus" size={14} color={theme.primaryText} />
+          <Text fontSize={15} fontWeight="medium" color={theme.primaryText}>
             {m(msg("Add spacer"))}
           </Text>
         </Pressable>
