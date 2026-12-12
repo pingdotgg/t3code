@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentSpeechModel } from "./speech.ts";
+import { CloudSpeechModelId, EnvironmentSpeechModel } from "./speech.ts";
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);
 const encodeModel = Schema.encodeSync(EnvironmentSpeechModel);
 
@@ -43,4 +43,19 @@ it.each([
       }),
     ).toThrow();
   }
+});
+
+const decodeCloudModelId = Schema.decodeUnknownExit(CloudSpeechModelId);
+
+it.each([
+  ["fish-audio/transcribe-2-pro:free", true],
+  ["google/gemini-3.5-transcribe", true],
+  ["x-ai/grok-stt-2.0", true],
+  ["openrouter/auto", false],
+  ["openai/whisper:nitro", false],
+  ["openai/whisper:", false],
+  ["openai/whisper:free:free", false],
+  ["whisper:free", false],
+])("validates OpenRouter transcription model id %s", (id, valid) => {
+  expect(decodeCloudModelId(id)._tag === "Success").toBe(valid);
 });
