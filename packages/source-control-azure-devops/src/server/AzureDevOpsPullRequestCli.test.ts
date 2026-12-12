@@ -300,25 +300,156 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("reads the signed-in account, which az reports as a bare value", () =>
+  it.effect("reads the extension's authenticated identity", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(JSON.stringify({ name: "bilal@acme.dev", type: "user" }))),
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              authenticatedUser: {
+                id: "viewer-id",
+                providerDisplayName: "Bilal Hassan",
+                properties: { Account: { $value: "bilal@acme.dev" } },
+              },
+            }),
+          ),
+        ),
       );
       const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      assert.strictEqual(yield* cli.getViewer({ cwd: "/w" }), "bilal@acme.dev");
+      expect(argsOfCall(0)).toEqual(AzureDevOpsCli.connectionDataArgs);
+    }),
+  );
 
-      const viewer = yield* cli.getViewer({ cwd: "/w" });
+  it.effect("retains the extension viewer fallback when connection data is unavailable", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output("{}"))).mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            JSON.stringify([
+              {
+                ...pullRequestRow,
+                createdBy: { id: "fallback-id", uniqueName: "fallback@example.com" },
+              },
+            ]),
+          ),
+        ),
+      );
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      assert.strictEqual(yield* cli.getViewer({ cwd: "/w" }), "fallback@example.com");
+    }),
+  );
 
-      assert.strictEqual(viewer, "bilal@acme.dev");
-      expect(argsOfCall(0)).toEqual([
-        "account",
-        "show",
-        "--query",
-        "user",
-        "--only-show-errors",
-        "--output",
-        "json",
+  it.effect("rejects anonymous viewers even when the fallback could return a PR author", () =>
+    Effect.gen(function* () {
+      mockedExecute
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(JSON.stringify({ authenticatedUser: { descriptor: "System:PublicAccess" } })),
+          ),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify([
+                { ...pullRequestRow, createdBy: { uniqueName: "someone@example.com" } },
+              ]),
+            ),
+          ),
+        );
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      const error = yield* Effect.flip(cli.getViewer({ cwd: "/w" }));
+      assert.strictEqual(error._tag, "AzureDevOpsViewerAnonymousError");
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  it.effect("does not substitute an identity id for a missing account login", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              authenticatedUser: { id: "viewer-id", providerDisplayName: "Bilal Hassan" },
+            }),
+          ),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output("[]")));
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      const error = yield* Effect.flip(cli.getViewer({ cwd: "/w" }));
+      assert.strictEqual(error._tag, "AzureDevOpsViewerUnavailableError");
+    }),
+  );
+
+  it.effect("fails when no sign-in can read pull requests", () =>
+    Effect.gen(function* () {
+      const signedOut = new AzureDevOpsCli.AzureDevOpsCliAuthenticationError({
+        operation: "execute",
+        command: "az",
+        cwd: "/w",
+        argumentCount: 7,
+        cause: new Error("signed out"),
+      });
+      mockedExecute.mockReturnValue(Effect.fail(signedOut));
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
+      const error = yield* Effect.flip(cli.getViewer({ cwd: "/w" }));
+
+      assert.strictEqual(error._tag, "AzureDevOpsCliAuthenticationError");
+    }),
+  );
+
+  const policyRow = (name: string, status: string) => ({
+    status,
+    configuration: {
+      url: "https://dev.azure.com/acme/platform/_apis/policy/configurations/54",
+      isBlocking: true,
+      type: { id: "0609b952-1397-4640-95ec-e00a01b2c241" },
+      settings: { displayName: name },
+    },
+  });
+
+  it.effect("follows every page of policies and puts failures first", () =>
+    Effect.gen(function* () {
+      const fullPage = Array.from({ length: 100 }, () => policyRow("Lint", "approved"));
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(fullPage))))
+        .mockReturnValueOnce(
+          Effect.succeed(output(JSON.stringify([policyRow("Tests", "rejected")]))),
+        );
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      const checks = yield* cli.listPolicyChecks({ cwd: "/w", number: 42, isDraft: false });
+      assert.deepStrictEqual(argsOfCall(1).slice(0, 12), [
+        "repos",
+        "pr",
+        "policy",
+        "list",
+        "--detect",
+        "true",
+        "--id",
+        "42",
+        "--top",
+        "100",
+        "--skip",
+        "100",
       ]);
+      assert.strictEqual(checks.length, 101);
+      assert.strictEqual(checks[0]?.name, "Tests");
+    }),
+  );
+
+  it.effect.each([
+    { name: "cut off", result: { ...output("[]"), stdoutTruncated: true } },
+    { name: "unreadable", result: output(JSON.stringify([{ status: 7 }])) },
+  ])("fails rather than report a $name policy page as complete", ({ result }) =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(result));
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      const error = yield* Effect.flip(
+        cli.listPolicyChecks({ cwd: "/w", number: 42, isDraft: false }),
+      );
+      assert.strictEqual(error._tag, "AzureDevOpsPullRequestReadError");
     }),
   );
 
