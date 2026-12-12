@@ -397,10 +397,14 @@ export function ResetCredits({
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
+  showOtherAntigravityLimits,
+  onShowOtherAntigravityLimitsChange,
   now,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly showOtherAntigravityLimits: boolean;
+  readonly onShowOtherAntigravityLimitsChange: (shown: boolean) => void;
   readonly now: number;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -433,5 +437,12 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return (
+    <UsageLimitsPooled
+      presentations={selected}
+      showOtherAntigravityLimits={showOtherAntigravityLimits}
+      onShowOtherAntigravityLimitsChange={onShowOtherAntigravityLimitsChange}
+      now={now}
+    />
+  );
 }

@@ -22054,6 +22054,7 @@
   "06ec0d8964fa64d8": [["name"], ": queda un ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Límite de 0 $",
+  "c2f936d37f50c223": ["Opciones de límites de ", ["provider"]],
   "809a44f7d19a7a67": "Gestionar uso",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [
@@ -22076,6 +22077,8 @@
       "v": "v"
     }
   ],
+  "737a7b70e8a7dcc9": "Mostrar también",
+  "a1afb0d7236dcf57": "Otros modelos",
   "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
   "2bebb2c9c65ced7b": "T3 Code no puede mostrar los límites de las conexiones de ChatGPT. Consulta tu uso en ChatGPT o usa un inicio de sesión con suscripción de Codex CLI para ver los límites aquí.",
   "d57eef71f53204b9": "Coste",

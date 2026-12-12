@@ -558,6 +558,10 @@ export function UsagePage() {
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
+                showOtherAntigravityLimits={preferences.showOtherAntigravityLimits ?? false}
+                onShowOtherAntigravityLimitsChange={(shown) =>
+                  updatePreferences({ showOtherAntigravityLimits: shown })
+                }
                 now={limitsNow}
               />
             ) : shown === null ? (

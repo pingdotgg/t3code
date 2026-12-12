@@ -23703,6 +23703,7 @@
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
   "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Limit $0",
+  "c2f936d37f50c223": ["Opcje limitów ", ["provider"]],
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "a00e74aaa421c524": "zostało",
   "79dc57b3b1a40f91": [
@@ -23725,6 +23726,8 @@
       "v": "v"
     }
   ],
+  "737a7b70e8a7dcc9": "Pokaż też",
+  "a1afb0d7236dcf57": "Inne modele",
   "8bd6f07136317c8f": "Żaden dostawca w wybranych środowiskach nie raportuje limitów subskrypcji.",
   "2bebb2c9c65ced7b": "T3 Code nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
   "d57eef71f53204b9": "Koszt",

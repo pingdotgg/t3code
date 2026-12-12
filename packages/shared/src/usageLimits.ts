@@ -582,6 +582,24 @@ export function displayLimitWindows(pool: LimitPool) {
     .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
 }
 
+// Antigravity Claude and GPT windows are opt-in unless hiding them would leave an account empty.
+export function shownLimitWindows(pool: LimitPool, showOtherModels: boolean) {
+  const windows = displayLimitWindows(pool);
+  const primary =
+    pool.driver === "antigravity"
+      ? windows.filter((window) => antigravityWindowGroup(window).rank !== 1)
+      : windows;
+  const visibleAccounts = new Set(
+    primary.flatMap((window) => window.members.map((member) => member.account.key)),
+  );
+  const hasOtherModels =
+    primary.length < windows.length &&
+    windows.every((window) =>
+      window.members.every((member) => visibleAccounts.has(member.account.key)),
+    );
+  return { windows: hasOtherModels && !showOtherModels ? primary : windows, hasOtherModels };
+}
+
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
   weekly: 1,
@@ -595,19 +613,14 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
 } {
   const separator = window.label.indexOf(" · ");
   const labelGroup = separator > 0 ? window.label.slice(0, separator).trim().toLowerCase() : null;
-  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
-  const key =
-    (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase();
-  if (
-    idPrefix === "gemini" ||
-    idPrefix?.startsWith("gemini-") ||
-    labelGroup?.startsWith("gemini")
-  ) {
+  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? window.id.toLowerCase();
+  const key = (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix;
+  if (idPrefix === "gemini" || idPrefix.startsWith("gemini-") || labelGroup?.startsWith("gemini")) {
     return { rank: 0, key };
   }
   if (
     idPrefix === "3p" ||
-    idPrefix?.startsWith("3p-") ||
+    idPrefix.startsWith("3p-") ||
     labelGroup?.includes("claude") ||
     labelGroup?.includes("gpt")
   ) {
