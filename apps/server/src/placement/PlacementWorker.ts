@@ -18,9 +18,9 @@ import {
   placementEntryKey,
   placementMoveTarget,
   placementProfileOfTags,
+  placementReading,
   placementSelectionOutOfUsage,
   placementWaitsForReset,
-  placementWindows,
   sameEntry,
 } from "@t3tools/shared/placement";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
@@ -721,11 +721,14 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
     const spent = new Map<string, number>();
     for (const [key, selection] of entries) {
-      const windows = placementWindows(selection, providers, book.sources, nowMs);
+      const reading = placementReading(selection, providers, book.sources, nowMs);
+      const windows = reading?.windows ?? null;
+      const checkedAt =
+        reading !== null && Number.isFinite(reading.checkedAt) ? reading.checkedAt : nowMs;
       const session = windows?.find(isPlacementSession);
       if (session !== undefined) {
         recordSessionSample(book, key, {
-          at: nowMs,
+          at: checkedAt,
           used: session.usedPercent,
           running: book.running.get(key) ?? 0,
         });
@@ -733,7 +736,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       const weekly = windows?.find((window) => window.kind === "weekly");
       if (weekly !== undefined) {
         recordWeeklySample(book, key, {
-          at: nowMs,
+          at: checkedAt,
           used: weekly.usedPercent,
           running: book.running.get(key) ?? 0,
         });
@@ -750,8 +753,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
     book.spentUntilByAccount = spent;
 
-    // Usage readings refresh on their own only while a client shows provider status, and a
-    // refusal held here ends early only on a later reading.
+    // Usage readings refresh on their own only while a client shows provider status. A refusal
+    // held here ends early only on a later reading, and a running thread is moved at a reserve
+    // sized for one reading interval, so either keeps the readings coming.
     const readEvery = Duration.toMillis(
       resolveServerBackgroundActivitySettings(settings).providerHealthRefreshInterval,
     );
@@ -761,7 +765,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       book.sources.length > 0 &&
       !(nowMs - readAt < readEvery) &&
       nowMs - lastReadingRequestMs >= readEvery &&
-      holdsReleasableLimit(book, entries.values(), nowMs)
+      ([...entries.keys()].some((key) => (book.running.get(key) ?? 0) > 0) ||
+        holdsReleasableLimit(book, entries.values(), nowMs))
     ) {
       lastReadingRequestMs = nowMs;
       yield* Effect.forkIn(usageSources.refresh, scope);
@@ -942,23 +947,36 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         own?.compactBeforeLimit ?? (own?.state === "over_threshold" ? own.reason : undefined);
       const window = {
         model: placementEntryKey(thread.modelSelection),
-        reset: own?.session?.resetsAt ?? "",
+        reset: `${own?.session?.resetsAt ?? ""}\u0000${own?.weekly?.resetsAt ?? ""}`,
       };
       const previous = compactedWindow.get(thread.id);
       const canCompact =
         placementLimitedUntil(book, thread.modelSelection, nowMs) === null &&
         !placementSelectionOutOfUsage(thread.modelSelection, providers, book.sources, nowMs);
-      const target =
-        placementMoveTarget(decision, thread.modelSelection, { planned: true }) ??
-        (canCompact && compactReason !== undefined && !Equal.equals(previous, window)
-          ? { to: thread.modelSelection, reason: compactReason }
-          : null);
+      const planned = placementMoveTarget(decision, thread.modelSelection, { planned: true });
+      const sameInstanceRunToLimit =
+        own?.state === "over_threshold" &&
+        planned !== null &&
+        planned.to.instanceId === thread.modelSelection.instanceId;
+      const weeklyCompactInPlace =
+        own?.state === "over_threshold" &&
+        own.compactBeforeLimit !== undefined &&
+        (book.running.get(placementEntryKey(thread.modelSelection)) ?? 0) <= 1;
+      const target = sameInstanceRunToLimit
+        ? null
+        : !weeklyCompactInPlace && planned !== null
+          ? planned
+          : canCompact && compactReason !== undefined && !Equal.equals(previous, window)
+            ? { to: thread.modelSelection, reason: compactReason }
+            : null;
       if (target === null) {
         // The account finishes this turn but takes no new one, so the next turn moves. Compact
         // right after this answer, while the prompt cache is warm, so the next account starts small.
         const next = decision.next;
         const runId = thread.activeRunId;
+        // A same-instance move needs no compaction, and a `/compact` at the limit would fail.
         if (
+          sameInstanceRunToLimit ||
           own === undefined ||
           placementAcceptsNewWork(own) ||
           own.compactBeforeLimit !== undefined ||

@@ -284,6 +284,7 @@ export interface PlacementRankInput {
   readonly load: (selection: ModelSelection) => PlacementLoad;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
+  readonly readingIntervalMs?: number;
 }
 
 /**
@@ -329,7 +330,7 @@ function worst(
  * describe whichever account served it last. Several accounts routing one model form a pool:
  * the one with the most headroom speaks for it.
  */
-export function placementWindows(
+function placementWindows(
   selection: ModelSelection,
   providers: ReadonlyArray<ServerProvider>,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
@@ -442,8 +443,12 @@ function selectionRunnable(
 
 const percent = (value: number) => `${Math.round(value)}%`;
 
-/** How long before a limit runs out, at the current pace, a running thread is moved. */
-const PLACEMENT_PREEMPT_LEAD_MS = 15 * 60_000;
+/** Default interval between usage readings, when settings do not specify one. */
+const DEFAULT_READING_INTERVAL_MS = 5 * 60_000;
+/** Short allowance for running `/compact` before the limit is hit. */
+const PLACEMENT_COMPACT_ALLOWANCE_MS = 60_000;
+/** Minimum remaining percent before placement preempts a running thread. */
+const PLACEMENT_PREEMPT_FLOOR_PERCENT = 3;
 
 const resetsWithinWait = (window: { readonly resetsAt?: string | undefined }, now: number) => {
   const reset = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
@@ -471,10 +476,16 @@ function runwayOf(
     : minutes;
 }
 
+interface PreemptResult {
+  readonly kind: "session" | "weekly";
+  readonly reason: string;
+}
+
 /**
  * Why a running thread should be interrupted and compacted now: its session is at the switch
- * point, or its session or weekly window runs out within PLACEMENT_PREEMPT_LEAD_MS at the
- * current pace. A window that resets within PLACEMENT_LIMIT_WAIT_MS is run into and waited for.
+ * point, or its remaining session or weekly allowance is at most the reserve needed to cover the
+ * next usage reading plus a short compaction allowance (with a small percent floor). A window
+ * that resets within PLACEMENT_LIMIT_WAIT_MS is run into and waited for.
  */
 function placementPreemptReason(
   session: { readonly usedPercent: number; readonly resetsAt?: string | undefined } | undefined,
@@ -483,20 +494,30 @@ function placementPreemptReason(
   switchAtPercent: number,
   load: PlacementLoad,
   now: number,
-): string | null {
-  const leadMinutes = PLACEMENT_PREEMPT_LEAD_MS / 60_000;
+  readingIntervalMs = DEFAULT_READING_INTERVAL_MS,
+): PreemptResult | null {
+  const leadHours = (Math.max(0, readingIntervalMs) + PLACEMENT_COMPACT_ALLOWANCE_MS) / HOUR;
   const sessionRate =
     load.burnPerThreadPerHour === undefined
       ? undefined
       : load.burnPerThreadPerHour * Math.max(1, load.running);
   if (session !== undefined && !resetsWithinWait(session, now)) {
     if (session.usedPercent >= switchAtPercent) {
-      return `The session limit is at ${percent(session.usedPercent)}, at or past the ${percent(switchAtPercent)} switch point.`;
+      return {
+        kind: "session",
+        reason: `The session limit is at ${percent(session.usedPercent)}, at or past the ${percent(switchAtPercent)} switch point.`,
+      };
     }
-    const minutes =
-      sessionRate === undefined ? undefined : minutesToLimit(session.usedPercent, sessionRate);
-    if (minutes !== undefined && minutes <= leadMinutes) {
-      return `The session limit is at ${percent(session.usedPercent)} and runs out in about ${Math.max(1, Math.round(minutes))} min at the current pace.`;
+    const reserve =
+      sessionRate === undefined
+        ? undefined
+        : PLACEMENT_PREEMPT_FLOOR_PERCENT + sessionRate * leadHours;
+    if (reserve !== undefined && 100 - session.usedPercent <= reserve) {
+      const minutes = minutesToLimit(session.usedPercent, sessionRate!);
+      return {
+        kind: "session",
+        reason: `The session limit is at ${percent(session.usedPercent)} and runs out in about ${Math.max(1, Math.round(minutes ?? 1))} min at the current pace.`,
+      };
     }
   }
   const weeklyRate =
@@ -506,9 +527,13 @@ function placementPreemptReason(
         ? (sessionRate * entry.sessionShareOfWeekly) / 100
         : undefined;
   if (weekly !== undefined && weeklyRate !== undefined && !resetsWithinWait(weekly, now)) {
-    const minutes = minutesToLimit(weekly.usedPercent, weeklyRate);
-    if (minutes !== undefined && minutes <= leadMinutes) {
-      return `The weekly limit is at ${percent(weekly.usedPercent)} and runs out in about ${Math.max(1, Math.round(minutes))} min at the current pace.`;
+    const reserve = PLACEMENT_PREEMPT_FLOOR_PERCENT + weeklyRate * leadHours;
+    if (100 - weekly.usedPercent <= reserve) {
+      const minutes = minutesToLimit(weekly.usedPercent, weeklyRate);
+      return {
+        kind: "weekly",
+        reason: `The weekly limit is at ${percent(weekly.usedPercent)} and runs out in about ${Math.max(1, Math.round(minutes ?? 1))} min at the current pace.`,
+      };
     }
   }
   return null;
@@ -564,14 +589,16 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     input.policy.switchAtPercent,
     load,
     input.now,
+    input.readingIntervalMs,
   );
   if (preempt !== null && !fillsWeekly) {
     return {
       ...base,
       ...readings,
       ...(weeklySlackSessions === undefined ? {} : { weeklySlackSessions }),
+      ...(preempt.kind === "weekly" ? { compactBeforeLimit: preempt.reason } : {}),
       state: "over_threshold",
-      reason: preempt,
+      reason: preempt.reason,
     };
   }
 
@@ -599,7 +626,7 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     ...base,
     ...readings,
     ...(runwayMinutes === undefined ? {} : { runwayMinutes }),
-    ...(preempt !== null && fillsWeekly ? { compactBeforeLimit: preempt } : {}),
+    ...(preempt !== null && fillsWeekly ? { compactBeforeLimit: preempt.reason } : {}),
     ...(preempt !== null || (session?.usedPercent ?? 0) >= input.policy.switchAtPercent
       ? { acceptsNewWork: false }
       : {}),

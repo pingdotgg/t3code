@@ -18,14 +18,15 @@ import {
   rankPlacementProfile,
   resolvePlacementProfile,
 } from "@t3tools/shared/placement";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 
 const HOUR = 3_600_000;
 /** How far back session readings count toward an account's burn rate. */
 const BURN_WINDOW_MS = 45 * 60_000;
 const MIN_BURN_SPAN_MS = 10 * 60_000;
-const RECENT_BURN_WINDOW_MS = 15 * 60_000;
 /** No cooldown a linked environment reports is kept for longer than this. */
 const MAX_PEER_COOLDOWN_MS = 8 * 24 * HOUR;
 /** A peer not heard from for this long is forgotten, with what it reported. */
@@ -165,25 +166,19 @@ function recordBurnSample(
 ): number | undefined {
   const previous = book.get(key) ?? [];
   const last = previous.at(-1);
+  if (last !== undefined && sample.at <= last.at) return burn.get(key);
   const reset = last !== undefined && sample.used + 0.5 < last.used;
   const kept = reset ? [] : previous.filter((entry) => sample.at - entry.at <= BURN_WINDOW_MS);
   if (reset) burn.delete(key);
   const samples = [...kept, sample];
   book.set(key, samples);
-  const rate = (readings: ReadonlyArray<Sample>) => {
-    const first = readings[0];
-    if (first === undefined) return undefined;
+  const first = samples[0];
+  if (first !== undefined) {
     const span = sample.at - first.at;
-    const meanRunning =
-      readings.reduce((total, entry) => total + entry.running, 0) / readings.length;
-    return span >= MIN_BURN_SPAN_MS && meanRunning >= 0.5
-      ? Math.max(0, (sample.used - first.used) / (span / HOUR) / meanRunning)
-      : undefined;
-  };
-  const full = rate(samples);
-  const recent = rate(samples.filter((entry) => sample.at - entry.at <= RECENT_BURN_WINDOW_MS));
-  if (full !== undefined || recent !== undefined) {
-    burn.set(key, Math.max(full ?? 0, recent ?? 0));
+    const meanRunning = samples.reduce((total, entry) => total + entry.running, 0) / samples.length;
+    if (span >= MIN_BURN_SPAN_MS && meanRunning >= 0.5) {
+      burn.set(key, Math.max(0, (sample.used - first.used) / (span / HOUR) / meanRunning));
+    }
   }
   return burn.get(key);
 }
@@ -440,6 +435,9 @@ export function decideProfile(
     now: input.now,
     load: placementLoad(book),
     settings: input.settings,
+    readingIntervalMs: Duration.toMillis(
+      resolveServerBackgroundActivitySettings(input.settings).providerHealthRefreshInterval,
+    ),
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
   });
   const ranked = decision.ranked.map((entry) => {
