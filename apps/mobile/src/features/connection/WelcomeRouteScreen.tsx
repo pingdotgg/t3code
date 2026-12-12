@@ -1,9 +1,10 @@
+import { WelcomeArt } from "./WelcomeArt";
 import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useEffect } from "react";
-import { Image, Pressable, StatusBar, useWindowDimensions, View } from "react-native";
+import { Pressable, StatusBar, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -16,7 +17,7 @@ export function WelcomeRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const availableHeight = height - insets.top - insets.bottom;
   const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
   const pair = gt`Connect locally instead`;
@@ -64,21 +65,16 @@ export function WelcomeRouteScreen() {
           paddingRight: insets.right,
         }}
       >
-        <View
-          style={{
-            width: "100%",
-            maxWidth: 600,
-            aspectRatio: 640 / 380,
-            maxHeight: Math.min(356, Math.max(140, availableHeight - 322)),
-          }}
-        >
-          <Image
-            source={require("../../../assets/welcome.jpg")}
-            accessible={false}
-            resizeMode="contain"
-            style={{ width: "100%", height: "100%" }}
-          />
-        </View>
+        <WelcomeArt
+          width={Math.max(
+            0,
+            Math.min(
+              width - insets.left - insets.right,
+              600,
+              (Math.max(140, availableHeight - 322) * 640) / 380,
+            ),
+          )}
+        />
         <View className="mt-4 w-full max-w-[432px] items-center px-6">
           <Text
             accessibilityRole="header"
