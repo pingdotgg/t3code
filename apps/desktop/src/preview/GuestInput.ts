@@ -324,6 +324,21 @@ const locateFrame = async (
   return sessionId === undefined ? null : { params: { ...params, x, y }, sessionId };
 };
 
+// Electron fires its input hooks synchronously inside CDP mouse dispatch and sendInputEvent.
+// A local press can arrive while the debugger's reply is still pending.
+let dispatchingGuest: Electron.WebContents | undefined;
+export const isDispatchingInput = (guest: Electron.WebContents) => dispatchingGuest === guest;
+
+const dispatchInput = <A>(guest: Electron.WebContents, send: () => A) => {
+  const previous = dispatchingGuest;
+  dispatchingGuest = guest;
+  try {
+    return send();
+  } finally {
+    dispatchingGuest = previous;
+  }
+};
+
 const pointerCommands = new WeakMap<Electron.WebContents, Promise<unknown>>();
 
 /** Focus capture crosses processes; later pointer events must not overtake the press. */
@@ -343,9 +358,11 @@ const sendPointerCommand = async (
       const routed = route && sessionId === undefined ? await route(params) : null;
       const dispatch = () => {
         beforeDispatch?.();
-        return routed
-          ? sendToFrame(debuggee, method, routed)
-          : debuggee.sendCommand(method, params, sessionId);
+        return dispatchInput(webContents, () =>
+          routed
+            ? sendToFrame(debuggee, method, routed)
+            : debuggee.sendCommand(method, params, sessionId),
+        );
       };
       return params["type"] === "mousePressed" || params["type"] === "touchStart"
         ? sendPointerPress(webContents, dispatch)
@@ -389,7 +406,9 @@ const sendKeyCommand = async (
         watch?.view.removeEventListener("keydown", watch.listener, true); return watch; })()`;
       try {
         beforeDispatch?.();
-        for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
+        dispatchInput(webContents, () => {
+          for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
+        });
       } catch (error) {
         if (commands.length > 0) await evaluate(debuggee, `${release}, 0`);
         throw error;
@@ -413,8 +432,8 @@ const sendKeyCommand = async (
 };
 
 /**
- * Sends one command to the guest's page, keeping reloads and input inside it. Input that waits
- * before it reaches the guest calls `beforeDispatch` once the wait ends, which throws to drop it.
+ * Calls `beforeDispatch` just before sending a CDP command or direct input, after any queue
+ * or frame lookup. Throwing cancels the send. Native reload and stop bypass this hook.
  */
 export const sendPageCommand = async (
   webContents: Electron.WebContents,
@@ -448,7 +467,10 @@ export const sendPageCommand = async (
       beforeDispatch,
     );
   }
-  if (sessionId !== undefined) return debuggee.sendCommand(method, params, sessionId);
+  if (sessionId !== undefined) {
+    beforeDispatch?.();
+    return debuggee.sendCommand(method, params, sessionId);
+  }
   // Electron's debugger routes Page.reload on a webview to its embedder window.
   if (method === "Page.reload") {
     if (params["ignoreCache"] === true) webContents.reloadIgnoringCache();
@@ -460,6 +482,7 @@ export const sendPageCommand = async (
     return {};
   }
   if (!FOCUS_ROUTED_INPUT.has(method) || webContents.focusedFrame) {
+    beforeDispatch?.();
     return debuggee.sendCommand(method, params);
   }
   if ((await evaluate(debuggee, `${FOCUSED_DOCUMENT} !== null`)) !== true) {

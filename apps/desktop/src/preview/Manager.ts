@@ -4288,6 +4288,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       );
       if (!copied) continue;
       shell.showItemInFolder(target);
+      app.dock?.downloadFinished(target);
       return;
     }
   });
@@ -4295,17 +4296,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
     session.on("will-download", (_event, item, source) => {
-      browserHost.placeDownload(
-        source,
-        item,
-        browserHost.humanStartedDownload(source)
-          ? (savePath, fileName) =>
-              copyToDownloads(savePath, fileName).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("preview download copy failed", { cause: error }),
-                ),
-              )
-          : undefined,
+      browserHost.placeDownload(source, item, (savePath, fileName) =>
+        copyToDownloads(savePath, fileName).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("preview download copy failed", { cause: error }),
+          ),
+        ),
       );
     });
   };
