@@ -89,6 +89,23 @@ const provider = (instanceId: ProviderInstanceId, overrides: Partial<ServerProvi
   }) satisfies ServerProvider;
 
 const claude = ProviderDriverKind.make("claudeAgent");
+const autoOpusModels = [
+  {
+    slug: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    isCustom: false,
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "effort",
+          label: "Effort",
+          type: "select" as const,
+          options: [{ id: "xhigh", label: "Extra high" }],
+        },
+      ],
+    },
+  },
+];
 const settings = (order: ReadonlyArray<ProviderInstanceId>) => ({
   ...DEFAULT_SERVER_SETTINGS,
   providerInstances: Object.fromEntries(
@@ -267,23 +284,6 @@ describe("pay-per-use account priority", () => {
   it.effect("excludes pay-per-use accounts from quotaCandidateContext as metered", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
-      const autoOpusModels = [
-        {
-          slug: "claude-opus-5-5",
-          name: "Claude Opus 5.5",
-          isCustom: false,
-          capabilities: {
-            optionDescriptors: [
-              {
-                id: "effort",
-                label: "Effort",
-                type: "select" as const,
-                options: [{ id: "xhigh", label: "Extra high" }],
-              },
-            ],
-          },
-        },
-      ];
       const paid = {
         ...api("available", "2026-11-04T00:00:00.000Z"),
         auth: { status: "authenticated" as const, type: "apiKey", funding: "included" as const },
@@ -3934,6 +3934,63 @@ describe("verified funding for automatic admission", () => {
   const custom = ProviderDriverKind.make("custom-local-agent");
   const weeklyReset = "2026-11-06T00:00:00.000Z";
 
+  it.effect("does not ask stream-only accounts for a full read during Auto launch", () => {
+    const account = provider(primary, {
+      models: autoOpusModels,
+      auth: { status: "authenticated", funding: "included" },
+      expectedRateWindows: ["five_hour", "seven_day"],
+      usageLimits: {
+        checkedAt: "2026-11-03T11:59:00.000Z",
+        streamOnly: true,
+        windows: [
+          { id: "five_hour", label: "Session", kind: "session", usedPercent: 20 },
+          {
+            id: "seven_day",
+            label: "Weekly",
+            kind: "weekly",
+            usedPercent: 40,
+            resetsAt: weeklyReset,
+          },
+        ],
+      },
+    });
+    const requested: string[][] = [];
+    const layer = Layer.mergeAll(
+      ServerSettings.layerTest({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: { [primary]: { driver: claude, enabled: true } },
+      }),
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getUsageLimitedProviderInstances: () => Effect.succeed(new Map()),
+      }),
+      Layer.mock(ProviderMcp.ProviderMcp)({ listLoaded: () => Effect.succeedNone }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([account]),
+        refreshUsageIfStale: ({ instanceIds, staleObservations }) => {
+          if (instanceIds.includes(primary)) requested.push([...staleObservations(account)]);
+          return Effect.succeed([account]);
+        },
+        autoWorkspaceModels: ({ provider }) => Effect.succeed(provider.models),
+        fundingForWorkspace: () => Effect.succeed("included" as const),
+      }),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const routing = yield* AccountRouting.AccountRouting;
+      const ctx = yield* routing.quotaCandidateContext({
+        projectId,
+        cwd: "/workspace",
+        registered: new Set([primary]),
+        seats: [],
+      });
+      assert.deepEqual(requested, [[]]);
+      assert.deepEqual(
+        ctx.selections.map((s) => s.instanceId),
+        [primary],
+      );
+    }).pipe(Effect.provide(AccountRouting.layer.pipe(Layer.provide(layer))));
+  });
+
   it.effect(
     "reconciles legacy thinking_level on model-less seat targets with canonical thought_level requiredOptions during workspace funding checks",
     () => {
@@ -6146,6 +6203,24 @@ describe("soft-drain avoidance and headroom spreading", () => {
         ...base,
         providers: [
           provider(primary),
+          withUsage(second, [session(20)]),
+          withUsage(third, [session(92)]),
+        ],
+      }).map((account) => account.instanceId),
+      [second, primary, third],
+    );
+
+    // A reset in the future doesn't make a reading from a badly skewed clock usable.
+    assert.deepEqual(
+      accountsWithRoom({
+        ...base,
+        providers: [
+          provider(primary, {
+            usageLimits: {
+              checkedAt: "2026-11-03T12:02:00.001Z",
+              windows: [{ ...session(80), label: "Session" }],
+            },
+          }),
           withUsage(second, [session(20)]),
           withUsage(third, [session(92)]),
         ],

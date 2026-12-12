@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 
-import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
+import {
+  claudeRateLimitEventToUpdate,
+  claudeUsageResponseToLimits,
+  windowLimitsModel,
+} from "./claudeUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 const noNames = { overageIncluded: undefined } as const;
@@ -17,6 +21,7 @@ describe("claudeUsageResponseToLimits", () => {
             five_hour: { utilization: 54, resets_at: "2026-07-18T14:39:00Z" },
             seven_day: { utilization: 18.4, resets_at: "2026-07-24T08:59:00+00:00" },
             seven_day_opus: { utilization: 3, resets_at: null },
+            seven_day_sonnet: { utilization: 62, resets_at: "2026-07-24T08:59:00Z" },
             ...({
               model_scoped: [
                 { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
@@ -62,6 +67,23 @@ describe("claudeUsageResponseToLimits", () => {
             model: "Fable",
             resetsAt: "2026-07-24T08:59:00.000Z",
           },
+          {
+            id: "seven_day_opus",
+            kind: "weekly",
+            label: "Weekly · Opus",
+            usedPercent: 3,
+            windowDurationMins: 10080,
+            model: "Opus",
+          },
+          {
+            id: "seven_day_sonnet",
+            kind: "weekly",
+            label: "Weekly · Sonnet",
+            usedPercent: 62,
+            windowDurationMins: 10080,
+            model: "Sonnet",
+            resetsAt: "2026-07-24T08:59:00.000Z",
+          },
         ],
       },
     });
@@ -84,6 +106,23 @@ describe("claudeUsageResponseToLimits", () => {
         },
       }).names,
     ).toEqual({ overageIncluded: "Fable" });
+  });
+
+  it("merges a repeated model-scoped family into its native weekly row", () => {
+    const { limits, names } = claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          seven_day_opus: { utilization: 15, resets_at: null },
+          model_scoped: [{ display_name: "Opus", utilization: 15, resets_at: null }],
+        },
+      },
+    });
+    expect(names.overageIncluded).toBe("Opus");
+    expect(limits.windows).toEqual([
+      expect.objectContaining({ id: "seven_day_opus", usedPercent: 15, model: "Opus" }),
+    ]);
   });
 
   it("skips a window the endpoint reports without a utilization", () => {
@@ -317,7 +356,7 @@ describe("claudeRateLimitEventToUpdate", () => {
   );
 
   // Anonymized setup-token frames. ProviderInstanceRegistry.test.ts exercises the
-  // fifth frame, which lacks top-level utilization, through a managed snapshot.
+  // remaining frame, which lacks top-level utilization, through a managed snapshot.
   const weeklyFrames = [
     {
       status: "allowed_warning",
@@ -380,6 +419,9 @@ describe("claudeRateLimitEventToUpdate", () => {
 
   it.each(weeklyFrames)("reads recorded weekly window %# with status $status", (info) => {
     const update = claudeRateLimitEventToUpdate(info, noNames);
+    expect(update).toMatchObject({
+      overage: { status: "rejected", disabledReason: "org_level_disabled", inUse: false },
+    });
     expect(update?.windows).toEqual([
       expect.objectContaining({
         id: "seven_day",
@@ -387,6 +429,111 @@ describe("claudeRateLimitEventToUpdate", () => {
         resetsAt: "2026-10-23T13:00:00.000Z",
       }),
     ]);
+  });
+
+  it.each([
+    { type: "seven_day_opus", expected: { id: "seven_day_opus", kind: "weekly", model: "Opus" } },
+    {
+      type: "seven_day_sonnet",
+      expected: { id: "seven_day_sonnet", kind: "weekly", model: "Sonnet" },
+    },
+    {
+      type: "overage",
+      expected: { id: "monthly_spend", kind: "monthly", scope: "spending-cap" },
+    },
+  ] as const)(
+    "merges the current $type reading onto the probe row and keeps its unified reset",
+    ({ type, expected }) => {
+      const event = {
+        status: "allowed",
+        rateLimitType: type,
+        utilization: 0.7,
+        unifiedWindows: { [type]: { utilization: 0.1, resetsAt: 1_792_760_400 } },
+      } as const;
+
+      expect(claudeRateLimitEventToUpdate(event, noNames)?.windows).toEqual([
+        expect.objectContaining({
+          ...expected,
+          usedPercent: 70,
+          resetsAt: "2026-10-23T13:00:00.000Z",
+        }),
+      ]);
+    },
+  );
+
+  it("keeps spend caps out of model holds even when Claude reports a reset", () => {
+    const update = claudeRateLimitEventToUpdate(
+      {
+        status: "allowed",
+        rateLimitType: "overage",
+        utilization: 1,
+        overageResetsAt: 1_792_760_400,
+      },
+      noNames,
+    );
+    expect(update?.windows).toEqual([
+      expect.objectContaining({ id: "monthly_spend", resetsAt: "2026-10-23T13:00:00.000Z" }),
+    ]);
+    expect(windowLimitsModel(update!.windows[0]!, "claude-opus-5-5")).toBe(false);
+    expect(update?.available).toBeUndefined();
+  });
+
+  it("retains both weekly families and the separate spend cap on a unified-only frame", () => {
+    const event = {
+      status: "allowed",
+      unifiedWindows: {
+        seven_day_opus: { utilization: 1 },
+        seven_day_sonnet: { utilization: 0.25 },
+        overage: { utilization: 0.5 },
+      },
+    } as const;
+
+    expect(claudeRateLimitEventToUpdate(event, noNames)?.windows).toEqual([
+      expect.objectContaining({ id: "seven_day_opus", model: "Opus", usedPercent: 100 }),
+      expect.objectContaining({ id: "seven_day_sonnet", model: "Sonnet", usedPercent: 25 }),
+      expect.objectContaining({ id: "monthly_spend", scope: "spending-cap", usedPercent: 50 }),
+    ]);
+  });
+
+  it.each([
+    {
+      info: {
+        overageEnabled: false,
+        overageDisabledReason: "org_level_disabled",
+        isUsingOverage: false,
+        overageStatus: "rejected",
+      },
+      overage: {
+        enabled: false,
+        disabledReason: "org_level_disabled",
+        inUse: false,
+        status: "rejected",
+      },
+    },
+    {
+      info: { overageInUse: true, overageStatus: "allowed_warning" },
+      overage: { inUse: true, status: "allowed_warning" },
+    },
+    { info: { isUsingOverage: true }, overage: { inUse: true } },
+    { info: { isUsingOverage: true, overageInUse: false }, overage: { inUse: true } },
+  ] as const)(
+    "reports overage without claiming a rate window or a balance for $info",
+    ({ info, overage }) => {
+      const update = claudeRateLimitEventToUpdate({ status: "allowed", ...info }, noNames);
+
+      expect(update).toStrictEqual({ windows: [], overage });
+    },
+  );
+
+  it("drops unrecognized overage metadata without publishing free text or an empty update", () => {
+    const unrecognized = {
+      overageDisabledReason: "provider detail",
+      overageStatus: "not_a_status",
+      overageEnabled: "false",
+    };
+    const event = { status: "allowed" as const, ...(unrecognized as object) };
+
+    expect(claudeRateLimitEventToUpdate(event, noNames)).toBeUndefined();
   });
 
   it("reads the unified windows emitted by setup-token sessions without top-level utilization", () => {

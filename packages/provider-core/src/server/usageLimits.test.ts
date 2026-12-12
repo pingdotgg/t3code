@@ -1,10 +1,18 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
-import { exhaustedUsageWindow, usageWindowLimitEnd } from "@t3tools/shared/usageLimits";
+import {
+  exhaustedUsageWindow,
+  usageObservationFresh,
+  usageWindowLimitEnd,
+} from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
+import {
+  applyUsageLimitsUpdate,
+  resolveUsageLimitsAfterProbe,
+  usageWindowCapacity,
+} from "./usageLimits.ts";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
 const later = "2026-09-03T12:00:05.000Z";
@@ -25,7 +33,114 @@ const weekly = {
 } as const;
 const published = { checkedAt, windows: [session, weekly] };
 
+describe("quota observation age", () => {
+  const now = Date.parse(checkedAt);
+  const minute = 60_000;
+
+  it("refreshes after ten minutes but keeps weekly room and discounts old readings monotonically", () => {
+    const remaining = (age: number) =>
+      usageWindowCapacity(published, weekly, now + age * minute).remainingPercent;
+    expect(usageObservationFresh(checkedAt, now + 10 * minute)).toBe(true);
+    expect(usageObservationFresh(checkedAt, now + 10 * minute + 1)).toBe(false);
+    expect(remaining(11)).toBe(80);
+    expect(remaining(60)).toBe(80);
+    expect(remaining(61)).toBeLessThan(80);
+    expect(remaining(120)).toBeLessThan(remaining(61)!);
+    expect(
+      usageWindowCapacity(
+        published,
+        { ...weekly, windowDurationMins: undefined },
+        now + 55 * minute,
+      ).remainingPercent,
+    ).toBe(80);
+    expect(usageWindowCapacity(published, session, now + 30 * minute).remainingPercent).toBe(60);
+    expect(
+      usageWindowCapacity(published, session, now + 31 * minute).remainingPercent,
+    ).toBeLessThan(60);
+    expect(usageWindowCapacity(published, session, now + 120 * minute).remainingPercent).toBeNull();
+  });
+
+  it("bounds forward clock skew without accepting invalid dates or renewing spent windows", () => {
+    expect(usageObservationFresh(checkedAt, now - 2 * minute)).toBe(true);
+    expect(usageObservationFresh(checkedAt, now - 2 * minute - 1)).toBe(false);
+    expect(usageObservationFresh("invalid", now)).toBe(false);
+    expect(usageWindowCapacity(published, weekly, now - 2 * minute).remainingPercent).toBe(80);
+    expect(
+      usageWindowCapacity(published, weekly, now - 2 * minute - 1).remainingPercent,
+    ).toBeNull();
+    const spent = { ...weekly, usedPercent: 100, exhaustedSince: checkedAt };
+    expect(usageWindowCapacity(published, spent, now + 300 * minute).remainingPercent).toBeNull();
+  });
+
+  it("does not infer zero room from a bar that predates an explicit banked reset", () => {
+    const allowed = {
+      ...published,
+      checkedAt: later,
+      accountReadAt: checkedAt,
+      usageAllowed: true,
+    };
+    const spent = { ...session, observedAt: later, usedPercent: 100, exhaustedSince: checkedAt };
+    expect(usageWindowCapacity(allowed, spent, Date.parse(later)).remainingPercent).toBeNull();
+    expect(
+      usageWindowCapacity(allowed, { ...spent, exhaustedSince: later }, Date.parse(later))
+        .remainingPercent,
+    ).toBe(0);
+  });
+});
+
 describe("applyUsageLimitsUpdate", () => {
+  it("retains windowless overage evidence without refreshing rates or inventing a spend cap", () => {
+    const overage = { enabled: true, inUse: true };
+    const next = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: later,
+      update: { windows: [], overage },
+    });
+    expect(next).toMatchObject({ overage, overageObservedAt: later, accountReadAt: checkedAt });
+    expect(next?.windows.map((window) => window.observedAt)).toEqual([checkedAt, checkedAt]);
+    expect(next?.zeroSpendCap).toBeUndefined();
+    expect(next?.credits).toBeUndefined();
+    expect(
+      applyUsageLimitsUpdate({
+        previous: next,
+        checkedAt,
+        update: { windows: [], overage: { enabled: false } },
+      }),
+    ).toBe(next);
+    const tick = applyUsageLimitsUpdate({
+      previous: next,
+      checkedAt: later,
+      update: { windows: [{ ...weekly, usedPercent: 33 }] },
+    });
+    expect(tick).toMatchObject({ overage, overageObservedAt: later });
+    const fresh = { ...published, checkedAt: later, credentialFingerprint: "one" };
+    const publishedWithOwner = { ...tick!, credentialFingerprint: "one" };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: publishedWithOwner, probed: fresh }),
+    ).toMatchObject({ overage, overageObservedAt: later });
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: publishedWithOwner,
+        probed: { ...fresh, credentialFingerprint: "two" },
+      })?.overage,
+    ).toBeUndefined();
+    const metadata = applyUsageLimitsUpdate({
+      previous: undefined,
+      checkedAt,
+      update: { windows: [], overage },
+    });
+    expect(metadata).toMatchObject({
+      overage,
+      unavailable: { reason: "probeFailed" },
+      windows: [],
+    });
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: metadata,
+        probed: { checkedAt: later, windows: [], unavailable: { reason: "probeFailed" } },
+      })?.overage,
+    ).toEqual(overage);
+  });
   it("preserves the observation time of an omitted window across a sparse update and failed probe", () => {
     const updated = applyUsageLimitsUpdate({
       previous: { ...published, source: "antigravity-acp" },

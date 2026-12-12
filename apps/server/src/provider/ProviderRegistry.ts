@@ -7,6 +7,7 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SECRET_READ_HINT, type SecretReference } from "@t3tools/contracts/secretReference";
+import { usageLoginAccountKey } from "@t3tools/contracts/providerUsageLimits";
 import {
   isProviderWorkspaceSnapshotPending,
   type ProviderRuntimeModeLimit,
@@ -46,10 +47,12 @@ import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import {
+  type CachedUsageOwner,
   hydrateCachedProvider,
   isCachedProviderCorrelated,
   orderProviderSnapshots,
   readProviderStatusCache,
+  restoreProviderUsage,
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
@@ -797,6 +800,25 @@ export const layer = Layer.effect(
       PubSub.shutdown,
     );
 
+    const isCurrentInstance = (instance: ProviderInstance) =>
+      instanceRegistry
+        .getInstance(instance.instanceId)
+        .pipe(Effect.map((current) => current === instance));
+
+    const confirmCredential = Effect.fn("ProviderRegistry.confirmCredential")(function* (
+      instance: ProviderInstance,
+      fingerprint: string,
+    ) {
+      if (!instance.enabled || !instance.confirmCredentialOwner) return false;
+      const confirmed = yield* instance.confirmCredentialOwner(fingerprint).pipe(
+        Effect.timeout("8 seconds"),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false),
+        ),
+      );
+      return confirmed && (yield* isCurrentInstance(instance));
+    });
+
     const bootInstances = yield* instanceRegistry.listInstances;
     const optionalSecretIssuesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstanceId, ProviderInstance["optionalSecretIssues"]>
@@ -824,6 +846,9 @@ export const layer = Layer.effect(
       }
     }
 
+    // A login can become known only after the first probe. Until then its saved measurements
+    // stay private, separate from the cached labels shown while the check is pending.
+    const pendingBootUsage = new Map<ProviderInstanceId, CachedUsageOwner>();
     const bootProviders = yield* Effect.forEach(
       bootSources,
       (source, index) =>
@@ -858,6 +883,36 @@ export const layer = Layer.effect(
                   driver: source.driverKind,
                   cachedDriver: cachedProvider.driver ?? null,
                 }).pipe(Effect.as(placeholder));
+              }
+              const saved = cachedProvider.usageLimits;
+              if (
+                cachedProvider.enabled &&
+                fallbackProvider.enabled &&
+                saved &&
+                (usageLoginAccountKey(source.driverKind, saved) || saved.credentialFingerprint)
+              ) {
+                const { driver, instanceId, enabled, auth, usageLimits } = cachedProvider;
+                pendingBootUsage.set(instanceId, {
+                  driver,
+                  instanceId,
+                  enabled,
+                  auth,
+                  usageLimits,
+                });
+                // Only a stream-only login can need a local token check at boot. Other drivers
+                // may contact a remote service to confirm the owner, so wait for their probe.
+                const fingerprint = saved.credentialFingerprint;
+                if (fingerprint && saved.streamOnly && placeholder?.expectedRateWindows?.length) {
+                  return confirmCredential(bootInstances[index]!, fingerprint).pipe(
+                    Effect.map((confirmed) => {
+                      if (!confirmed) pendingBootUsage.delete(instanceId);
+                      return hydrateCachedProvider({
+                        ...correlation,
+                        confirmedFingerprint: confirmed ? fingerprint : undefined,
+                      });
+                    }),
+                  );
+                }
               }
               return Effect.succeed(hydrateCachedProvider(correlation));
             }),
@@ -978,11 +1033,27 @@ export const layer = Layer.effect(
           for (const provider of nextProvidersWithUpdateState) {
             const key = snapshotInstanceKey(provider);
             updatedKeys.add(key);
+            const pending = pendingBootUsage.get(key);
+            const restored =
+              pending && !options?.replace ? restoreProviderUsage(pending, provider) : undefined;
+            if (pending) {
+              if (restored) pendingBootUsage.set(key, { ...pending, usageLimits: restored });
+              else if (
+                options?.replace ||
+                !provider.enabled ||
+                provider.auth.status === "unauthenticated" ||
+                provider.usageLimits
+              )
+                pendingBootUsage.delete(key);
+            }
             mergedProviders.set(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+                : mergeProviderSnapshot(
+                    mergedProviders.get(key),
+                    restored ? { ...provider, usageLimits: restored } : provider,
+                  ),
             );
           }
 
@@ -1084,11 +1155,6 @@ export const layer = Layer.effect(
         });
       },
     );
-
-    const isCurrentInstance = (instance: ProviderInstance) =>
-      instanceRegistry
-        .getInstance(instance.instanceId)
-        .pipe(Effect.map((current) => current === instance));
 
     const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
       const providerSource = buildSnapshotSource(instance);
@@ -1364,6 +1430,10 @@ export const layer = Layer.effect(
         const nextByInstance = new Map<ProviderInstanceId, ProviderInstance>(
           instances.map((instance) => [instance.instanceId, instance] as const),
         );
+        for (const id of pendingBootUsage.keys()) {
+          const active = nextByInstance.get(id);
+          if (!active || !bootInstances.includes(active)) pendingBootUsage.delete(id);
+        }
         // Snapshot issues at entry so an in-place change during async work below is still detected.
         const nextIssues = new Map(
           instances.map((instance) => [instance.instanceId, instance.optionalSecretIssues]),
@@ -2049,11 +2119,11 @@ export const layer = Layer.effect(
               Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
             ),
           );
-          if (fresh === null || instance !== (yield* instanceRegistry.getInstance(id))) return null;
-          const observed = fresh;
-          if (!observed.enabled || observed.status !== "ready") return null;
-          yield* syncProvider(observed);
-          return observed;
+          if (fresh === null || !(yield* isCurrentInstance(instance))) return null;
+          if (!fresh.enabled || fresh.status !== "ready") return null;
+          const providers = yield* syncProvider(fresh);
+          const current = providers.find((row) => row.instanceId === id);
+          return current?.usageLimits ? { ...fresh, usageLimits: current.usageLimits } : fresh;
         },
       ),
       confirmAutoCredentialOwner: Effect.fn("ProviderRegistry.confirmAutoCredentialOwner")(
@@ -2062,15 +2132,7 @@ export const layer = Layer.effect(
           if (!instance?.enabled) return false;
           if (!instance.confirmCredentialOwner) return undefined;
           const fingerprint = provider.usageLimits?.credentialFingerprint;
-          if (!fingerprint) return false;
-          const confirmed = yield* instance.confirmCredentialOwner(fingerprint).pipe(
-            Effect.timeout("8 seconds"),
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false),
-            ),
-          );
-          if (!confirmed || instance !== (yield* instanceRegistry.getInstance(provider.instanceId)))
-            return false;
+          if (!fingerprint || !(yield* confirmCredential(instance, fingerprint))) return false;
           const current = (yield* Ref.get(providersRef)).find(
             (p) => p.instanceId === provider.instanceId,
           );

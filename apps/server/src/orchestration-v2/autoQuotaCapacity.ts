@@ -7,12 +7,12 @@ import {
   fullReadAt,
   resolveUsageLimitsAfterProbe,
   usageAccountKey,
-  usageObservationFresh,
   usageWindowCapacity,
 } from "@t3tools/provider-core/server/usageLimits";
 import * as Schema from "effect/Schema";
 import {
   refusalScopeCoversModel,
+  remainingUsagePercent,
   shouldUseClaudeApiCredits,
   usageWindowAppliesToModel,
   usageWindowScope,
@@ -32,6 +32,8 @@ export interface AutoQuotaRoute {
   readonly windows: ReadonlyArray<
     ReturnType<typeof usageWindowCapacity> & {
       readonly scope: ReturnType<typeof usageWindowScope>;
+      /** The provider observation, before discounting room for age. */
+      readonly usedPercent?: number;
       readonly definitionKey: string | null;
       readonly windowDurationMins?: number | undefined;
     }
@@ -128,7 +130,10 @@ function mergedEntitlementLimits(members: readonly ServerProvider[]) {
       if (!window.observedAt) continue;
       merged = applyUsageLimitsUpdate({
         previous: merged,
-        update: { windows: [window] },
+        update: {
+          windows: [window],
+          ...(report.streamOnly && !report.unavailable ? { available: true as const } : {}),
+        },
         checkedAt: window.observedAt,
       });
     }
@@ -141,6 +146,32 @@ function mergedEntitlementLimits(members: readonly ServerProvider[]) {
     }
   }
   return merged;
+}
+
+function hasCompleteInventory(provider: ServerProvider, model: string, nowMs: number): boolean {
+  const limits = provider.usageLimits;
+  if (!limits || limits.unavailable) return false;
+  const read = fullReadAt(limits);
+  if (read) {
+    // A sparse tick cannot renew the original inventory after its windows have aged out.
+    return limits.windows.every(
+      (window) =>
+        !usageWindowAppliesToModel(provider, window, model) ||
+        remainingUsagePercent(limits, window, read, nowMs) !== null,
+    );
+  }
+  const expected = provider.expectedRateWindows;
+  return (
+    !!expected?.length &&
+    expected.every((id) =>
+      limits.windows.some(
+        (window) =>
+          window.id === id &&
+          usageWindowScope(provider.driver, window) === "account" &&
+          usageWindowAppliesToModel(provider, window, null),
+      ),
+    )
+  );
 }
 
 function recoveryOf(
@@ -282,6 +313,7 @@ export function autoQuotaCapacities(
                           )!;
                     return {
                       ...usageWindowCapacity(limits, window, input.nowMs),
+                      usedPercent: window.usedPercent,
                       ...(window.windowDurationMins === undefined
                         ? {}
                         : { windowDurationMins: window.windowDurationMins }),
@@ -292,7 +324,8 @@ export function autoQuotaCapacities(
           const fresh = windows.filter((window) => window.evidence === "measured").length;
           inventory = !fresh
             ? "unknown"
-            : fresh === windows.length && usageObservationFresh(fullReadAt(limits), input.nowMs)
+            : fresh === windows.length &&
+                hasCompleteInventory(observed, admission.model, input.nowMs)
               ? "measured"
               : "partial";
         }

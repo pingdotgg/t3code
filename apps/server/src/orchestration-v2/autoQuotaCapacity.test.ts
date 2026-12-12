@@ -83,6 +83,65 @@ const context = (providers: ServerProvider[], model = "alpha") => ({
 });
 
 describe("autoQuotaCapacities", () => {
+  it("measures only complete stream inventories and keeps separate setup logins distinct", () => {
+    const streamed = (id: string, fingerprint: string, omitSession = false) => ({
+      ...provider("claudeAgent", id),
+      expectedRateWindows: ["five_hour", "seven_day"],
+      usageLimits: {
+        checkedAt: at(-1),
+        streamOnly: true as const,
+        credentialFingerprint: "provisional:" + fingerprint,
+        windows: [
+          { ...pool("five_hour", 45, 90, "account"), kind: "session" as const, observedAt: at(-1) },
+          {
+            ...pool("seven_day", 55, 3000, "account"),
+            kind: "weekly" as const,
+            observedAt: at(-18),
+          },
+        ].slice(omitSession ? 1 : 0),
+      },
+    });
+    const a = streamed("a", "first");
+    const b = streamed("b", "second");
+    const accounts = autoQuotaCapacities(context([a, b]));
+    expect(accounts).toHaveLength(2);
+    expect(accounts[0]?.key).toBeTruthy();
+    expect(accounts[0]?.key).not.toBe(accounts[1]?.key);
+    expect(accounts.map((account) => account.routes[0]?.inventory)).toEqual([
+      "measured",
+      "measured",
+    ]);
+    const [partial] = autoQuotaCapacities(context([streamed("c", "third", true)]));
+    expect(partial?.routes[0]?.inventory).toBe("partial");
+    const [aliases] = autoQuotaCapacities(context([a, streamed("alias", "first")]));
+    expect(aliases?.routes.map((route) => route.inventory)).toEqual(["measured", "measured"]);
+    const [unverified] = autoQuotaCapacities(context([{ ...a, expectedRateWindows: [] }]));
+    expect(unverified?.routes[0]?.inventory).toBe("partial");
+    const [scoped] = autoQuotaCapacities(
+      context([
+        {
+          ...a,
+          usageLimits: {
+            ...a.usageLimits,
+            windows: [
+              a.usageLimits.windows[0]!,
+              { ...a.usageLimits.windows[1]!, scope: { models: ["alpha"] } },
+            ],
+          },
+        },
+      ]),
+    );
+    expect(scoped?.routes[0]?.inventory).toBe("partial");
+    const [failed] = autoQuotaCapacities(
+      context([
+        {
+          ...a,
+          usageLimits: { ...a.usageLimits, unavailable: { reason: "probeFailed" } },
+        },
+      ]),
+    );
+    expect(failed?.routes[0]?.inventory).toBe("partial");
+  });
   effectIt.effect(
     "rechecks the chosen model funding in the initialized workspace and rejects a replaced login or failed live observation",
     () =>

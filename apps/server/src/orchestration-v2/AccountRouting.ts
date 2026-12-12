@@ -32,8 +32,7 @@ import {
 import {
   fullReadAt,
   creditsReadAt,
-  usageWindowCapacity,
-  usageObservationFresh,
+  staleUsageObservations,
 } from "@t3tools/provider-core/server/usageLimits";
 import { mergedProviderInstanceEnvironmentName } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -77,6 +76,7 @@ import {
   softDrainingUsageWindow,
   refusalScopeCoversModel,
   usageHoldMs,
+  usageObservationFresh,
   usageWindowLimitEnd,
   usageWindowAppliesToModel,
   usageWindowScope,
@@ -3129,21 +3129,10 @@ export const layer = Layer.effect(
                   .map((p) => p.instanceId),
                 waitMs: input.refreshUnavailable ? 8_000 : 750,
                 staleObservations: (provider) => {
-                  const models = availableById.get(provider.instanceId) ?? new Set<string>();
-                  const limits = provider.usageLimits;
-                  const stale = usageObservationFresh(fullReadAt(limits), started)
-                    ? []
-                    : ["account"];
-                  for (const window of limits?.windows ?? []) {
-                    if (
-                      [...models].some((model) =>
-                        usageWindowAppliesToModel(provider, window, model),
-                      ) &&
-                      usageWindowCapacity(limits!, window, started).evidence === "unknown"
-                    )
-                      stale.push(`window:${window.id}`);
-                  }
-                  return stale;
+                  const models = Array.from(availableById.get(provider.instanceId) ?? []);
+                  return staleUsageObservations(provider, started, (window) =>
+                    models.some((model) => usageWindowAppliesToModel(provider, window, model)),
+                  );
                 },
               })
               .pipe(Effect.flatMap((rows) => workspaceCatalogs(rows, true)));

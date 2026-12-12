@@ -2,15 +2,11 @@ import { OrchestratorMcpUsageMeter } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { staleUsageObservations } from "@t3tools/provider-core/server/usageLimits";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  providerUsageFields,
-  publishesUsage,
-  staleUsageObservations,
-  type UsagePublication,
-} from "./orchestratorUsage.ts";
+import { providerUsageFields, publishesUsage, type UsagePublication } from "./orchestratorUsage.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 const decodeMeters = Schema.decodeUnknownSync(Schema.Array(OrchestratorMcpUsageMeter));
@@ -111,6 +107,8 @@ describe("providerUsageFields", () => {
     const antigravity = provider("antigravity", {
       usageLimits: {
         checkedAt: claudeLimits.checkedAt,
+        source: "antigravity-acp",
+        accountKey: "a".repeat(64),
         windows: [
           { ...claudeLimits.windows[1]!, id: "gemini-weekly", scope: "gemini-default" },
           { ...claudeLimits.windows[1]!, id: "gemini-argon-wtu-weekly", scope: "gemini-argon" },
@@ -119,11 +117,24 @@ describe("providerUsageFields", () => {
       },
     });
     expect(publishesUsage(antigravity)).toBe(true);
+    expect(publish(antigravity).usage?.accountKey).toBe("a".repeat(64));
     expect(publish(antigravity).usage?.meters).toMatchObject([
       { id: "gemini-weekly", scope: "gemini-default" },
       { id: "gemini-argon-wtu-weekly", scope: "gemini-argon" },
       { id: "3p-weekly", scope: "third-party" },
     ]);
+  });
+
+  it("keeps provisional setup-token fingerprints out of public login keys", () => {
+    const setup = provider("claudeAgent", {
+      usageLimits: {
+        checkedAt: claudeLimits.checkedAt,
+        windows: claudeLimits.windows,
+        streamOnly: true,
+        credentialFingerprint: "provisional:" + "a".repeat(64),
+      },
+    });
+    expect(publish(setup).usage?.accountKey).toBeNull();
   });
 
   it("publishes a custom driver's reading when supplied and leaves empty readings unknown", () => {
@@ -544,6 +555,34 @@ describe("providerUsageFields", () => {
 });
 
 describe("staleUsageObservations", () => {
+  it("does not wait for a full probe on a stream-only account with declared rate windows", () => {
+    const usageLimits = {
+      ...claudeLimits,
+      streamOnly: true as const,
+      windows: claudeLimits.windows
+        .slice(0, 2)
+        .map((w) => ({ ...w, observedAt: claudeLimits.checkedAt })),
+    };
+    const streamed = provider("claudeAgent", {
+      usageLimits,
+      expectedRateWindows: ["five_hour", "seven_day"],
+    });
+    expect(staleUsageObservations(streamed, now)).toEqual([]);
+    expect(staleUsageObservations(streamed, now + 30 * 60_000)).toEqual([]);
+    expect(staleUsageObservations(provider("codex", { usageLimits }), now)).toContain("account");
+  });
+
+  it("requests a refresh before a weekly reading stops informing Auto", () => {
+    const observedAt = "2026-09-03T11:41:00.000Z";
+    const account = provider("claudeAgent", {
+      usageLimits: {
+        ...claudeLimits,
+        windows: [{ ...claudeLimits.windows[1]!, observedAt }],
+      },
+    });
+    expect(staleUsageObservations(account, now)).toEqual(["window:seven_day"]);
+    expect(publish(account).usage?.meters[0]?.remainingPercent).toBe(30);
+  });
   const probedLongAgo = "2026-09-03T11:49:00.000Z";
   it.each([
     { name: "no reading", probedAt: probedLongAgo, stale: true },

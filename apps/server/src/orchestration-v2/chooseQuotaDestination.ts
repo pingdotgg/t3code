@@ -26,7 +26,7 @@ import {
   resolveQuotaAwareAutoProfiles,
   supportsNativeAutoOptions,
 } from "@t3tools/shared/serverSettings";
-import { usageWindowAppliesToModel } from "@t3tools/shared/usageLimits";
+import { usageObservationAge, usageWindowAppliesToModel } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -912,7 +912,9 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
   const { winner, alternative, effectiveResetAtMs, alternativeResetAtMs } = result;
   const observed = winner.route.windows
     .flatMap((window) =>
-      window.observedAt && Date.parse(window.observedAt) <= now ? [window.observedAt] : [],
+      window.observedAt && usageObservationAge(window.observedAt, now) !== null
+        ? [window.observedAt]
+        : [],
     )
     .sort();
   const binding = winner.budgets

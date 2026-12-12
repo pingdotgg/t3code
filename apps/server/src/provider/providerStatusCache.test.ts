@@ -148,6 +148,144 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     );
   });
 
+  it("restores usage after a failed read only for a confirmed login, never a shared workspace", () => {
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const accountReadAt = "2026-04-10T23:52:00.000Z";
+    const limits = {
+      accountKey: "login-a",
+      accountReadAt,
+      checkedAt: "2026-04-10T23:59:00.000Z",
+      usageAllowed: false,
+      windows: [
+        {
+          id: "weekly",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 100,
+          observedAt: accountReadAt,
+        },
+      ],
+    } as const;
+    for (const [driver, accountKey, verified] of [
+      [claude, "login-a", true],
+      [claude, "login-b", false],
+      [claude, undefined, false],
+      [CODEX_DRIVER, "login-a", false],
+    ] as const) {
+      const failed = {
+        checkedAt: "2026-04-11T00:00:00.000Z",
+        windows: [],
+        ...(accountKey && { accountKey }),
+        unavailable: { reason: "probeFailed" },
+      } as const;
+      const restored = hydrateCachedProvider({
+        cachedProvider: makeProvider(driver, { usageLimits: limits }),
+        fallbackProvider: makeProvider(driver, { usageLimits: failed }),
+      });
+      assert.deepStrictEqual(restored.usageLimits, verified ? limits : failed);
+    }
+  });
+
+  it("never assigns a cached browser account to a verified setup token", () => {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const credentialFingerprint = "provisional:" + "a".repeat(64);
+    const cachedProvider = makeProvider(driver, {
+      usageLimits: {
+        accountKey: "browser",
+        credentialFingerprint,
+        checkedAt: "2026-04-10T23:59:00.000Z",
+        streamOnly: true,
+        windows: [],
+      },
+    });
+    const restored = hydrateCachedProvider({
+      cachedProvider,
+      fallbackProvider: makeProvider(driver, { auth: { status: "unknown" } }),
+      confirmedFingerprint: credentialFingerprint,
+    });
+    assert.isUndefined(restored.usageLimits);
+  });
+
+  it("combines sparse readings and overage events with the matching login until a full read", () => {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const checkedAt = "2026-04-11T00:00:00.000Z";
+    const next = "2026-04-11T00:01:00.000Z";
+    const earlier = "2026-04-10T23:50:00.000Z";
+    const weekly = {
+      id: "seven_day",
+      kind: "weekly",
+      label: "Week",
+      usedPercent: 32,
+      observedAt: checkedAt,
+    } as const;
+    const session = {
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 10,
+      observedAt: next,
+    } as const;
+    const saved = {
+      accountKey: "login",
+      checkedAt,
+      windows: [weekly],
+      streamOnly: true,
+      overage: { enabled: false },
+      overageObservedAt: checkedAt,
+    } as const;
+    const cachedProvider = makeProvider(driver, { usageLimits: saved });
+    const restore = (usageLimits: ServerProvider["usageLimits"]) =>
+      hydrateCachedProvider({
+        cachedProvider,
+        fallbackProvider: makeProvider(driver, { usageLimits }),
+      }).usageLimits;
+    const failed = {
+      accountKey: "login",
+      checkedAt: next,
+      windows: [],
+      unavailable: { reason: "probeFailed" },
+    } as const;
+    assert.deepStrictEqual(
+      restore({
+        ...failed,
+        overage: { inUse: true },
+        overageObservedAt: next,
+      }),
+      { ...saved, checkedAt: next, overage: { inUse: true }, overageObservedAt: next },
+    );
+    assert.deepStrictEqual(
+      restore({
+        ...saved,
+        checkedAt: earlier,
+        windows: [{ ...weekly, usedPercent: 9, observedAt: earlier }],
+        overage: { enabled: true },
+        overageObservedAt: earlier,
+      }),
+      saved,
+    );
+    assert.deepStrictEqual(
+      restore({
+        accountKey: "login",
+        checkedAt: next,
+        windows: [session],
+        streamOnly: true,
+        credits: { unlimited: false },
+        creditsObservedAt: next,
+        usageAllowed: false,
+      }),
+      {
+        ...saved,
+        checkedAt: next,
+        windows: [session, weekly],
+        credits: { unlimited: false },
+        creditsObservedAt: next,
+        usageAllowed: false,
+      },
+    );
+    const full = { accountKey: "login", checkedAt: next, windows: [session] };
+    assert.deepStrictEqual(restore(full), full);
+  });
+
   it("ignores stale cached enabled state when the provider is now disabled", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",

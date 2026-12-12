@@ -1,13 +1,22 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
+  type ServerProviderUsageLimits,
+  usageLoginAccountKey,
+} from "@t3tools/contracts/providerUsageLimits";
+import {
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
 } from "@t3tools/contracts/server";
+import {
+  applyUsageLimitsUpdate,
+  resolveUsageLimitsAfterProbe,
+} from "@t3tools/provider-core/server/usageLimits";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 
@@ -64,9 +73,114 @@ export const isCachedProviderCorrelated = (input: {
   input.cachedProvider.instanceId === input.fallbackProvider.instanceId &&
   input.cachedProvider.driver === input.fallbackProvider.driver;
 
+const conflicts = (a: string | undefined, b: string | undefined) =>
+  a !== undefined && b !== undefined && a !== b;
+
+export type CachedUsageOwner = Pick<
+  ServerProvider,
+  "driver" | "instanceId" | "enabled" | "auth" | "usageLimits"
+>;
+
+/** A filename or a shared workspace cannot prove that a reading belongs to this login. */
+export function restoreProviderUsage(
+  previous: CachedUsageOwner,
+  live: ServerProvider,
+  confirmedFingerprint?: string,
+): ServerProvider["usageLimits"] {
+  const saved = previous.usageLimits;
+  const current = live.usageLimits;
+  // A new inventory or an explicit refusal to report limits supersedes the cache.
+  if (
+    current &&
+    (current.source !== saved?.source ||
+      (current.unavailable ? current.unavailable.reason !== "probeFailed" : !current.streamOnly))
+  )
+    return undefined;
+  if (
+    !saved ||
+    saved.unavailable?.reason === "unsupported" ||
+    !previous.enabled ||
+    !live.enabled ||
+    previous.driver !== live.driver ||
+    previous.instanceId !== live.instanceId ||
+    previous.auth.status !== "authenticated" ||
+    live.auth.status === "unauthenticated" ||
+    conflicts(previous.auth.profileId, live.auth.profileId) ||
+    conflicts(previous.auth.workspaceId, live.auth.workspaceId) ||
+    conflicts(previous.auth.type, live.auth.type) ||
+    conflicts(previous.auth.endpoint, live.auth.endpoint) ||
+    conflicts(previous.auth.email?.toLowerCase(), live.auth.email?.toLowerCase()) ||
+    (saved.accountKey !== undefined && saved.accountKey !== current?.accountKey) ||
+    (saved.credentialFingerprint !== undefined &&
+      saved.credentialFingerprint !== (current?.credentialFingerprint ?? confirmedFingerprint)) ||
+    conflicts(saved.plan, current?.plan)
+  )
+    return undefined;
+
+  const login = usageLoginAccountKey(live.driver, current);
+  const fingerprint = saved.credentialFingerprint;
+  const confirmed = fingerprint !== undefined && fingerprint === confirmedFingerprint;
+  const observed =
+    live.auth.status === "authenticated" &&
+    ((login !== undefined && login === saved.accountKey) ||
+      (fingerprint !== undefined && fingerprint === current?.credentialFingerprint));
+  if (!confirmed && !observed) return undefined;
+
+  // Restore measurements and denials only. A cached balance, grant or permission to run
+  // could otherwise override the active login's exhausted quota.
+  const telemetry: ServerProviderUsageLimits = {
+    ...Struct.pick(saved, [
+      "checkedAt",
+      "accountReadAt",
+      "source",
+      "windows",
+      "streamOnly",
+      "credentialFingerprint",
+      "accountKey",
+      "plan",
+      "overage",
+      "overageObservedAt",
+    ]),
+    ...(saved.usageAllowed === false ? { usageAllowed: false } : {}),
+    ...(saved.unavailable ? { unavailable: { reason: saved.unavailable.reason } } : {}),
+  };
+  if (!current) return telemetry;
+  return mergeUsageTelemetry(telemetry, current);
+}
+
+function mergeUsageTelemetry(
+  telemetry: ServerProviderUsageLimits,
+  current: ServerProviderUsageLimits,
+): ServerProviderUsageLimits | undefined {
+  // The provider process has no pre-restart state. Its first sparse updates can omit
+  // a weekly limit for hours after the session limit starts changing again.
+  const withOverage = current.overage
+    ? applyUsageLimitsUpdate({
+        previous: telemetry,
+        checkedAt: current.overageObservedAt ?? current.checkedAt,
+        update: { windows: [], overage: current.overage },
+      })
+    : telemetry;
+  const merged = current.unavailable
+    ? resolveUsageLimitsAfterProbe({ published: withOverage, probed: current })
+    : applyUsageLimitsUpdate({
+        previous: withOverage,
+        checkedAt: current.checkedAt,
+        update: { windows: current.windows, available: true },
+      });
+  if (!merged) return undefined;
+  const { unavailable: _failed, ...live } = current;
+  return {
+    ...live,
+    ...merged,
+    ...(current.usageAllowed !== undefined ? { usageAllowed: current.usageAllowed } : {}),
+  };
+}
+
 export const hydrateCachedProvider = (input: {
   readonly cachedProvider: ServerProvider;
   readonly fallbackProvider: ServerProvider;
+  readonly confirmedFingerprint?: string | undefined;
 }): ServerProvider => {
   if (!isCachedProviderCorrelated(input)) {
     return input.fallbackProvider;
@@ -81,8 +195,14 @@ export const hydrateCachedProvider = (input: {
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
   const { funding: _cachedFunding, fundingScope: _scope, ...auth } = input.cachedProvider.auth;
+  const usageLimits = restoreProviderUsage(
+    input.cachedProvider,
+    input.fallbackProvider,
+    input.confirmedFingerprint,
+  );
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
+    ...(usageLimits ? { usageLimits } : {}),
     models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models).map(
       ({ funding: _funding, ...model }) => model,
     ),

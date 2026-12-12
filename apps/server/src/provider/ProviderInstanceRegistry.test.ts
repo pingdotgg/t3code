@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   type ResolvedProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
+import { usageLoginAccountKey } from "@t3tools/contracts/providerUsageLimits";
 import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
 import {
   AntigravitySettings,
@@ -833,51 +834,106 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   );
 
   // The CLI runs in a child process. Both temporary folders need real time to retry removal.
+  const setupTokenFixture = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homePath = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    yield* fs.writeFileString(
+      path.join(homePath, ".claude.json"),
+      JSON.stringify({
+        oauthAccount: { organizationUuid: "browser-org", accountUuid: "browser" },
+      }),
+    );
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+      () =>
+        ({
+          initializationResult: async (): Promise<
+            Pick<ClaudeSdk.SDKControlInitializeResponse, "commands" | "account">
+          > => ({
+            commands: [],
+            account: { apiProvider: "firstParty", subscriptionType: "pro" },
+          }),
+          usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+            rate_limits_available: false,
+          }),
+        }) as ReturnType<typeof ClaudeSdk.query>,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    return { homePath };
+  });
+
+  const openTokenAccount = Effect.fn("ProviderInstanceRegistry.test.openTokenAccount")(function* (
+    homePath: string,
+    name: string,
+    token: string,
+  ) {
+    const id = ProviderInstanceId.make(name);
+    const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+      drivers: [ClaudeDriver],
+      configMap: {
+        [id]: {
+          driver: ClaudeDriver.driverKind,
+          enabled: true,
+          environment: [
+            { name: "CLAUDE_CODE_OAUTH_TOKEN", value: token, sensitive: true },
+            // Let the test deadline bound both probes on a busy Windows runner.
+            { name: "T3CODE_CLAUDE_PROBE_TIMEOUT_MS", value: "180000", sensitive: false },
+          ],
+          config: makeClaudeConfig({ enabled: true, binaryPath: process.execPath, homePath }),
+        },
+      },
+    });
+    const instance = yield* registry.getInstance(id);
+    const snapshot = yield* instance!.snapshot.refresh;
+    return { instance: instance!, snapshot };
+  });
+
+  it.live(
+    "scopes provisional Claude usage to the setup token and server when tokenSource is absent",
+    () =>
+      Effect.gen(function* () {
+        const { homePath } = yield* setupTokenFixture;
+        const first = yield* openTokenAccount(homePath, "first_token", "login-one");
+        const fingerprint = first.snapshot.usageLimits?.credentialFingerprint;
+        expect(fingerprint).toMatch(/^provisional:[0-9a-f]{64}$/);
+        const alias = yield* openTokenAccount(homePath, "first_alias", "login-one");
+        const second = yield* openTokenAccount(homePath, "second_token", "login-two");
+        const peer = yield* openTokenAccount(homePath, "first_token", "login-one").pipe(
+          Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(
+              EnvironmentId.make("00000000-0000-4000-8000-000000000002"),
+            ),
+          }),
+        );
+
+        for (const { snapshot } of [first, alias, second, peer]) {
+          expect(snapshot.usageLimits?.accountKey).toBeUndefined();
+          expect(usageLoginAccountKey(snapshot.driver, snapshot.usageLimits)).toBeUndefined();
+        }
+        expect(alias.snapshot.usageLimits?.credentialFingerprint).toBe(fingerprint);
+        expect(second.snapshot.usageLimits?.credentialFingerprint).toMatch(
+          /^provisional:[0-9a-f]{64}$/,
+        );
+        expect(peer.snapshot.usageLimits?.credentialFingerprint).toMatch(
+          /^provisional:[0-9a-f]{64}$/,
+        );
+        expect(second.snapshot.usageLimits?.credentialFingerprint).not.toBe(fingerprint);
+        expect(peer.snapshot.usageLimits?.credentialFingerprint).not.toBe(fingerprint);
+        expect(yield* alias.instance.confirmCredentialOwner!(fingerprint!)).toBe(true);
+        expect(yield* second.instance.confirmCredentialOwner!(fingerprint!)).toBe(false);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("isolates the Claude setup token from the browser account sharing its folder", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const homePath = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-      yield* fs.writeFileString(
-        path.join(homePath, ".claude.json"),
-        JSON.stringify({
-          oauthAccount: { organizationUuid: "browser-org", accountUuid: "browser" },
-        }),
+      const { homePath } = yield* setupTokenFixture;
+      const { instance, snapshot } = yield* openTokenAccount(
+        homePath,
+        "token_account",
+        "other-login",
       );
-      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
-        () =>
-          ({
-            initializationResult: async (): Promise<
-              Pick<ClaudeSdk.SDKControlInitializeResponse, "commands" | "account">
-            > => ({
-              commands: [],
-              account: { apiProvider: "firstParty", subscriptionType: "pro" },
-            }),
-            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
-              rate_limits_available: false,
-            }),
-          }) as ReturnType<typeof ClaudeSdk.query>,
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
-      const id = ProviderInstanceId.make("token_account");
-      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
-        drivers: [ClaudeDriver],
-        configMap: {
-          [id]: {
-            driver: ClaudeDriver.driverKind,
-            enabled: true,
-            environment: [
-              { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "other-login", sensitive: true },
-              // Let the test deadline bound both probes on a busy Windows runner.
-              { name: "T3CODE_CLAUDE_PROBE_TIMEOUT_MS", value: "180000", sensitive: false },
-            ],
-            config: makeClaudeConfig({ enabled: true, binaryPath: process.execPath, homePath }),
-          },
-        },
-      });
-      const instance = yield* registry.getInstance(id);
-      const snapshot = yield* instance!.snapshot.refresh;
       expect(snapshot.status).toBe("ready");
+      expect(snapshot.expectedRateWindows).toEqual(["five_hour", "seven_day"]);
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("probeFailed");
       const weeklyReset = DateTime.makeUnsafe(snapshot.checkedAt).pipe(
         DateTime.add({ days: 7 }),
@@ -898,9 +954,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         },
       } as const;
       const update = claudeRateLimitEventToUpdate(weeklyFrame, { overageIncluded: undefined });
-      const publish = yield* instance!.snapshot.bindUsageLimits;
+      const publish = yield* instance.snapshot.bindUsageLimits;
       yield* publish({ ...update!, checkedAt: snapshot.checkedAt });
-      const streamed = yield* instance!.snapshot.getSnapshot;
+      const streamed = yield* instance.snapshot.getSnapshot;
       expect(streamed.usageLimits?.windows).toEqual([
         expect.objectContaining({
           id: "seven_day",
@@ -909,12 +965,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         }),
       ]);
       expect(streamed.usageLimits?.accountKey).toBeUndefined();
+      expect(streamed.usageLimits?.credentialFingerprint).toMatch(/^provisional:[0-9a-f]{64}$/);
+      expect(streamed.usageLimits?.credentialFingerprint).toBe(
+        snapshot.usageLimits?.credentialFingerprint,
+      );
       expect(snapshot.auth.workspaceId).toBeUndefined();
       expect(snapshot.usageLimits?.accountKey).toBeUndefined();
       expect(snapshot.auth.profileId).toMatch(/^oauth-token:[0-9a-f]{16}$/);
       const mirror = { ...streamed, instanceId: ProviderInstanceId.make("token_mirror") };
       const report = collectProviderUsageLimits(
-        id,
+        streamed.instanceId,
         [streamed, mirror],
         [],
         Date.parse(streamed.checkedAt),
@@ -930,7 +990,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           return new Tracer.NativeSpan(options);
         },
       });
-      const funding = yield* instance!.fundingForWorkspace!({
+      const funding = yield* instance.fundingForWorkspace!({
         cwd: homePath,
         model: "claude-sonnet-4-6",
         provider: { ...streamed, auth: { ...streamed.auth, workspaceId: "browser-org" } },
@@ -1016,6 +1076,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           slashCommands: expect.arrayContaining([expect.objectContaining({ name: "last-good" })]),
         });
         expect(first.usageLimits?.unavailable).toBeUndefined();
+        expect(first.usageLimits?.credentialFingerprint).toBeUndefined();
+        expect(claude!.confirmCredentialOwner).toBeUndefined();
         expect(probeCount).toBe(1);
 
         yield* TestClock.adjust("1 second");

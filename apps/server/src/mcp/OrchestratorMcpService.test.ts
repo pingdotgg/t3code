@@ -3814,6 +3814,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const laterReset = "2026-12-08T04:00:00.000Z";
         yield* TestClock.setTime(Date.parse(now));
         const agId = ProviderInstanceId.make("antigravity_exhausted");
+        const accountKey = "a".repeat(64);
         const provider: ServerProvider = {
           ...providerSnapshot({
             instanceId: agId,
@@ -3830,6 +3831,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           usageLimits: {
             checkedAt,
             source: "antigravity-acp",
+            accountKey,
             windows: [
               {
                 id: "gemini-weekly",
@@ -3889,6 +3891,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const account = result.providers[0]!;
         assert.equal(account.usageLimited, true);
         assert.equal(account.limitedUntil, earlierReset);
+        assert.equal(account.usage?.accountKey, accountKey);
         assert.equal(account.usage?.usageAllowed, false);
       }),
   );

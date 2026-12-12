@@ -405,7 +405,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       : runtimeRefreshToken
         ? refreshedAccessToken(credential, runtimeRefreshToken)
         : undefined;
-    if (!accessToken) return { account: key.fingerprint, confirmed: false };
+    if (!accessToken) return { account: key.fingerprint, confirmed: false, resolved: false };
     const now = yield* Clock.currentTimeMillis;
     const previous = Equal.equals(cachedOwner?.key, key) ? cachedOwner : undefined;
     if (previous && (previous.refreshAt > now || (purpose === "identity" && previous.resolved)))
@@ -474,7 +474,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     );
     const current = yield* readCredential();
     return isCurrent(credential.key, current?.key)
-      ? { ...quota, credentialFingerprint: owner.account }
+      ? {
+          ...quota,
+          credentialFingerprint: owner.account,
+          ...(owner.resolved ? { accountKey: owner.account } : {}),
+        }
       : undefined;
   });
   return {

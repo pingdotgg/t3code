@@ -122,6 +122,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { isPayPerUseAccount } from "@t3tools/shared/usageLimits";
+import { staleUsageObservations } from "@t3tools/provider-core/server/usageLimits";
 import * as NodeCrypto from "node:crypto";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import { providerConstraints } from "../provider/providerConstraints.ts";
@@ -271,12 +272,7 @@ import {
   supersededHeadReason,
 } from "../git/supersededHead.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
-import {
-  providerUsageFields,
-  publishesUsage,
-  usageLimitReason,
-  staleUsageObservations,
-} from "./orchestratorUsage.ts";
+import { providerUsageFields, publishesUsage, usageLimitReason } from "./orchestratorUsage.ts";
 
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";

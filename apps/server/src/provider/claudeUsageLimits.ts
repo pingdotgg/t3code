@@ -20,12 +20,19 @@ import {
 const SESSION_MINS = 5 * 60;
 const WEEK_MINS = 7 * 24 * 60;
 
-const WINDOWS: Readonly<
-  Record<string, Pick<ServerProviderUsageWindow, "kind" | "label" | "windowDurationMins">>
-> = {
-  five_hour: { kind: "session", label: "Session", windowDurationMins: SESSION_MINS },
-  seven_day: { kind: "weekly", label: "Weekly", windowDurationMins: WEEK_MINS },
-};
+const RATE_WINDOWS = [
+  { id: "five_hour", kind: "session", label: "Session", windowDurationMins: SESSION_MINS },
+  { id: "seven_day", kind: "weekly", label: "Weekly", windowDurationMins: WEEK_MINS },
+  { id: "seven_day_opus", ...weeklyFamily("Opus") },
+  { id: "seven_day_sonnet", ...weeklyFamily("Sonnet") },
+] as const;
+
+const SPENDING_CAP = {
+  id: "monthly_spend",
+  kind: "monthly",
+  label: "Monthly spend",
+  scope: "spending-cap",
+} as const;
 
 /** Reuse probed display names for streamed bucket types so mid-turn updates target the same row. */
 const OVERAGE_INCLUDED_EVENT_TYPE = "seven_day_overage_included";
@@ -57,9 +64,10 @@ function scopedWindowId(displayName: string): string {
 
 /** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
 export function windowLimitsModel(
-  window: Pick<ServerProviderUsageWindow, "id">,
+  window: Pick<ServerProviderUsageWindow, "id" | "scope">,
   model: string | null,
 ): boolean {
+  if (window.scope === "spending-cap" || window.id === SPENDING_CAP.id) return false;
   if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
@@ -69,24 +77,18 @@ export function claudeRateLimitWindowId(
   type: string,
   names: ClaudeScopedLimitNames,
 ): string | undefined {
+  if (type === "overage") return SPENDING_CAP.id;
   if (type !== OVERAGE_INCLUDED_EVENT_TYPE) return type;
   return names.overageIncluded === undefined ? undefined : scopedWindowId(names.overageIncluded);
 }
 
-function scopedWindow(
-  displayName: string,
-  usedPercent: number,
-  resetsAt: string | undefined,
-): ServerProviderUsageWindow {
+function weeklyFamily(displayName: string) {
   return {
-    id: scopedWindowId(displayName),
     kind: "weekly",
     label: `Weekly · ${displayName}`,
     windowDurationMins: WEEK_MINS,
-    usedPercent: clampPercent(usedPercent),
     model: displayName,
-    ...(resetsAt ? { resetsAt } : {}),
-  };
+  } as const;
 }
 
 /** A non-negative amount in minor units, written in major units with `exponent` decimals. */
@@ -187,25 +189,8 @@ function readSpendPercent(rateLimits: NonNullable<SDKControlGetUsageResponse["ra
     : undefined;
 }
 
-/**
- * `model_scoped` shipped in the CLI after the SDK typings we pin, so it is
- * read structurally until the `.d.ts` catches up.
- */
-interface ModelScopedWindow {
-  readonly display_name: string;
-  readonly utilization: number | null;
-  readonly resets_at: string | null;
-}
-
-function readModelScoped(rateLimits: object): ReadonlyArray<ModelScopedWindow> {
-  const raw = (rateLimits as { readonly model_scoped?: unknown }).model_scoped;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (entry): entry is ModelScopedWindow =>
-      typeof entry === "object" &&
-      entry !== null &&
-      typeof (entry as ModelScopedWindow).display_name === "string",
-  );
+function validUtilization(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 function isoFromEpochSeconds(value: number | undefined): string | undefined {
@@ -221,17 +206,51 @@ function isoFromString(value: string | null | undefined): string | undefined {
 }
 
 function makeWindow(
-  id: keyof typeof WINDOWS & string,
+  definition: Omit<ServerProviderUsageWindow, "usedPercent">,
   usedPercent: number,
   resetsAt: string | undefined,
 ): ServerProviderUsageWindow {
-  const window = WINDOWS[id]!;
   return {
-    id,
-    ...window,
+    ...definition,
     usedPercent: clampPercent(usedPercent),
     ...(resetsAt ? { resetsAt } : {}),
   };
+}
+
+// The CLI can be newer than the SDK. Keep only known codes, never arbitrary provider text.
+const overageDisabledReasons = new Set<SDKRateLimitInfo["overageDisabledReason"]>([
+  "overage_not_provisioned",
+  "org_level_disabled",
+  "org_level_disabled_until",
+  "out_of_credits",
+  "seat_tier_level_disabled",
+  "member_level_disabled",
+  "seat_tier_zero_credit_limit",
+  "group_zero_credit_limit",
+  "member_zero_credit_limit",
+  "org_service_level_disabled",
+  "no_limits_configured",
+  "fetch_error",
+  "unknown",
+]);
+
+function readOverage(info: SDKRateLimitInfo): ProviderUsageLimitsUpdate["overage"] {
+  const {
+    overageStatus: status,
+    overageEnabled: enabled,
+    overageDisabledReason: disabledReason,
+  } = info;
+  // Match the turn adapter when old and new CLI flags coexist.
+  const inUse = info.overageInUse === true || info.isUsingOverage === true;
+  const overage = {
+    ...(typeof enabled === "boolean" ? { enabled } : {}),
+    ...(inUse || info.overageInUse === false || info.isUsingOverage === false ? { inUse } : {}),
+    ...(status === "allowed" || status === "allowed_warning" || status === "rejected"
+      ? { status }
+      : {}),
+    ...(disabledReason && overageDisabledReasons.has(disabledReason) ? { disabledReason } : {}),
+  };
+  return Object.keys(overage).length ? overage : undefined;
 }
 
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
@@ -242,38 +261,48 @@ export function claudeRateLimitEventToUpdate(
   // Recent CLIs report all subscription windows even when get_usage is unavailable
   // for setup-token authentication. The pinned SDK does not type this field yet.
   const unified = (info as { readonly unifiedWindows?: unknown }).unifiedWindows;
-  const windows: ServerProviderUsageWindow[] = [];
+  const rows = new Map<string, ServerProviderUsageWindow>();
+  const add = (type: string, utilization: unknown, reset: number | undefined) => {
+    if (!validUtilization(utilization)) return;
+    const id = claudeRateLimitWindowId(type, names);
+    if (!id) return;
+    const definition =
+      type === "overage"
+        ? SPENDING_CAP
+        : type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded
+          ? { id, ...weeklyFamily(names.overageIncluded) }
+          : RATE_WINDOWS.find((window) => window.id === type);
+    if (!definition) return;
+    // A top-level update supersedes its unified snapshot but may omit its reset.
+    const resetsAt = isoFromEpochSeconds(reset) ?? rows.get(id)?.resetsAt;
+    rows.delete(id);
+    rows.set(id, makeWindow(definition, Math.min(1, utilization) * 100, resetsAt));
+  };
   if (typeof unified === "object" && unified !== null && !Array.isArray(unified)) {
-    for (const id of Object.keys(WINDOWS)) {
-      const window = (unified as Record<string, unknown>)[id];
+    for (const [type, window] of Object.entries(unified as Record<string, unknown>)) {
       if (typeof window !== "object" || window === null || !("utilization" in window)) continue;
-      const used = window.utilization;
-      if (typeof used !== "number" || !Number.isFinite(used) || used < 0) continue;
       const reset =
         "resetsAt" in window && typeof window.resetsAt === "number" ? window.resetsAt : undefined;
-      windows.push(makeWindow(id, used * 100, isoFromEpochSeconds(reset)));
+      add(type, window.utilization, reset);
     }
   }
-  const type: string | undefined = info.rateLimitType;
-  if (
-    type &&
-    typeof info.utilization === "number" &&
-    Number.isFinite(info.utilization) &&
-    info.utilization >= 0
-  ) {
-    const usedPercent = info.utilization * 100;
-    const resetsAt = isoFromEpochSeconds(info.resetsAt);
-    if (type in WINDOWS) {
-      // The top-level window describes this event; unifiedWindows can be an older snapshot.
-      const index = windows.findIndex((window) => window.id === type);
-      const unifiedReset = index === -1 ? undefined : windows[index]?.resetsAt;
-      if (index !== -1) windows.splice(index, 1);
-      windows.push(makeWindow(type, usedPercent, resetsAt ?? unifiedReset));
-    } else if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-      windows.push(scopedWindow(names.overageIncluded, usedPercent, resetsAt));
-    }
+  if (info.rateLimitType) {
+    add(
+      info.rateLimitType,
+      info.utilization,
+      info.resetsAt ?? (info.rateLimitType === "overage" ? info.overageResetsAt : undefined),
+    );
   }
-  return windows.length > 0 ? { windows, available: true } : undefined;
+  const overage = readOverage(info);
+  if (!rows.size && !overage) return undefined;
+  const windows = [...rows.values()];
+  return {
+    windows,
+    ...(windows.some((window) => window.scope !== "spending-cap")
+      ? { available: true as const }
+      : {}),
+    ...(overage ? { overage } : {}),
+  };
 }
 
 /** get_usage percentages are already 0-100. */
@@ -301,36 +330,46 @@ export function claudeUsageResponseToLimits(input: {
       names: { overageIncluded: undefined },
     };
   }
-  const windows: ServerProviderUsageWindow[] = [];
-  for (const id of Object.keys(WINDOWS)) {
-    const window = response.rate_limits[id as "five_hour" | "seven_day"];
-    if (!window || typeof window.utilization !== "number") continue;
-    windows.push(makeWindow(id, window.utilization, isoFromString(window.resets_at)));
+  const windows = new Map<string, ServerProviderUsageWindow>();
+  for (const definition of RATE_WINDOWS) {
+    const window = response.rate_limits[definition.id];
+    if (!window || !validUtilization(window.utilization)) continue;
+    windows.set(
+      definition.id,
+      makeWindow(definition, window.utilization, isoFromString(window.resets_at)),
+    );
   }
   // The CLI's overage allowlist currently has one model; events refer to its first entry.
   let overageIncluded: string | undefined;
-  for (const entry of readModelScoped(response.rate_limits)) {
-    if (typeof entry.utilization !== "number") continue;
-    windows.push(
-      scopedWindow(entry.display_name, entry.utilization, isoFromString(entry.resets_at)),
-    );
+  const scoped = response.rate_limits.model_scoped;
+  for (const entry of Array.isArray(scoped) ? scoped : []) {
+    if (
+      typeof entry?.display_name !== "string" ||
+      !entry.display_name.trim() ||
+      !validUtilization(entry.utilization)
+    )
+      continue;
     overageIncluded ??= entry.display_name;
+    const id = scopedWindowId(entry.display_name);
+    if (windows.has(id)) continue;
+    windows.set(
+      id,
+      makeWindow(
+        { id, ...weeklyFamily(entry.display_name) },
+        entry.utilization,
+        isoFromString(entry.resets_at),
+      ),
+    );
   }
   const spendPercent = readSpendPercent(response.rate_limits);
   const extra = response.rate_limits.extra_usage;
   if (spendPercent !== undefined) {
-    windows.push({
-      id: "monthly_spend",
-      scope: "spending-cap",
-      kind: "monthly",
-      label: "Monthly spend",
-      usedPercent: spendPercent,
-    });
+    windows.set(SPENDING_CAP.id, { ...SPENDING_CAP, usedPercent: spendPercent });
   }
   const credits = readClaudeCredits(response.rate_limits);
   return {
     limits: {
-      ...makeUsageLimits({ checkedAt, windows }),
+      ...makeUsageLimits({ checkedAt, windows: windows.values() }),
       ...(extra?.is_enabled && extra.monthly_limit === 0 ? { zeroSpendCap: true } : {}),
       ...(credits ? { credits } : {}),
     },

@@ -23,6 +23,7 @@ import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGenerat
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
@@ -137,6 +138,7 @@ export type ClaudeDriverEnv =
   | Path.Path
   | ProviderEventLoggers.ProviderEventLoggers
   | ServerConfig.ServerConfig
+  | ServerEnvironment.ServerEnvironmentIdentity
   | ServerSettingsService;
 
 export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.Path> = {
@@ -297,6 +299,20 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           : { kind: "path", path: ownConfigDir };
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(ownConfigDir);
     const claudeEnvironment = yield* makeClaudeEnvironment(effectiveConfig, processEnv);
+    // The setup token stays fixed for the lifetime of this instance. It identifies a local
+    // credential even when the provider has never told us which account owns it.
+    const setupToken = claudeEnvironment.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+    let credentialFingerprint: string | undefined;
+    if (setupToken && !claudeEnvironment.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR) {
+      const environmentIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+      const environmentId = yield* environmentIdentity.getEnvironmentId;
+      const digest = yield* Digest.Digest;
+      const hash = yield* digest.digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(`claude-setup-token\0${environmentId}\0${setupToken}`),
+      );
+      credentialFingerprint = `provisional:${hash}`;
+    }
     // The snapshot below does not exist yet; a read finishes only once it does.
     const limitResets: ClaudeResetCredits.ClaudeLimitResets =
       yield* ClaudeResetCredits.makeClaudeLimitResets({
@@ -444,6 +460,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const stampIdentity: typeof stampBaseIdentity = (draft) => ({
       ...stampBaseIdentity({
         ...draft,
+        ...(credentialFingerprint &&
+        draft.auth.profileId?.startsWith("oauth-token:") &&
+        draft.usageLimits &&
+        !draft.usageLimits.accountKey
+          ? { usageLimits: { ...draft.usageLimits, credentialFingerprint } }
+          : {}),
         setup: { canInstall: false, ...draft.setup, canAuthenticate: auth.canAuthenticate },
         // The first Claude provider uses the Claude CLI's own login, which other apps share.
         auth: {
@@ -827,6 +849,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ),
         ),
       snapshot,
+      ...(credentialFingerprint
+        ? {
+            confirmCredentialOwner: (expected: string) =>
+              Effect.succeed(expected === credentialFingerprint),
+          }
+        : {}),
       invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
       fundingForWorkspace: Effect.fn("ClaudeDriver.fundingForWorkspace")(
         function* (input) {

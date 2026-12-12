@@ -82,11 +82,68 @@ export function usageWindowLimitEnd(
   limits: ServerProviderUsageLimits,
   window: ServerProviderUsageWindow,
 ): number {
-  // Servers before `exhaustedSince` leave it out, so their windows count from the check.
+  // A sparse update can advance the aggregate check without observing this window.
   return (
     resetMillis(window) ??
-    Date.parse(window.exhaustedSince ?? limits.checkedAt) + usageHoldMs(limits)
+    Date.parse(
+      window.exhaustedSince ?? window.observedAt ?? limits.accountReadAt ?? limits.checkedAt,
+    ) + usageHoldMs(limits)
   );
+}
+
+const refreshAfterMs = 10 * MINUTE;
+
+/** Preserve the provider timestamp for receipts. A slightly fast provider clock adds no age. */
+export function usageObservationAge(at: string | undefined, nowMs: number): number | null {
+  const age = nowMs - Date.parse(at ?? "");
+  return Number.isFinite(age) && age >= -2 * MINUTE ? Math.max(0, age) : null;
+}
+
+export function usageObservationFresh(at: string | undefined, nowMs: number): boolean {
+  const age = usageObservationAge(at, nowMs);
+  return age !== null && age <= refreshAfterMs;
+}
+
+const defaultDurationMs = {
+  session: DEFAULT_USAGE_HOLD_MINS * MINUTE,
+  weekly: 7 * DAY,
+  monthly: 30 * DAY,
+  other: null,
+};
+
+/** Estimate room for routing only. Neither a reset nor permission to run can be inferred from it. */
+export function remainingUsagePercent(
+  limits: ServerProviderUsageLimits,
+  window: ServerProviderUsageWindow,
+  observedAt: string | undefined,
+  nowMs: number,
+): number | null {
+  const age = usageObservationAge(observedAt, nowMs);
+  if (
+    age === null ||
+    limits.unavailable?.reason === "unsupported" ||
+    usageWindowLimitEnd(limits, window) <= nowMs
+  )
+    return null;
+  if (window.usedPercent >= 100) {
+    const since = Date.parse(window.exhaustedSince ?? observedAt ?? "");
+    if (
+      limits.usageAllowed === true &&
+      since <= Date.parse(limits.accountReadAt ?? limits.checkedAt)
+    )
+      return null;
+    return 0;
+  }
+  const duration =
+    window.windowDurationMins && window.windowDurationMins > 0
+      ? window.windowDurationMins * MINUTE
+      : defaultDurationMs[window.kind];
+  const remaining = 100 - window.usedPercent;
+  if (duration === null) return age <= refreshAfterMs ? remaining : null;
+  if (age >= duration) return null;
+  const trust = Math.max(refreshAfterMs, Math.min(HOUR, duration / 10));
+  // Without a measured rate, budget one allowance per period beyond the trust horizon.
+  return Math.max(0, remaining - (100 * Math.max(0, age - trust)) / duration);
 }
 
 export function usageWindowScope(
@@ -391,10 +448,20 @@ function liveRateWindows(provider: ServerProvider, now: number) {
     const scope = usageWindowScope(provider.driver, window);
     return scope !== "spending-cap" && scope !== "unknown" && end(window) > now;
   });
-  return { limits, live, end };
+  const room = (window: ServerProviderUsageWindow) =>
+    remainingUsagePercent(
+      limits,
+      window,
+      window.observedAt ??
+        (limits.streamOnly || limits.unavailable
+          ? undefined
+          : (limits.accountReadAt ?? limits.checkedAt)),
+      now,
+    );
+  return { limits, live, end, room };
 }
 
-/** Whether `provider` has at least one live rate window that applies to `model`. */
+/** A future reset alone does not make a reading usable for ranking. */
 export function hasLiveUsageWindows(
   provider: ServerProvider | undefined,
   now: number,
@@ -403,9 +470,11 @@ export function hasLiveUsageWindows(
   if (provider === undefined) return false;
   const rated = liveRateWindows(provider, now);
   if (rated === null) return false;
-  return model === undefined
-    ? rated.live.length > 0
-    : rated.live.some((window) => usageWindowAppliesToModel(provider, window, model));
+  return rated.live.some(
+    (window) =>
+      (model === undefined || usageWindowAppliesToModel(provider, window, model)) &&
+      rated.room(window) !== null,
+  );
 }
 
 /**
@@ -470,8 +539,8 @@ export function softDrainingUsageWindow(
 
 /**
  * Remaining quota headroom (`0..100`) across all live applicable usage windows for `model`.
- * Returns `100` if no live applicable windows are reported, and `0` if `usageAllowed === false`
- * or any live applicable window is `>= 100`.
+ * Returns `100` without applicable observations. A provider denial or a live exhausted window
+ * gives zero unless a later allowance superseded that bar.
  */
 export function accountHeadroomPercent(
   provider: ServerProvider | undefined,
@@ -490,40 +559,20 @@ export function accountHeadroomPercent(
   const accountWide = (window: ServerProviderUsageWindow) =>
     usageWindowAppliesToModel(provider, window, null);
   if (limits.usageAllowed === false && live.some(accountWide)) return 0;
-  const allowedAt =
-    limits.usageAllowed === true ? Date.parse(limits.accountReadAt ?? limits.checkedAt) : null;
-  const effectiveApplicable =
-    allowedAt === null
-      ? applicable
-      : applicable.filter(
-          (window) =>
-            window.usedPercent < 100 ||
-            Date.parse(window.exhaustedSince ?? window.observedAt ?? "") > allowedAt,
-        );
-  if (effectiveApplicable.length === 0) return 100;
-  let usedPercents: ReadonlyArray<number>;
-  if (
+  const pooled =
     provider.driver === "cursor" &&
     model !== undefined &&
-    (model === null || usesCursorAutoPool(model))
-  ) {
-    const auto = effectiveApplicable.find((window) => window.id === "autoPercentUsed");
-    const api = effectiveApplicable.find((window) => window.id === "apiPercentUsed");
-    if (auto !== undefined && api !== undefined) {
-      usedPercents = [
-        Math.min(auto.usedPercent, api.usedPercent),
-        ...effectiveApplicable
-          .filter((window) => window !== auto && window !== api)
-          .map((window) => window.usedPercent),
-      ];
-    } else {
-      usedPercents = effectiveApplicable.map((window) => window.usedPercent);
-    }
-  } else {
-    usedPercents = effectiveApplicable.map((window) => window.usedPercent);
+    (model === null || usesCursorAutoPool(model));
+  let minimum = 100;
+  let poolRoom: number | undefined;
+  for (const window of applicable) {
+    const room = rated.room(window);
+    if (room === null) continue;
+    if (pooled && (window.id === "autoPercentUsed" || window.id === "apiPercentUsed"))
+      poolRoom = Math.max(poolRoom ?? 0, room);
+    else minimum = Math.min(minimum, room);
   }
-  const maxUsedPercent = Math.max(...usedPercents);
-  return Math.max(0, Math.min(100, 100 - maxUsedPercent));
+  return Math.min(minimum, poolRoom ?? 100);
 }
 
 /**

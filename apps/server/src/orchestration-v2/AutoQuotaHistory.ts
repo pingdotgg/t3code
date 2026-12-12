@@ -39,7 +39,7 @@ export const captureQuotaSamples = Effect.fn("AutoQuotaHistory.captureQuotaSampl
           meter: window.definitionKey,
           observed_ms: observedAt,
           reset_ms: window.resetsAt ? Date.parse(window.resetsAt) : null,
-          percent_used: 100 - window.remainingPercent,
+          percent_used: window.usedPercent ?? 100 - window.remainingPercent,
         });
       }
     }

@@ -7,6 +7,8 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { remainingUsagePercent, usageObservationFresh } from "@t3tools/shared/usageLimits";
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
@@ -142,11 +144,26 @@ export function fullReadAt(limits: ServerProviderUsageLimits | undefined): strin
   return limits.accountReadAt ?? limits.checkedAt;
 }
 
-const USAGE_OBSERVATION_MAX_AGE_MS = 10 * 60_000;
-
-export function usageObservationFresh(at: string | undefined, nowMs: number): boolean {
-  const age = nowMs - Date.parse(at ?? "");
-  return age >= 0 && age <= USAGE_OBSERVATION_MAX_AGE_MS;
+/** A streamed allowance can only be refreshed by another provider event. */
+export function staleUsageObservations(
+  provider: ServerProvider,
+  nowMs: number,
+  applies?: (window: ServerProviderUsageWindow) => boolean,
+): string[] {
+  const limits = provider.usageLimits;
+  if (limits?.streamOnly && provider.expectedRateWindows?.length) return [];
+  const accountRead = fullReadAt(limits);
+  const stale = usageObservationFresh(accountRead, nowMs) ? [] : ["account"];
+  if (!limits) return stale;
+  for (const window of limits.windows) {
+    if (applies && !applies(window)) continue;
+    if (
+      !usageObservationFresh(window.observedAt ?? accountRead, nowMs) ||
+      usageWindowCapacity(limits, window, nowMs).evidence === "unknown"
+    )
+      stale.push(`window:${window.id}`);
+  }
+  return stale;
 }
 
 export function usageWindowCapacity(
@@ -157,15 +174,12 @@ export function usageWindowCapacity(
   const observedAt = window.observedAt ?? fullReadAt(limits);
   const reset = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
   const timeToResetMs = Number.isFinite(reset) ? Math.max(0, reset - nowMs) : null;
-  const measured =
-    limits.unavailable?.reason !== "unsupported" &&
-    usageObservationFresh(observedAt, nowMs) &&
-    (timeToResetMs === null || timeToResetMs > 0);
+  const remainingPercent = remainingUsagePercent(limits, window, observedAt, nowMs);
   return {
     id: window.id,
     observedAt: observedAt ?? null,
-    evidence: measured ? ("measured" as const) : ("unknown" as const),
-    remainingPercent: measured ? 100 - window.usedPercent : null,
+    evidence: remainingPercent !== null ? ("measured" as const) : ("unknown" as const),
+    remainingPercent,
     resetsAt: window.resetsAt ?? null,
     timeToResetMs,
   };
@@ -249,7 +263,7 @@ export function applyUsageLimitsUpdate(input: {
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
   if (
-    (update.windows.length === 0 && update.credits === undefined) ||
+    (update.windows.length === 0 && update.credits === undefined && update.overage === undefined) ||
     previous?.unavailable?.reason === "unsupported"
   ) {
     return previous;
@@ -261,8 +275,12 @@ export function applyUsageLimitsUpdate(input: {
   const previousCreditAt = creditsReadAt(previous);
   const creditsUpdate = newer(previousCreditAt, input.checkedAt) ? undefined : update.credits;
   const creditsObservedAt = creditsUpdate === undefined ? previousCreditAt : input.checkedAt;
+  const overageUpdate = newer(previous?.overageObservedAt, input.checkedAt)
+    ? undefined
+    : update.overage;
   // Codex repeats unchanged limits on token ticks; those repeats are not observations.
   let changed =
+    overageUpdate !== undefined ||
     (currentUpdate && update.available === true && previous?.unavailable !== undefined) ||
     (creditsUpdate !== undefined &&
       (!usageCreditsEqual(previous?.credits, creditsUpdate) ||
@@ -336,6 +354,11 @@ export function applyUsageLimitsUpdate(input: {
     ...(previous?.accountKey !== undefined ? { accountKey: previous.accountKey } : {}),
     ...(previous?.plan !== undefined ? { plan: previous.plan } : {}),
     ...(credits !== undefined ? { credits } : {}),
+    ...(overageUpdate !== undefined
+      ? { overage: overageUpdate, overageObservedAt: input.checkedAt }
+      : previous?.overage !== undefined
+        ? { overage: previous.overage, overageObservedAt: previous.overageObservedAt }
+        : {}),
     ...(usageAllowed !== undefined ? { usageAllowed } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...resetFieldsOf(previous),
@@ -398,6 +421,7 @@ export function resolveUsageLimitsAfterProbe(input: {
     (!published.unavailable ||
       (published.unavailable.reason === "probeFailed" &&
         (published.windows.length > 0 ||
+          published.overage !== undefined ||
           published.creditsObservedAt !== undefined ||
           published.credits !== undefined)))
   ) {
@@ -474,6 +498,10 @@ export function resolveUsageLimitsAfterProbe(input: {
     ...fields,
     checkedAt,
     windows,
+    ...(published?.overage !== undefined &&
+    (probed.overage === undefined || newer(published.overageObservedAt, probed.overageObservedAt))
+      ? { overage: published.overage, overageObservedAt: published.overageObservedAt }
+      : {}),
     ...(checkedAt !== accountReadAt ? { accountReadAt } : {}),
     ...(creditSource.credits !== undefined ? { credits: creditSource.credits } : {}),
     ...(creditsObservedAt !== undefined && creditsObservedAt !== accountReadAt

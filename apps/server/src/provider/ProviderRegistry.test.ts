@@ -542,15 +542,24 @@ const makeUpdateState = (status: ServerProviderUpdateState["status"]) =>
     output: null,
   }) satisfies ServerProviderUpdateState;
 
-// One Codex instance whose probe returns whatever `snapshot` currently holds.
+// One instance whose probe returns whatever `snapshot` currently holds.
 const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(function* (
   snapshot: Ref.Ref<ServerProvider>,
+  boot?: {
+    readonly cached: ServerProvider;
+    readonly confirmCredentialOwner: NonNullable<ProviderInstance["confirmCredentialOwner"]>;
+  },
 ) {
-  const driver = ProviderDriverKind.make("codex");
+  const initial = yield* Ref.get(snapshot);
+  const { driver, instanceId } = initial;
   const instance = {
-    instanceId: ProviderInstanceId.make("codex"),
+    instanceId,
     driverKind: driver,
-    continuationIdentity: { driverKind: driver, continuationKey: "codex:instance:codex" },
+    continuationIdentity: {
+      driverKind: driver,
+      continuationKey: `${driver}:instance:${instanceId}`,
+    },
+    ...(boot && { confirmCredentialOwner: boot.confirmCredentialOwner }),
     displayName: undefined,
     enabled: true,
     snapshot: {
@@ -559,6 +568,9 @@ const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(functio
           makeManualOnlyProviderMaintenanceCapabilities({ provider: driver, packageName: null }),
         ),
       getSnapshot: Ref.get(snapshot),
+      isAwaitingFirstCheck: Ref.get(snapshot).pipe(
+        Effect.map((current) => boot !== undefined && current === initial),
+      ),
       refresh: Ref.get(snapshot),
       streamChanges: Stream.empty,
       bindUsageLimits: Effect.succeed(() => Effect.void),
@@ -582,7 +594,21 @@ const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(functio
       Layer.provide(layerUnusedMutator),
       Layer.provideMerge(layerInstanceRegistry),
       Layer.provideMerge(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-registry-update-state-" }),
+        ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3-provider-registry-update-state-",
+        }).pipe(
+          Layer.tap((context) =>
+            Effect.gen(function* () {
+              if (!boot) return;
+              const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(context));
+              const filePath = yield* resolveProviderStatusCachePath({
+                cacheDir: config.providerStatusCacheDir,
+                instanceId,
+              });
+              yield* writeProviderStatusCache({ filePath, provider: boot.cached });
+            }),
+          ),
+        ),
       ),
       Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -4799,6 +4825,100 @@ it.layer(
         }).pipe(Effect.provide(runtimeServices));
       }),
     );
+    it.effect.each(["verified", "rotated", "saved login"] as const)(
+      "only restores streamed Claude usage through a failed first probe for the active login (%s)",
+      (ownership) =>
+        Effect.gen(function* () {
+          const pending: ServerProvider = {
+            instanceId: ProviderInstanceId.make("claude-token"),
+            driver: ProviderDriverKind.make("claudeAgent"),
+            expectedRateWindows: ["five_hour", "seven_day"],
+            status: "warning",
+            enabled: true,
+            installed: false,
+            auth: { status: "unknown" },
+            checkedAt: "2026-09-04T19:01:00.000Z",
+            version: null,
+            models: [],
+            slashCommands: [],
+            skills: [],
+          };
+          const observedAt = "2026-09-04T18:59:00.000Z";
+          const fingerprint = "provisional:" + "a".repeat(64);
+          const limits = {
+            ...(ownership === "saved login"
+              ? { accountKey: "saved-login" }
+              : { credentialFingerprint: fingerprint }),
+            checkedAt: "2026-09-04T19:00:00.000Z",
+            streamOnly: true,
+            windows: [
+              { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 41, observedAt },
+            ],
+            overage: { enabled: false, inUse: false, status: "rejected" },
+            overageObservedAt: observedAt,
+          } as const;
+          const cached: ServerProvider = {
+            ...pending,
+            status: "ready",
+            installed: true,
+            checkedAt: limits.checkedAt,
+            auth: { status: "authenticated", funding: "included", fundingScope: "workspace" },
+            models: [
+              {
+                slug: "opus",
+                name: "Opus",
+                isCustom: false,
+                capabilities: null,
+                funding: "included",
+              },
+            ],
+            usageLimits: {
+              ...limits,
+              usageAllowed: true,
+              credits: { unlimited: true },
+              creditsObservedAt: observedAt,
+              resetCredits: { availableCount: 1 },
+            },
+          };
+          const active = ownership === "rotated" ? "provisional:" + "b".repeat(64) : fingerprint;
+          const snapshot = yield* Ref.make(pending);
+          const services = yield* buildRegistryOverSnapshot(snapshot, {
+            cached,
+            confirmCredentialOwner: (fingerprint) => Effect.succeed(fingerprint === active),
+          });
+          const registry = yield* ProviderRegistry.ProviderRegistry.pipe(Effect.provide(services));
+          const [booted] = yield* registry.getProviders;
+          assert.isUndefined(booted?.auth.funding);
+          assert.isUndefined(booted?.auth.fundingScope);
+          assert.isUndefined(booted?.models[0]?.funding);
+          assert.deepStrictEqual(
+            booted?.usageLimits,
+            ownership === "verified" ? limits : undefined,
+          );
+
+          const failed = {
+            checkedAt: "2026-09-04T19:02:00.000Z",
+            windows: [],
+            ...(ownership === "saved login"
+              ? { accountKey: "saved-login" }
+              : { credentialFingerprint: active }),
+            unavailable: { reason: "probeFailed" },
+          } as const;
+          yield* Ref.set(snapshot, {
+            ...pending,
+            checkedAt: failed.checkedAt,
+            status: "ready",
+            installed: true,
+            auth: { status: "authenticated" },
+            usageLimits: failed,
+          });
+          const [refreshed] = yield* registry.refreshInstance(pending.instanceId);
+          assert.deepStrictEqual(refreshed?.usageLimits, ownership === "rotated" ? failed : limits);
+          const observed = yield* registry.observeAutoStartAccount!(pending.instanceId);
+          assert.deepStrictEqual(observed?.usageLimits, ownership === "rotated" ? failed : limits);
+        }),
+    );
+
     it.effect("shares a custom adapter's stale quota refresh across bounded waits", () =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("custom-quota");

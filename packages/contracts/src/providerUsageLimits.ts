@@ -135,6 +135,14 @@ export const ServerProviderResetCreditsError = Schema.Literals([
 ]);
 export type ServerProviderResetCreditsError = typeof ServerProviderResetCreditsError.Type;
 
+/** Streamed overage status is telemetry. It never grants spending permission or a balance. */
+const UsageOverage = Schema.Struct({
+  enabled: Schema.optional(Schema.Boolean),
+  inUse: Schema.optional(Schema.Boolean),
+  status: Schema.optional(Schema.Literals(["allowed", "allowed_warning", "rejected"])),
+  disabledReason: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+});
+
 /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
 export const ServerProviderUsageLimits = Schema.Struct({
   checkedAt: IsoDateTime,
@@ -143,6 +151,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
   windows: ForwardCompatibleArray(ServerProviderUsageWindow),
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
+  overage: ForwardCompatibleOptional(UsageOverage),
+  overageObservedAt: Schema.optional(IsoDateTime),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   /** The provider's hashed ID, stable across machines. Its scope follows the driver's usage format. */
   accountKey: Schema.optional(TrimmedNonEmptyString),
@@ -187,9 +197,17 @@ export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 const usageIdentityFormats: Readonly<
   Record<string, { accountKey: "login" | "workspace"; portableProfile?: RegExp } | undefined>
 > = {
+  antigravity: { accountKey: "login" },
   claudeAgent: { accountKey: "login", portableProfile: /^oauth-token:[a-f0-9]{16}$/ },
   codex: { accountKey: "workspace" },
 };
+
+export function usageLoginAccountKey(
+  driver: ProviderDriverKind,
+  limits: ServerProviderUsageLimits | undefined,
+): string | undefined {
+  return usageIdentityFormats[driver]?.accountKey === "login" ? limits?.accountKey : undefined;
+}
 
 export function usageLoginIdentity(
   driver: ProviderDriverKind,
@@ -198,7 +216,7 @@ export function usageLoginIdentity(
 ) {
   const format = usageIdentityFormats[driver];
   return {
-    accountKey: format?.accountKey === "login" ? limits?.accountKey : undefined,
+    accountKey: usageLoginAccountKey(driver, limits),
     profileId: profileId && format?.portableProfile?.test(profileId) ? profileId : undefined,
   };
 }
@@ -213,6 +231,7 @@ export function hasSupportedUsageLimits(
 /** Partial updates merge windows by id; omitted windows remain unchanged. */
 export const ProviderUsageLimitsUpdate = Schema.Struct({
   windows: Schema.Array(ServerProviderUsageWindow),
+  overage: Schema.optional(UsageOverage),
   /** Null when the account has no credits any more; absent when the update says nothing of them. */
   credits: Schema.optional(Schema.NullOr(ServerProviderUsageCredits)),
   /** The event contains usable limits independently of a successful background probe. */

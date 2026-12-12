@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { usageLoginAccountKey } from "@t3tools/contracts/providerUsageLimits";
 import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { isWindowsHost } from "@t3tools/shared/testing/hostPlatform";
 import * as Effect from "effect/Effect";
@@ -257,6 +259,29 @@ it("keeps dedicated Gemini family meters distinct from the shared pool", () => {
   ]);
 });
 
+// An older runtime lets the owner lookup run without starting the POSIX-only usage fixture.
+it.effect("publishes only the resolved Google subject as Antigravity's login key", () =>
+  Effect.gen(function* () {
+    const options: { version: string; userId?: string } = {
+      version: "1.5.21",
+      userId: "google-user",
+    };
+    const usage = yield* fixture(options);
+    const driver = ProviderDriverKind.make("antigravity");
+
+    const resolved = yield* usage.probe;
+    delete options.userId;
+    yield* usage.writeToken("another-sign-in");
+    const unresolved = yield* usage.probe;
+
+    expect(resolved.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(resolved.accountKey).toBe(resolved.credentialFingerprint);
+    expect(usageLoginAccountKey(driver, resolved)).toBe(resolved.accountKey);
+    expect(unresolved.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(unresolved.accountKey).toBeUndefined();
+  }).pipe(Effect.scoped, Effect.provide(probeServices)),
+);
+
 // The fake agy is a POSIX shell script.
 describe.skipIf(isWindowsHost)("Antigravity usage limits", () => {
   it.effect("reads `agy usage --json` for a fork sign-in that holds only the ACP token", () =>
@@ -444,7 +469,9 @@ describe.skipIf(isWindowsHost)("Antigravity usage limits", () => {
       expect((yield* b.probe).credentialFingerprint).not.toBe(reading.credentialFingerprint);
       lookup.userId = "google-user";
       yield* TestClock.adjust("20 seconds");
-      expect((yield* b.probe).credentialFingerprint).toBe(reading.credentialFingerprint);
+      const sameOwner = yield* b.probe;
+      expect(sameOwner.credentialFingerprint).toBe(reading.credentialFingerprint);
+      expect(sameOwner.accountKey).toBe(reading.credentialFingerprint);
       expect(yield* a.confirmCredentialOwner(reading.credentialFingerprint!)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(probeServices)),
   );
@@ -463,6 +490,7 @@ describe.skipIf(isWindowsHost)("Antigravity usage limits", () => {
         windows: [],
         unavailable: { reason: "probeFailed" },
         credentialFingerprint: owner,
+        accountKey: owner,
       });
       expect(yield* usage.confirmCredentialOwner(owner)).toBe(true);
 

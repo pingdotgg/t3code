@@ -198,6 +198,50 @@ it.effect("explains unverified managed Codex and Claude token logins even with q
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
+it.effect("preserves the actual observed time within the Auto clock skew allowance", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    for (const minutes of [2, 3]) {
+      const result = yield* chooseQuotaDestination(
+        {
+          ...context,
+          providers: providers.map((p) => ({
+            ...p,
+            usageLimits: { ...p.usageLimits!, checkedAt: time(minutes) },
+          })),
+        },
+        "interactive",
+      );
+      expect(result).toMatchObject({
+        kind: "selected",
+        decision:
+          minutes === 2
+            ? { inventory: "measured", observedAt: time(2) }
+            : { inventory: "unknown", observedAt: null },
+      });
+    }
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("keeps discounted room out of the observed quota history", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const older = {
+      ...context,
+      providers: providers.map((p) => ({
+        ...p,
+        usageLimits: { ...p.usageLimits!, checkedAt: time(-45) },
+      })),
+    };
+    yield* chooseQuotaDestination(older, "interactive");
+    const sql = yield* SqlClient.SqlClient;
+    const saved = yield* sql`SELECT DISTINCT observed_ms, percent_used FROM auto_quota_samples`;
+    expect(saved).toEqual([{ observed_ms: Date.parse(time(-45)), percent_used: 90 }]);
+    const window = autoQuotaCapacities(older)[0]!.routes[0]!.windows[0]!;
+    expect(window.remainingPercent).toBeLessThan(10);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
 const rounds = [
   { id: "ideas", participants: [{ id: "first", role: "review", targets: [{ driverKind: a }] }] },
   {

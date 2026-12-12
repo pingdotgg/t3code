@@ -3819,6 +3819,19 @@ describe("accountHeadroomPercent", () => {
     resetsAt: "2026-09-08T12:00:00.000Z",
   };
 
+  it("discounts older weekly headroom without erasing it at the refresh threshold", () => {
+    const account = provider({
+      usageLimits: { checkedAt, windows: [{ ...weeklyWindow, usedPercent: 72 }] },
+    });
+    const remaining = (age: number) =>
+      accountHeadroomPercent(account, Date.parse(checkedAt) + age * 60_000, "gpt-5.4");
+    expect(remaining(11)).toBe(28);
+    expect(remaining(60)).toBe(28);
+    expect(remaining(120)).toBeLessThan(28);
+    expect(remaining(180)).toBeLessThan(remaining(120));
+    expect(remaining(180)).toBeGreaterThan(0);
+  });
+
   it("returns 100 when no live applicable windows are reported", () => {
     expect(accountHeadroomPercent(undefined, now, "gpt-5.4")).toBe(100);
     expect(accountHeadroomPercent(provider({}), now, "gpt-5.4")).toBe(100);
@@ -3837,6 +3850,25 @@ describe("accountHeadroomPercent", () => {
         "gpt-5.4",
       ),
     ).toBe(100);
+  });
+
+  it("does not let a skewed Cursor pool hide the usable pool", () => {
+    const cursor = provider({
+      driver: ProviderDriverKind.make("cursor"),
+      usageLimits: {
+        checkedAt: "2026-09-03T11:59:00.000Z",
+        windows: [
+          { ...sessionWindow, id: "autoPercentUsed", usedPercent: 30 },
+          {
+            ...sessionWindow,
+            id: "apiPercentUsed",
+            usedPercent: 5,
+            observedAt: "2026-09-03T12:03:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(accountHeadroomPercent(cursor, now, "auto")).toBe(70);
   });
 
   it("returns remaining headroom from the fullest live applicable window", () => {
@@ -3892,7 +3924,9 @@ describe("accountHeadroomPercent", () => {
       },
     });
     expect(accountHeadroomPercent(claude, now, "claude-opus-4-6")).toBe(4);
-    expect(accountHeadroomPercent(claude, now, "claude-sonnet-4-6")).toBe(75);
+    // Only the session applies to Sonnet. After 30 minutes of trust its estimate burns 10 points.
+    expect(accountHeadroomPercent(claude, now - 30 * 60_000, "claude-sonnet-4-6")).toBe(75);
+    expect(accountHeadroomPercent(claude, now, "claude-sonnet-4-6")).toBe(65);
   });
 
   it("does not return 0 when usageAllowed is false and every window has expired", () => {
@@ -4097,6 +4131,31 @@ describe("compareAccountsByHeadroom", () => {
 
 describe("hasLiveUsageWindows", () => {
   const checkedAt = "2026-09-03T11:55:00.000Z";
+
+  it("counts only usable observations when ranking an account as known healthy", () => {
+    const canRank = (observedAt: string) =>
+      hasLiveUsageWindows(
+        provider({
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "quota",
+                label: "Quota",
+                kind: "other",
+                observedAt,
+                usedPercent: 80,
+                resetsAt: "2026-09-03T14:00:00.000Z",
+              },
+            ],
+          },
+        }),
+        now,
+      );
+    expect(canRank("2026-09-03T12:02:00.000Z")).toBe(true);
+    expect(canRank("2026-09-03T12:02:00.001Z")).toBe(false);
+    expect(canRank("2026-09-03T11:49:59.999Z")).toBe(false);
+  });
 
   it("returns false for undefined, missing limits, empty, expired, or non-rate windows", () => {
     expect(hasLiveUsageWindows(undefined, now, "claude-opus-5-5")).toBe(false);

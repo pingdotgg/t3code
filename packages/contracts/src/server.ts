@@ -247,6 +247,10 @@ const ServerProviderFields = Schema.Struct({
   continuation: Schema.optional(ServerProviderContinuation),
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
+  /** Required account meters for a complete streamed reading. Omit for full-probe drivers. */
+  expectedRateWindows: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isUnique()),
+  ),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),

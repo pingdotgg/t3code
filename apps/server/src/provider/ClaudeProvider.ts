@@ -123,6 +123,7 @@ const CLAUDE_PRESENTATION = {
   displayName: "Claude",
   showInteractionModeToggle: true,
   reportsContextWindow: true,
+  expectedRateWindows: ["five_hour", "seven_day"],
 } as const;
 function toTitleCaseWords(value: string): string {
   const parts: Array<string> = [];

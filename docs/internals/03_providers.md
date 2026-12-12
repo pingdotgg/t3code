@@ -141,6 +141,23 @@ precedence even when the CLI omits its source. Only a saved login can inherit ac
 identity from that folder. Verify its payer against the active credential before trusting workspace
 funding. A usage window alone does not prove the payer.
 
+## Usage readings for Auto
+
+Drivers that can report a complete allowance through events declare the account-wide meter IDs
+in `expectedRateWindows`. Claude reports `five_hour` and `seven_day`. A model-specific weekly limit
+or a spending cap cannot stand in for either. When a login only streams readings, Auto can use
+the complete set without waiting for a full probe. An incomplete set stays partial.
+
+Keep the observation time on each meter. After ten minutes a reading is due for refresh.
+Auto trusts it for a tenth of the window duration, bounded between ten minutes and one hour,
+then discounts the remaining room as the reading ages. Save the provider's original measurement
+in quota history. Repeated events for a different meter must never extend a reset or hold.
+
+After restart, restore readings only when the active credential or login confirms ownership.
+A Claude setup token has a provisional fingerprint local to this server. Never publish it as
+a login key to linked servers. Restore neither permission to spend nor a positive balance
+from cached telemetry. Overage events describe usage and cannot authorize payment.
+
 ## Process and account isolation
 
 Accounts of one provider share MCP server configuration but never MCP sign-ins. OAuth servers

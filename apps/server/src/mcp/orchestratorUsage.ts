@@ -19,11 +19,7 @@ import type {
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { hasUsableApiCredit, usageWindowScope } from "@t3tools/shared/usageLimits";
 
-import {
-  fullReadAt,
-  usageObservationFresh,
-  usageWindowCapacity,
-} from "@t3tools/provider-core/server/usageLimits";
+import { usageWindowCapacity } from "@t3tools/provider-core/server/usageLimits";
 
 import {
   isRateLimit,
@@ -33,18 +29,6 @@ import {
 
 export function publishesUsage(provider: ServerProvider): boolean {
   return provider.enabled;
-}
-
-export function staleUsageObservations(provider: ServerProvider, now: number): string[] {
-  const limits = provider.usageLimits;
-  const stale = usageObservationFresh(fullReadAt(limits), now) ? [] : ["account"];
-  if (limits) {
-    for (const window of limits.windows) {
-      if (usageWindowCapacity(limits, window, now).evidence === "unknown")
-        stale.push(`window:${window.id}`);
-    }
-  }
-  return stale;
 }
 
 function meterId(driver: ServerProvider["driver"], window: ServerProviderUsageWindow): string {
