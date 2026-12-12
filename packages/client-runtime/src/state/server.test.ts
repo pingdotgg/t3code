@@ -141,6 +141,60 @@ describe("update restart reconnect nudges", () => {
     }),
   );
 
+  it.effect("waits longer before each nudge while the host stays down", () =>
+    Effect.gen(function* () {
+      const retries = yield* Ref.make(0);
+      const states = yield* Queue.unbounded<{
+        readonly phase: string;
+        readonly lastFailure?: { readonly reason: string };
+      }>();
+      const failAgain = yield* Ref.make(true);
+      yield* Queue.offer(states, { phase: "backoff" });
+      yield* nudgeReconnectDuringUpdateRestart({
+        stateChanges: Stream.fromQueue(states),
+        retryNow: Ref.update(retries, (count) => count + 1).pipe(
+          Effect.andThen(Ref.get(failAgain)),
+          // The connection's own retries between nudges report backoff too.
+          Effect.flatMap((fails) =>
+            Queue.offerAll(
+              states,
+              fails
+                ? [
+                    { phase: "connecting" },
+                    { phase: "backoff" },
+                    { phase: "connecting" },
+                    { phase: "backoff" },
+                  ]
+                : [{ phase: "connected" }],
+            ),
+          ),
+          Effect.asVoid,
+        ),
+      }).pipe(Effect.forkChild);
+
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(retries)).toBe(1);
+      // Pauses of 1, 2, 4, 8, 16 and then 30 seconds.
+      yield* TestClock.adjust("60 seconds");
+      expect(yield* Ref.get(retries)).toBe(6);
+      yield* TestClock.adjust("29 seconds");
+      expect(yield* Ref.get(retries)).toBe(6);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(retries)).toBe(7);
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* Ref.get(retries)).toBe(17);
+
+      // Reconnecting starts the pauses over for the next restart.
+      yield* Ref.set(failAgain, false);
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Ref.get(retries)).toBe(18);
+      yield* Ref.set(failAgain, true);
+      yield* Queue.offer(states, { phase: "backoff" });
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(retries)).toBe(19);
+    }),
+  );
+
   it.effect("retries rejected credentials only while the update restart is in progress", () =>
     Effect.gen(function* () {
       const retries = yield* Ref.make(0);

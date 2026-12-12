@@ -45,6 +45,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -352,6 +353,7 @@ export class ServerUpdateTerminalError extends Schema.TaggedError<ServerUpdateTe
 // Covers the service launcher's 30-minute trial deadline (PREPARED_TIMEOUT_MS)
 // and a final restart of the previous version when the trial rolls back.
 const SERVER_UPDATE_RESUME_TIMEOUT = Duration.minutes(32);
+const SERVER_UPDATE_NUDGE_MAX_PAUSE = Duration.seconds(30);
 // A live host replays its ready on subscribe within a round trip; past this, update without a baseline.
 const SERVER_UPDATE_ACCEPTING_READY_TIMEOUT = Duration.seconds(5);
 
@@ -407,8 +409,8 @@ export function validateServerUpdateReadyEvent(
 }
 
 /**
- * The sleep before each nudge is the pacer: a connection that fails instantly
- * re-enters backoff immediately and would otherwise spin a tight retry loop.
+ * The pause between nudges, doubling up to 30 s and reset on reconnect, is the
+ * pacer: a connection that fails instantly re-enters backoff and would spin.
  *
  * Callers fork this as a child of the update command so it is interrupted as
  * soon as the update settles, whether it succeeds, fails, or times out.
@@ -424,18 +426,44 @@ export function nudgeReconnectDuringUpdateRestart(input: {
   readonly retryNow: Effect.Effect<void>;
   readonly interval?: Duration.Duration;
 }): Effect.Effect<void> {
-  return input.stateChanges.pipe(
-    Stream.filter(
-      (state) =>
-        state.phase === "backoff" ||
-        (state.phase === "blocked" && state.lastFailure?.reason === "authentication"),
-    ),
-    Stream.runForEach(() =>
-      Effect.sleep(input.interval ?? Duration.seconds(1)).pipe(Effect.andThen(input.retryNow)),
-    ),
-    Effect.timeoutOption(SERVER_UPDATE_RESUME_TIMEOUT),
-    Effect.ignore,
-  );
+  const firstPause = input.interval ?? Duration.seconds(1);
+  return Effect.gen(function* () {
+    // States queue up while a nudge waits, so the wait runs beside the stream and each
+    // new state replaces it, measured from the last nudge rather than from the state.
+    const waiting = yield* FiberHandle.make();
+    let pause = firstPause;
+    let pacedFrom = yield* Clock.currentTimeMillis;
+    const nudge = Effect.uninterruptible(
+      Effect.gen(function* () {
+        pacedFrom = yield* Clock.currentTimeMillis;
+        pause = Duration.min(Duration.times(pause, 2), SERVER_UPDATE_NUDGE_MAX_PAUSE);
+        yield* input.retryNow;
+      }),
+    );
+    yield* input.stateChanges.pipe(
+      Stream.runForEach((state) =>
+        Effect.gen(function* () {
+          yield* FiberHandle.clear(waiting);
+          const now = yield* Clock.currentTimeMillis;
+          if (state.phase === "connected") {
+            pause = firstPause;
+            pacedFrom = now;
+            return;
+          }
+          if (
+            state.phase !== "backoff" &&
+            !(state.phase === "blocked" && state.lastFailure?.reason === "authentication")
+          ) {
+            return;
+          }
+          const wait = pacedFrom + Duration.toMillis(pause) - now;
+          if (wait <= 0) return yield* nudge;
+          yield* FiberHandle.run(waiting, Effect.sleep(wait).pipe(Effect.andThen(nudge)));
+        }),
+      ),
+      Effect.ignore,
+    );
+  }).pipe(Effect.scoped, Effect.timeoutOption(SERVER_UPDATE_RESUME_TIMEOUT), Effect.ignore);
 }
 
 function waitForNextEnvironmentReconnect<E>(
