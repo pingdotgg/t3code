@@ -1083,6 +1083,13 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
     }),
     note: Schema.optional(Schema.String).annotate({ description: "What to do next." }),
   }),
+  Schema.Struct({
+    status: Schema.Literal("waiting").annotate({
+      description: "Card still open. Call again with this `clientRequestId` to keep waiting.",
+    }),
+    clientRequestId: OrchestratorMcpClientRequestId,
+    note: Schema.String,
+  }),
 ]);
 export type OrchestratorMcpRequestSecretResult = typeof OrchestratorMcpRequestSecretResult.Type;
 

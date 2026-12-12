@@ -23,6 +23,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  SecretRef,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -1732,6 +1733,169 @@ describe("OrchestratorMcpService provider resolution", () => {
         const later = yield* ask;
         assert.notEqual(later.commandId, first.commandId);
         assert.notEqual(later.turnItemId, first.turnItemId);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+    }),
+  );
+
+  // regression: #41797 Antigravity's MCP client abandons any tool call after 180 s
+  it.effect("keeps a secret card open across calls cut short by the agent's MCP deadline", () =>
+    Effect.gen(function* () {
+      const cards = new Map<
+        string,
+        {
+          readonly statuses: Array<string>;
+          secretStatus: string;
+          readonly delivery?: "file" | undefined;
+        }
+      >();
+      let opened = yield* Deferred.make<string>();
+      const secretRef = SecretRef.make("secret-ref:router-key");
+      const secretFile = "/home/user/.t3/userdata/secrets/files/router-file";
+      const antigravityScope: McpInvocationScope = {
+        ...scope,
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:mcp-providers",
+          providerInstanceId: antigravityInstanceId,
+        },
+      };
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () =>
+            Effect.sync(() => {
+              const projection = parentProjection([]);
+              return {
+                ...projection,
+                runs: projection.runs.map((run) => ({
+                  ...run,
+                  providerInstanceId: antigravityInstanceId,
+                })),
+                turnItems: [...cards.entries()].map(([id, card]) => ({
+                  id,
+                  type: "secret_request",
+                  secretStatus: card.secretStatus,
+                  ...(card.delivery === undefined ? {} : { delivery: card.delivery }),
+                })) as never,
+              };
+            }),
+          dispatch: (command) => {
+            if (command.type !== "secret_request.record") return Effect.die("Unexpected command");
+            return Effect.gen(function* () {
+              const existing = cards.get(command.turnItemId);
+              if (existing === undefined) {
+                cards.set(command.turnItemId, {
+                  statuses: [command.secretStatus],
+                  secretStatus: command.secretStatus,
+                  ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
+                });
+              } else {
+                existing.statuses.push(command.secretStatus);
+                if (existing.secretStatus === "pending") {
+                  existing.secretStatus = command.secretStatus;
+                }
+              }
+              yield* Deferred.succeed(opened, command.turnItemId);
+              return {} as never;
+            });
+          },
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: antigravityInstanceId,
+            driver: ProviderDriverKind.make("antigravity"),
+          }),
+        ]),
+        Layer.succeed(
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+            list: () => Effect.succeed([antigravityInstanceId]),
+            get: () =>
+              Effect.succeed({
+                getCapabilities: () => Effect.succeed({ tools: { mcpToolCallTimeoutMs: 180_000 } }),
+              } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+          }),
+        ),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({
+          savedRef: () => Effect.succeedSome(secretRef),
+          saveToFile: () => Effect.succeed({ file: secretFile }),
+        }),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
+        // 1. Slice returns waiting at 150 s; answering past 180 s delivers file even if Call 2 omits delivery.
+        const firstFile = yield* service
+          .requestSecret(antigravityScope, {
+            label: "Router API key",
+            reason: "Reads the firewall rules.",
+            delivery: "file",
+            clientRequestId: "router-key",
+          })
+          .pipe(Effect.forkChild);
+        const fileCardId = yield* Deferred.await(opened);
+        yield* TestClock.adjust(Duration.seconds(150));
+        assert.include(yield* Fiber.join(firstFile), {
+          status: "waiting",
+          clientRequestId: "router-key",
+        });
+        assert.deepEqual(cards.get(fileCardId)?.statuses, ["pending"]);
+
+        const secondFile = yield* service
+          .requestSecret(antigravityScope, {
+            label: "Router API key",
+            reason: "Reads the firewall rules.",
+            clientRequestId: "router-key",
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(45));
+        cards.get(fileCardId)!.secretStatus = "saved";
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.deepEqual(yield* Fiber.join(secondFile), { status: "saved", file: secretFile });
+        assert.notInclude(cards.get(fileCardId)?.statuses ?? [], "cancelled");
+
+        // 2. Timing out during the gap between calls still reports timed_out, not cancelled.
+        opened = yield* Deferred.make<string>();
+        const firstGap = yield* service
+          .requestSecret(antigravityScope, {
+            label: "Deploy token",
+            reason: "Publishes the build.",
+            timeoutMs: 152_000,
+            clientRequestId: "gap-timeout",
+          })
+          .pipe(Effect.forkChild);
+        const gapCardId = yield* Deferred.await(opened);
+        yield* TestClock.adjust(Duration.seconds(150));
+        assert.include(yield* Fiber.join(firstGap), {
+          status: "waiting",
+          clientRequestId: "gap-timeout",
+        });
+        yield* TestClock.adjust(Duration.seconds(3));
+        assert.equal(cards.get(gapCardId)?.secretStatus, "cancelled");
+        const secondGap = yield* service.requestSecret(antigravityScope, {
+          label: "Deploy token",
+          reason: "Publishes the build.",
+          clientRequestId: "gap-timeout",
+        });
+        assert.equal(secondGap.status, "timed_out");
+
+        // 3. Aborting an Antigravity call early still closes the card.
+        opened = yield* Deferred.make<string>();
+        const aborted = yield* service
+          .requestSecret(antigravityScope, {
+            label: "Abort check",
+            reason: "Aborted before deadline.",
+            clientRequestId: "abort-check",
+          })
+          .pipe(Effect.forkChild);
+        const abortCardId = yield* Deferred.await(opened);
+        yield* Fiber.interrupt(aborted);
+        assert.equal(cards.get(abortCardId)?.secretStatus, "cancelled");
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );

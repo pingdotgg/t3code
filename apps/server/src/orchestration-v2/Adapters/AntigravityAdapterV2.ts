@@ -83,6 +83,7 @@ const AntigravityProviderCapabilitiesV2 = {
     ...AcpProviderCapabilitiesV2.tools,
     supportsMcpTools: true,
     supportsBackgroundWait: true,
+    mcpToolCallTimeoutMs: 180_000,
   },
   subagents: {
     ...AcpProviderCapabilitiesV2.subagents,

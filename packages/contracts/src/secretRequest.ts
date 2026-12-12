@@ -42,6 +42,9 @@ export const SECRET_REQUEST_UNSAVED_NOTE = {
     "No answer in time. Don't ask in chat; ask again with a new clientRequestId only if it is still needed.",
 } as const;
 
+export const SECRET_REQUEST_WAITING_NOTE =
+  "The card is still open. Call request_secret again now with the same clientRequestId to keep waiting; don't end the turn or ask in chat.";
+
 const SECRET_REQUEST_FAILURE_MESSAGES = {
   load_failed: "Could not load the secret request.",
   not_found: "This secret request no longer exists.",
