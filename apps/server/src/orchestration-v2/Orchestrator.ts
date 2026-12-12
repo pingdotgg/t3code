@@ -1638,13 +1638,10 @@ function appendContextHandoffId(
   return handoffId === null ? handoffIds : Array.from(new Set([...handoffIds, handoffId]));
 }
 
-/** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
-function conversationProviderThread(
-  projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "thread" | "providerThreads" | "runs" | "turnItems"
-  >,
-): OrchestrationV2ProviderThread | undefined {
+/** Whether a fresh-session schedule run started this provider thread: a side session that turns never continue. */
+function startedByScheduledFreshRunPredicate(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+): (providerThread: OrchestrationV2ProviderThread) => boolean {
   const freshScheduleIds = new Set(
     projection.runs
       .filter(
@@ -1655,17 +1652,27 @@ function conversationProviderThread(
       )
       .map((run) => scheduledRunTaskId(run, projection.turnItems)),
   );
-  // A fresh-session schedule that launched the thread sent its first run without freshContext.
-  // Once another run continued a fresh scheduled session, it is the thread's conversation.
-  const startedByScheduledFreshRun = (providerThread: OrchestrationV2ProviderThread) =>
+  // A fresh-session schedule that launched the thread sent its first run without freshContext;
+  // once another run continued that session, it is the thread's conversation.
+  return (providerThread) =>
     projection.runs.some(
       (run) =>
         run.ordinal === providerThread.firstRunOrdinal &&
-        providerThread.lastRunOrdinal === run.ordinal &&
         (isScheduledFreshRun(run, projection.turnItems) ||
           (run.ordinal === 1 &&
+            providerThread.lastRunOrdinal === run.ordinal &&
             freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems)))),
     );
+}
+
+/** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
+function conversationProviderThread(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
+): OrchestrationV2ProviderThread | undefined {
+  const startedByScheduledFreshRun = startedByScheduledFreshRunPredicate(projection);
   const active = projection.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
   );
@@ -1763,13 +1770,16 @@ function rootProviderThreadsForProvider(
   providerInstanceId: ModelSelection["instanceId"],
 ): ReadonlyArray<OrchestrationV2ProviderThread> {
   const boundary = contextBoundaryOrdinal(projection);
+  // Agrees with conversationProviderThread, so turns never continue a scheduled side session.
+  const startedByScheduledFreshRun = startedByScheduledFreshRunPredicate(projection);
   return projection.providerThreads
     .filter(
       (providerThread) =>
         providerThread.providerInstanceId === providerInstanceId &&
         providerThread.appThreadId === projection.thread.id &&
         providerThread.ownerNodeId === null &&
-        !providerThreadPredatesBoundary(providerThread, boundary),
+        !providerThreadPredatesBoundary(providerThread, boundary) &&
+        !startedByScheduledFreshRun(providerThread),
     )
     .toSorted(
       (left, right) =>

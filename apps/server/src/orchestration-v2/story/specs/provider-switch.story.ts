@@ -120,7 +120,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   );
 
   it.effect(
-    "[#54104] hands interactive turns back when they continued a fresh scheduled session",
+    "[#54104] hands interactive turns back after a fresh scheduled session on the other provider",
     () => {
       const t1 = Thread.ref("scheduled-session-reused");
       return story(
@@ -141,15 +141,19 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.turnStarts(t1, /PRIVATE_SCHEDULED_PROMPT/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t1)),
 
-        // The user keeps chatting on Claude, which continues the scheduled Claude session.
+        // The user keeps chatting on Claude in a session of its own, not the scheduled one.
         Story.when(Thread.send(t1, "agree on a test")),
-        Story.turnStarts(t1, /agree on a test/, { provider: claude }),
+        Story.turnStarts(t1, /^(?![\s\S]*PRIVATE_SCHEDULED_PROMPT)[\s\S]*agree on a test/, {
+          provider: claude,
+        }),
         Story.emit(Provider.assistantMessage(t1, "TEST_PLAN_ALPHA")),
         Story.emit(Provider.turnCompleted(t1)),
 
         // Switching back to Codex must hand over the Claude turns.
         Story.when(Thread.switchProvider(t1, codexModel)),
         Story.when(Thread.send(t1, "run the test we discussed")),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
         Story.call(claude.unloadThread, { threadId: t1 }),
         Story.succeed(claude.unloadThread),
         Story.turnStarts(
@@ -163,6 +167,46 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect("keeps a fresh scheduled session out of the conversation after a wake on it", () => {
+    const t1 = Thread.ref("scheduled-session-woken");
+    return story(
+      Story.runningTurn(t1, "user-first"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(
+        Thread.send(t1, "PRIVATE_SCHEDULED_PROMPT", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("schedule-woken"),
+        }),
+      ),
+      Story.turnStarts(t1, /PRIVATE_SCHEDULED_PROMPT/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // A background-task wake continues the scheduled session it belongs to.
+      Story.when(
+        Thread.queue(t1, "bg-wake", {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "updated",
+            summary: "Background activity updated",
+          },
+        }),
+      ),
+      Story.turnStarts(t1, /bg-wake|Background activity updated/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.send(t1, "user-second")),
+      Story.turnStarts(t1, /user-second/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        const [first, scheduled, wake, second] = p.runs;
+        assert.strictEqual(wake?.providerThreadId, scheduled?.providerThreadId);
+        assert.strictEqual(second?.providerThreadId, first?.providerThreadId);
+      }),
+    );
+  });
 
   it.effect(
     "applies a same-provider model change on the next turn without unloading the thread",
