@@ -304,7 +304,10 @@ export function useProjectFileQuery(
   return {
     data,
     conflict: canReadFiles && optimisticFile?.saved === false && !!optimisticFile.conflict,
-    disk: canReadFiles && !result.waiting && !isMissing ? readData : null,
+    disk:
+      canReadFiles && result._tag === "Success" && !result.waiting && !isMissing
+        ? result.value
+        : null,
     error:
       !isQueryEnabled || fileAccess.isPending
         ? null

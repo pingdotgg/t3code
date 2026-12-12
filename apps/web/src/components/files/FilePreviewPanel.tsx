@@ -1426,24 +1426,18 @@ function RenderedMarkdownSurface({
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const onTaskListChange =
-    readOnly || !revision
-      ? undefined
-      : ({
-          markerOffset,
-          checked,
-        }: {
-          readonly markerOffset: number;
-          readonly checked: boolean;
-        }) => {
-          const currentContents =
-            getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ??
-            contents;
-          const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
-          if (nextContents === currentContents) return;
-          setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, revision);
-          changeFileSaveSession(saveTarget, nextContents);
-        };
+  // The list can reuse a checkbox when a save changes only the revision.
+  const onTaskListChange = useStableCallback(
+    ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
+      if (readOnly || !revision) return;
+      const currentContents =
+        getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
+      const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
+      if (nextContents === currentContents) return;
+      setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, revision);
+      changeFileSaveSession(saveTarget, nextContents);
+    },
+  );
 
   return (
     <ChunkedMarkdown
@@ -1452,7 +1446,7 @@ function RenderedMarkdownSurface({
       relativePath={relativePath}
       threadRef={threadRef}
       workspaceMutationId={workspaceMutationId}
-      onTaskListChange={onTaskListChange}
+      onTaskListChange={readOnly || !revision ? undefined : onTaskListChange}
     />
   );
 }
