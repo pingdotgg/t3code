@@ -1143,10 +1143,13 @@ export const layer: Layer.Layer<
       const providerMessage = unsentResumeMessage ?? message;
       // A steer still pending when a restart interrupted its turn was never read, so the
       // replacement's prompt carries it. A steer sent to another provider instance or thread stays
-      // pending and is requeued after the run, as is everything when a command must lead the prompt.
+      // pending and is requeued after the run, as is everything when a command must lead the prompt
+      // or the run continues a turn after a server restart, which adapters may start without input.
       const leadsWithSlash = (text: string) => text.trimStart().startsWith("/");
       const unreadRestartSteers =
-        attempt.reason !== "steering_restart" || leadsWithSlash(providerMessage.text)
+        attempt.reason !== "steering_restart" ||
+        run.restartContinuationOfRunId !== undefined ||
+        leadsWithSlash(providerMessage.text)
           ? []
           : projection.turnItems.flatMap((item) => {
               if (
@@ -3330,6 +3333,44 @@ export const layer: Layer.Layer<
           baseline,
         ),
         recoverLostNativeSession,
+        // A start that failed never sent the carried steers, so they wait for a follow-up turn again.
+        ...(carriedSteers.length === 0
+          ? {}
+          : {
+              onStartFailed: (cause: Cause.Cause<unknown>) =>
+                Cause.hasInterruptsOnly(cause) || outcomeUnknown(Cause.squash(cause))
+                  ? Effect.void
+                  : Effect.gen(function* () {
+                      yield* eventSink.writeIfRunCurrent({
+                        threadId: projection.thread.id,
+                        runId: run.id,
+                        activeAttemptId: attempt.id,
+                        expectedStatus: "running",
+                        events: yield* Effect.forEach(carriedSteers, ({ item }) =>
+                          Effect.map(
+                            idAllocator.allocate.event({ threadId: projection.thread.id }),
+                            (id) => ({
+                              id,
+                              type: "turn-item.updated" as const,
+                              threadId: projection.thread.id,
+                              runId: run.id,
+                              ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                              providerInstanceId: run.providerInstanceId,
+                              occurredAt: now,
+                              payload: item,
+                            }),
+                          ),
+                        ),
+                      });
+                    }).pipe(
+                      Effect.catchCause((restoreCause) =>
+                        Effect.logWarning("Failed to restore unread steers", {
+                          runId: run.id,
+                          cause: restoreCause,
+                        }),
+                      ),
+                    ),
+            }),
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
         relatedThreadIds: routableSubagents.flatMap((subagent) =>
           subagent.childThreadId === null ? [] : [subagent.childThreadId],

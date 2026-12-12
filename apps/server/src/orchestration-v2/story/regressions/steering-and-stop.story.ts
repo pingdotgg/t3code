@@ -117,6 +117,28 @@ describe("Regressions: Steering & Stop Safety", () => {
   );
 
   it.effect(
+    "[#54519] a steer carried by a restart whose start fails is queued again as its own follow-up turn",
+    () => {
+      const t1 = Thread.ref("failed-restart-keeps-unread-steer");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "update one")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "update one" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+
+        Story.when(Thread.restart(t1, "replacement")),
+        Story.turnInterrupts(t1),
+        Story.call(Provider.startTurn, { threadId: t1, text: /update one[\s\S]*replacement/ }),
+        Story.fail(Provider.startTurn, Provider.startError("invalid input")),
+
+        // The failed run holds the queue, so the steer waits there instead of being lost.
+        Story.runs(t1, ["failed", "queued:held"]),
+      );
+    },
+  );
+
+  it.effect(
     "[PR #16926] queues a plain send behind a stopped queue and releases the hold without dropping items",
     () => {
       const t1 = Thread.ref("plain-send-releases-stopped-queue");
