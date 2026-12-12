@@ -733,13 +733,10 @@ export interface ProjectionStoreV2Shape {
   readonly findAppOwnedTaskThreadId: (
     taskId: NodeId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
-  /** Subagents and side chats in the root family, including deleted links to surviving descendants. */
-  readonly listNestedThreads: (
+  /** Direct subagents and side chats, including tombstones connecting live descendants. */
+  readonly listNestedThreadIds: (
     threadId: ThreadId,
-  ) => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
-    ProjectionStoreV2Error
-  >;
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -845,7 +842,10 @@ export interface ProjectionStoreV2Shape {
   /** Direct subagents, archived and deleted included. */
   readonly getSubagentChildThreads: (
     threadId: ThreadId,
-  ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
+  ) => Effect.Effect<
+    ReadonlyArray<Pick<OrchestrationV2AppThread, "id" | "projectId">>,
+    ProjectionStoreV2Error
+  >;
   readonly getLimitRecoveryCandidates: (options: {
     readonly threadId?: ThreadId;
     readonly includePendingResumes?: boolean;
@@ -7285,20 +7285,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const findThread: ProjectionStoreV2Shape["findThread"] = Effect.fn(
       "ProjectionStore.findThread",
     )(selectThread);
-    // A project move severs the cascade. Use the project index to bound the scan.
     const getSubagentChildThreads: ProjectionStoreV2Shape["getSubagentChildThreads"] = Effect.fn(
-      "OrchestratorV2.getSubagentChildThreads",
+      "ProjectionStore.getSubagentChildThreads",
     )((threadId) =>
-      sql<PayloadRow>`
-        SELECT child.payload_json FROM orchestration_v2_projection_threads AS child
+      sql<{ thread_id: string; project_id: string }>`
+        SELECT child.thread_id, child.project_id FROM orchestration_v2_projection_threads AS child
         JOIN orchestration_v2_projection_threads AS parent
           ON parent.thread_id = ${threadId} AND child.project_id = parent.project_id
-        WHERE json_extract(child.payload_json, '$.lineage.parentThreadId') = ${threadId}
+        WHERE CASE WHEN json_valid(child.payload_json)
+            THEN json_extract(child.payload_json, '$.lineage.parentThreadId') END = ${threadId}
           AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
         ORDER BY child.created_at ASC, child.thread_id ASC
       `.pipe(
         Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
-        Effect.flatMap(decodeRows(decodeThreadPayload, threadId)),
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            id: ThreadId.make(row.thread_id),
+            projectId: ProjectId.make(row.project_id),
+          })),
+        ),
       ),
     );
 
@@ -8223,27 +8228,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
     // Subagents and side chats share their parent's root, so the root index bounds the read.
-    const listNestedThreads: ProjectionStoreV2Shape["listNestedThreads"] = (threadId) =>
-      sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`SELECT
-          t.thread_id,
-          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id
-        FROM orchestration_v2_projection_threads t
-        WHERE CASE WHEN json_valid(t.payload_json)
-            THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
-            SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
-            FROM orchestration_v2_projection_threads member
-            WHERE member.thread_id = ${threadId}
-          )
-          AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL
-          AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-            OR json_extract(t.payload_json, '$.lineage.sideChat') = 1)
-        ORDER BY t.thread_id`.pipe(
-        Effect.map((rows) =>
-          rows.map((row) => ({
-            threadId: ThreadId.make(row.thread_id),
-            parentThreadId: ThreadId.make(row.parent_thread_id),
-          })),
-        ),
+    const listNestedThreadIds: ProjectionStoreV2Shape["listNestedThreadIds"] = (threadId) =>
+      sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.lineage.parentThreadId') END = ${threadId}
+          AND (json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            OR json_extract(payload_json, '$.lineage.sideChat') = 1)
+        ORDER BY thread_id
+      `.pipe(
+        Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
         Effect.mapError(controlReadError(threadId)),
       );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
@@ -12428,7 +12422,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
-      listNestedThreads: readOnReader(listNestedThreads),
+      listNestedThreadIds: readOnReader(listNestedThreadIds),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),

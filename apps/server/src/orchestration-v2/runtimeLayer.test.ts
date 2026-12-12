@@ -5770,7 +5770,12 @@ describe("subagent lifecycle cascade", () => {
       ];
       for (const operation of ["archive", "unarchive", "delete"] as const) {
         // A deleted intermediate must not hide surviving descendants from deletion.
-        if (operation === "delete") yield* f.set(app, { deletedAt: f.now });
+        if (operation === "delete") {
+          yield* f.set(app, { deletedAt: f.now });
+          yield* f.markUsed(grandchild);
+          yield* f.markUsed(ThreadId.make("fork"));
+          assert.isNotEmpty((yield* store.getThreadRecords(grandchild, ["messages"])).messages);
+        }
         // Settled before the reply, without the effect worker, so a client refresh sees it.
         const result = yield* f.run(operation);
         if (operation === "delete") {
@@ -5778,6 +5783,11 @@ describe("subagent lifecycle cascade", () => {
             .filter(({ event }) => event.type === "thread.deleted")
             .map(({ event }) => event.threadId);
           assert.sameMembers(deleted, [parent, native, grandchild, side, sideChild]);
+          assert.isTrue(
+            Option.isNone(
+              yield* f.outbox.get("effect:delete:parent:cascade:app:thread-content.purge"),
+            ),
+          );
         }
         const field = operation === "delete" ? "deletedAt" : "archivedAt";
         assert.equal(
@@ -5793,6 +5803,13 @@ describe("subagent lifecycle cascade", () => {
         );
         if (operation !== "unarchive")
           assert.isTrue(effects.some((e) => e.request.type === "terminal.cleanup"));
+        if (operation === "delete") {
+          yield* f.drain;
+          assert.isEmpty((yield* store.getThreadRecords(grandchild, ["messages"])).messages);
+          assert.isNotEmpty(
+            (yield* store.getThreadRecords(ThreadId.make("fork"), ["messages"])).messages,
+          );
+        }
       }
     }).pipe(Effect.provide(layerTest)),
   );
@@ -5808,17 +5825,37 @@ describe("subagent lifecycle cascade", () => {
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const { withLock, withDeletionLock } = executor;
       const held = new Set<ThreadId>();
+      const late = ThreadId.make("late");
+      const moved = ThreadId.make("moved");
+      const nested = ThreadId.make("nested");
+      yield* f.set(moved, {
+        lineage: { rootThreadId: parent, parentThreadId: parent, relationshipToParent: "subagent" },
+      });
+      yield* f.set(nested, {
+        lineage: { rootThreadId: parent, parentThreadId: moved, relationshipToParent: "subagent" },
+      });
+      // These commits win the race with deletion for the intermediate locks.
+      const concurrent = Effect.gen(function* () {
+        yield* f.set(late, {
+          lineage: { rootThreadId: parent, parentThreadId: app, relationshipToParent: "subagent" },
+        });
+        yield* f.set(moved, { projectId: ProjectId.make("other") });
+      }).pipe(Effect.orDie);
       let deleting = false;
       const lock: typeof withLock = (id, effect) =>
-        withLock(
-          id,
-          Effect.acquireUseRelease(
-            Effect.sync(() => {
-              assert.isTrue(deleting, "a cascade thread lock requires the deletion lock");
-              held.add(id);
-            }),
-            () => effect,
-            () => Effect.sync(() => held.delete(id)),
+        (id === app ? concurrent : Effect.void).pipe(
+          Effect.andThen(
+            withLock(
+              id,
+              Effect.acquireUseRelease(
+                Effect.sync(() => {
+                  assert.isTrue(deleting, "a cascade thread lock requires the deletion lock");
+                  held.add(id);
+                }),
+                () => effect,
+                () => Effect.sync(() => held.delete(id)),
+              ),
+            ),
           ),
         );
       const deletion: typeof withDeletionLock = (effect) =>
@@ -5842,6 +5879,7 @@ describe("subagent lifecycle cascade", () => {
       using _deletion = vi.spyOn(executor, "withDeletionLock").mockImplementation(deletion);
       yield* f.run("delete");
       yield* f.drain;
+      assert.equal(yield* f.state("deletedAt", late, moved, nested), "100");
       assert.equal(
         yield* f.state("deletedAt", parent, app, native, grandchild, side, sideChild),
         "111111",
@@ -5928,6 +5966,47 @@ describe("subagent lifecycle cascade", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "reports incomplete child delivery and resumes an exhausted cascade after restart",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { dispatch } = orchestrator;
+        const { side, child } = yield* f.sideChatWithChild();
+        {
+          using _failure = vi.spyOn(orchestrator, "dispatch").mockImplementation((command) =>
+            command.type === "thread.archive" && command.threadId === app
+              ? Effect.fail(
+                  new Orchestrator.OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                  }),
+                )
+              : dispatch(command),
+          );
+          const incomplete = yield* f.run("archive").pipe(Effect.flip);
+          assert.equal(incomplete._tag, "OrchestratorCascadePendingError");
+          assert.equal(Option.getOrThrow(yield* receipt("archive:parent")).status, "accepted");
+          assert.equal(yield* f.archived(parent, app, native, side, child), "10111");
+          yield* f.drain;
+          for (const delay of [100, 200, 400, 800]) {
+            yield* TestClock.adjust(delay);
+            yield* f.drain;
+          }
+          assert.equal((yield* f.cascade).status, "failed");
+        }
+        const healthy = yield* receipt("archive:parent:subagent:native");
+        assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 1);
+        yield* f.drain;
+        assert.equal((yield* f.cascade).status, "succeeded");
+        assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "111111");
+        assert.deepEqual(yield* receipt("archive:parent:subagent:native"), healthy);
+        yield* f.commit("unarchive");
+        assert.isTrue((yield* f.run("unarchive")).replayed);
+        assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "000000");
+      }).pipe(Effect.provide(layerTest)),
+  );
   it.effect("stops a committed archive cascade at a side chat moved before delivery", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -6009,6 +6088,8 @@ describe("subagent lifecycle cascade", () => {
       assert.equal(yield* f.archived(parent, native), "00");
       assert.equal(Option.getOrThrow(yield* receipt(`${id}:retry:1`)).threadId, native);
       assert.isTrue((yield* f.run("unarchive", native, id)).replayed);
+      const conflict = yield* f.run("delete", native, `${id}:retry:1`).pipe(Effect.flip);
+      assert.equal(conflict._tag, "OrchestratorCommandIdConflictError");
       assert.deepEqual(yield* receipt(id), original);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -6041,7 +6122,6 @@ describe("subagent lifecycle cascade", () => {
             parentArchiveCommandId: archiveId,
           }),
         );
-      yield* f.run("archive");
       assert.equal(yield* f.archived(native, app, grandchild, limited), "0100");
       const claimed = yield* f.outbox.claimNext({ workerId: "lost-caller" });
       assert.equal(Option.getOrThrow(claimed).request.type, "subagent-threads.cascade");
@@ -6078,6 +6158,8 @@ describe("subagent lifecycle cascade", () => {
             : withLock(id, effect);
         });
       using _lock = vi.spyOn(executor, "withLock").mockImplementation(lock);
+      assert.isTrue((yield* f.run("archive")).replayed);
+      assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
       yield* f.drain;
       assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
       assert.equal((yield* f.cascade).status, "succeeded");

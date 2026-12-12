@@ -1067,15 +1067,24 @@ export const layer: Layer.Layer<
                   });
                 }),
               ),
-              (effect) =>
-                input.event.type === "app_thread.created"
-                  ? threadCommands.withLock(input.event.appThread.id, effect)
-                  : input.event.type === "thread_model_selection.updated"
-                    ? threadCommands.withLock(input.event.threadId, effect)
-                    : opensLiveTurnQuestion(input.event)
-                      ? // An agent's steer checks for this question under the same lock.
-                        threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
-                      : effect,
+              (effect) => {
+                if (input.event.type === "app_thread.created") {
+                  const { id, lineage } = input.event.appThread;
+                  const create = threadCommands.withLock(id, effect);
+                  // Deletion discovers children under the parent's lock.
+                  return lineage.relationshipToParent === "subagent" &&
+                    lineage.parentThreadId !== null &&
+                    lineage.parentThreadId !== id
+                    ? threadCommands.withLock(lineage.parentThreadId, create)
+                    : create;
+                }
+                return input.event.type === "thread_model_selection.updated"
+                  ? threadCommands.withLock(input.event.threadId, effect)
+                  : opensLiveTurnQuestion(input.event)
+                    ? // An agent's steer checks for this question under the same lock.
+                      threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
+                    : effect;
+              },
             ),
         ),
     });

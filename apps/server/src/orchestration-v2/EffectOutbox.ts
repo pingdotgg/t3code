@@ -34,6 +34,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import type { CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const EmbeddedSideChatCascade = Schema.Struct({
@@ -54,6 +55,7 @@ export const SubagentCascade = Context.Reference<
       };
       readonly path: ReadonlyArray<ThreadId>;
       readonly parentArchiveCommandId: CommandId;
+      readonly archiveReceipts?: Map<CommandId, CommandReceiptV2>;
     }
   | undefined
 >("t3/orchestration-v2/SubagentCascade", { defaultValue: () => undefined });
@@ -679,9 +681,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             lease_owner = NULL,
             available_at = ${now},
             updated_at = ${now},
+            attempt_count = CASE WHEN status = 'failed' THEN 0 ELSE attempt_count END,
+            completed_at = NULL,
             last_error = 'Requeued after the previous server process ended.'
-          WHERE status = 'running'
-            AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
+          WHERE (status = 'running'
+            AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)})
+            OR (status = 'failed' AND effect_type = 'subagent-threads.cascade')
           RETURNING effect_id
         `;
         if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);

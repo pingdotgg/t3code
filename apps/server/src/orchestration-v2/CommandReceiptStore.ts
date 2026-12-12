@@ -273,21 +273,23 @@ export const archivedByCascade = Effect.fn("CommandReceiptStore.archivedByCascad
   rootThreadId: ThreadId,
   path: ReadonlyArray<ThreadId>,
   expectedArchiveCommandId?: CommandId,
+  cache?: Map<CommandId, CommandReceiptV2>,
 ) {
   if (latest?.commandType !== "thread.archive") return false;
   let archive = latest;
   let depth = path.length;
   while (depth > 0 && archive.archiveSourceCommandId !== undefined) {
     if (archive.archiveSourceCommandId === archive.commandId) return false;
-    const source = Option.getOrUndefined(
-      yield* receipts.getByCommandId(archive.archiveSourceCommandId),
-    );
+    const source =
+      cache?.get(archive.archiveSourceCommandId) ??
+      Option.getOrUndefined(yield* receipts.getByCommandId(archive.archiveSourceCommandId));
     if (
       source?.status !== "accepted" ||
       source.commandType !== "thread.archive" ||
       source.resultSequence > archive.resultSequence
     )
       return false;
+    cache?.set(source.commandId, source);
     // A cascade can pass through an already archived thread without claiming its archive.
     const ancestor =
       source.threadId === rootThreadId

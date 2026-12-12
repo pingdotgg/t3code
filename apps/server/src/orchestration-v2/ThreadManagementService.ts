@@ -877,8 +877,9 @@ const make = Effect.gen(function* () {
   const cascadeBeforeReply = Effect.fn("ThreadManagementService.cascadeBeforeReply")(function* (
     result: Orchestrator.OrchestratorV2DispatchResult,
   ) {
-    yield* Effect.forEach(
-      result.subagentCascades ?? [],
+    if (!result.subagentCascades?.length) return;
+    const [, failures] = yield* Effect.partition(
+      result.subagentCascades,
       ({ commandId, threadId, request }) =>
         cascadeSubagentLifecycle({
           commandId,
@@ -886,15 +887,18 @@ const make = Effect.gen(function* () {
           operation: request.operation,
           sideChat: request.sideChat,
         }).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Subagent lifecycle cascade left to the effect worker", {
-              threadId,
-              cause,
-            }),
+          Effect.provideService(DispatchModeLimit, request.limit),
+          Effect.mapError(
+            (cause) =>
+              new Orchestrator.OrchestratorCascadePendingError({
+                commandId,
+                commandType: request.operation,
+                cause,
+              }),
           ),
         ),
-      { discard: true },
     );
+    if (failures[0]) return yield* failures[0];
   });
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
@@ -2171,14 +2175,22 @@ const make = Effect.gen(function* () {
         cutoff: sideChat?.cutoff ?? receipt.resultSequence,
         archiveCommandId: sideChat?.archiveCommandId,
       };
+      // Only immutable accepted ancestors are shared within this walk. Every target's
+      // current lifecycle receipt is still read under its own lock.
+      const archiveReceipts = new Map<CommandId, CommandReceiptStore.CommandReceiptV2>();
       const dispatchChild = Effect.fn("ThreadManagementService.dispatchCascadeChild")(function* (
         threadId: ThreadId,
         baseId: CommandId,
         path: ReadonlyArray<ThreadId>,
         parentArchiveCommandId: CommandId,
       ) {
-        for (let retry = 0; retry < CommandReceiptStore.cascadeCommandIdLimit; retry++) {
-          const commandId = CommandReceiptStore.cascadeCommandIdAt(baseId, retry);
+        const limit = CommandReceiptStore.cascadeCommandIdLimit;
+        for (let retry = 0; retry <= limit; retry++) {
+          // A caller can reserve every predictable suffix before the source commits.
+          const commandId =
+            retry === limit
+              ? CommandId.make(`${baseId}:source:${receipt.resultSequence}`)
+              : CommandReceiptStore.cascadeCommandIdAt(baseId, retry);
           const result = yield* orchestrator
             .dispatch({ type: input.operation, commandId, threadId })
             .pipe(
@@ -2187,6 +2199,7 @@ const make = Effect.gen(function* () {
                 source,
                 path,
                 parentArchiveCommandId,
+                archiveReceipts,
               }),
               Effect.catchTags({
                 OrchestratorThreadAboveModeLimitError: () => Effect.undefined,
@@ -2199,7 +2212,7 @@ const make = Effect.gen(function* () {
         return yield* new Orchestrator.OrchestratorDispatchError({
           commandId: baseId,
           commandType: input.operation,
-          cause: "All 32 subagent lifecycle command IDs were occupied or rejected.",
+          cause: `All ${limit + 1} subagent lifecycle command IDs were occupied or rejected.`,
         });
       });
 
