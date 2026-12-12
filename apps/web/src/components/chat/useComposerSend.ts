@@ -129,6 +129,7 @@ import {
   refreshExpiredAttachmentUploads,
   readAttachmentUpload,
   releaseDraftAttachments,
+  releaseRecordingUploads,
   retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
@@ -750,7 +751,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         // A restore clones the images first, so the sent previews can go either way.
         if (!startedOk) {
-          releaseDraftAttachments(snapshot.files.filter((file) => file.nativeAudio && file.file));
+          releaseRecordingUploads(snapshot.files);
           restoreComposerDraft(composerDraftTarget, { ...snapshot, draftText: promptAtSend });
         }
         for (const image of snapshot.images) {
@@ -1229,8 +1230,6 @@ export function useComposerSend(input: ComposerSendInput) {
       composerFilesSnapshot.length > 0
         ? attachmentCapabilitiesBeforeUpload.supportsAttachmentUploads
         : (readEnvironmentPresentation(environmentId)?.serverConfig ?? null) !== null;
-    // Uploads finish after the message shows as sending; the turn starts once they land.
-    if (turnUsesAttachmentUploads) startDraftAttachmentUploads(composerAttachmentsSnapshot);
 
     if (
       isCurrentRouteThread() &&
@@ -1279,6 +1278,18 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    if (
+      approvalFeedbackTarget !== undefined &&
+      (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined)
+    ) {
+      setThreadError(
+        threadIdForSend,
+        m(msg("Send approval feedback without attachments or added context.")),
+      );
+      sendInFlightRef.current = false;
+      return;
+    }
+    if (turnUsesAttachmentUploads) startDraftAttachmentUploads(composerAttachmentsSnapshot);
     // Declining is irreversible, so a redirect waits for its uploads instead of failing after.
     if (
       turnUsesAttachmentUploads &&
@@ -1291,6 +1302,7 @@ export function useComposerSend(input: ComposerSendInput) {
         draftTarget: composerDraftTarget,
       });
       if (draftChangedDuringPreparation()) {
+        releaseRecordingUploads(composerFilesSnapshot);
         sendInFlightRef.current = false;
         setThreadError(
           threadIdForSend,
@@ -1307,6 +1319,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? m(msg("Retry or remove failed uploads before sending."))
           : null);
       if (uploadBlockReason !== null) {
+        releaseRecordingUploads(composerFilesSnapshot);
         sendInFlightRef.current = false;
         setThreadError(threadIdForSend, uploadBlockReason);
         setDockedDraftHeroThreadKey((currentThreadKey) =>
@@ -1328,7 +1341,9 @@ export function useComposerSend(input: ComposerSendInput) {
     if (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined) {
       // A draft edited since send, or a paste still landing in it, is no longer the message
       // the user sent.
-      const attachmentIdsAtSend = composerAttachmentsSnapshot.map((attachment) => attachment.id);
+      const attachmentIdsAtSend = [...composerImages, ...composerFiles].map(
+        (attachment) => attachment.id,
+      );
       // A direct annotation send writes its image and reference into the draft as it sends,
       // so the live draft may still lack them; anything else differing is a real edit.
       const annotationImageId = directAnnotation?.image?.id;
@@ -1370,14 +1385,6 @@ export function useComposerSend(input: ComposerSendInput) {
         respondingRequestIdsRef.current.includes(approval.requestId),
       );
       if (approvalFeedbackTarget !== undefined) {
-        if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
-          setThreadError(
-            threadIdForSend,
-            m(msg("Send approval feedback without attachments or added context.")),
-          );
-          sendInFlightRef.current = false;
-          return;
-        }
         if (
           changedBeforeDecline ||
           approvalResponding ||
@@ -1427,6 +1434,7 @@ export function useComposerSend(input: ComposerSendInput) {
         approvalArrived ||
         currentRouteThreadKeyRef.current !== routeThreadKey
       ) {
+        releaseRecordingUploads(composerFilesSnapshot);
         sendInFlightRef.current = false;
         setDockedDraftHeroThreadKey((currentThreadKey) =>
           currentThreadKey === activeThreadKey ? null : currentThreadKey,
@@ -1779,9 +1787,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     if (failure !== null) {
-      releaseDraftAttachments(
-        composerFilesSnapshot.filter((file) => file.nativeAudio && file.file),
-      );
+      releaseRecordingUploads(composerFilesSnapshot);
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(
@@ -1875,7 +1881,11 @@ export function useComposerSend(input: ComposerSendInput) {
                     children: m(msg("Copy message")),
                     onClick: () => {
                       if (failedFragment) {
-                        rememberCopiedComposerAttachments(environmentId, failedFiles);
+                        rememberCopiedComposerAttachments(
+                          environmentId,
+                          failedFiles,
+                          composerFilesSnapshot,
+                        );
                       }
                       // Text alone would paste chips with no attachment behind them.
                       void writeTextToClipboard(

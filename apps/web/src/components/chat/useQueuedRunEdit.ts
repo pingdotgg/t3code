@@ -48,6 +48,9 @@ import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
   releaseDraftAttachments,
+  releaseRecordingUploads,
+  readAttachmentUpload,
+  retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
@@ -151,7 +154,13 @@ async function submitQueuedRunEdit(input: {
       if (reason !== null) throw new Error(reason);
     };
     validateFiles();
-    for (const file of files) startAttachmentUpload({ environmentId, image: file, draftTarget });
+    for (const file of files) {
+      const upload =
+        readAttachmentUpload(file.id)?.status === "failed"
+          ? retryAttachmentUpload
+          : startAttachmentUpload;
+      upload({ environmentId, image: file, draftTarget });
+    }
     await awaitAttachmentUploads(files.map((file) => file.id));
     await refreshExpiredAttachmentUploads({ environmentId, images: files, draftTarget });
     validateFiles();
@@ -588,6 +597,7 @@ export function useQueuedRunEdit(input: {
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
     });
+    if (error !== null) releaseRecordingUploads(content.files);
     const changedAfterSave = error === null && draftChanged();
     const current = finishSave(error === null && !changedAfterSave);
     // Once the edit has closed, there are no newer changes left to save again.

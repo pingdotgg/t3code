@@ -602,13 +602,11 @@ export function prepareRecordingMessage<T extends ChatAttachment>(
     mentioned.add(clip);
     return "";
   });
-  const ordered = [...mentioned, ...clips.filter((clip) => !mentioned.has(clip))];
+  const ordered = [...mentioned];
   let index = 0;
   return {
     text: rest.trim() === "" ? "" : prompt,
-    attachments: attachments.map((item) =>
-      isNativeAudioAttachment(item) ? ordered[index++]! : item,
-    ),
+    attachments: attachments.map((item) => (mentioned.has(item) ? ordered[index++]! : item)),
   };
 }
 

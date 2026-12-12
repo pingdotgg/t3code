@@ -43,7 +43,7 @@ import {
   terminalContextReference,
 } from "~/lib/composerContextRecords";
 import { assetEnvironment } from "~/state/assets";
-import { copiedComposerAttachmentFile } from "~/lib/copiedComposerAttachments";
+import { copiedComposerAttachmentFile, isCopiedRecording } from "~/lib/copiedComposerAttachments";
 import {
   countQuestionAttachments,
   holdQuestionAttachmentPreparation,
@@ -354,7 +354,17 @@ export function useComposerContextImport(input: {
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
     } else {
       const { committedIds } = addComposerFilesToDraft(
-        [{ type: "file", id: localId, ...metadata, file }],
+        [
+          {
+            type: "file",
+            id: localId,
+            ...metadata,
+            file,
+            ...(copiedFile && !questionPreparation && isCopiedRecording(copiedFile)
+              ? { nativeAudio: true as const }
+              : {}),
+          },
+        ],
         { allowDuplicates: heldDifferentBytes },
       );
       if (!committedIds.includes(localId))
