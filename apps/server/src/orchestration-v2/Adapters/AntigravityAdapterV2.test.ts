@@ -4699,7 +4699,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T3_ACP_ANTIGRAVITY: "1" },
+              env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_PLAN_AUTO: "1" },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -4715,7 +4715,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       const threadId = ThreadId.make("thread-antigravity-plan-exit");
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
       const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
+        runtimeMode: "auto",
         interactionMode: "plan",
         cwd: process.cwd(),
       });
@@ -4735,6 +4735,28 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         modelSelection,
         runtimePolicy: planPolicy,
       });
+      yield* session.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy: planPolicy,
+          modelSelection,
+          now: yield* DateTime.now,
+        }),
+      );
+      const readTurn = Stream.fromQueue(events).pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      const planEvents = yield* readTurn;
+      assert.equal((yield* runtime!.getModeState)?.currentModeId, "plan");
+      const warnsAboutAuto = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.type === "system_notice" &&
+        event.turnItem.level === "warning" &&
+        event.turnItem.title?.includes("Auto") === true;
+      assert.ok(planEvents.some(warnsAboutAuto));
       const supervisedPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",
@@ -4746,14 +4768,12 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
           providerThread,
           instanceId,
           runtimePolicy: supervisedPolicy,
+          ordinal: 2,
           modelSelection,
           now: yield* DateTime.now,
         }),
       );
-      yield* Stream.fromQueue(events).pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.runHead,
-      );
+      assert.isFalse((yield* readTurn).some(warnsAboutAuto));
       assert.equal((yield* runtime!.getModeState)?.currentModeId, "default");
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
