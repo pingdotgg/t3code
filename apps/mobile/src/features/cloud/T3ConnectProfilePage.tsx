@@ -13,9 +13,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
-import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -27,6 +25,7 @@ import {
   useManagedRelayEnvironments,
   useManagedRelayHostRequests,
 } from "./managedRelayState";
+import { RegisteredServerMenu } from "./RegisteredServerMenu";
 
 function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);
@@ -210,31 +209,14 @@ Trace ID: ${{ traceId }}`
                   size="small"
                 />
               ) : (
-                <View pointerEvents={deregisteringEnvironmentId === null ? "auto" : "none"}>
-                  <Menu
-                    actions={environmentMenuActions}
-                    isAnchoredToRight
-                    onPressAction={() =>
-                      confirmDeregister(environment, () => void handleDeregister(environment))
-                    }
-                  >
-                    <Pressable
-                      accessibilityLabel={gt`Actions for ${{ environment: environment.label }}`}
-                      accessibilityRole="button"
-                      disabled={deregisteringEnvironmentId !== null}
-                      className="size-[30px] items-center justify-center active:opacity-60 disabled:opacity-50"
-                    >
-                      <View className="rotate-90">
-                        <SymbolView
-                          name="ellipsis"
-                          size={18}
-                          tintColorClassName={"accent-clerk-foreground-muted"}
-                          type="monochrome"
-                        />
-                      </View>
-                    </Pressable>
-                  </Menu>
-                </View>
+                <RegisteredServerMenu
+                  actions={environmentMenuActions}
+                  accessibilityLabel={gt`Actions for ${{ environment: environment.label }}`}
+                  disabled={deregisteringEnvironmentId !== null}
+                  onPressAction={() =>
+                    confirmDeregister(environment, () => void handleDeregister(environment))
+                  }
+                />
               )
             }
           />
