@@ -14,6 +14,7 @@ import {
   ProviderSessionId,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -794,6 +795,11 @@ it.effect("a run's delegated work follows its task results into later runs, not 
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadShell: () =>
+            Effect.succeed({
+              activeRunId: sendRunId,
+              pendingRuntimeRequest: { kind: "command" },
+            } as OrchestrationV2ThreadShell),
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
@@ -830,6 +836,16 @@ it.effect("a run's delegated work follows its task results into later runs, not 
       timeoutMs: 60 * 60 * 1_000,
       untilDelegatedWorkSettled: true,
     };
+    expect(
+      yield* service.waitForThread({
+        ...wait,
+        whileProgress: ThreadManagementService.linkedTaskProgress(runId),
+      }),
+    ).toMatchObject({
+      timedOut: false,
+      run: { id: sendRunId },
+      pendingRequest: "approval",
+    });
     // The send's run received the run's result, so it answers for the run.
     const fiber = yield* service.waitForThread(wait).pipe(Effect.forkChild);
     yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(fiber));

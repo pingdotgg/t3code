@@ -201,6 +201,7 @@ const make = Effect.gen(function* () {
     return yield* peers.call({
       environmentId,
       tool: toolName,
+      ...(scope.linkedTaskWait === undefined ? {} : { linkedTaskWait: scope.linkedTaskWait }),
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),

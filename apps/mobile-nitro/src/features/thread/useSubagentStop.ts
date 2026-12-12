@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  canUseSubagentStopTarget,
   resolveOverviewSubagentStopTarget,
   type OverviewSubagentStopTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -17,7 +18,7 @@ import { useState } from "react";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import type { TreeRowStop } from "../../ui/TreeRow.tsx";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
@@ -46,9 +47,21 @@ export function useSubagentStop(props: {
     orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
   );
   const canInterrupt = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const remoteTaskStop = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.environment.capabilities.remoteTaskStop === true,
+  );
   const [busy, setBusy] = useState(false);
   const workflow = target?.kind === "workflow";
-  if (target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;
+  if (
+    target === null ||
+    !canUseSubagentStopTarget(target, {
+      operate: canInterrupt,
+      operateWorkflow: canStopWorkflow,
+      remoteTaskStop,
+    })
+  )
+    return null;
 
   const stop = async () => {
     setBusy(true);

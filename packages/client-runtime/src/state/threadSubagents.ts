@@ -3,6 +3,7 @@ import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type NodeId,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -13,6 +14,7 @@ import { copySorted } from "@t3tools/shared/Array";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
+import type { ThreadStructure } from "./models.ts";
 import {
   deriveWorkflowGroups,
   isActiveSubagentStatus,
@@ -190,6 +192,30 @@ export function subagentThreadTarget(
     : { ...target, linked: { viaEnvironmentId: environmentId, label: remote.label } };
 }
 
+/**
+ * The linked thread a pending background task runs as, when it runs in one. A delegated task is
+ * listed by its task id, so its subagent row names that thread even after the item that launched
+ * it has left the loaded history. Any other task is read from its turn item.
+ */
+export function pendingTaskRemoteChild(
+  task: OrchestrationV2PendingBackgroundTask,
+  subagents: ReadonlyArray<Pick<Subagent, "id" | "origin" | "remoteChild">> | undefined,
+  turnItems: ThreadStructure["turnItems"] | undefined,
+): Subagent["remoteChild"] {
+  if (task.kind !== "subagent") return undefined;
+  const delegated = subagents?.find(
+    (subagent) => subagent.origin === "app_owned" && subagent.id === task.taskId,
+  );
+  if (delegated !== undefined) return delegated.remoteChild;
+  const itemKey = task.nativeItemId ?? task.taskId;
+  const item = turnItems?.findLast((candidate) =>
+    task.itemId === undefined
+      ? (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey
+      : candidate.id === task.itemId,
+  );
+  return item?.type === "subagent" ? item.remoteChild : undefined;
+}
+
 /** How an agent row's Stop reaches the agent, or null when it offers none. */
 export function resolveSubagentStopTarget(
   subagent: Pick<
@@ -197,6 +223,7 @@ export function resolveSubagentStopTarget(
     | "id"
     | "threadId"
     | "childThreadId"
+    | "remoteChild"
     | "status"
     | "origin"
     | "driver"
@@ -220,6 +247,15 @@ export function resolveSubagentStopTarget(
   if (subagent.origin === "app_owned" && subagent.childThreadId !== null) {
     return {
       kind: "subagent" as const,
+      input: { threadId: subagent.threadId, subagentId: subagent.id },
+    };
+  }
+  // A task in a linked environment is stopped by the environment that delegated it, which names
+  // it by its own task id; the thread there is never addressed as one here. Its Stop ends the
+  // one run there that carries it, so a task whose run was never kept offers none.
+  if (subagent.origin === "app_owned" && subagent.remoteChild?.runId !== undefined) {
+    return {
+      kind: "remoteTask" as const,
       input: { threadId: subagent.threadId, subagentId: subagent.id },
     };
   }
@@ -366,10 +402,26 @@ function isPreferredRemoteSubagent(candidate: Subagent, current: Subagent): bool
 
 export type OverviewSubagentStopTarget =
   | {
-      readonly kind: "workflow" | "subagent";
+      readonly kind: "workflow" | "subagent" | "remoteTask";
       readonly input: { readonly threadId: ThreadId; readonly subagentId: NodeId };
     }
   | { readonly kind: "thread"; readonly input: { readonly threadId: ThreadId } };
+
+/**
+ * Whether this viewer may use `target` in the environment that owns the row. A task in a linked
+ * environment also needs a server that advertises `remoteTaskStop`.
+ */
+export function canUseSubagentStopTarget(
+  target: OverviewSubagentStopTarget,
+  access: {
+    readonly operate: boolean;
+    readonly operateWorkflow: boolean;
+    readonly remoteTaskStop: boolean;
+  },
+): boolean {
+  if (target.kind === "workflow") return access.operateWorkflow;
+  return access.operate && (target.kind !== "remoteTask" || access.remoteTaskStop);
+}
 
 /**
  * Resolves how Stop reaches a subagent row in an Agents overview, reusing

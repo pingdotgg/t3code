@@ -704,6 +704,7 @@ function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
   return (
     result.hasPendingQuestion ||
     result.pendingApproval !== null ||
+    (result.remoteChild?.pendingRequestCount ?? 0) > 0 ||
     isTerminalTaskStatus(result.status)
   );
 }
@@ -1175,7 +1176,26 @@ function threadDetail(
   nowMs: number,
   firstPage: boolean,
 ): OrchestratorMcpThreadDetail {
-  const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
+  const activeRunId = detailActiveRunId(shell, projection);
+  const activeAttempt = projection.runs.find((run) => run.id === activeRunId)?.activeAttemptId;
+  const providerTurns = projection.providerTurns.filter(
+    (turn) => turn.runAttemptId === activeAttempt,
+  );
+  const pendingQuestionRequestIds = liveQuestionRequestIds({
+    runtimeRequests: projection.runtimeRequests,
+    providerTurns,
+  });
+  const pending = projection.runtimeRequests.filter((request) => request.status === "pending");
+  const blocking = pending.filter(
+    (request) =>
+      request.responseCapability.type === "live" &&
+      request.kind !== "auth_refresh" &&
+      (request.providerTurnId === null ||
+        providerTurns.some(
+          (turn) => turn.id === request.providerTurnId && turn.status === "running",
+        )),
+  );
+  const pendingApproval = blocking.find((request) => isApprovalRequestKind(request.kind));
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
@@ -1187,7 +1207,7 @@ function threadDetail(
     creationSource: projection.thread.creationSource,
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
-    activeRunId: detailActiveRunId(shell, projection),
+    activeRunId,
     providerInstanceId: projection.thread.modelSelection.instanceId,
     model: projection.thread.modelSelection.model,
     runtimeMode: projection.thread.runtimeMode,
@@ -1220,9 +1240,17 @@ function threadDetail(
       : { delegatedFrom: projection.thread.delegatedFrom }),
     runCount,
     itemCount,
-    pendingRequestCount: projection.runtimeRequests.filter(
-      (request) => request.status === "pending",
-    ).length,
+    pendingRequestCount: pending.length,
+    ...(blocking.length === pending.length ? {} : { blockingRequestCount: blocking.length }),
+    ...(pendingApproval && activeRunId !== null && isApprovalRequestKind(pendingApproval.kind)
+      ? {
+          pendingApproval: {
+            requestId: pendingApproval.id,
+            kind: pendingApproval.kind,
+            runId: activeRunId,
+          },
+        }
+      : {}),
     ...(pendingQuestionRequestIds.length === 0 ? {} : { pendingQuestionRequestIds }),
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
@@ -1257,6 +1285,9 @@ function threadRun(
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
     ...(executedModel === null ? {} : { executedModel }),
+    ...(run.restartContinuationOfRunId === undefined
+      ? {}
+      : { restartContinuationOfRunId: run.restartContinuationOfRunId }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
@@ -2413,11 +2444,16 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    // One read there answers both the run's status and what blocks it.
+    const there = task.result === null ? yield* remoteDelegation.runState(scope, task) : null;
+    const blockedThere = there !== null && there.pendingRequestCount > 0 ? there : null;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
-          ? "starting"
-          : "running"
+        ? blockedThere !== null
+          ? "waiting"
+          : there?.status === "starting"
+            ? "starting"
+            : "running"
         : task.status === "completed" ||
             task.status === "failed" ||
             task.status === "cancelled" ||
@@ -2458,13 +2494,24 @@ const make = Effect.gen(function* () {
           ),
         );
     }
-    return {
+    const result = {
       taskId: task.id,
       childThreadId: null,
       ...(task.remoteChild === undefined
         ? {}
         : {
-            remoteChild: task.remoteChild,
+            // What blocks it is answered in the environment it runs in, which this names with
+            // its thread: `t3_pending_request` there takes a question's id. Only a user can approve.
+            remoteChild:
+              blockedThere === null
+                ? task.remoteChild
+                : {
+                    ...task.remoteChild,
+                    pendingRequestCount: blockedThere.pendingRequestCount,
+                    ...(blockedThere.pendingQuestionRequestIds.length === 0
+                      ? {}
+                      : { pendingQuestionRequestIds: blockedThere.pendingQuestionRequestIds }),
+                  },
             link: formatThreadLink(task.remoteChild, task.remoteChild.title),
           }),
       childRunId: null,
@@ -2484,11 +2531,15 @@ const make = Effect.gen(function* () {
         : null,
       latestTerminalSummary: terminal ? task.result : null,
       latestTerminalResultContextTransferId: null,
-      // Its questions and approvals are answered in the environment it runs in.
-      hasPendingQuestion: false,
-      pendingApproval: null,
+      hasPendingQuestion: (blockedThere?.pendingQuestionRequestIds.length ?? 0) > 0,
+      pendingApproval: blockedThere?.pendingApproval ?? null,
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
+    // As for a task here: a wake follows only a running task that waits on no one and whose
+    // delivery stands.
+    return endsTaskWait(result) || task.completionDelivery?.state === "disposed"
+      ? result
+      : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
   });
 
   const waitForTask = Effect.fn("OrchestratorMcpService.waitForTask")(
@@ -4162,6 +4213,7 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           timeoutMs,
+          ...(scope.linkedTaskWait === undefined ? {} : { whileProgress: scope.linkedTaskWait }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })
@@ -4202,6 +4254,7 @@ const make = Effect.gen(function* () {
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
+        ...(result.pendingRequest === undefined ? {} : { pendingRequest: result.pendingRequest }),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}
@@ -4293,7 +4346,8 @@ const make = Effect.gen(function* () {
             operation: "thread-interrupt",
           }),
           threadId: input.threadId,
-          ...(input.runId === undefined ? {} : { runId: input.runId }),
+          // A named run that restarted is stopped as its continuation, not read as ended.
+          ...(input.runId === undefined ? {} : { runId: input.runId, followRestart: true }),
           reason: agentStopReason(input.reason),
         })
         .pipe(

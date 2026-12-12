@@ -6,6 +6,7 @@ import {
   type PendingBackgroundWorkItem,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  pendingTaskRemoteChild,
   subagentThreadTarget,
   type SubagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -43,18 +44,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const detail = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
   const pendingTasks = thread?.pendingBackgroundTasks ?? [];
-  const turnItems = detail?.projection.turnItems ?? [];
   const presentation = presentPendingBackgroundWork(pendingTasks, m);
   const rows = (presentation?.items ?? []).map((item) => {
     const pending = pendingTasks.find((candidate) => candidate.taskId === item.taskId);
-    const itemKey = pending?.nativeItemId ?? item.taskId;
-    const turnItem = turnItems.findLast((candidate) =>
-      pending?.itemId === undefined
-        ? (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey
-        : candidate.id === pending.itemId,
-    );
     const remoteChild =
-      item.kind === "subagent" && turnItem?.type === "subagent" ? turnItem.remoteChild : undefined;
+      pending &&
+      pendingTaskRemoteChild(pending, detail?.projection.subagents, detail?.projection.turnItems);
     return { item, childThreadId: item.childThreadId ?? null, remoteChild };
   });
   const reach = useLinkedThreadReach(target.environmentId, rows);

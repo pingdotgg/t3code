@@ -726,7 +726,7 @@ describe("v2 thread shell lists", () => {
   });
 
   it("lists a task a linked environment runs for a listed thread under that thread", () => {
-    const { registry, threads, snapshotAtom, catalogValueAtom } = makeHarness([
+    const { registry, threads, snapshotAtom, catalogValueAtom, connectionPhaseAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
     ]);
@@ -769,6 +769,37 @@ describe("v2 thread shell lists", () => {
         .get(threads.navigationThreadShellsAtom)
         .map((thread) => `${thread.environmentId}/${thread.id}`);
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+
+    // With only the parent connected, open the exact linked thread through its parent.
+    registry.set(connectionPhaseAtom(remoteEnvironmentId), "reconnecting");
+    const linkedTaskRequests = [
+      {
+        environmentId: remoteEnvironmentId,
+        threadId: task.id,
+        title: task.title,
+        label: "Box",
+        kind: "approval" as const,
+      },
+    ];
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...parent, linkedTaskRequests }],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
+      "approval",
+    );
+    expect(registry.get(inputs)).toMatchObject([
+      { id: task.id, environmentId: remoteEnvironmentId, linked: { parent: parentRef } },
+    ]);
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...task, pendingRuntimeRequest: approval }],
+    });
+    expect(registry.get(inputs)[0]?.linked?.parent).toEqual(parentRef);
+    registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
+    expect(registry.get(inputs)).toHaveLength(1);
+    expect(registry.get(inputs)[0]?.linked).toBeUndefined();
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
 
     // The helper the task started there asks for approval: the parent here hears of it.
     registry.set(snapshotAtom(remoteEnvironmentId), {

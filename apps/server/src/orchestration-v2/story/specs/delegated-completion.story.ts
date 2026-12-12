@@ -161,6 +161,115 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect(
+    "queues no turn for a declined wake that lost its only result, and still delivers a later sibling",
+    () => {
+      const parent = Thread.ref("withdrawn-parent");
+      const first = Thread.ref("withdrawn-first");
+      const second = Thread.ref("withdrawn-second");
+      return story(
+        Story.runningTurn(parent, "spawn two workers"),
+        Story.when(Thread.delegate(parent, "worker one", { as: first })),
+        Story.turnStarts(first, /worker one/),
+        Story.when(Thread.delegate(parent, "worker two", { as: second })),
+        Story.turnStarts(second, /worker two/),
+
+        // The first result's wake is handed to the provider as a steer.
+        Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /RESULT_ONE/ }),
+
+        // The second ends too late to join that wake. Then the first is withdrawn, as a
+        // confirmed cancel does, and the provider declines the steer.
+        Story.emit(Provider.assistantMessage(second, "RESULT_TWO")),
+        Story.emit(Provider.turnCompleted(second)),
+        Story.when(Thread.disposeDelegated(parent, first)),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+        // The wake has no result left, so no turn is queued for it. The sibling gets the next wake.
+        Story.runs(parent, ["running"]),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /RESULT_TWO/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.completionDelivery?.state),
+            ["disposed", "delivered"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["before it is handed over", "while it is sent"] as const)(
+    "a steered wake names the results it still carries when one is withdrawn %s",
+    (withdrawal) => {
+      const sent = withdrawal === "while it is sent";
+      const parent = Thread.ref("carried-parent");
+      const first = Thread.ref("carried-first");
+      const withdrawn = Thread.ref("carried-withdrawn");
+      const kept = Thread.ref("carried-kept");
+      const withdraw = Story.when(Thread.disposeDelegated(parent, withdrawn));
+      return story(
+        Story.runningTurn(parent, "spawn three workers"),
+        Story.when(Thread.delegate(parent, "worker one", { as: first })),
+        Story.turnStarts(first, /worker one/),
+        Story.when(Thread.delegate(parent, "worker two", { as: withdrawn })),
+        Story.turnStarts(withdrawn, /worker two/),
+        Story.when(Thread.delegate(parent, "worker three", { as: kept })),
+        Story.turnStarts(kept, /worker three/),
+
+        // Two results end while the first wake is with the provider, so they share the next one.
+        Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /RESULT_ONE/ }),
+        Story.emit(Provider.assistantMessage(withdrawn, "RESULT_TWO")),
+        Story.emit(Provider.turnCompleted(withdrawn)),
+        Story.emit(Provider.assistantMessage(kept, "RESULT_THREE")),
+        Story.emit(Provider.turnCompleted(kept)),
+        Story.succeed(Provider.steerTurn),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /RESULT_TWO[^]*RESULT_THREE/ }),
+
+        // A wake the provider already has stays as it was sent. One whose steer failed is sent
+        // again, and then names only the result it still carries.
+        sent
+          ? [withdraw, Story.succeed(Provider.steerTurn)]
+          : [
+              Story.fail(Provider.steerTurn, Provider.steerError("connection lost")),
+              withdraw,
+              Story.advance("1 second"),
+              Story.call(Provider.steerTurn, {
+                threadId: parent,
+                text: /^(?![^]*RESULT_TWO)[^]*RESULT_THREE/,
+              }),
+              Story.succeed(Provider.steerTurn),
+            ],
+
+        // The stored wake names what the provider was told, and the sibling is delivered once.
+        Story.projection(parent, (p) => {
+          const carried = p.subagents.slice(sent ? 1 : 2).map((task) => task.id);
+          const wake = p.messages.at(-1);
+          assert.equal(wake?.text.includes("RESULT_TWO"), sent);
+          assert.include(wake?.text, "RESULT_THREE");
+          assert.deepEqual(wake?.delegatedCompletion?.taskIds, carried);
+          // Its notice in the timeline names the same results.
+          const notice = p.turnItems.findLast((item) => item.type === "notification");
+          assert.deepInclude(notice?.type === "notification" ? notice.source : {}, {
+            kind: "delegated_task",
+            taskIds: carried,
+          });
+          assert.deepEqual(
+            p.subagents.map((task) => task.completionDelivery?.state),
+            ["delivered", "disposed", "delivered"],
+          );
+        }),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed"]),
+      );
+    },
+  );
+
   it.effect("waits for a child's self-queued run before settling and waking the parent", () => {
     const parent = Thread.ref("self-queued-parent");
     const child = Thread.ref("self-queued-child");

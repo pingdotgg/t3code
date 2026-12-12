@@ -6,7 +6,7 @@ import type {
   ProviderDriverKind,
   ThreadId,
 } from "@t3tools/contracts";
-import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   sideThreadOpenIntentOf,
   type SideThreadOpenIntent,
@@ -18,7 +18,11 @@ import {
   providerGoalControls,
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
+import { useLinkedThreadOpener } from "~/state/linkedThreadView";
+import {
+  childThreadInputsTitle,
+  type ChildThreadInput,
+} from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
@@ -56,10 +60,49 @@ export function extensionStatusBannerItem(
   };
 }
 
+function ChildInputButton(props: {
+  readonly child: ChildThreadInput;
+  readonly action?: boolean;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId: EnvironmentId,
+    intent: SideThreadOpenIntent,
+  ) => void;
+}) {
+  const { child } = props;
+  const target = { environmentId: child.environmentId, threadId: child.id };
+  const opener = useLinkedThreadOpener(
+    child.linked?.parent ?? target,
+    child.linked && { ...target, label: child.linked.label },
+    child.title,
+    child.linked?.viaEnvironmentId,
+  );
+  return (
+    <InlineButton
+      {...(props.action ? {} : { tone: "muted" as const })}
+      onClick={(event) => {
+        const intent = sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform));
+        if (opener) opener.open(intent);
+        else props.onOpenThread(child.id, child.environmentId, intent);
+      }}
+    >
+      {props.action ? (
+        child.hasPendingApprovals ? (
+          <T>Open approval</T>
+        ) : (
+          <T>Open question</T>
+        )
+      ) : (
+        child.title
+      )}
+    </InlineButton>
+  );
+}
+
 /** Subagents and side chats waiting on the user, unless the parent is itself waiting on them. */
 export function childInputNowItem(
   input: {
-    readonly childThreadInputs: ReadonlyArray<EnvironmentThreadShell>;
+    readonly childThreadInputs: ReadonlyArray<ChildThreadInput>;
     readonly parentAwaitingUser: boolean;
     // A task delegated to a linked environment lives there, not where the parent runs.
     readonly onOpenThread: (
@@ -86,38 +129,15 @@ export function childInputNowItem(
       ? resolve(msg("Side chat waiting"))
       : resolve(msg("Subagent waiting")),
     description: childThreadInputs.map((child, index) => (
-      <Fragment key={child.id}>
+      <Fragment key={`${child.environmentId}:${child.id}`}>
         {index > 0 ? " " : null}
         <span className="whitespace-nowrap">
-          <InlineButton
-            tone="muted"
-            onClick={(event) =>
-              onOpenThread(
-                child.id,
-                child.environmentId,
-                sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
-              )
-            }
-          >
-            {child.title}
-          </InlineButton>
+          <ChildInputButton child={child} onOpenThread={onOpenThread} />
           {index < childThreadInputs.length - 1 ? "," : null}
         </span>
       </Fragment>
     )),
-    actions: (
-      <InlineButton
-        onClick={(event) =>
-          onOpenThread(
-            first.id,
-            first.environmentId,
-            sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
-          )
-        }
-      >
-        {first.hasPendingApprovals ? <T>Open approval</T> : <T>Open question</T>}
-      </InlineButton>
-    ),
+    actions: <ChildInputButton child={first} action onOpenThread={onOpenThread} />,
   };
 }
 
@@ -236,6 +256,7 @@ export function backgroundWorkNowItem(
     readonly threadId: ThreadId;
     readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
     readonly turnItems: ThreadStructure["turnItems"];
+    readonly subagents: Parameters<typeof BackgroundWorkDetails>[0]["subagents"];
     readonly stopDisabled: boolean;
     readonly stopping: boolean;
     readonly onStop: () => Promise<void>;
@@ -332,6 +353,7 @@ export function backgroundWorkNowItem(
           threadId={input.threadId}
           tasks={input.tasks}
           turnItems={input.turnItems}
+          subagents={input.subagents}
           onOpenThread={onOpenThread}
           lineLabel={only?.task.label}
         />

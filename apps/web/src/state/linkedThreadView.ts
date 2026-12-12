@@ -27,7 +27,7 @@ import { useAtomCommand } from "./use-atom-command";
 
 /**
  * How a click opens a thread `panelRef` says is on a linked environment: in place when this client
- * is connected there, else read-only through `panelRef`'s environment, in its right panel or on
+ * is connected there, else read-only through the delegating environment, in its right panel or on
  * the main screen as the click asks. A saved environment whose link is gone opens in place.
  */
 export function useLinkedThreadOpener(
@@ -40,12 +40,13 @@ export function useLinkedThreadOpener(
       }
     | undefined,
   title: string | null,
+  relayEnvironmentId?: EnvironmentId,
 ): {
   readonly mode: Exclude<LinkedThreadOpen, "unavailable">;
   readonly open: (intent: SideThreadOpenIntent) => void;
 } | null {
   const navigate = useNavigate();
-  const viaEnvironmentId = panelRef.environmentId;
+  const viaEnvironmentId = relayEnvironmentId ?? panelRef.environmentId;
   const own = useEnvironment(thread?.environmentId ?? null);
   const connected = own?.connection.phase === "connected";
   const links = useLinkedEnvironments(

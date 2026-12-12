@@ -377,6 +377,9 @@ export const layerExecutor: Layer.Layer<
                   : { modelSelection: effect.request.modelSelection }),
               })
               .pipe(
+                // A wake is settled first: it is sent with what it still carries, or not sent.
+                Effect.when(threads.prepareWakeSteer(effect.threadId, effect.request.messageId)),
+                Effect.asVoid,
                 Effect.tap(() =>
                   Effect.gen(function* () {
                     if (effect.request.type !== "provider-turn.steer") return;

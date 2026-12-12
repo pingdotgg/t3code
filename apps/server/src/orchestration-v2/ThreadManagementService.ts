@@ -21,6 +21,7 @@ import {
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
+  type LinkedTaskRequest,
   type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
@@ -190,7 +191,12 @@ export interface ThreadManagementSendResult {
   readonly read?: boolean;
 }
 
+// A follower waits for a change, including another run asking the same kind of question.
+export const linkedTaskProgress = (runId: RunId, request?: LinkedTaskRequest | null) =>
+  `${request ?? "none"}:${encodeURIComponent(runId)}`;
+
 export interface ThreadManagementWaitInput {
+  readonly whileProgress?: string;
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly runId?: RunId;
@@ -209,6 +215,7 @@ export interface ThreadManagementWaitInput {
 }
 
 export interface ThreadManagementWaitResult {
+  readonly pendingRequest?: LinkedTaskRequest | null;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
@@ -461,6 +468,7 @@ export interface ThreadManagementServiceShape {
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
+  readonly prepareWakeSteer: Orchestrator.OrchestratorV2["Service"]["prepareWakeSteer"];
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -1221,7 +1229,7 @@ const make = Effect.gen(function* () {
       return { run, pending, settled: isTerminalRunStatus(run.status) && !pending && !owesOutput };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
-    const delegatedWorkResult = Effect.gen(function* () {
+    const delegatedWork = Effect.gen(function* () {
       const all = yield* getProjectThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
@@ -1286,6 +1294,12 @@ const make = Effect.gen(function* () {
           pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
         })),
       };
+      return { records, dropped };
+    });
+    const delegatedWorkResult = Effect.fnUntraced(function* ({
+      records,
+      dropped,
+    }: Effect.Success<typeof delegatedWork>) {
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
@@ -1314,20 +1328,51 @@ const make = Effect.gen(function* () {
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const current = yield* outcome(runs);
-      if (!current.settled || !untilDelegatedWorkSettled) {
-        return { ...current, resultRun: undefined };
-      }
       // A named run removed before it started has no work; another run's reply is not its answer.
-      if (input.runId !== undefined && neverStarted(current.run)) {
+      const waitForWork = current.settled && untilDelegatedWorkSettled;
+      if (waitForWork && input.runId !== undefined && neverStarted(current.run)) {
         return { ...current, resultRun: current.run };
       }
-      const resultRun = yield* delegatedWorkResult;
+      const work = waitForWork ? yield* delegatedWork : undefined;
+      if (input.whileProgress !== undefined) {
+        const run = work === undefined ? current.run : latestActiveRun(work.records);
+        // Only the active run owns the thread's request. A queued sibling keeps waiting.
+        const shell =
+          run !== undefined && isActiveRun(run)
+            ? yield* orchestrator.getThreadShell(input.threadId).pipe(Effect.mapError(loadError))
+            : null;
+        const request =
+          run &&
+          shell &&
+          (shell.activeRunId === run.id || (shell.activeRunId === null && run.status === "waiting"))
+            ? shell.pendingRuntimeRequest
+            : null;
+        const pendingRequest: LinkedTaskRequest | null =
+          request == null || request.kind === "auth_refresh" || request.blocking === false
+            ? null
+            : request.kind === "user_input"
+              ? "user_input"
+              : "approval";
+        const answering = run ?? current.run;
+        if (linkedTaskProgress(answering.id, pendingRequest) !== input.whileProgress) {
+          return {
+            ...current,
+            run: answering,
+            settled: true,
+            resultRun: undefined,
+            pendingRequest,
+          };
+        }
+      }
+      if (work === undefined) return { ...current, resultRun: undefined };
+      const resultRun = yield* delegatedWorkResult(work);
       return { ...current, settled: resultRun !== undefined, resultRun };
     });
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
       threadId: input.threadId,
       run: current.run,
       timedOut: !current.settled,
+      ...("pendingRequest" in current ? { pendingRequest: current.pendingRequest } : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     const initial = yield* evaluate(runs);
@@ -1341,6 +1386,7 @@ const make = Effect.gen(function* () {
           [
             "run.updated",
             "thread.deleted",
+            ...(input.whileProgress !== undefined ? (["runtime-request.updated"] as const) : []),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.
@@ -2194,6 +2240,7 @@ const make = Effect.gen(function* () {
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
+    prepareWakeSteer: orchestrator.prepareWakeSteer,
     getThreadProjection,
     getCheckpointContext,
     getThreadSnapshot,

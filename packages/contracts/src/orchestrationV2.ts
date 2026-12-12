@@ -1102,6 +1102,9 @@ export type OrchestrationV2SubagentWorkflow = typeof OrchestrationV2SubagentWork
  */
 const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
 
+export const LinkedTaskRequest = Schema.Literals(["user_input", "approval"]);
+export type LinkedTaskRequest = typeof LinkedTaskRequest.Type;
+
 /**
  * Where an app-owned task runs when it runs in a linked environment instead
  * of in a child thread here: that environment and the ordinary thread it runs
@@ -1113,6 +1116,10 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   label: Schema.String,
   /** The title it launched with there; absent on tasks recorded before it was kept. */
   title: Schema.optional(Schema.String),
+  /** Only the kind crosses into the parent timeline. Answers stay on the linked thread. */
+  pendingRequest: Schema.optional(LinkedTaskRequest),
+  /** For status only. Send now or a result wake can share another task's run. Stops name runId. */
+  answeringRunId: Schema.optional(RunId),
   /** The run there that carries the task; absent on tasks recorded before it was kept. */
   runId: Schema.optional(RunId),
   /**
@@ -1127,6 +1134,13 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * The stop owed there is for `runId` alone, as Stop on the task's own row asks: its thread
+   * there may carry other tasks. Absent, the whole thread there is stopped.
+   */
+  stopScope: Schema.optional(Schema.Literal("run")),
+  /** Digest of the task_cancel request whose stop still needs delivery. */
+  cancelKey: Schema.optional(Schema.String),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -2685,6 +2699,17 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   ),
   /** Active subagents currently running on this thread, including during an active run. Absent when 0 with no pending subagent tasks, or from older servers. */
   runningSubagentCount: Schema.optional(NonNegativeInt),
+  linkedTaskRequests: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        threadId: ThreadId,
+        label: Schema.String,
+        title: Schema.String,
+        kind: LinkedTaskRequest,
+      }),
+    ),
+  ),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2777,6 +2802,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   ),
   pendingBackgroundTasks: Schema.optionalKey(Schema.Array(OrchestrationV2PendingBackgroundTask)),
   runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
+  linkedTaskRequests: OrchestrationV2ThreadShell.fields.linkedTaskRequests,
   providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   goal: OrchestrationV2ThreadShell.fields.goal,
   itemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.itemCount),
@@ -4391,18 +4417,20 @@ const OrchestrationV2InternalCommand = Schema.Union([
     /** Its run there is queued: the task is pending until `delegated_task.remote.start`. */
     queued: Schema.optional(Schema.Boolean),
   }),
-  /** The queued run there of a pending remote task started: the task runs. */
+  /** The linked run started or its request for input changed. */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.start"),
+    pendingRequest: Schema.optional(LinkedTaskRequest),
+    answeringRunId: Schema.optional(RunId),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,
   }),
   /**
-   * Completes a delegated task that ran in a linked environment, with what its
-   * thread there ended as. The parent wakes exactly as for a child here. A
-   * task that already has a result keeps it; `stoppedThere` is still recorded,
-   * and without it (a Stop or cancel here) the task owes a stop there instead.
+   * Completes a delegated task that ran in a linked environment. The parent wakes as for a local
+   * task. A task that already has a result keeps that first result. On such a task `stoppedThere`
+   * is still recorded, and a Stop or cancel without it adds a pending stop for the whole peer
+   * thread. A run-only cancel adds one only as `stopScope` describes.
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.complete"),
@@ -4421,6 +4449,18 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped"])),
     /** The stop generation this report acknowledges; absent for the original unnumbered stop. */
     stopCount: Schema.optional(NonNegativeInt),
+    /**
+     * Set by a cancel whose stop reached the thread there: the caller that cancelled already
+     * knows, so the result this report records wakes no one, as for a cancelled task here.
+     */
+    disposeDelivery: Schema.optional(Schema.Literal(true)),
+    /**
+     * Recorded as `remoteChild.stopScope` on a task this report completes with a pending stop.
+     * Also recorded, with a new pending stop, on an already failed task when the follower could
+     * not confirm that the peer run ended and no other stop is pending.
+     */
+    stopScope: Schema.optional(Schema.Literal("run")),
+    cancelKey: Schema.optional(Schema.String),
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on
