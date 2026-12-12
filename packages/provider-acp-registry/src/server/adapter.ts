@@ -6,6 +6,7 @@ import {
   devinAnswerablePermissionOptions,
   rewriteDevinSkillMentions,
 } from "./devinAcp.ts";
+import { extractCommandCodePermissionQuestion, isCommandCode } from "./commandCodeAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
@@ -303,6 +304,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             ),
         }),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
+    ...(isCommandCode(options.settings)
+      ? { extractPermissionQuestion: extractCommandCodePermissionQuestion }
+      : {}),
     // Both take effect only when the agent negotiates ACP v2.
     followAgentWorkState: true,
     extractSubagentSessionEvent: extractAcpSubagentSessionEvent,

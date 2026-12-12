@@ -2869,6 +2869,123 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // Command Code 1.96 asks its question tool through session/request_permission: one
+  // allow_once option per answer, and it reads the picked optionId back as the answer.
+  it.effect("asks Command Code's question with its answers, even in full access", () =>
+    Effect.gen(function* () {
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open.map((entry) =>
+            entry.frame.method === "initialize" && entry.type === "emit_inbound"
+              ? {
+                  ...entry,
+                  frame: {
+                    ...entry.frame,
+                    result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+                  },
+                }
+              : entry,
+          ),
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "request",
+              method: "session/request_permission",
+              params: {
+                sessionId: CLAUDE_ROOT_SESSION,
+                toolCall: {
+                  toolCallId: "question_1",
+                  title: "Pick: A or B?",
+                  kind: "other",
+                  status: "pending",
+                  rawInput: { question: "A or B?", options: ["A", "B"] },
+                },
+                options: [
+                  { optionId: "option_0", name: "A", kind: "allow_once" },
+                  { optionId: "option_1", name: "B: the second one", kind: "allow_once" },
+                ],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: {
+              kind: "response",
+              method: "session/request_permission",
+              result: { outcome: { outcome: "selected", optionId: "<any>" } },
+            },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          claudeFrames.closeRequest,
+          claudeFrames.closed,
+        ],
+        undefined,
+        false,
+        { source: "local", commandPath: "/usr/local/bin/cmdc", commandArgs: ["--acp"] },
+        undefined,
+        "full-access",
+      );
+      yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+      const seen = yield* session.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          (event.turnItem.type === "user_input_request" ||
+            event.turnItem.type === "approval_request"),
+      );
+      const request = seen.findLast((event) => event.type === "runtime_request.updated");
+      if (request?.type !== "runtime_request.updated") throw new Error("Missing request");
+      assert.equal(request.runtimeRequest.kind, "user_input");
+      const item = seen.findLast(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+      );
+      if (item?.type !== "turn_item.updated" || item.turnItem.type !== "user_input_request") {
+        throw new Error("Missing question");
+      }
+      assert.deepEqual(
+        item.turnItem.questions.map((question) => ({
+          header: question.header,
+          question: question.question,
+          options: question.options,
+        })),
+        [
+          {
+            header: "Pick",
+            question: "A or B?",
+            options: [
+              { value: "option_0", label: "A", description: "A" },
+              { value: "option_1", label: "B", description: "the second one" },
+            ],
+          },
+        ],
+      );
+      yield* session.runtime.respondToRuntimeRequest({
+        requestId: request.runtimeRequest.id,
+        answers: { [item.turnItem.questions[0]!.id]: "option_1" },
+      });
+      let answer: unknown;
+      while (answer === undefined) {
+        const frame = (yield* Queue.take(session.outgoing)) as {
+          readonly result?: { readonly outcome?: { readonly optionId?: string } };
+        };
+        answer = frame.result?.outcome;
+      }
+      assert.deepEqual(answer, { outcome: "selected", optionId: "option_1" });
+      assert.equal((yield* session.terminal).status, "completed");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect("replaces streamed root tool output with a later content list", () =>
     Effect.gen(function* () {
       const { update } = claudeFrames;
