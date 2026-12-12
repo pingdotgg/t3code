@@ -59,7 +59,7 @@ import {
   UnplugIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -410,6 +410,7 @@ function DictionaryEditor(props: {
         {/* One line while empty, so a wrapped placeholder never makes the field taller than Add. */}
         <div className="min-w-0 flex-1 [&_textarea]:placeholder-shown:whitespace-nowrap">
           <Textarea
+            dir="auto"
             value={termDraft}
             rows={1}
             maxLength={5_100}
@@ -440,13 +441,22 @@ function DictionaryEditor(props: {
               key={term}
               className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
             >
-              <span className="font-medium">{term}</span>
+              <bdi className="font-medium">{term}</bdi>
               {aliases.length > 0 ? (
-                <span className="text-muted-foreground">← {aliases.join(", ")}</span>
+                <span className="text-muted-foreground">
+                  ←{" "}
+                  {aliases.map((alias, index) => (
+                    <Fragment key={alias}>
+                      {index > 0 ? ", " : null}
+                      <bdi>{alias}</bdi>
+                    </Fragment>
+                  ))}
+                </span>
               ) : null}
               {aliasDraft?.term === term ? (
                 <Input
                   autoFocus
+                  dir="auto"
                   value={aliasDraft.value}
                   maxLength={50}
                   aria-label={gt`Alias for ${{ term }}`}
