@@ -23124,5 +23124,10 @@
   "9d2d5e02d7749148": "Stop",
   "2bc7ed2bb8f3c803": "The owner sees your name and decides whether you can only watch or also take part.",
   "f33fe215ffde156c": "You can watch this thread. The owner has not let you send messages.",
-  "a1a69764bfe7768f": "Messages go straight to the agent"
+  "a1a69764bfe7768f": "Messages go straight to the agent",
+  "20fef5bb07ea591b": "The agent asks for approval",
+  "8b17add48e05904e": "The agent asks for approval",
+  "7800498c2a9d0972": "Only the owner can answer this request.",
+  "8938d69d147dbe3f": "Decline",
+  "f26a0fc98ac9d7e7": "Approve"
 }

@@ -6,6 +6,7 @@ import {
   GUEST_SHARE_PARAM,
   GuestMessageId,
   type GuestRedeemRequest,
+  type GuestRespondRequest,
   type GuestStopRequest,
   type GuestShareView,
   type GuestThreadModel,
@@ -54,6 +55,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import type { TimelineRow } from "../chat/timelineRowContext";
 import { GuestHtmlRender } from "./GuestHtmlRender";
+import { GuestPendingRequests } from "./GuestPendingRequests";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -161,8 +163,12 @@ async function fetchGuestHistoryPage(
 
 /** Resolves to null on success, or to a message the guest can read. */
 async function postGuest(
-  path: "redeem" | `${"messages" | "stop"}?${string}`,
-  body: typeof GuestRedeemRequest.Encoded | typeof GuestStopRequest.Encoded | FormData,
+  path: "redeem" | `${"messages" | "stop" | "respond"}?${string}`,
+  body:
+    | typeof GuestRedeemRequest.Encoded
+    | typeof GuestStopRequest.Encoded
+    | typeof GuestRespondRequest.Encoded
+    | FormData,
 ): Promise<string | null> {
   try {
     const response = await fetch(
@@ -187,7 +193,7 @@ async function postGuest(
 }
 
 /** A guest route for the share the page shows. */
-const guestPath = <Route extends "messages" | "stop">(route: Route, shareId: string) =>
+const guestPath = <Route extends "messages" | "stop" | "respond">(route: Route, shareId: string) =>
   `${route}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}` as const;
 
 const STATUS_LABEL: Record<ThreadGuestMessageStatus, string | Msg> = {
@@ -507,6 +513,12 @@ function GuestThread({
         >
           {({ scrollToEnd }) => (
             <div className={cn(LANE, "flex shrink-0 flex-col gap-2 pb-4")}>
+              {access === "full" ? (
+                <GuestPendingRequests
+                  projection={projection}
+                  respond={(body) => postGuest(guestPath("respond", shareId), { shareId, ...body })}
+                />
+              ) : null}
               {access === "view" ? (
                 <p className="rounded-2xl border border-border px-4 py-3 text-center text-xs text-muted-foreground">
                   <T>You can watch this thread. The owner has not let you send messages.</T>
