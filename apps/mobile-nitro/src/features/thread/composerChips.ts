@@ -1,4 +1,7 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  type ComposerModelMentionOccurrence,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { ComposerContextRecord } from "@t3tools/contracts";
 import {
@@ -150,6 +153,8 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
+  /** The previous result's `model:` chips, kept the same way. */
+  readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -161,6 +166,7 @@ export interface ComposerChipInputs {
 export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
+  readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
@@ -192,7 +198,10 @@ export function composerChips(input: ComposerChipInputs): {
   const models = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      /\s/u.test(text[mention.end] ?? "") &&
+      (/\s/u.test(text[mention.end] ?? "") ||
+        input.previousModels.some(
+          (shown) => shown.start === mention.start && shown.source === mention.source,
+        )) &&
       !overlaps(mention, taken),
   );
   const chip = (
@@ -258,5 +267,5 @@ export function composerChips(input: ComposerChipInputs): {
       chip(citation, assistantCitationLabel(citation.citation), PRESENTATIONS.citation),
     ),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens };
+  return { chips, inlineTokens, models };
 }
