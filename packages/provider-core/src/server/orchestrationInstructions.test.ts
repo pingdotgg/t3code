@@ -126,3 +126,9 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 });
+
+describe("T3 orchestration instructions", () => {
+  it("let a user continue a finished delegated reviewer they explicitly ask to keep", () => {
+    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "never a `t3_thread_send`");
+  });
+});
