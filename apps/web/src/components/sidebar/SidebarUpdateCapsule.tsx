@@ -149,9 +149,17 @@ export function SidebarUpdateCapsule({
           className={cn(
             "pointer-events-none relative hidden min-w-0 flex-1 truncate pl-3 text-xs transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none",
             expandedControlClassName,
+            view.machineProgress && "pl-2",
           )}
         >
-          <span className={cn(view.tone === "failed" && "text-destructive")}>{view.label}</span>
+          {view.machineProgress ? (
+            <span className="flex flex-col leading-none tabular-nums">
+              <span className="truncate">{view.machineProgress.unit}</span>
+              <span>{view.machineProgress.count}</span>
+            </span>
+          ) : (
+            <span className={cn(view.tone === "failed" && "text-destructive")}>{view.label}</span>
+          )}
           {view.slow ? (
             <span className="text-warning tabular-nums"> {view.slow.elapsed}</span>
           ) : null}
