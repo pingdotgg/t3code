@@ -19,6 +19,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -30,6 +31,7 @@ import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
+import * as ThreadViewers from "../ThreadViewers.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
@@ -130,16 +132,33 @@ const run = Effect.fn("Story.run")(function* (
   );
   const sql = Context.get(runtime, SqlClient.SqlClient);
   const previewActivity = Context.get(runtime, PreviewAgentActivity.PreviewAgentActivity);
+  const threadViewers = Context.get(runtime, ThreadViewers.ThreadViewers);
+  const storyScope = yield* Scope.Scope;
+  const viewed = new Set<ThreadId>();
+  // Stories watch every thread they create or inspect on a TestClock; unviewed snapshots
+  // otherwise wait out a hold that the clock never ends on its own.
+  const viewThread = (threadId: ThreadId) => {
+    if (viewed.has(threadId)) return Effect.void;
+    viewed.add(threadId);
+    return threadViewers.view(threadId).pipe(Scope.provide(storyScope));
+  };
 
   const recorded: Array<OrchestrationV2StoredEvent> = [];
   let recordedSignal = Deferred.makeUnsafe<void>();
   yield* eventSink.stream({ afterSequence: 0 }).pipe(
     Stream.runForEach((stored) =>
-      Effect.sync(() => {
-        recorded.push(stored);
-        Deferred.doneUnsafe(recordedSignal, Exit.void);
-        recordedSignal = Deferred.makeUnsafe<void>();
-      }),
+      (stored.event.type === "thread.created"
+        ? viewThread(stored.event.threadId)
+        : Effect.void
+      ).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            recorded.push(stored);
+            Deferred.doneUnsafe(recordedSignal, Exit.void);
+            recordedSignal = Deferred.makeUnsafe<void>();
+          }),
+        ),
+      ),
     ),
     Effect.orDie,
     Effect.forkScoped,
@@ -228,6 +247,7 @@ const run = Effect.fn("Story.run")(function* (
         for (const builder of step.commands) {
           const threadId = resolve(builder.threadId);
           touched.add(threadId);
+          yield* viewThread(threadId);
           const command =
             builder.peerId === undefined
               ? yield* builder.build(commandContext, threadId)
@@ -239,6 +259,7 @@ const run = Effect.fn("Story.run")(function* (
             if (bound !== undefined) {
               aliases.set(bound.alias, bound.threadId);
               touched.add(bound.threadId);
+              yield* viewThread(bound.threadId);
             }
           } else {
             lastOutcome = { _tag: "Rejected", error: result.failure };
@@ -285,6 +306,7 @@ const run = Effect.fn("Story.run")(function* (
       case "Emit": {
         const threadId = resolve(step.event.threadId);
         touched.add(threadId);
+        yield* viewThread(threadId);
         const turn = turns.get(threadId);
         if (turn === undefined) {
           return yield* new StepFailed({ message: `no turn has started on ${threadId}` });
