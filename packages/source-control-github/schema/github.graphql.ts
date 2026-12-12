@@ -224,6 +224,20 @@ export const RepositoryPermission = Schema.Literals(["ADMIN", "MAINTAIN", "MODER
 export type RepositoryPermission = typeof RepositoryPermission.Type
 
 /**
+ * Represents the individual results of a search.
+ *
+ * - `DISCUSSION`: Returns matching discussions in repositories.
+ * - `ISSUE`: Returns results matching issues in repositories.
+ * - `ISSUE_ADVANCED`: Returns results matching issues in repositories.
+ * - `ISSUE_HYBRID`: Returns results matching issues using hybrid (lexical + semantic) search.
+ * - `ISSUE_SEMANTIC`: Returns results matching issues using semantic search.
+ * - `REPOSITORY`: Returns results matching repositories.
+ * - `USER`: Returns results matching users and organizations on GitHub.
+ */
+export const SearchType = Schema.Literals(["DISCUSSION", "ISSUE", "ISSUE_ADVANCED", "ISSUE_HYBRID", "ISSUE_SEMANTIC", "REPOSITORY", "USER"])
+export type SearchType = typeof SearchType.Type
+
+/**
  * The possible commit status states.
  *
  * - `ERROR`: Status is errored.

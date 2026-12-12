@@ -1,22 +1,66 @@
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { HeldIssuePage } from "@t3tools/client-runtime/issue-list";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
+  ISSUE_LIST_RAW_QUERY_MAX_LENGTH,
+  issueRawQuerySortQualifier,
+  stripIssueRawQueryQuotes,
   type EnvironmentId,
   type IssueListInput,
+  type IssueTrackerSummary,
   type ProjectId,
 } from "@t3tools/contracts";
 import type { IssueListTarget } from "@t3tools/client-runtime/state/issues";
 
 import { boundIssueFilterText } from "./issueListPreferences";
 import type { IssuesSearch } from "./IssuesPage";
+import type { GitHubQueryAutocompleteContext } from "./issueRawQuerySyntax";
 
 // The router reads a bare `key=42` as a number.
-const bounded = (value: unknown): string | undefined => {
+const bounded = (value: unknown, max = 200): string | undefined => {
   const text = typeof value === "number" ? String(value) : value;
   const trimmed = typeof text === "string" ? text.trim() : "";
-  return trimmed ? boundIssueFilterText(trimmed) || undefined : undefined;
+  return trimmed ? boundIssueFilterText(trimmed, max).trim() || undefined : undefined;
 };
+
+const GITHUB_QUALIFIER_KEYS =
+  "is|state|type|user|org|repo|archived|author|assignee|mentions|involves|commenter|label|milestone|no|sort|created|updated|closed|comments|interactions|reactions|in|linked|reason";
+
+const GITHUB_QUERY_QUALIFIER = new RegExp(`(?:^|\\s)-?(?:${GITHUB_QUALIFIER_KEYS}):\\S`, "i");
+
+const INCOMPLETE_QUALIFIER = new RegExp(
+  `(?:^|[\\s(])-?(?:${GITHUB_QUALIFIER_KEYS}):(?=[\\s)]|$)`,
+  "i",
+);
+
+/** Whether a search string uses GitHub issue search qualifiers rather than plain keywords. */
+export function looksLikeGitHubIssueQuery(value: string): boolean {
+  return GITHUB_QUERY_QUALIFIER.test(value);
+}
+
+/** Whether a raw GitHub query specifies its own `sort:` qualifier. */
+export function hasExplicitIssueSort(rawQuery: string): boolean {
+  return issueRawQuerySortQualifier(rawQuery) !== null;
+}
+
+/** Whether a draft raw query still contains an unfinished `qualifier:` with no value. */
+export function isIncompleteRawQuery(value: string): boolean {
+  return INCOMPLETE_QUALIFIER.test(stripIssueRawQueryQuotes(value));
+}
+
+/** Drops a remembered host filter when entering raw query mode if that host lacks raw queries. */
+export function rawQueryCompatibleHost(
+  host: string | undefined,
+  trackers: ReadonlyArray<Pick<IssueTrackerSummary, "host" | "capabilities">>,
+): string | undefined {
+  if (!host) return undefined;
+  const normalized = host.toLowerCase();
+  const matching = trackers.filter((tracker) => tracker.host.toLowerCase() === normalized);
+  if (matching.length === 0) return host;
+  return matching.some((tracker) => tracker.capabilities?.rawQuery === true) ? host : undefined;
+}
 
 const labels = (raw: unknown): ReadonlyArray<string> | undefined => {
   const names = (Array.isArray(raw) ? raw : [raw]).flatMap((name) => bounded(name) ?? []);
@@ -43,6 +87,7 @@ export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch 
   hideProjects: projectPairs(raw.hideProjects),
   host: bounded(raw.host),
   q: bounded(raw.q),
+  rawQuery: bounded(raw.rawQuery, ISSUE_LIST_RAW_QUERY_MAX_LENGTH),
   label: labels(raw.label),
   assignee: bounded(raw.assignee),
   order: raw.order === "created" ? "created" : undefined,
@@ -85,6 +130,9 @@ export function issueListTargets(
   hidden: IssuesSearch["hideProjects"],
   input: IssueListInput,
 ): ReadonlyArray<IssueListTarget> {
+  if (input.rawQuery) {
+    return environmentIds.map((environmentId) => ({ environmentId, input }));
+  }
   const keys = issueProjectKeys(hidden);
   return environmentIds.flatMap((environmentId) => {
     const own = projects.filter((project) => project.environmentId === environmentId);
@@ -103,4 +151,125 @@ export function issueListTargets(
       },
     ];
   });
+}
+
+/** The lowercased hosts of the projects' GitHub issues, known without listing them. */
+export function gitHubIssueHosts(
+  projects: ReadonlyArray<Pick<EnvironmentProject, "repositoryIdentity">>,
+): ReadonlySet<string> {
+  return new Set(
+    projects.flatMap((project) =>
+      sourceControlClients
+        .issueBindings(project.repositoryIdentity)
+        .filter((binding) => binding.tracker === "github")
+        .map((binding) => binding.host.toLowerCase()),
+    ),
+  );
+}
+
+/** Collects GitHub repos, owners, users, and labels already known to the page for query autocomplete. */
+export function buildGitHubAutocompleteContext(
+  projects: ReadonlyArray<EnvironmentProject>,
+  held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+): GitHubQueryAutocompleteContext {
+  const repos: string[] = [];
+  const owners: string[] = [];
+  const users: string[] = [];
+  const labels: Array<{ readonly name: string; readonly color: string | null }> = [];
+
+  const pushRepo = (scope: string) => {
+    const trimmed = scope.trim();
+    if (!trimmed.includes("/")) return;
+    repos.push(trimmed);
+    const owner = trimmed.slice(0, trimmed.indexOf("/")).trim();
+    if (owner) owners.push(owner);
+  };
+
+  for (const project of projects) {
+    for (const binding of sourceControlClients.issueBindings(project.repositoryIdentity)) {
+      if (binding.tracker === "github") pushRepo(binding.scope);
+    }
+  }
+
+  for (const page of held.values()) {
+    for (const viewer of Object.values(page.answer.viewers)) {
+      if (viewer) users.push(viewer);
+    }
+    for (const entry of page.entries) {
+      if (String(entry.tracker) !== "github") continue;
+      pushRepo(entry.scope);
+      if (entry.author?.login) users.push(entry.author.login);
+      for (const assignee of entry.assignees) users.push(assignee.login);
+      for (const label of entry.labels) labels.push(label);
+    }
+  }
+
+  return { repos, owners, users, labels };
+}
+
+/** Merges previously seen GitHub autocomplete entries with the current page's so loading stays populated. */
+export function mergeGitHubAutocompleteContext(
+  previous: GitHubQueryAutocompleteContext,
+  current: GitHubQueryAutocompleteContext,
+): GitHubQueryAutocompleteContext {
+  // Runs on every keystroke: without this, the remembered lists would grow each time.
+  const unique = <A>(items: ReadonlyArray<A>, key: (item: A) => string) => {
+    const byKey = new Map<string, A>();
+    for (const item of items) {
+      const id = key(item).trim().toLowerCase();
+      if (!byKey.has(id)) byKey.set(id, item);
+    }
+    return [...byKey.values()];
+  };
+  const name = (value: string) => value;
+  return {
+    repos: unique([...current.repos, ...previous.repos], name),
+    owners: unique([...current.owners, ...previous.owners], name),
+    users: unique([...current.users, ...previous.users], name),
+    labels: unique([...current.labels, ...previous.labels], (label) => label.name),
+  };
+}
+
+/** What the query input shows while the URL catches up with typing. */
+export interface RawQueryDraft {
+  readonly text: string;
+  /** The URL's query once every navigation of this draft has settled. */
+  readonly target: string | undefined;
+  /** Queries the URL may still pass through on its way to `target`. */
+  readonly pending: ReadonlyArray<string | undefined>;
+}
+
+/** Whether the URL's query is one this draft put there, rather than a later navigation's. */
+export function isRawQueryDraftActive(
+  draft: RawQueryDraft | null,
+  current: string | undefined,
+): draft is RawQueryDraft {
+  return draft !== null && (draft.target === current || draft.pending.includes(current));
+}
+
+/** The next draft after typing `text`; `"keep"` leaves the URL heading where it already was. */
+export function nextRawQueryDraft(
+  draft: RawQueryDraft | null,
+  current: string | undefined,
+  text: string,
+  commit: { readonly target: string | undefined } | "keep",
+): RawQueryDraft {
+  const active = isRawQueryDraftActive(draft, current) ? draft : null;
+  const heading = active === null ? current : active.target;
+  const target = commit === "keep" ? heading : commit.target;
+  const passing = [...(active?.pending ?? []), current, heading];
+  return {
+    text,
+    target,
+    pending: current === target ? [] : [...new Set(passing)].filter((query) => query !== target),
+  };
+}
+
+/** Once the URL reaches the target or navigates elsewhere, stale drafts must clear. */
+export function settleRawQueryDraft(
+  draft: RawQueryDraft | null,
+  current: string | undefined,
+): RawQueryDraft | null {
+  if (draft === null || !isRawQueryDraftActive(draft, current)) return null;
+  return draft.pending.length > 0 && draft.target === current ? { ...draft, pending: [] } : draft;
 }

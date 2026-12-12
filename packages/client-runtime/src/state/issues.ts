@@ -11,6 +11,7 @@ import {
   type IssueListEntry,
   type IssueListInput,
   type IssueListResult,
+  type IssueListSort,
   type IssueRef,
   type IssueCandidatesInput,
 } from "@t3tools/contracts";
@@ -124,13 +125,17 @@ export function issueEntryKey(
 export function mergeIssueListPage(
   held: ReadonlyArray<IssueListEntry>,
   page: ReadonlyArray<IssueListEntry>,
+  sort: IssueListSort | "preserve" = "updated",
 ): ReadonlyArray<IssueListEntry> {
   if (held.length === 0) return page;
   if (page.length === 0) return held;
   const byKey = new Map<string, IssueListEntry>();
   for (const entry of held) byKey.set(issueEntryKey(entry), entry);
   for (const entry of page) byKey.set(issueEntryKey(entry), entry);
-  return [...byKey.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const merged = [...byKey.values()];
+  if (sort === "preserve") return merged;
+  const field = sort === "created" ? "createdAt" : "updatedAt";
+  return merged.sort((a, b) => Date.parse(b[field]) - Date.parse(a[field]));
 }
 
 /** Older comments go in front: the detail carries the newest page and pages walk backwards. */

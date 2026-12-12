@@ -54,10 +54,13 @@ export interface SavedViewsKind<Preferences extends Stored, Stored, Encoded> {
 export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
   kind,
   preferences,
+  saveDisabled = false,
   onApply,
 }: {
   kind: SavedViewsKind<Preferences, Stored, Encoded>;
   preferences: Preferences;
+  /** The current state is not complete enough to save; views can still be applied. */
+  saveDisabled?: boolean;
   onApply: (preferences: Preferences) => void;
 }) {
   const gt = useGT();
@@ -187,7 +190,10 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
             </SharedTooltipTrigger>
           ))}
           {views.length > 0 ? <MenuSeparator /> : null}
-          <MenuItem onClick={() => setEditor({ name: messages(kind.suggestedName(preferences)) })}>
+          <MenuItem
+            disabled={saveDisabled}
+            onClick={() => setEditor({ name: messages(kind.suggestedName(preferences)) })}
+          >
             <PlusIcon aria-hidden />
             <T>Save current view…</T>
           </MenuItem>
@@ -195,6 +201,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
             <>
               {modified ? (
                 <MenuItem
+                  disabled={saveDisabled}
                   onClick={() =>
                     persist((current) =>
                       current.map((view) =>

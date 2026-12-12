@@ -104,6 +104,7 @@ export function applyIssueContinuations(
     readonly result: IssueListResult | { readonly failure: string };
     readonly cursors?: IssueListCursors;
   }>,
+  sort: IssueListSort | "preserve" = "updated",
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
   const held = holdIssuePages(answers, pages, list);
   let updated: Map<EnvironmentId, HeldIssuePage> | undefined;
@@ -116,7 +117,7 @@ export function applyIssueContinuations(
       current.nextCursors === page.nextCursors
     ) {
       updated ??= new Map(pages);
-      updated.set(environmentId, continueIssuePage(current, result, cursors));
+      updated.set(environmentId, continueIssuePage(current, result, cursors, sort));
     } else if (
       current?.list === page.list &&
       current.answer !== page.answer &&
@@ -126,7 +127,7 @@ export function applyIssueContinuations(
       // A refresh replaced the first page before "Load more" answered: keep the page under the
       // first page it continued, so `holdIssuePages` reads as deep again under the new one.
       updated ??= new Map(pages);
-      updated.set(environmentId, continueIssuePage(page, result, cursors));
+      updated.set(environmentId, continueIssuePage(page, result, cursors, sort));
     }
   }
   return updated ?? pages;
@@ -136,6 +137,7 @@ export function applyIssueContinuations(
 export async function rereadIssuePage(
   page: HeldIssuePage & { readonly rereading: IssueListResult },
   load: (cursors: IssueListCursors) => Promise<IssueListResult | { readonly failure: string }>,
+  sort: IssueListSort | "preserve" = "updated",
 ): Promise<HeldIssuePage> {
   let next = freshIssuePage(page.rereading, page.list);
   for (;;) {
@@ -145,7 +147,7 @@ export async function rereadIssuePage(
       ),
     );
     if (Object.keys(asked).length === 0) return next;
-    next = continueIssuePage(next, await load(asked), asked);
+    next = continueIssuePage(next, await load(asked), asked, sort);
     if (next.moreFailure !== null) return next;
   }
 }
@@ -163,17 +165,20 @@ export function createIssuePageRereader() {
       cursors: IssueListCursors,
     ) => Promise<IssueListResult | { readonly failure: string }>,
     commit: (environmentId: EnvironmentId, page: HeldIssuePage) => void,
+    sort: IssueListSort | "preserve" = "updated",
   ) => {
     for (const [environmentId, page] of held) {
       const rereading = page.rereading;
       if (rereading === null) latest.delete(environmentId);
       if (rereading === null || latest.get(environmentId) === rereading) continue;
       latest.set(environmentId, rereading);
-      void rereadIssuePage({ ...page, rereading }, (cursors) => load(environmentId, cursors)).then(
-        (next) => {
-          if (latest.get(environmentId) === rereading) commit(environmentId, next);
-        },
-      );
+      void rereadIssuePage(
+        { ...page, rereading },
+        (cursors) => load(environmentId, cursors),
+        sort,
+      ).then((next) => {
+        if (latest.get(environmentId) === rereading) commit(environmentId, next);
+      });
     }
   };
 }
@@ -196,6 +201,7 @@ export function continueIssuePage(
   page: HeldIssuePage,
   next: IssueListResult | { readonly failure: string },
   asked: IssueListCursors = page.nextCursors,
+  sort: IssueListSort | "preserve" = "updated",
 ): HeldIssuePage {
   if ("failure" in next) {
     const failed = Object.fromEntries(Object.keys(asked).map((key) => [key, next.failure]));
@@ -207,7 +213,7 @@ export function continueIssuePage(
   return {
     list: page.list,
     answer: page.answer,
-    entries: mergeIssueListPage(page.entries, next.entries),
+    entries: mergeIssueListPage(page.entries, next.entries, sort),
     errors: [...page.answer.errors, ...moreErrors.flatMap((more) => more.errors)],
     moreErrors,
     nextCursors: {
@@ -239,7 +245,7 @@ export function groupIssues(
   held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
   query: string,
   projects: ReadonlyArray<EnvironmentProject>,
-  sort: IssueListSort = "updated",
+  sort: IssueListSort | "preserve" = "updated",
 ) {
   const byTracker = new Map<
     string,
@@ -256,9 +262,25 @@ export function groupIssues(
   for (const [environmentId, page] of held) {
     for (const tracker of page.answer.trackers) {
       const key = issueTrackerKey(tracker);
-      if (!byTracker.has(key)) byTracker.set(key, { tracker, rows: [], errors: [], more: [] });
+      if (!byTracker.has(key)) {
+        byTracker.set(key, { tracker, rows: [], errors: [], more: [] });
+      } else {
+        const group = byTracker.get(key)!;
+        if (!group.tracker.configured && tracker.configured) {
+          group.tracker = tracker;
+        } else if (
+          group.tracker.capabilities?.rawQuery !== true &&
+          tracker.capabilities?.rawQuery === true
+        ) {
+          group.tracker = { ...group.tracker, capabilities: tracker.capabilities };
+        }
+        // Multiple environments merge deduplicated rows, so a single server's totalCount no longer matches.
+        if (group.tracker.totalCount !== undefined) {
+          const { totalCount: _dropped, ...rest } = group.tracker;
+          group.tracker = rest;
+        }
+      }
       const group = byTracker.get(key)!;
-      if (!group.tracker.configured && tracker.configured) group.tracker = tracker;
       if (Object.keys(page.nextCursors).some((c) => c.startsWith(`${tracker.host} `)))
         group.more.push(environmentId);
     }
@@ -299,7 +321,9 @@ export function groupIssues(
       group.errors.push({ ...error, environmentId });
     }
   }
-  for (const group of byTracker.values()) group.rows.sort(issueOrder(sort));
+  if (sort !== "preserve") {
+    for (const group of byTracker.values()) group.rows.sort(issueOrder(sort));
+  }
   return [...byTracker.values()].sort((a, b) =>
     issueTrackerKey(a.tracker).localeCompare(issueTrackerKey(b.tracker)),
   );

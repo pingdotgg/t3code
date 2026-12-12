@@ -254,4 +254,61 @@ describe("groupIssues", () => {
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
+  it("preserves tracker order and totalCount for one environment, and interleaves across environments", () => {
+    const github = (overrides: Partial<IssueTrackerSummary> = {}): IssueTrackerSummary =>
+      ({
+        tracker: "github",
+        host: "github.com",
+        projectCount: 2,
+        totalCount: 15,
+        capabilities: { search: true, rawQuery: true },
+        configured: true,
+        detail: null,
+        ...overrides,
+      }) as IssueTrackerSummary;
+    const first = hold(
+      answer({
+        trackers: [github()],
+        entries: [
+          entry({ key: "9", scope: "octocat/widgets", updatedAt: "2026-10-01T00:00:00.000Z" }),
+        ],
+        nextCursors: { "github.com *": "c2" },
+      }),
+    );
+    const continued = continueIssuePage(
+      first,
+      answer({
+        entries: [
+          entry({ key: "4", scope: "octocat/tools", updatedAt: "2026-10-05T00:00:00.000Z" }),
+        ],
+      }),
+      { "github.com *": "c2" },
+      "preserve",
+    );
+    const [single] = groupIssues(new Map([[environmentId, continued]]), "", [], "preserve");
+    expect(single!.tracker.totalCount).toBe(15);
+    expect(single!.rows.map((row) => row.key)).toEqual(["9", "4"]);
+
+    // Two environments: interleave by updated, drop single-server totalCount, and keep rawQuery even
+    // if an older server without that capability answers first.
+    const olderServer = answer({
+      trackers: [github({ capabilities: { search: true } as never, totalCount: undefined })],
+      entries: [entry({ key: "1", scope: "octocat/old", updatedAt: "2026-01-10T00:00:00.000Z" })],
+    });
+    const newerServer = answer({
+      trackers: [github({ totalCount: 12 })],
+      entries: [entry({ key: "2", scope: "octocat/new", updatedAt: "2026-09-10T00:00:00.000Z" })],
+    });
+    const merged = holdIssuePages(
+      [
+        [environmentId, olderServer],
+        ["env-2" as EnvironmentId, newerServer],
+      ],
+      new Map(),
+    );
+    const [multi] = groupIssues(merged, "", [], "updated");
+    expect(multi!.tracker.capabilities?.rawQuery).toBe(true);
+    expect(multi!.tracker.totalCount).toBeUndefined();
+    expect(multi!.rows.map((row) => row.key)).toEqual(["2", "1"]);
+  });
 });

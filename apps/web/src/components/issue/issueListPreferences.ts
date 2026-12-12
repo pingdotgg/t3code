@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
+  ISSUE_LIST_RAW_QUERY_MAX_LENGTH,
   IssueInvolvement,
   IssueListState,
   ProjectId,
@@ -21,6 +22,8 @@ export interface IssueListPreferences {
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
   readonly q?: string | undefined;
+  /** Raw tracker search query run across the host (e.g. GitHub `user:@me archived:false`). */
+  readonly rawQuery?: string | undefined;
   /** `label`, `assignee` and `order` for the same reason: the pull-request page has `labels` and `sort`. */
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
@@ -37,14 +40,15 @@ const STORAGE_KEY = "t3.issues.preferences";
 const TEXT_MAX = 200;
 const LABELS_MAX = 20;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
+const BoundedRawQuery = Schema.String.check(Schema.isMaxLength(ISSUE_LIST_RAW_QUERY_MAX_LENGTH));
 const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-export function boundIssueFilterText(value: string): string {
-  if (value.length <= TEXT_MAX) return value;
+export function boundIssueFilterText(value: string, max = TEXT_MAX): string {
+  if (value.length <= max) return value;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let end = 0;
   for (const { index, segment } of filterTextGraphemes.segment(value)) {
-    if (index + segment.length > TEXT_MAX) break;
+    if (index + segment.length > max) break;
     end = index + segment.length;
   }
   return value.slice(0, end);
@@ -59,6 +63,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
   ),
   host: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
+  rawQuery: Schema.optional(BoundedRawQuery),
   label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
@@ -78,15 +83,20 @@ export function issueListPreferences(search: {
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
   readonly q?: string | undefined;
+  readonly rawQuery?: string | undefined;
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
 }): IssueListPreferences {
   const host = search.host ? boundIssueFilterText(search.host) : "";
   const q = search.q ? boundIssueFilterText(search.q) : "";
+  const rawQueryTrimmed = search.rawQuery?.trim();
+  const rawQuery = rawQueryTrimmed
+    ? boundIssueFilterText(rawQueryTrimmed, ISSUE_LIST_RAW_QUERY_MAX_LENGTH).trim()
+    : "";
   const label = search.label
     ?.slice(0, LABELS_MAX)
-    .map(boundIssueFilterText)
+    .map((entry) => boundIssueFilterText(entry))
     .filter((entry) => entry.length > 0);
   const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
   return {
@@ -97,6 +107,7 @@ export function issueListPreferences(search: {
       : {}),
     ...(host ? { host } : {}),
     ...(q ? { q } : {}),
+    ...(rawQuery ? { rawQuery } : {}),
     ...(label?.length ? { label } : {}),
     ...(assignee ? { assignee } : {}),
     ...(search.order ? { order: search.order } : {}),

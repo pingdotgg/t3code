@@ -568,7 +568,7 @@ describe("GitHubIssueTracker", () => {
               }
             : operation === "IssueDetail"
               ? detail
-              : { data: { search: { pageInfo: page, nodes: [] } } };
+              : { data: { search: { issueCount: 0, pageInfo: page, nodes: [] } } };
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -623,10 +623,200 @@ describe("GitHubIssueTracker", () => {
           limit: 10,
         })
         .pipe(Effect.exit);
-      expect(seen[0]).toMatchObject({
-        q: 'is:issue repo:acme/web is:open label:"needs \\"repro\\"" assignee:"theo" sort:created-desc',
-      });
+      yield* api.searchIssues!({
+        cwd: "/w",
+        host: "github.com",
+        rawQuery: "org:acme archived:false",
+        sort: "created",
+        limit: 25,
+      }).pipe(Effect.exit);
+      yield* api.searchIssues!({
+        cwd: "/w",
+        host: "github.com",
+        rawQuery: "is:issue org:acme sort:comments-desc",
+        sort: "updated",
+        limit: 25,
+      }).pipe(Effect.exit);
+      for (const rawQuery of [
+        "is:open (repo:acme/web OR repo:acme/api)",
+        "org:acme OR (org:globex sort:created-asc)",
+        'useState() "this OR (that)" org:acme org:globex',
+      ]) {
+        yield* api.searchIssues!({
+          cwd: "/w",
+          host: "github.com",
+          rawQuery,
+          sort: "updated",
+          limit: 25,
+        }).pipe(Effect.exit);
+      }
+      expect(seen).toEqual([
+        expect.objectContaining({
+          q: 'is:issue repo:acme/web is:open label:"needs \\"repro\\"" assignee:"theo" sort:created-desc',
+        }),
+        expect.objectContaining({ q: "is:issue org:acme archived:false sort:created-desc" }),
+        expect.objectContaining({ q: "is:issue org:acme sort:comments-desc", type: "ISSUE" }),
+        // Plain search answers nothing for `OR` and groups; parentheses in text are not a group.
+        expect.objectContaining({
+          q: "is:issue is:open (repo:acme/web OR repo:acme/api) sort:updated-desc",
+          type: "ISSUE_ADVANCED",
+        }),
+        expect.objectContaining({
+          q: "is:issue (org:acme OR (org:globex sort:created-asc))",
+          type: "ISSUE_ADVANCED",
+        }),
+        expect.objectContaining({
+          q: 'is:issue useState() "this OR (that)" org:acme org:globex sort:updated-desc',
+          type: "ISSUE",
+        }),
+      ]);
     }),
+  );
+
+  it.effect("keeps prose parentheses and quoted qualifiers on plain issue search", () =>
+    Effect.gen(function* () {
+      const seen: unknown[] = [];
+      const api = yield* tracker((variables) => seen.push(variables));
+      const cases = [
+        ["fix (typo repo:acme/web", "ISSUE"],
+        ["fix typo) repo:acme/web", "ISSUE"],
+        ["fix (typo) repo:acme/web repo:acme/api", "ISSUE"],
+        ["fix (see https://example.com) org:acme", "ISSUE"],
+        ["fix (a -> b) (TypeError: x) org:acme", "ISSUE"],
+        ['fix "(a OR b)" org:acme', "ISSUE"],
+        ['"foo is:issue bar"', "ISSUE"],
+        ['"foo is:pr bar"', "ISSUE"],
+        ['label:"needs  review" org:acme', "ISSUE"],
+        ["org:acme -is:pr", "ISSUE"],
+        ["(label:bug)", "ISSUE_ADVANCED"],
+        ["(((((label:bug)))))", "ISSUE_ADVANCED"],
+        ["repo:acme/web AND (((((label:bug)))))", "ISSUE_ADVANCED"],
+        ["repo:acme/web AND (label:bug OR is:issue state:closed)", "ISSUE_ADVANCED"],
+        ['(label:"needs repro")', "ISSUE_ADVANCED"],
+        ['(label:"a) OR (b")', "ISSUE_ADVANCED"],
+        ["(fix NOT typo)", "ISSUE_ADVANCED"],
+        ["(fix -typo)", "ISSUE_ADVANCED"],
+        ["(a) OR (b)", "ISSUE_ADVANCED", "((a) OR (b))"],
+        ["fix -(typo)", "ISSUE_ADVANCED"],
+        ["fix -(is:pr)", "ISSUE_ADVANCED"],
+      ] as const;
+      for (const [rawQuery] of cases) {
+        yield* api.searchIssues!({
+          cwd: "/w",
+          host: "github.com",
+          rawQuery,
+          sort: "updated",
+          limit: 25,
+        }).pipe(Effect.exit);
+      }
+      expect(seen).toEqual(
+        cases.map(([rawQuery, type, sent = rawQuery]) =>
+          expect.objectContaining({
+            q: `is:issue ${sent} sort:updated-desc`,
+            type,
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("rejects raw queries that ask for pull requests", () =>
+    Effect.gen(function* () {
+      const seen: unknown[] = [];
+      const api = yield* tracker((variables) => seen.push(variables));
+      for (const rawQuery of [
+        "is:pr org:acme",
+        "org:acme IS:pull-request",
+        "type:pr",
+        "org:acme type:Pull-Request",
+        "org:acme (is:issue OR is:pr)",
+        "label:NOT is:pr",
+      ]) {
+        const error = yield* api.searchIssues!({
+          cwd: "/w",
+          host: "github.com",
+          rawQuery,
+          sort: "updated",
+          limit: 25,
+        }).pipe(Effect.flip);
+        expect(error).toMatchObject({
+          operation: "searchIssues",
+          reason: "failed",
+          detail: "GitHub issue queries only list issues, not pull requests.",
+        });
+      }
+      expect(seen).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "runs cross-repository raw GitHub queries and keeps each issue's scope and total count",
+    () =>
+      Effect.gen(function* () {
+        const http = HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  data: {
+                    search: {
+                      issueCount: 15,
+                      pageInfo: { hasNextPage: true, endCursor: "cursor-2" },
+                      nodes: [
+                        {
+                          __typename: "Issue",
+                          number: 9,
+                          title: "Fix table sorting",
+                          url: "https://github.com/octocat/widgets/issues/9",
+                          state: "OPEN",
+                          stateReason: null,
+                          createdAt: "2026-11-26T10:00:00Z",
+                          updatedAt: "2026-11-29T15:00:00Z",
+                          closedAt: null,
+                          author: {
+                            __typename: "User",
+                            login: "alice",
+                            avatarUrl: "https://avatars/alice",
+                            name: null,
+                          },
+                          repository: { nameWithOwner: "octocat/widgets" },
+                          status: null,
+                          assignees: { nodes: [] },
+                          labels: { nodes: [] },
+                          comments: { totalCount: 1 },
+                        },
+                      ],
+                    },
+                  },
+                }),
+                { headers: { "content-type": "application/json" } },
+              ),
+            ),
+          ),
+        );
+        const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
+        expect(api.capabilities.rawQuery).toBe(true);
+
+        const page = yield* api.searchIssues!({
+          cwd: "/w",
+          host: "github.com",
+          rawQuery: "is:issue state:open archived:false user:octocat sort:updated-desc",
+          sort: "updated",
+          limit: 50,
+        });
+        expect(page.totalCount).toBe(15);
+        expect(page.nextCursor).toBe("cursor-2");
+        expect(page.items).toEqual([
+          expect.objectContaining({
+            scope: "octocat/widgets",
+            key: "9",
+            displayKey: "#9",
+            title: "Fix table sorting",
+            commentCount: 1,
+          }),
+        ]);
+      }),
   );
 
   it.effect("offers YAML issue forms when blank issues are disabled", () =>

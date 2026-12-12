@@ -14,7 +14,11 @@ function issueViewMatches(
   preferences: IssueListPreferences,
 ): boolean {
   const key = (value: IssueListPreferences) => {
-    const normalized = issueListPreferences(value);
+    const all = issueListPreferences(value);
+    // A query view ignores the workspace filters, which stay put beneath it.
+    const normalized: Partial<IssueListPreferences> = all.rawQuery
+      ? { rawQuery: all.rawQuery, host: all.host, order: all.order }
+      : all;
     return JSON.stringify({
       ...normalized,
       label: normalized.label?.toSorted(),
@@ -32,8 +36,17 @@ export const ISSUE_SAVED_VIEWS = {
   empty: [],
   list: "issue",
   placeholder: msg("Issues Assigned to Me"),
-  suggestedName: (preferences) =>
-    preferences.who === "assigned" ? msg("Issues Assigned to Me") : "",
+  suggestedName: (preferences) => {
+    const rawQuery = preferences.rawQuery?.toLowerCase();
+    if (rawQuery) {
+      if (/(?:^|\s)user:@me(?=\s|$)/.test(rawQuery)) return msg("My repositories");
+      if (/(?:^|\s)assignee:@me(?=\s|$)/.test(rawQuery)) return msg("Issues Assigned to Me");
+      if (/(?:^|\s)author:@me(?=\s|$)/.test(rawQuery)) return msg("Issues Created by Me");
+      if (/(?:^|\s)mentions:@me(?=\s|$)/.test(rawQuery)) return msg("Issues Mentioning Me");
+      return "";
+    }
+    return preferences.who === "assigned" ? msg("Issues Assigned to Me") : "";
+  },
   normalize: issueListPreferences,
   matches: issueViewMatches,
 } as const satisfies SavedViewsKind<

@@ -12,16 +12,17 @@ import {
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
-import type {
-  EnvironmentId,
-  IssueInvolvement,
-  IssueListCursors,
-  IssueListInput,
-  IssueListSort,
-  IssueListState,
-  IssueTrackerKind,
-  IssueTrackerSummary,
-  ProjectId,
+import {
+  issueRawQueryListSort,
+  type EnvironmentId,
+  type IssueInvolvement,
+  type IssueListCursors,
+  type IssueListInput,
+  type IssueListSort,
+  type IssueListState,
+  type IssueTrackerKind,
+  type IssueTrackerSummary,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -73,7 +74,28 @@ import {
 import { m, type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
-import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
+import {
+  IssueQueryMenu,
+  IssueRawQueryInput,
+  type GitHubIssueQueryPreset,
+} from "./IssueRawQueryControls";
+import {
+  buildGitHubAutocompleteContext,
+  gitHubIssueHosts,
+  hasExplicitIssueSort,
+  isIncompleteRawQuery,
+  isRawQueryDraftActive,
+  issueFilterProjects,
+  issueListTargets,
+  issueProjectKeys,
+  looksLikeGitHubIssueQuery,
+  mergeGitHubAutocompleteContext,
+  nextRawQueryDraft,
+  rawQueryCompatibleHost,
+  settleRawQueryDraft,
+  type RawQueryDraft,
+} from "./issuesSearch.logic";
+import type { GitHubQueryAutocompleteContext } from "./issueRawQuerySyntax";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -158,6 +180,12 @@ const PAGE_SIZE = 50;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
+const EMPTY_AUTOCOMPLETE_CONTEXT: GitHubQueryAutocompleteContext = {
+  repos: [],
+  owners: [],
+  users: [],
+  labels: [],
+};
 
 function getShortcutContext() {
   return {
@@ -223,6 +251,9 @@ export function IssuesPage() {
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
+  const rawQueryEnvironments = capableEnvironments.filter(
+    (environment) => environment.serverConfig?.environment.capabilities.issueRawQuery === true,
+  );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
   const filterProjects = issueFilterProjects(
     projects.filter((project) =>
@@ -232,24 +263,54 @@ export function IssuesPage() {
   );
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
+  const [rawQueryDraft, setRawQueryDraft] = useState<RawQueryDraft | null>(null);
+  const settledDraft = settleRawQueryDraft(rawQueryDraft, search.rawQuery);
+  if (settledDraft !== rawQueryDraft) setRawQueryDraft(settledDraft);
+  const [rawQueryFocus, setRawQueryFocus] = useState<{
+    readonly token: number;
+    readonly caret?: number | undefined;
+  } | null>(null);
+  const [rememberedAutocomplete, setRememberedAutocomplete] =
+    useState<GitHubQueryAutocompleteContext>(EMPTY_AUTOCOMPLETE_CONTEXT);
+  const activeDraft = isRawQueryDraftActive(settledDraft, search.rawQuery)
+    ? settledDraft.text
+    : null;
+  const rawQueryActive = search.rawQuery !== undefined || activeDraft !== null;
+  const displayedRawQuery = activeDraft ?? search.rawQuery ?? "";
+
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
-  const listInput: IssueListInput = {
-    state: search.status,
-    involvement: search.who,
-    limit: PAGE_SIZE,
-    ...(search.host ? { host: search.host } : {}),
-    ...(debouncedQuery ? { query: debouncedQuery } : {}),
-    ...(search.label?.length ? { labels: search.label } : {}),
-    ...(search.assignee ? { assignee: search.assignee } : {}),
-    ...(search.order ? { sort: search.order } : {}),
-  };
+  const debouncedRawQuery = useDebouncedValue(search.rawQuery ?? "", 350);
+  const isRawQueryListing = debouncedRawQuery.length > 0;
+  const listSort = isRawQueryListing
+    ? issueRawQueryListSort(debouncedRawQuery, search.order ?? "updated")
+    : (search.order ?? "updated");
+  const listInput: IssueListInput = isRawQueryListing
+    ? {
+        state: "all",
+        limit: PAGE_SIZE,
+        rawQuery: debouncedRawQuery,
+        ...(search.host ? { host: search.host } : {}),
+        ...(search.order ? { sort: search.order } : {}),
+      }
+    : {
+        state: search.status,
+        involvement: search.who,
+        limit: PAGE_SIZE,
+        ...(search.host ? { host: search.host } : {}),
+        ...(debouncedQuery ? { query: debouncedQuery } : {}),
+        ...(search.label?.length ? { labels: search.label } : {}),
+        ...(search.assignee ? { assignee: search.assignee } : {}),
+        ...(search.order ? { sort: search.order } : {}),
+      };
   const everyProjectHidden =
+    !isRawQueryListing &&
     filterProjects.length > 0 &&
     filterProjects.every((project) => hiddenProjects.has(pullRequestProjectKey(project)));
+  const targetEnvironments = isRawQueryListing ? rawQueryEnvironments : capableEnvironments;
   const targets = everyProjectHidden
     ? []
     : issueListTargets(
-        capableEnvironments.map((e) => e.environmentId),
+        targetEnvironments.map((e) => e.environmentId),
         filterProjects,
         search.hideProjects,
         listInput,
@@ -291,8 +352,11 @@ export function IssuesPage() {
   const [rereadPages] = useState(createIssuePageRereader);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
   useEffect(() => {
-    rereadPages(held, readPage, (environmentId, next) =>
-      setPages((current) => new Map(current).set(environmentId, next)),
+    rereadPages(
+      held,
+      readPage,
+      (environmentId, next) => setPages((current) => new Map(current).set(environmentId, next)),
+      listSort,
     );
   });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
@@ -307,9 +371,13 @@ export function IssuesPage() {
     setLoadingMore(null);
     if (activeListKey.current !== listKey) return;
     setPages((current) =>
-      applyIssueContinuations(current, list.readAnswers(), listKey, [
-        { environmentId, page, result, cursors },
-      ]),
+      applyIssueContinuations(
+        current,
+        list.readAnswers(),
+        listKey,
+        [{ environmentId, page, result, cursors }],
+        listSort,
+      ),
     );
   };
 
@@ -317,34 +385,44 @@ export function IssuesPage() {
   // would be, and each tracker's rows carry on from their own cursors.
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
   const chosenHost = search.host?.toLowerCase();
+  const effectiveHiddenProjects = isRawQueryListing ? EMPTY_SET : hiddenProjects;
   // A server older than `excludeProjectIds` still answers for hidden projects.
   const shown =
-    chosenHost || hiddenProjects.size > 0
+    chosenHost || effectiveHiddenProjects.size > 0
       ? new Map(
           [...held].map(([environmentId, page]) => [
             environmentId,
             {
               ...page,
-              entries: page.entries.filter(
-                (entry) =>
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: entry.projectId }),
-                  ),
-              ),
-              errors: page.errors.filter(
-                (error) =>
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: error.projectId }),
-                  ),
-              ),
+              entries:
+                effectiveHiddenProjects.size === 0
+                  ? page.entries
+                  : page.entries.filter(
+                      (entry) =>
+                        !effectiveHiddenProjects.has(
+                          pullRequestProjectKey({ environmentId, id: entry.projectId }),
+                        ),
+                    ),
+              errors:
+                effectiveHiddenProjects.size === 0
+                  ? page.errors
+                  : page.errors.filter(
+                      (error) =>
+                        !effectiveHiddenProjects.has(
+                          pullRequestProjectKey({ environmentId, id: error.projectId }),
+                        ),
+                    ),
               answer: {
                 ...page.answer,
-                scopes: page.answer.scopes?.filter(
-                  (scope) =>
-                    !hiddenProjects.has(
-                      pullRequestProjectKey({ environmentId, id: scope.projectId }),
-                    ),
-                ),
+                scopes:
+                  effectiveHiddenProjects.size === 0
+                    ? page.answer.scopes
+                    : page.answer.scopes?.filter(
+                        (scope) =>
+                          !effectiveHiddenProjects.has(
+                            pullRequestProjectKey({ environmentId, id: scope.projectId }),
+                          ),
+                      ),
                 trackers: chosenHost
                   ? page.answer.trackers.filter(
                       (tracker) => tracker.host.toLowerCase() === chosenHost,
@@ -355,14 +433,43 @@ export function IssuesPage() {
           ]),
         )
       : held;
-  const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  const allGroups = groupIssues(shown, isRawQueryListing ? "" : debouncedQuery, projects, listSort);
+  const groups = isRawQueryListing
+    ? allGroups.filter((group) => group.tracker.capabilities?.rawQuery === true)
+    : allGroups;
+  const rawQueryEnvIds = new Set(rawQueryEnvironments.map((e) => e.environmentId));
+  // Listings leave hidden projects' trackers out, but a raw query still reaches them.
+  const hiddenGitHubHosts = gitHubIssueHosts(
+    projects.filter(
+      (project) =>
+        rawQueryEnvIds.has(project.environmentId) &&
+        hiddenProjects.has(pullRequestProjectKey(project)),
+    ),
+  );
+  const hasRawQueryTracker =
+    rawQueryActive ||
+    hiddenGitHubHosts.size > 0 ||
+    [...held].some(
+      ([environmentId, page]) =>
+        rawQueryEnvIds.has(environmentId) &&
+        page.answer.trackers.some((tracker) => tracker.capabilities?.rawQuery === true),
+    );
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
   );
 
+  const autocompleteContext = rawQueryActive
+    ? mergeGitHubAutocompleteContext(
+        rememberedAutocomplete,
+        buildGitHubAutocompleteContext(projects, held),
+      )
+    : EMPTY_AUTOCOMPLETE_CONTEXT;
+  const allTrackers = [...held.values()].flatMap((page) => page.answer.trackers);
   const hostOptions = hostOptionsFor(
-    [...held.values()].flatMap((page) => page.answer.trackers),
+    isRawQueryListing
+      ? allTrackers.filter((tracker) => tracker.capabilities?.rawQuery === true)
+      : allTrackers,
     search.host,
     resolve,
   );
@@ -375,6 +482,7 @@ export function IssuesPage() {
       ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
       ...(merged.host ? { host: merged.host } : {}),
       q: merged.q || undefined,
+      ...(merged.rawQuery ? { rawQuery: merged.rawQuery } : {}),
       ...(merged.label?.length ? { label: merged.label } : {}),
       ...(merged.assignee ? { assignee: merged.assignee } : {}),
       ...(merged.order ? { order: merged.order } : {}),
@@ -389,6 +497,64 @@ export function IssuesPage() {
     };
     writeIssueListPreferences(issueListPreferences(next));
     void navigate({ search: next });
+  };
+  const rememberAutocompleteContext = () => {
+    const current = buildGitHubAutocompleteContext(projects, held);
+    setRememberedAutocomplete((previous) => mergeGitHubAutocompleteContext(previous, current));
+  };
+  // The workspace filters stay as they were: a query ignores them, and leaving it restores them.
+  const rawQuerySearchPatch = (rawQuery: string) => ({
+    // Once listings load (or every project is hidden), clear any host not backed by a raw-query
+    // tracker or a hidden GitHub project, including hosts belonging only to hidden non-GitHub projects.
+    host:
+      chosenHost &&
+      (held.size > 0 || everyProjectHidden) &&
+      !hiddenGitHubHosts.has(chosenHost) &&
+      !allTrackers.some(
+        (tracker) =>
+          tracker.host.toLowerCase() === chosenHost && tracker.capabilities?.rawQuery === true,
+      )
+        ? undefined
+        : rawQueryCompatibleHost(search.host, allTrackers),
+    rawQuery,
+  });
+  const trimmedDraft = activeDraft?.trim();
+  const draftUnsavable =
+    trimmedDraft !== undefined &&
+    trimmedDraft !== search.rawQuery &&
+    (trimmedDraft.length === 0 || isIncompleteRawQuery(trimmedDraft));
+  const savedViewPreferences =
+    trimmedDraft === undefined || draftUnsavable
+      ? search
+      : { ...search, ...rawQuerySearchPatch(trimmedDraft) };
+  const draftRawQuery = (text: string, commit: { target: string | undefined } | "keep") =>
+    setRawQueryDraft((draft) => nextRawQueryDraft(draft, search.rawQuery, text, commit));
+  const commitRawQuery = (text: string) => {
+    const target = text.trim();
+    rememberAutocompleteContext();
+    draftRawQuery(text, { target });
+    updateSearch(rawQuerySearchPatch(target));
+  };
+  const focusRawQueryInput = (caret?: number) =>
+    setRawQueryFocus((current) => ({ token: (current?.token ?? 0) + 1, caret }));
+  const selectRawQueryPreset = (preset: GitHubIssueQueryPreset) => {
+    rememberAutocompleteContext();
+    if (preset.editOnly) {
+      draftRawQuery(preset.query, "keep");
+      focusRawQueryInput(preset.caretOffset);
+      return;
+    }
+    setRawQueryDraft(null);
+    updateSearch(rawQuerySearchPatch(preset.query));
+  };
+  const startCustomRawQuery = (starter: string) => {
+    rememberAutocompleteContext();
+    draftRawQuery(starter, "keep");
+    focusRawQueryInput(starter.length);
+  };
+  const exitRawQuery = () => {
+    setRawQueryDraft(null);
+    updateSearch({ rawQuery: undefined });
   };
   const clearedSelection = {
     selectedEnvironmentId: undefined,
@@ -584,6 +750,11 @@ export function IssuesPage() {
       title={gt`Issues unavailable`}
       error={gt`Update this environment's T3 Code server to browse issues.`}
     />
+  ) : isRawQueryListing && rawQueryEnvironments.length === 0 ? (
+    <PullRequestsUnavailableState
+      title={gt`GitHub queries unavailable`}
+      error={gt`Update this environment's T3 Code server to run GitHub queries.`}
+    />
   ) : noneAnswered && list.isPending ? (
     <PullRequestListGhost />
   ) : noneAnswered && list.error ? (
@@ -638,7 +809,8 @@ export function IssuesPage() {
       ) : null}
       {groups.map((group) => {
         const presentation = issueTrackerPresentation(group.tracker.tracker);
-        const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
+        const showScope =
+          isRawQueryListing || new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
         return (
           <section key={issueTrackerKey(group.tracker)} className="flex flex-col gap-1">
             <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
@@ -648,14 +820,23 @@ export function IssuesPage() {
                 {presentation.providerName.toLowerCase() !== group.tracker.host
                   ? `· ${group.tracker.host} `
                   : null}
-                ·{" "}
-                {gt`${plural(
-                  { count: group.tracker.projectCount },
-                  {
-                    one: part`${{ count: group.tracker.projectCount }} project`,
-                    other: part`${{ count: group.tracker.projectCount }} projects`,
-                  },
-                )}`}
+                {isRawQueryListing
+                  ? group.tracker.totalCount !== undefined
+                    ? `· ${gt`${plural(
+                        { count: group.tracker.totalCount },
+                        {
+                          one: part`${{ count: group.tracker.totalCount }} result`,
+                          other: part`${{ count: group.tracker.totalCount }} results`,
+                        },
+                      )}`}`
+                    : null
+                  : `· ${gt`${plural(
+                      { count: group.tracker.projectCount },
+                      {
+                        one: part`${{ count: group.tracker.projectCount }} project`,
+                        other: part`${{ count: group.tracker.projectCount }} projects`,
+                      },
+                    )}`}`}
               </span>
             </h2>
             {!group.tracker.configured ? (
@@ -675,7 +856,7 @@ export function IssuesPage() {
             ))}
             {group.tracker.configured && group.rows.length === 0 && group.errors.length === 0 ? (
               <p className="px-3 text-sm text-muted-foreground">
-                {debouncedQuery ? (
+                {isRawQueryListing || debouncedQuery ? (
                   <T>Nothing matches that.</T>
                 ) : (
                   <T>No issues under these filters.</T>
@@ -778,49 +959,98 @@ export function IssuesPage() {
             <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
-                  <PullRequestSearchInput
-                    value={search.q ?? ""}
-                    label={gt`Search issues`}
-                    placeholder={gt`Search issues`}
-                    busy={
-                      (search.q ?? "") !== debouncedQuery ||
-                      (debouncedQuery.length > 0 && list.isPending)
-                    }
-                    onChange={(q) => updateSearch({ q: q || undefined })}
-                    onSubmit={(q) => updateSearch({ q: q || undefined })}
-                  />
+                  {rawQueryActive ? (
+                    <IssueRawQueryInput
+                      value={displayedRawQuery}
+                      focusRequest={rawQueryFocus}
+                      autocompleteContext={autocompleteContext}
+                      busy={
+                        (search.rawQuery ?? "") !== debouncedRawQuery ||
+                        (isRawQueryListing && list.isPending)
+                      }
+                      onChange={(next) => {
+                        const trimmed = next.trim();
+                        if (trimmed.length === 0) {
+                          draftRawQuery("", { target: undefined });
+                          updateSearch({ rawQuery: undefined });
+                        } else if (isIncompleteRawQuery(trimmed)) {
+                          draftRawQuery(next, "keep");
+                        } else {
+                          commitRawQuery(next);
+                        }
+                      }}
+                      onSubmit={(next) => {
+                        if (next.trim().length > 0) commitRawQuery(next);
+                        else exitRawQuery();
+                      }}
+                      onBlur={() => {
+                        if (displayedRawQuery.trim().length === 0) setRawQueryDraft(null);
+                      }}
+                      onExit={exitRawQuery}
+                    />
+                  ) : (
+                    <PullRequestSearchInput
+                      value={search.q ?? ""}
+                      label={gt`Search issues`}
+                      placeholder={gt`Search issues`}
+                      busy={
+                        (search.q ?? "") !== debouncedQuery ||
+                        (debouncedQuery.length > 0 && list.isPending)
+                      }
+                      onChange={(q) => updateSearch({ q: q || undefined })}
+                      onSubmit={(q) => updateSearch({ q: q || undefined })}
+                    />
+                  )}
                 </div>
-                <PullRequestCompactFilterMenu
-                  label={gt`Sort issues`}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
-                    updateSearch({ order: order === "created" ? "created" : undefined })
-                  }
-                />
-                <IssueFiltersMenu
-                  state={search.status}
-                  stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
-                  onState={(status) => updateSearch({ status })}
-                  involvement={search.who}
-                  involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
-                  onInvolvement={(who) => updateSearch({ who })}
-                  scopes={filterScopes}
-                  labels={search.label ?? []}
-                  onLabels={(label) => updateSearch({ label })}
-                  assignee={search.assignee}
-                  onAssignee={(assignee) => updateSearch({ assignee })}
-                  projects={filterProjects}
-                  hiddenProjects={hiddenProjects}
-                  onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
-                />
+                {hasRawQueryTracker ? (
+                  <IssueQueryMenu
+                    active={rawQueryActive}
+                    onSelectPreset={selectRawQueryPreset}
+                    onCustomQuery={startCustomRawQuery}
+                    onExit={exitRawQuery}
+                  />
+                ) : null}
+                {!rawQueryActive || !hasExplicitIssueSort(displayedRawQuery) ? (
+                  <PullRequestCompactFilterMenu
+                    label={gt`Sort issues`}
+                    triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                    triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
+                    outlined
+                    value={search.order ?? "updated"}
+                    options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                    onChange={(order) =>
+                      updateSearch({ order: order === "created" ? "created" : undefined })
+                    }
+                  />
+                ) : null}
+                {!rawQueryActive ? (
+                  <IssueFiltersMenu
+                    state={search.status}
+                    stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
+                    onState={(status) => updateSearch({ status })}
+                    involvement={search.who}
+                    involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
+                    onInvolvement={(who) => updateSearch({ who })}
+                    scopes={filterScopes}
+                    labels={search.label ?? []}
+                    onLabels={(label) => updateSearch({ label })}
+                    assignee={search.assignee}
+                    onAssignee={(assignee) => updateSearch({ assignee })}
+                    projects={filterProjects}
+                    hiddenProjects={hiddenProjects}
+                    onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
+                  />
+                ) : null}
                 <SavedViewsMenu
                   kind={ISSUE_SAVED_VIEWS}
-                  preferences={search}
-                  onApply={(view) =>
+                  preferences={savedViewPreferences}
+                  saveDisabled={draftUnsavable}
+                  onApply={(view) => {
+                    setRawQueryDraft(null);
+                    if (view.rawQuery) {
+                      updateSearch({ rawQuery: view.rawQuery, host: view.host, order: view.order });
+                      return;
+                    }
                     // Explicit clears replace the old list scope; the selected issue stays open.
                     updateSearch({
                       who: view.who,
@@ -828,11 +1058,12 @@ export function IssuesPage() {
                       hideProjects: view.hideProjects,
                       host: view.host,
                       q: view.q,
+                      rawQuery: view.rawQuery,
                       label: view.label,
                       assignee: view.assignee,
                       order: view.order,
-                    })
-                  }
+                    });
+                  }}
                 />
                 {hostOptions.length > 1 ? (
                   <FilterMenu
@@ -852,6 +1083,40 @@ export function IssuesPage() {
                   <RefreshIcon size="md" refreshing={list.isPending} />
                 </Button>
               </div>
+              {rawQueryActive ? (
+                <p className="px-1 text-xs text-muted-foreground">
+                  <T>
+                    GitHub search across all accessible repositories: supports{" "}
+                    <code className="font-mono text-foreground/80">user:</code>,{" "}
+                    <code className="font-mono text-foreground/80">org:</code>,{" "}
+                    <code className="font-mono text-foreground/80">repo:</code>,{" "}
+                    <code className="font-mono text-foreground/80">archived:false</code>,{" "}
+                    <code className="font-mono text-foreground/80">label:</code>, and{" "}
+                    <code className="font-mono text-foreground/80">sort:</code>.
+                  </T>
+                </p>
+              ) : hasRawQueryTracker && search.q && looksLikeGitHubIssueQuery(search.q) ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                  <span>
+                    <T>
+                      Search across all GitHub repositories with this query instead of workspace
+                      projects.
+                    </T>
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => {
+                      const nextRawQuery = (search.q ?? "").trim();
+                      rememberAutocompleteContext();
+                      setRawQueryDraft(null);
+                      updateSearch({ ...rawQuerySearchPatch(nextRawQuery), q: undefined });
+                    }}
+                  >
+                    <T>Run as GitHub query</T>
+                  </Button>
+                </div>
+              ) : null}
               {listBody}
             </WorkspacePageContainer>
           </div>

@@ -120,11 +120,14 @@ function toIssueState(
 type IssueStatusRead = NonNullable<Issues.IssueStatuses.Result["repository"]>;
 
 function toSummary(
-  raw: Omit<Issues.IssueSearchSearchNodesIssue, "__typename"> & {
+  raw: Omit<Issues.IssueSearchSearchNodesIssue, "__typename" | "repository"> & {
+    readonly repository?: { readonly nameWithOwner: string } | null;
     readonly status?: Issues.PlanningStatusFields | null;
   },
 ): TrackerIssueSummary {
+  const scope = trimmed(raw.repository?.nameWithOwner);
   return {
+    ...(scope === null ? {} : { scope }),
     key: String(raw.number),
     displayKey: `#${raw.number}`,
     title: raw.title,
@@ -360,6 +363,7 @@ export function toIssueSearch({
       node !== null && node.__typename === "Issue" ? [toSummary(node)] : [],
     ),
     nextCursor: search.pageInfo.hasNextPage ? search.pageInfo.endCursor : null,
+    totalCount: Math.max(0, search.issueCount),
   };
 }
 

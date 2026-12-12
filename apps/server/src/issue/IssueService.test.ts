@@ -201,6 +201,68 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
+  it.effect("lets a user, never an agent, write to an issue a raw query found elsewhere", () =>
+    Effect.gen(function* () {
+      const writes: string[] = [];
+      const record =
+        (operation: string) => (input: { readonly scope: string; readonly key: string }) =>
+          Effect.sync(() => {
+            writes.push(`${operation} ${input.scope}#${input.key}`);
+          });
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            capabilities: { ...fakeTracker().capabilities, rawQuery: true, reactions: true },
+            comment: record("comment"),
+            update: record("update"),
+            setState: record("setState"),
+            setReaction: record("react"),
+          }),
+        ],
+      });
+      const external = {
+        projectId: "web" as ProjectId,
+        tracker: GITHUB,
+        scope: "other/backend",
+        key: "7",
+      };
+      const writeAll = (actor?: IssueService.IssueActor) =>
+        Effect.forEach(
+          [
+            service.comment({ ...external, body: "hi" }, actor),
+            service.update({ ...external, title: "New" }, actor),
+            service.setState({ ...external, state: "closed" }, actor),
+            service.react({ ...external, content: "heart", reacted: true }, actor),
+          ],
+          (write) => Effect.result(write),
+        );
+
+      for (const actor of [undefined, "agent"] as const) {
+        expect((yield* service.detail(external, actor)).writable).toBe(false);
+        for (const refused of yield* writeAll(actor)) {
+          expect(refused).toMatchObject({ _tag: "Failure", failure: { reason: "read-only" } });
+        }
+      }
+      expect(writes).toEqual([]);
+
+      // The detail an agent just read is shared; its read-only mark is not.
+      expect((yield* service.detail(external, "user")).writable).toBe(true);
+      yield* writeAll("user");
+      expect(writes).toEqual(
+        ["comment", "update", "setState", "react"].map((write) => `${write} other/backend#7`),
+      );
+      expect((yield* service.detail(external)).writable).toBe(false);
+
+      // Filing a new issue stays within the project's own repositories.
+      const { key: _key, ...scope } = external;
+      expect(
+        yield* service
+          .create({ ...scope, title: "New", body: "", labels: [], assignees: [] })
+          .pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure", failure: { reason: "read-only" } });
+    }),
+  );
   it.effect("reads another repository on the same host but refuses to write to it", () =>
     Effect.gen(function* () {
       const writes: string[] = [];
@@ -230,6 +292,9 @@ describe("IssueService", () => {
         failure: { _tag: "IssueOperationError", reason: "read-only" },
       });
       expect(writes).toEqual(["acme/web#1"]);
+
+      // A user's reach is the same on a tracker whose listings never leave the project's scopes.
+      expect((yield* service.detail(external, "user")).writable).toBe(false);
 
       // A link's port picks the server: the project bound with it, not a default-port namesake.
       const ported = yield* makeService({
@@ -787,5 +852,130 @@ describe("IssueService with a standalone tracker", () => {
         operation: "listProjects",
       });
     }),
+  );
+  it.effect(
+    "runs cross-repo rawQuery per supporting host, maps local vs external repos, and pages continuations",
+    () =>
+      Effect.gen(function* () {
+        const seenSearches: Array<{ host: string; cursor: string | undefined }> = [];
+        let failContinuation = true;
+        const githubTracker = fakeTracker({
+          capabilities: { ...fakeTracker().capabilities, rawQuery: true },
+          searchIssues: (input) =>
+            Effect.gen(function* () {
+              seenSearches.push({ host: input.host, cursor: input.cursor });
+              if (input.host === "ghe.example.com") {
+                return {
+                  totalCount: 4,
+                  nextCursor: null,
+                  items: [
+                    {
+                      ...issue("12", "2026-07-04T00:00:00Z"),
+                      scope: "corp/internal",
+                      url: "https://ghe.example.com/corp/internal/issues/12",
+                    },
+                  ],
+                };
+              }
+              if (input.cursor === "cursor-next" && failContinuation) {
+                failContinuation = false;
+                return yield* new IssueTrackerError({
+                  tracker: GITHUB,
+                  operation: "searchIssues",
+                  reason: "failed",
+                  detail: "try again",
+                });
+              }
+              if (input.cursor === "cursor-next") {
+                return {
+                  totalCount: 15,
+                  nextCursor: null,
+                  items: [
+                    {
+                      ...issue("2", "2026-07-01T00:00:00Z"),
+                      scope: "octocat/widgets",
+                      url: "https://github.com/octocat/widgets/issues/2",
+                    },
+                  ],
+                };
+              }
+              return {
+                totalCount: 15,
+                nextCursor: "cursor-next",
+                items: [
+                  {
+                    ...issue("9", "2026-07-02T00:00:00Z"),
+                    scope: "octocat/widgets",
+                    url: "https://github.com/octocat/widgets/issues/9",
+                  },
+                  {
+                    ...issue("4", "2026-07-05T00:00:00Z"),
+                    scope: "acme/web",
+                    url: "https://github.com/acme/web/issues/4",
+                  },
+                  // Missing scope must be dropped rather than falling back to the lending project.
+                  issue("99", "2026-07-06T00:00:00Z"),
+                ],
+              };
+            }),
+        });
+        const service = yield* makeService({
+          projects: [
+            project({ id: "web", repository: "acme/web" }),
+            project({ id: "api", repository: "acme/api" }),
+            project({ id: "corp", repository: "corp/app", host: "ghe.example.com" }),
+          ],
+          bindings: { web: { tracker: LINEAR, scope: "ENG" } },
+          trackers: [githubTracker, fakeStandaloneTracker()],
+        });
+
+        const result = yield* service.list({
+          state: "all",
+          excludeProjectIds: ["web" as ProjectId, "api" as ProjectId],
+          rawQuery: "is:issue state:open user:octocat sort:updated-desc",
+        });
+
+        expect(seenSearches).toEqual([
+          { host: "github.com", cursor: undefined },
+          { host: "ghe.example.com", cursor: undefined },
+        ]);
+        // Multi-host updated-desc interleaves hosts and drops the scopeless item.
+        expect(
+          result.entries.map((entry) => [
+            entry.host,
+            entry.key,
+            entry.scope,
+            entry.projectId,
+            entry.projectTitle,
+          ]),
+        ).toEqual([
+          ["github.com", "4", "acme/web", "web", "web"],
+          ["ghe.example.com", "12", "corp/internal", "corp", "corp/internal"],
+          ["github.com", "9", "octocat/widgets", "web", "octocat/widgets"],
+        ]);
+        expect(result.nextCursors).toEqual({ "github.com *": "cursor-next" });
+        expect(result.trackers.find((t) => t.host === "github.com")?.totalCount).toBe(15);
+
+        // A failed continuation keeps its host cursor; retrying it queries only that host.
+        seenSearches.length = 0;
+        const failed = yield* service.list({
+          state: "all",
+          rawQuery: "is:issue state:open user:octocat sort:updated-desc",
+          cursors: result.nextCursors,
+        });
+        expect(seenSearches).toEqual([{ host: "github.com", cursor: "cursor-next" }]);
+        expect(failed.nextCursors).toEqual(result.nextCursors);
+        expect(failed.errors).toEqual([expect.objectContaining({ message: "try again" })]);
+
+        seenSearches.length = 0;
+        const next = yield* service.list({
+          state: "all",
+          rawQuery: "is:issue state:open user:octocat sort:updated-desc",
+          cursors: failed.nextCursors,
+        });
+        expect(seenSearches).toEqual([{ host: "github.com", cursor: "cursor-next" }]);
+        expect(next.entries.map((entry) => entry.key)).toEqual(["2"]);
+        expect(next.nextCursors).toEqual({});
+      }),
   );
 });

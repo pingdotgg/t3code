@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 import { GraphQLClient, GraphQLClientError, GraphQLGroup } from "effect/graphql";
 import {
   IssueTrackerKind,
+  issueRawQuerySortQualifier,
+  stripIssueRawQueryQuotes,
   type IssueCapabilities,
   type IssueActor,
   type IssueInvolvement,
@@ -48,6 +50,7 @@ const CAPABILITIES: IssueCapabilities = {
   linkedPullRequests: true,
   events: true,
   search: true,
+  rawQuery: true,
 };
 
 /** Issue statuses are a github.com preview; Enterprise Server rejects a query that names them. */
@@ -81,6 +84,73 @@ const INVOLVEMENT_QUALIFIER: Record<Exclude<IssueInvolvement, "all">, string> = 
   authored: "author",
   mentioned: "mentions",
 };
+
+const HAS_ISSUE_TYPE = /(?:^|\s)(?:is|type):issue(?=\s|$)/i;
+
+/** Positive only: `-is:pr` and `NOT is:pr` leave pull requests out. */
+const ASKS_PULL_REQUESTS =
+  /(?:^|[\s(])(?<!-\(|(?:^|[\s(])NOT\s+\(?)(?:is|type):(?:pr|pull-request)(?=[\s)]|$)/i;
+
+const BOOLEAN_OPERATOR = /(?:^|[\s)])(?:AND|OR)(?=[\s(]|$)/;
+
+/** What makes a parenthesized group more than prose: an operator, a qualifier, or a negation. */
+const GROUP_SYNTAX =
+  /(?:^|[\s()])(?:(?:AND|OR|NOT)(?=[\s()]|$)|-(?=[\w"(])|[A-Za-z][\w-]*:(?=[^\s():/\\]))/;
+
+/** Operators or groups outside quotes; `useState()` and `fix (typo)` in free text are neither. */
+function isBooleanQuery(unquoted: string): boolean {
+  const opened: number[] = [];
+  let grouped = false;
+  for (const { 0: paren, index } of unquoted.matchAll(/[()]/g)) {
+    if (paren === "(") {
+      opened.push(index);
+      continue;
+    }
+    const start = opened.pop();
+    if (start === undefined) return false;
+    const content = unquoted.slice(start + 1, index).trim();
+    const lead = /(?:^|[\s(])(-?)$/.exec(unquoted.slice(0, start));
+    grouped ||=
+      lead !== null && content.length > 0 && (lead[1] === "-" || GROUP_SYNTAX.test(content));
+  }
+  return opened.length === 0 && (grouped || BOOLEAN_OPERATOR.test(unquoted));
+}
+
+/** Whether `unquoted` contains an `OR` outside every parenthesized group. */
+function hasTopLevelOr(unquoted: string): boolean {
+  let depth = 0;
+  let topLevel = "";
+  for (const ch of unquoted) {
+    if (ch === "(") {
+      if (depth === 0) topLevel += " ";
+      depth += 1;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) topLevel += " ";
+    } else if (depth === 0) {
+      topLevel += ch;
+    }
+  }
+  return /(?:^|\s)OR(?=\s|$)/.test(topLevel);
+}
+
+function rawSearchQuery(
+  normalized: string,
+  unquoted: string,
+  sort: IssueListSort,
+  boolean: boolean,
+): string {
+  return [
+    // Only a top-level `OR` needs an outer group so `is:issue` applies to every branch without
+    // adding a 6th nesting level to already-grouped or `AND`-only queries.
+    ...(boolean && hasTopLevelOr(unquoted)
+      ? [`is:issue (${normalized})`]
+      : !boolean && HAS_ISSUE_TYPE.test(unquoted)
+        ? [normalized]
+        : ["is:issue", normalized]),
+    ...(issueRawQuerySortQualifier(normalized) !== null ? [] : [`sort:${sort}-desc`]),
+  ].join(" ");
+}
 
 function searchQuery(
   input: IssueInvolvementFilter & {
@@ -232,6 +302,32 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  const runIssueSearch = (input: {
+    readonly host: string;
+    readonly q: string;
+    readonly type?: "ISSUE" | "ISSUE_ADVANCED";
+    readonly cursor?: string | undefined;
+    readonly limit: number;
+    readonly operation: string;
+  }) => {
+    const variables = {
+      q: input.q,
+      type: input.type ?? "ISSUE",
+      cursor: input.cursor,
+      rows: Math.min(Math.max(Math.trunc(input.limit), 1), 100),
+    };
+    const legacy = client
+      .IssueSearch(variables)
+      .pipe(graphql(input.host, input.operation), Effect.map(toIssueSearch));
+    return asksStatuses(input.host)
+      ? client.IssueSearchWithStatus(variables).pipe(
+          graphql(input.host, input.operation),
+          Effect.map(toIssueSearch),
+          Effect.catchIf(statusesRefused, () => legacy),
+        )
+      : legacy;
+  };
+
   return {
     kind: KIND,
     capabilities: CAPABILITIES,
@@ -244,24 +340,41 @@ export const make = Effect.gen(function* () {
 
     listIssues: (input) =>
       repository(input.scope, "listIssues").pipe(
-        Effect.flatMap(() => {
-          const variables = {
+        Effect.flatMap(() =>
+          runIssueSearch({
+            host: input.host,
             q: searchQuery(input),
             cursor: input.cursor,
-            rows: Math.min(Math.max(Math.trunc(input.limit), 1), 100),
-          };
-          const legacy = client
-            .IssueSearch(variables)
-            .pipe(graphql(input.host, "listIssues"), Effect.map(toIssueSearch));
-          return asksStatuses(input.host)
-            ? client.IssueSearchWithStatus(variables).pipe(
-                graphql(input.host, "listIssues"),
-                Effect.map(toIssueSearch),
-                Effect.catchIf(statusesRefused, () => legacy),
-              )
-            : legacy;
-        }),
+            limit: input.limit,
+            operation: "listIssues",
+          }),
+        ),
       ),
+
+    searchIssues: Effect.fn("GitHubIssueTracker.searchIssues")(function* (input) {
+      const normalized = input.rawQuery.trim();
+      if (normalized.length === 0) {
+        return yield* invalid("searchIssues", "A GitHub search query cannot be empty.");
+      }
+      const unquoted = stripIssueRawQueryQuotes(normalized);
+      if (ASKS_PULL_REQUESTS.test(unquoted)) {
+        return yield* invalid(
+          "searchIssues",
+          "GitHub issue queries only list issues, not pull requests.",
+        );
+      }
+      const boolean = isBooleanQuery(unquoted);
+      return yield* runIssueSearch({
+        host: input.host,
+        q: rawSearchQuery(normalized, unquoted, input.sort, boolean),
+        // Only advanced search reads `OR` and parentheses, but it ANDs the repeated `org:` and
+        // `repo:` that plain search ORs, so plain queries stay on ISSUE.
+        type: boolean ? "ISSUE_ADVANCED" : "ISSUE",
+        cursor: input.cursor,
+        limit: input.limit,
+        operation: "searchIssues",
+      });
+    }),
 
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");

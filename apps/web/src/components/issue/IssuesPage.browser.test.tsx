@@ -9,6 +9,7 @@ import {
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 
@@ -29,7 +30,8 @@ const state = vi.hoisted(() => ({
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
-  search: null as Record<string, string> | null,
+  search: null as Record<string, unknown> | null,
+  issueRawQuery: true,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -53,7 +55,9 @@ vi.mock(import("~/state/environments"), async (original) => ({
       {
         environmentId: "env-1",
         label: "Local",
-        serverConfig: { environment: { capabilities: { issues: true } } },
+        serverConfig: {
+          environment: { capabilities: { issues: true, issueRawQuery: state.issueRawQuery } },
+        },
       },
     ],
   })) as never,
@@ -117,19 +121,85 @@ import {
 } from "~/rightPanelStore";
 import { IssuesPage } from "./IssuesPage";
 
-function setup() {
+function setup(search: Record<string, unknown> = selectedIssue) {
   state.navigate.mockReset();
   state.loadPage.mockReset();
   state.detailReads = [];
-  state.search = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
+  state.search = search;
+  state.issueRawQuery = true;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
   return { registry, [Symbol.dispose]: () => registry.dispose() };
 }
 
 const panelSurfaces = () =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF).surfaces;
+
+const GITHUB_TRACKER = {
+  tracker: "github",
+  host: "github.com",
+  projectCount: 3,
+  totalCount: 15,
+  capabilities: {
+    create: true,
+    edit: true,
+    comment: true,
+    labels: true,
+    assignees: true,
+    reactions: true,
+    templates: true,
+    linkedPullRequests: true,
+    events: true,
+    search: true,
+    rawQuery: true,
+  },
+  configured: true,
+  detail: null,
+};
+
+const LINEAR_TRACKER = {
+  ...GITHUB_TRACKER,
+  tracker: "linear",
+  host: "linear.app",
+  totalCount: undefined,
+  capabilities: { ...GITHUB_TRACKER.capabilities, rawQuery: false },
+};
+
+const SAMPLE_ENTRY = {
+  tracker: "github",
+  host: "github.com",
+  scope: "octocat/widgets",
+  key: "9",
+  displayKey: "#9",
+  title: "Fix table sorting",
+  url: "https://github.com/octocat/widgets/issues/9",
+  author: { login: "alice", name: null, avatarUrl: null },
+  state: { category: "open", name: "Open" },
+  createdAt: "2026-11-26T10:00:00Z",
+  updatedAt: "2026-11-29T15:00:00Z",
+  closedAt: null,
+  assignees: [],
+  labels: [],
+  commentCount: 1,
+  projectId: "project-1",
+  projectTitle: "octocat/widgets",
+};
+
+function githubAnswers(extraTrackers: ReadonlyArray<unknown> = []) {
+  return [
+    [
+      "env-1",
+      {
+        viewers: {},
+        trackers: [GITHUB_TRACKER, ...extraTrackers],
+        entries: [SAMPLE_ENTRY],
+        errors: [],
+        nextCursors: {},
+      },
+    ],
+  ] as const;
+}
 
 const cursorKey = "github.com owner/repo";
 
@@ -172,6 +242,174 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
     nextCursors: { [cursorKey]: next },
   };
 }
+
+describe("IssuesPage GitHub query", () => {
+  it("renders query results, exits back to workspace projects, and drops incompatible host on preset", async () => {
+    const rawQuery = "is:issue state:open archived:false user:octocat sort:updated-desc";
+    using firstSetup = setup({ who: "all", status: "open", rawQuery });
+    firstSetup.registry.set(answers, githubAnswers() as never);
+
+    await using screen = await render(
+      <RegistryContext value={firstSetup.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const input = screen.getByRole("combobox", { name: "GitHub issue query" });
+    await expect.element(input).toHaveValue(rawQuery);
+    await expect.element(screen.getByText(/15 results/)).toBeInTheDocument();
+    await expect.element(screen.getByText("octocat/widgets")).toBeInTheDocument();
+    await expect.element(screen.getByText("Fix table sorting")).toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Exit GitHub query" }).click();
+    expect(state.navigate).toHaveBeenCalledWith({
+      search: { who: "all", status: "open", q: undefined },
+    });
+
+    // A preset clears a remembered non-raw-query host like Linear and keeps the other filters.
+    const filters = {
+      who: "assigned",
+      status: "closed",
+      hideProjects: [["env-1", "project-1"]],
+      label: ["bug"],
+      assignee: "alice",
+    };
+    using linearSetup = setup({ ...filters, host: "linear.app" });
+    linearSetup.registry.set(answers, githubAnswers([LINEAR_TRACKER]) as never);
+    await using linearScreen = await render(
+      <RegistryContext value={linearSetup.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await linearScreen.getByRole("button", { name: "GitHub query views" }).click();
+    await page.getByRole("menuitem", { name: /My repositories/ }).click();
+    expect(state.navigate).toHaveBeenLastCalledWith({
+      search: expect.objectContaining({
+        ...filters,
+        rawQuery: expect.stringContaining("user:@me"),
+      }),
+    });
+    expect(state.navigate.mock.lastCall?.[0]?.search?.host).toBeUndefined();
+  });
+
+  it("keeps what was typed when an earlier keystroke's navigation settles late", async () => {
+    using setupState = setup({ who: "all", status: "open", rawQuery: "is:issue" });
+    setupState.registry.set(answers, githubAnswers() as never);
+
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const input = screen.getByRole("combobox", { name: "GitHub issue query" });
+    await input.fill("is:issue org");
+    await input.fill("is:issue org:");
+    state.search = { who: "all", status: "open", rawQuery: "is:issue org" };
+    await screen.rerender(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await expect.element(input).toHaveValue("is:issue org:");
+
+    state.search = { who: "all", status: "open", rawQuery: "is:issue user:octocat" };
+    await screen.rerender(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await expect.element(input).toHaveValue("is:issue user:octocat");
+  });
+
+  it("saves the query being typed, and nothing while it is unfinished", async () => {
+    using _storage = { [Symbol.dispose]: () => localStorage.removeItem("t3.issues.savedViews") };
+    using setupState = setup({ who: "all", status: "open", label: ["bug"] });
+    setupState.registry.set(answers, githubAnswers() as never);
+
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await screen.getByRole("button", { name: "GitHub query views" }).click();
+    await page.getByRole("menuitem", { name: /Custom query/ }).click();
+    const input = screen.getByRole("combobox", { name: "GitHub issue query" });
+    const views = screen.getByRole("button", { name: "Saved issue views" });
+    const save = page.getByRole("menuitem", { name: /Save current view/ });
+
+    await input.fill("is:issue org:");
+    await views.click();
+    await expect.element(save).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+
+    await input.fill("is:issue org:acme");
+    await views.click();
+    await save.click();
+    await page.getByRole("textbox", { name: "View name" }).fill("Acme");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => JSON.parse(localStorage.getItem("t3.issues.savedViews") ?? "[]"))
+      .toMatchObject([{ name: "Acme", preferences: { rawQuery: "is:issue org:acme" } }]);
+  });
+
+  it("asks for a server update when no environment can run the remembered query", async () => {
+    using setupState = setup({ who: "all", status: "open", rawQuery: "is:issue org:acme" });
+    state.issueRawQuery = false;
+
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await expect.element(screen.getByText("GitHub queries unavailable")).toBeInTheDocument();
+    await expect.element(screen.getByText("No trackers to read")).not.toBeInTheDocument();
+  });
+
+  it("handles keyboard autocomplete without hijacking Enter or trapping Tab", async () => {
+    using setupState = setup({ who: "all", status: "open", rawQuery: "is:issue state:open" });
+    setupState.registry.set(answers, githubAnswers() as never);
+
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const input = screen.getByRole("combobox", { name: "GitHub issue query" });
+    await input.click();
+
+    // Enter submits a finished query verbatim even when longer suggestions share a substring.
+    await input.fill("comments:0");
+    await userEvent.keyboard("{Enter}");
+    expect(state.navigate).toHaveBeenLastCalledWith({
+      search: expect.objectContaining({ rawQuery: "comments:0" }),
+    });
+
+    // Tab and Shift+Tab move focus without inserting row 0; ArrowDown + Tab applies the option.
+    await input.fill("is:issue org:");
+    const listbox = screen.getByRole("listbox", { name: "GitHub query suggestions" });
+    await expect.element(listbox).toBeInTheDocument();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(input).toHaveValue("is:issue org:");
+    await expect.element(input).not.toHaveFocus();
+
+    await input.click();
+    await userEvent.keyboard("{ArrowDown}{Shift>}{Tab}{/Shift}");
+    await expect.element(input).toHaveValue("is:issue org:");
+    await expect.element(input).not.toHaveFocus();
+
+    await input.click();
+    await userEvent.keyboard("{ArrowDown}{Tab}");
+    await expect.element(input).toHaveValue("is:issue org:octocat ");
+
+    // First Escape dismisses the open listbox; second Escape exits query mode.
+    await expect.element(listbox).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(listbox).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(state.navigate).toHaveBeenLastCalledWith({
+      search: { who: "all", status: "open", q: undefined },
+    });
+  });
+});
 
 describe("IssuesPage selection", () => {
   it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {
