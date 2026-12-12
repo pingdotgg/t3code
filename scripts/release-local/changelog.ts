@@ -136,12 +136,18 @@ Commits:
 ${commits}`;
 
 // Best effort: the plain list still ships if no agent CLI is signed in on this machine.
+// A launchd runner can't refresh claude's keychain sign-in (CLAUDE_CODE_OAUTH_TOKEN works);
+// codex keeps its sign-in in a file, so it is the fallback.
 const describe = Effect.fn("changelog.describe")(function* (release: string, range: string[]) {
+  const fs = yield* FileSystem.FileSystem;
   const commits = (yield* git("log", "--no-merges", "--format=* %s%n%n%b", ...range, "--")).slice(
     0,
     150_000,
   );
-  const summary = yield* readOutput(
+  const prompt = describePrompt(release, commits);
+  // Outside the repo, so its agent instructions don't load.
+  const cwd = NodeOS.tmpdir();
+  const claude = readOutput(
     "claude",
     [
       "-p",
@@ -152,10 +158,24 @@ const describe = Effect.fn("changelog.describe")(function* (release: string, ran
       "--strict-mcp-config",
       "--no-session-persistence",
     ],
-    describePrompt(release, commits),
-    // Outside the repo, so its agent instructions don't load.
-    NodeOS.tmpdir(),
-  ).pipe(Effect.timeout("5 minutes"));
+    prompt,
+    cwd,
+  );
+  const last = `${cwd}/s3-release-notes-${process.pid}.txt`;
+  const codex = readOutput(
+    "codex",
+    ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-o", last, "-"],
+    prompt,
+    cwd,
+  ).pipe(
+    Effect.andThen(fs.readFileString(last)),
+    Effect.ensuring(fs.remove(last).pipe(Effect.ignore)),
+  );
+  const summary = (yield* claude.pipe(
+    Effect.timeout("5 minutes"),
+    Effect.tapError((error) => Console.error(`claude could not write the notes: ${error}`)),
+    Effect.catch(() => codex.pipe(Effect.timeout("5 minutes"))),
+  )).trim();
   if (!summary || summary.length > 6000)
     return yield* new ReleaseNotesError({ message: `Unusable summary (${summary.length} chars)` });
   return summary;

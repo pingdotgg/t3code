@@ -27,7 +27,8 @@ and keep each release at `desktop/v<version>/changelog.txt`. The Mac and Linux u
 highlights. The previous feed commit anchors the diff even if tagging failed, with the nearest
 `s3-v*` tag as a fallback. The fast release also has an agent (`claude -p` with Sonnet, no tools)
 turn the commits into descriptive notes, grouped by what users will notice, above the full list
-in `changelog.txt`. That needs the `claude` CLI signed in for the runner's user; without it the
+in `changelog.txt`. The runner's launchd session cannot refresh `claude`'s keychain sign-in, so
+it falls back to `codex exec`, which keeps its sign-in in `~/.codex`. With neither signed in, the
 release ships the plain list and logs a warning. Preview the notes locally with
 `node scripts/release-local/changelog.ts --release preview --output "$(mktemp -d)" --describe`.
 
@@ -50,7 +51,7 @@ an answer. Apple controls email delivery; changing notes cannot resend an earlie
 TestFlight only emails the internal testers in App Store Connect, not S3 Connect accounts. After
 publishing, both workflows email the changelog to every S3 Connect account (verified primary
 addresses of the relay's Clerk users) from `releases@mail.bpafreereceipts.com` through Cloudflare
-Email Sending, one message per person. The account's quota is 200 messages a day. Preview the
+Email Sending, one message per person. Releases with no user-facing commits send no email. The account's quota is 200 messages a day. Preview the
 email and recipient count with
 `CLERK_SECRET_KEY=… node scripts/release-local/email.mjs <changelog.txt> --dry-run`.
 

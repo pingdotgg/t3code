@@ -12,6 +12,15 @@ const dryRun = flag === "--dry-run";
 const changelog = NodeFS.readFileSync(file, "utf8").trim();
 const [subject] = changelog.split("\n");
 if (!subject?.startsWith("S3 Code ")) throw new Error(`${file} is not an S3 changelog`);
+// changelog.ts writes one of these when no commit is user-facing; don't email for those.
+if (
+  /^- (Maintenance updates|Rebuilt from the same source as the previous release)\.$/m.test(
+    changelog,
+  )
+) {
+  console.log(`${subject} has no user-facing changes; no email sent.`);
+  process.exit(0);
+}
 
 async function request(url, token, init) {
   const res = await fetch(url, {
