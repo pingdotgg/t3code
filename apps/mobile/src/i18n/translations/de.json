@@ -14192,5 +14192,24 @@
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "1957ad8996a70911": [
+    "In Warteschlange (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "gesperrt",
+        "mergeable": "bereit zum Mergen",
+        "other": "wartet auf Prüfungen",
+        "queued": "wartet",
+        "unmergeable": "Merge nicht möglich"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
+  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?"
 }

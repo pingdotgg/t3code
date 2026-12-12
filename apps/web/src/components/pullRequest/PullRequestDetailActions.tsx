@@ -395,6 +395,7 @@ export function PullRequestPrimaryActionMenu({
   showsMergeNow,
   showsAutoMerge,
   autoMergeArmed,
+  isQueued,
   allowedMergeMethods,
   selectedMergeMethod,
   onSelectMergeMethod,
@@ -410,6 +411,7 @@ export function PullRequestPrimaryActionMenu({
   showsMergeNow: boolean;
   showsAutoMerge: boolean;
   autoMergeArmed: boolean;
+  isQueued: boolean;
   allowedMergeMethods: ReadonlyArray<PullRequestMergeMethod>;
   selectedMergeMethod: PullRequestMergeMethod;
   onSelectMergeMethod: (method: PullRequestMergeMethod) => void;
@@ -466,7 +468,7 @@ export function PullRequestPrimaryActionMenu({
           {autoMergeArmed && can("disable-auto-merge") ? (
             <MenuItem disabled={actionPending} onClick={() => void perform("disable-auto-merge")}>
               <PullRequestGlyph.merged className="size-3.5" />
-              <T>Disable auto-merge</T>
+              {isQueued ? <T>Remove from queue</T> : <T>Disable auto-merge</T>}
             </MenuItem>
           ) : showsAutoMerge ? (
             <MenuItem
