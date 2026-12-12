@@ -120,6 +120,10 @@ export function BranchNamingSettings() {
                   updateSettings({ branchNamePrefix: value });
                 prefixEdited.current = false;
               }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
             />
           }
         />
