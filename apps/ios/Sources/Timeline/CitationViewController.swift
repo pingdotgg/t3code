@@ -115,6 +115,12 @@ final class CitationViewController: UIViewController, UITextViewDelegate {
 
     private func showEditor(below quote: UITextView) {
         view.backgroundColor = .appBackground
+        #if canImport(UIKit, _version: 9127.0.85)
+        // Scrolling the quote can hide Add to message while the keyboard stays up.
+        if #available(iOS 27.1, *) {
+            navigationItem.navigationBarMinimization.minimizationBehavior = .never
+        }
+        #endif
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
