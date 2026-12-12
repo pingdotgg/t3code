@@ -17,6 +17,7 @@ import {
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
+  makeAntigravityLeakedSystemMessages,
   makeAntigravityReadRepair,
 } from "./AntigravityProtocol.ts";
 import {
@@ -1128,5 +1129,125 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
+  });
+});
+
+describe("Antigravity leaked system messages", () => {
+  const reply = [
+    "Waiting for `verify` (~3 min).",
+    "user",
+    "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.",
+    "",
+    "<SYSTEM_MESSAGE>",
+    "[Message] timestamp=2026-12-09T05:28:18Z sender=session-1/task-11872 priority=MESSAGE_PRIORITY_HIGH content=Check verify.",
+    "</SYSTEM_MESSAGE>",
+    "",
+    "Network issue, please try again.",
+  ].join("\n");
+
+  it.each([reply.length, 1, 7])(
+    "moves the span out of the reply into a notice when streamed in %i-character chunks",
+    (size) => {
+      const leaks = makeAntigravityLeakedSystemMessages();
+      const out: Array<EffectAcpSchema.SessionNotification> = [];
+      for (let index = 0; index < reply.length; index += size) {
+        out.push(
+          ...leaks({
+            sessionId: "session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "message-1",
+              content: { type: "text", text: reply.slice(index, index + size) },
+            },
+          }),
+        );
+      }
+      out.push(
+        ...leaks({
+          sessionId: "session-1",
+          update: { sessionUpdate: "current_mode_update", currentModeId: "default" },
+        }),
+      );
+      const updates = out.map((notification) => notification.update);
+      const text = updates
+        .flatMap((update) =>
+          update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+            ? [update.content.text]
+            : [],
+        )
+        .join("");
+      expect(text).toBe("Waiting for `verify` (~3 min).\n\nNetwork issue, please try again.");
+      expect(updates.filter((update) => update.sessionUpdate === "notice")).toEqual([
+        {
+          sessionUpdate: "notice",
+          severity: "info",
+          title: "Antigravity system message from task-11872",
+          description: "Check verify.",
+        },
+      ]);
+      expect(updates.at(-1)?.sessionUpdate).toBe("current_mode_update");
+    },
+  );
+
+  it("keeps an open span across tool updates and past the length cap", () => {
+    const leaks = makeAntigravityLeakedSystemMessages();
+    const chunk = (text: string) =>
+      leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      });
+    const updates = [
+      ...chunk("Done.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\nfirst"),
+      ...leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" },
+      }),
+      ...chunk("x".repeat(70_000)),
+      ...chunk(" tail</SYSTEM_"),
+      ...chunk("MESSAGE>\nAfter."),
+      ...leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "usage_update", used: 1, size: 2 },
+      }),
+    ].map((notification) => notification.update);
+    expect(updates.map((update) => update.sessionUpdate)).toEqual([
+      "agent_message_chunk",
+      "tool_call_update",
+      "notice",
+      "agent_message_chunk",
+      "usage_update",
+    ]);
+    expect(
+      updates.flatMap((update) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+          ? [update.content.text]
+          : [],
+      ),
+    ).toEqual(["Done.", "\nAfter."]);
+  });
+
+  it("caps a long span that closes in the same chunk", () => {
+    const leaks = makeAntigravityLeakedSystemMessages();
+    const updates = leaks({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: `Done.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\n${"x".repeat(70_000)}</SYSTEM_MESSAGE>\nAfter.`,
+        },
+      },
+    }).map((notification) => notification.update);
+    const notice = updates.find((update) => update.sessionUpdate === "notice");
+    expect(notice?.sessionUpdate === "notice" && notice.description?.length).toBeLessThanOrEqual(
+      64 * 1024,
+    );
+    expect(
+      updates.flatMap((update) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+          ? [update.content.text]
+          : [],
+      ),
+    ).toEqual(["Done.", "\nAfter."]);
   });
 });
