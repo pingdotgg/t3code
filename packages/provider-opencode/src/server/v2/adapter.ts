@@ -372,6 +372,10 @@ interface ThreadState {
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   directory: string;
+  /** False when a reconnect may have missed a session.moved; the next turn re-reads it once. */
+  directoryFresh: boolean;
+  /** Advanced by every observed move, so a late session lookup cannot overwrite a newer one. */
+  directoryRevision: number;
   agent: string;
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
@@ -1073,6 +1077,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettledStarted: false,
       starts: 0,
       directory,
+      directoryFresh: true,
+      directoryRevision: 0,
       agent: "build",
       title: undefined,
       rules: undefined,
@@ -3649,6 +3655,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
+      // A native move (tools such as session_move) changes the Location that resolves MCP tools,
+      // so the next turn registers T3's servers in the new directory instead of the old one.
+      if (event.type === "session.moved") {
+        const moved = threads.get(event.data.sessionID);
+        if (moved !== undefined) {
+          moved.directory = event.data.location.directory;
+          moved.directoryFresh = true;
+          moved.directoryRevision += 1;
+        }
+        return;
+      }
       const holder = sessionId === undefined ? undefined : holderOf(sessionId);
       const held = holder?.wakes.at(-1);
       if (holder !== undefined && held !== undefined) {
@@ -4133,6 +4150,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
         state.mcp = undefined;
+        // The gap may have carried a session.moved, so read the native location again.
+        state.directoryFresh = false;
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -4781,8 +4800,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
+      // The stream may have missed a session.moved while it was down, so a reconnect
+      // re-reads the native location once instead of trusting the last observed directory.
+      if (!state.directoryFresh) {
+        const revision = state.directoryRevision;
+        const native = yield* client.session.get({ sessionID: Session.ID.make(sessionId) }).pipe(
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(
+              "Could not read the OpenCode session's directory after a reconnect.",
+              cause,
+            ).pipe(Effect.as(undefined)),
+          ),
+        );
+        if (native !== undefined) {
+          // A move observed while the read was pending is newer than its answer.
+          if (state.directoryRevision === revision) {
+            state.directory = native.location.directory;
+          }
+          state.directoryFresh = true;
+        }
+      }
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-      const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
+      // Register where the session actually is: a native move follows session.moved, and a
+      // resume reconciles the directory with the thread's policy before the turn starts.
+      const directory = state.directory;
       const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
       const wanted =
