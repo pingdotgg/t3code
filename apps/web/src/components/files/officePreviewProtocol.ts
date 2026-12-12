@@ -36,7 +36,12 @@ export type OfficeWorkerRequest =
 export type NotebookCell = {
   readonly kind: "markdown" | "code" | "raw";
   readonly source: string;
-  readonly outputs: { readonly kind: "text" | "image" | "html"; readonly text: string }[];
+  readonly outputs: {
+    readonly kind: "text" | "image" | "html";
+    readonly text: string;
+    // Shown in place of an image the browser cannot decode.
+    readonly fallback?: { readonly kind: "text" | "html"; readonly text: string };
+  }[];
 };
 
 export type EpubLocation = { readonly index: number; readonly anchor?: string };

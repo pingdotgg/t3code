@@ -743,6 +743,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const output = record(group.output);
         const data = record(output.data);
         // Some writers label JPEG as image/jpg; it comes last so a standard key still wins.
+        let aliased: string | undefined;
         for (const [key, mime] of [
           ["image/png", "image/png"],
           ["image/jpeg", "image/jpeg"],
@@ -755,12 +756,22 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
             const limit = 4 * 1024 * 1024;
             const saved = notebookText(data[key], key === mime ? limit : Infinity);
             const base64 = saved.length > limit ? "" : saved.replaceAll(/\s/g, "");
-            if (base64 && base64ImageFits(base64))
-              return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
+            if (base64 && base64ImageFits(base64)) {
+              const text = `data:${mime};base64,${base64}`;
+              if (key === mime) return { kind: "image" as const, text };
+              aliased = text;
+            }
           }
         }
+        // The aliased image keeps the output it used to lose to, for when it does not decode.
+        const shown = (fallback: { kind: "text" | "html"; text: string }) =>
+          aliased === undefined
+            ? fallback
+            : fallback.text.trim()
+              ? { kind: "image" as const, text: aliased, fallback }
+              : { kind: "image" as const, text: aliased };
         const html = notebookText(data["text/html"]);
-        if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
+        if (html.trim() && htmlImagesFit(html)) return shown({ kind: "html", text: html });
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
         const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
         const raw = notebookText(
@@ -773,13 +784,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
           output.output_type === "stream"
             ? notebookStreamText(raw, notebookPlainText)
             : notebookPlainText(raw);
-        if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
+        if (text.trim() || output.output_type !== "error") return shown({ kind: "text", text });
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
           .map((part) => notebookPlainText(notebookText(part)))
           .filter((part) => part.trim().length > 0)
           .join(": ");
-        return { kind: "text" as const, text: summary };
+        return shown({ kind: "text", text: summary });
       }).filter((output) => output.text.trim().length > 0),
     };
   });
