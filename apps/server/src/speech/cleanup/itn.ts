@@ -569,7 +569,7 @@ function time(words: ReadonlyArray<string>, timeLead: boolean, next: string | un
   let ampm = "";
   const tail = core.at(-1);
   if (tail === "am" || tail === "pm" || tail === "a.m" || tail === "p.m") {
-    ampm = core.pop()!.replaceAll(".", "");
+    ampm = core.pop()!;
   } else if (core.length >= 3) {
     const pair = `${core[core.length - 2]} ${core[core.length - 1]}`;
     if (pair === "a m" || pair === "p m") {
