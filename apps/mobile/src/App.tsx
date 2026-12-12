@@ -354,6 +354,14 @@ function AppContent() {
     ).setNavigationBarStyle(themeAppearance === "light");
   }, [themeAppearance]);
 
+  // Cover Android's AppTheme window background with the active theme background while the
+  // splash fades before SafeAreaProvider and Navigation paint a screen. Keep flex: 1 because
+  // GestureHandlerRootView only applies its default flex style when style is undefined.
+  const androidRootStyle =
+    Platform.OS === "android"
+      ? { flex: 1, backgroundColor: navigationTheme.colors.background }
+      : undefined;
+
   return (
     <>
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
@@ -362,6 +370,7 @@ function AppContent() {
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"
+        style={androidRootStyle}
         onTouchStartCapture={perfProbe?.touchStart}
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
