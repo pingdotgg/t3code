@@ -45,6 +45,9 @@ actor RPCClient: ReviewConnection {
     private var backoff = 0.5
     enum RetryPriority: Int { case idle, visible, queued }
     private var retryPriority = RetryPriority.idle
+    private var sceneActive = false
+    private let clientID = "mobile-" + UUID().uuidString
+    private var lastActivity: (sent: ContinuousClock.Instant, scopes: Set<JSON>, lowPower: Bool)?
     private var retryQuicklyUntil = ContinuousClock.now
     private var connectedAt = ContinuousClock.now
     private var lastFrame = ContinuousClock.now
@@ -167,6 +170,7 @@ actor RPCClient: ReviewConnection {
         }
         requests[id] = request
         if let outbox { requests[id]?.send(to: outbox) }
+        if request.activityScope != nil { reportActivity() }
         connectIfNeeded()
         return (id, stream)
     }
@@ -177,8 +181,9 @@ actor RPCClient: ReviewConnection {
     }
 
     private func cancel(_ id: Int) {
-        guard requests.removeValue(forKey: id) != nil else { return }
+        guard let request = requests.removeValue(forKey: id) else { return }
         outbox?.yield(["_tag": "Interrupt", "requestId": .string(String(id))])
+        if request.activityScope != nil { reportActivity() }
     }
 
     private func networkChanged() {
@@ -186,11 +191,38 @@ actor RPCClient: ReviewConnection {
         if socket != nil || connectionAttempt != nil { wake() }
     }
 
-    func setRetryPriority(_ priority: RetryPriority) {
+    func updateActivity(_ priority: RetryPriority, sceneActive: Bool) {
+        self.sceneActive = sceneActive
+        reportActivity()
         let previous = retryPriority
         retryPriority = priority
         // Don't leave a new send waiting on an idle machine's long retry timer.
         if priority.rawValue > previous.rawValue, case .disconnected = status, connectionAttempt != nil { wake() }
+    }
+
+    // Each socket owns a separate lease. Renew on the existing heartbeat, and send
+    // changes immediately because iOS can suspend the app as it leaves the screen.
+    private func reportActivity() {
+        guard status == .connected, let outbox, route?.environment.permissions.contains("orchestration:read") == true,
+              sceneActive || lastActivity != nil else { return }
+        let now = ContinuousClock.now
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        var scopes = Set(requests.values.compactMap(\.activityScope))
+        scopes.insert(["type": "provider-status"])
+        if sceneActive, let lastActivity, lastActivity.scopes == scopes, lastActivity.lowPower == lowPower,
+           lastActivity.sent.duration(to: now) < .seconds(75) { return }
+
+        let payload: JSON = [
+            "environmentId": .string(environmentID), "clientId": .string(clientID), "clientKind": "mobile",
+            "visible": .bool(sceneActive), "focused": .bool(sceneActive), "recentlyInteracted": .bool(sceneActive),
+            "appState": sceneActive ? "active" : "background", "lowPowerMode": lowPower ? "true" : "false",
+            "scopes": .array(sceneActive ? Array(scopes) : []), "ttlMs": 120_000,
+            "observedAt": .string(Date().ISO8601Format(.iso8601(timeZone: .gmt, includingFractionalSeconds: true)))
+        ]
+        // Best effort. A missing response must not retain a request or replay an old lease.
+        nextID += 1
+        outbox.yield(RPCRequest.envelope(id: nextID, method: "server.reportClientActivity", payload: payload))
+        lastActivity = sceneActive ? (now, scopes, lowPower) : nil
     }
 
     func wake() {
@@ -338,6 +370,7 @@ actor RPCClient: ReviewConnection {
         if status != .connected {
             connectedAt = lastFrame
             status = .connected
+            reportActivity()
         }
 
         for message in batch {
@@ -353,6 +386,7 @@ actor RPCClient: ReviewConnection {
             guard let request = requests[id] else { continue }
             if message["_tag"] == "Exit" {
                 requests[id] = nil
+                if request.activityScope != nil { reportActivity() }
                 request.finish(message["exit"], origin: origin)
             } else {
                 guard request.isStream, let values = message["values"].array else {
@@ -369,8 +403,9 @@ actor RPCClient: ReviewConnection {
         let timeout = status == .connecting && nextRoute != nil ? 5 : 15
         if idle >= .seconds(timeout) {
             failed(source, URLError(.timedOut))
-        } else if idle >= .seconds(5) {
-            outbox?.yield(["_tag": "Ping"])
+        } else {
+            reportActivity()
+            if idle >= .seconds(5) { outbox?.yield(["_tag": "Ping"]) }
         }
     }
 
@@ -391,6 +426,7 @@ actor RPCClient: ReviewConnection {
     }
 
     private func stopSocket() {
+        lastActivity = nil
         probe?.cancel()
         probe = nil
         socket?.cancel(with: .goingAway, reason: nil)

@@ -53,7 +53,7 @@ final class WorkspaceSessions {
     private(set) weak var active: WorkspaceController?
     var sceneActive = false {
         didSet {
-            for machine in machines { machine.updateRetryPriority() }
+            for machine in machines { machine.updateConnectionActivity() }
             widgets?.restartRefresh()
         }
     }
@@ -172,7 +172,7 @@ final class WorkspaceSessions {
         if recentThreads.count != count { RecentChatID.save(recentThreads, to: defaults) }
         active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
         for machine in machines {
-            machine.updateRetryPriority()
+            machine.updateConnectionActivity()
             machine.start()
             for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }
         }

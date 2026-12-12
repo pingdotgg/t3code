@@ -300,7 +300,7 @@ final class SidebarViewController: ThreadListViewController {
             changed = true
         }
         guard changed else { return }
-        owner?.updateRetryPriority()
+        owner?.updateConnectionActivity()
         refresh()
         if let owner { owner.sessions?.changed(owner) }
     }
@@ -1118,7 +1118,7 @@ extension SidebarViewController {
 
     private func queueChanged() {
         QueuedTriage.save(queued, notices: missedActions, for: environmentID)
-        owner?.updateRetryPriority()
+        owner?.updateConnectionActivity()
         refresh()
         if let owner { owner.sessions?.changed(owner) }
     }

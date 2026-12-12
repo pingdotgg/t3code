@@ -1397,18 +1397,21 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private var foreground = false
     private var retryPriority = RPCClient.RetryPriority.idle
+    private var reportedActive = false
 
     func setForeground(_ foreground: Bool) {
         self.foreground = foreground
-        updateRetryPriority()
+        updateConnectionActivity()
     }
 
-    func updateRetryPriority() {
-        let queued = sessions?.sceneActive == true && sidebar.hasPendingDelivery
+    func updateConnectionActivity() {
+        let active = sessions?.sceneActive == true
+        let queued = active && sidebar.hasPendingDelivery
         let priority: RPCClient.RetryPriority = queued ? .queued : foreground ? .visible : .idle
-        guard retryPriority != priority else { return }
+        guard retryPriority != priority || reportedActive != active else { return }
         retryPriority = priority
-        Task { [rpc] in await rpc.setRetryPriority(priority) }
+        reportedActive = active
+        Task { [rpc] in await rpc.updateActivity(priority, sceneActive: active) }
     }
 
     func wake() { Task { [rpc] in await rpc.wake() } }

@@ -84,8 +84,16 @@ struct RPCRequest {
     let isStream: Bool
     let results: AsyncThrowingStream<Delivery, Error>.Continuation
 
-    var envelope: JSON {
+    var envelope: JSON { Self.envelope(id: id, method: method, payload: payload) }
+
+    static func envelope(id: Int, method: String, payload: JSON) -> JSON {
         ["_tag": "Request", "id": .string(String(id)), "tag": .string(method), "headers": [], "payload": payload]
+    }
+
+    var activityScope: JSON? {
+        guard isStream, method == "subscribeVcsStatus", payload["includeRemote"].bool != false,
+              let cwd = payload["cwd"].string else { return nil }
+        return ["type": "vcs-status", "cwd": .string(cwd)]
     }
 
     mutating func send(to outbox: AsyncStream<JSON>.Continuation) {
