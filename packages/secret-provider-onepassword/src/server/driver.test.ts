@@ -144,23 +144,34 @@ describe("1Password driver", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "cs-op-test-" });
+      const host = yield* HostProcess.Environment;
       const env = {
-        ...process.env,
+        SystemRoot: host.SystemRoot || host.SYSTEMROOT || host.windir || "C:\\Windows",
         LOCALAPPDATA: root,
-        PSModulePath: windowsSystem32Path(process.env, String.raw`WindowsPowerShell\v1.0\Modules`),
+        PSModulePath: windowsSystem32Path(host, String.raw`WindowsPowerShell\v1.0\Modules`),
       };
       const token = "ops_" + "x".repeat(846);
       yield* fs.makeDirectory(NodePath.join(root, "codeship-1password"));
-      NodeChildProcess.execFileSync(
+      // PowerShell serializes a SecureString with the same DPAPI helper as ConvertFrom-SecureString.
+      const encrypted = NodeChildProcess.execFileSync(
         windowsPowerShellPath(env),
         [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          "ConvertTo-SecureString -String ([Console]::In.ReadToEnd()) -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'codeship-1password\\service-account.dpapi')",
+          [
+            "$ErrorActionPreference = 'Stop'",
+            "$PSModuleAutoLoadingPreference = 'None'",
+            "$secret = [System.Net.NetworkCredential]::new('', [Console]::In.ReadToEnd()).SecurePassword",
+            "[xml]$xml = [System.Management.Automation.PSSerializer]::Serialize($secret)",
+            "[Console]::Out.Write($xml.DocumentElement.InnerText.Trim())",
+          ].join("; "),
         ],
-        { env, input: token },
+        { env, input: token, encoding: "utf8" },
       );
+      assert.match(encrypted, /^01000000[0-9a-f]+$/i);
+      const file = NodePath.join(root, "codeship-1password", "service-account.dpapi");
+      yield* fs.writeFileString(file, `${encrypted}\r\n`);
       const op = fakeOp((args, command) => {
         if (args.includes("read")) return { stdout: "value" };
         assert.equal(command.command, windowsPowerShellPath(env));
@@ -170,20 +181,24 @@ describe("1Password driver", () => {
           storeEnv[key] = value;
         }
         assert.equal(storeEnv.LOCALAPPDATA, root);
-        return {
-          stdout: NodeChildProcess.execFileSync(command.command, args, {
-            encoding: "utf8",
-            cwd: command.options.cwd,
-            env: storeEnv,
-            stdio: ["ignore", "pipe", "pipe"],
-          }),
-        };
+        const result = NodeChildProcess.spawnSync(command.command, args, {
+          encoding: "utf8",
+          cwd: command.options.cwd,
+          env: storeEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        if (result.error) throw result.error;
+        return { code: result.status ?? 1, stdout: result.stdout };
       });
-      const result = yield* driver
+      const read = driver
         .read(localServiceAccount, ["op://Vault/Item/key"])
         .pipe(Effect.provide(op.layer), Effect.provideService(HostProcess.Environment, env));
-      assert.deepStrictEqual(result, ["value"]);
+      assert.deepStrictEqual(yield* read, ["value"]);
       assert.deepStrictEqual(op.commands[1]?.options.env, { OP_SERVICE_ACCOUNT_TOKEN: token });
+      yield* fs.writeFileString(file, encrypted.slice(0, -2));
+      assert.deepStrictEqual(yield* read, [undefined]);
+      assert.lengthOf(op.commands, 3);
+      assert.equal(op.commands[2]?.command, windowsPowerShellPath(env));
     }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
   );
 
@@ -321,6 +336,10 @@ describe("1Password driver", () => {
         assert.isFalse(store!.options.shell);
         if (platform === "win32") {
           assert.strictEqual(store!.options.stdin, "ignore");
+          assert.isFalse(store!.options.extendEnv);
+          const script = String(store!.args.at(-1));
+          assert.include(script, "$PSModuleAutoLoadingPreference = 'None'");
+          assert.notMatch(script, /ConvertTo-SecureString|Import-Module/i);
           assert.deepStrictEqual(store!.options.env, {
             SystemRoot: "C:\\Windows",
             LOCALAPPDATA: "C:\\Users\\Test\\AppData\\Local",

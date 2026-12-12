@@ -30,11 +30,19 @@ type OpAuth =
       readonly token: Redacted.Redacted<string>;
     };
 
+// ConvertFrom-SecureString writes hex-encoded CurrentUser DPAPI bytes on Windows.
+// Read them without depending on Microsoft.PowerShell.Security module autoloading.
 const WINDOWS_TOKEN_READ = [
   "$ErrorActionPreference = 'Stop'",
-  "$file = Join-Path $env:LOCALAPPDATA 'codeship-1password\\service-account.dpapi'",
-  "$secret = (Get-Content -LiteralPath $file -Raw).Trim() | ConvertTo-SecureString",
-  "[Console]::Out.Write([System.Net.NetworkCredential]::new('', $secret).Password)",
+  "$PSModuleAutoLoadingPreference = 'None'",
+  "[void][System.Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')",
+  "$file = [IO.Path]::Combine($env:LOCALAPPDATA, 'codeship-1password\\service-account.dpapi')",
+  "$hex = [IO.File]::ReadAllText($file).Trim()",
+  "if ($hex -notmatch '^(?:[0-9a-f]{2})+$') { exit 1 }",
+  "$bytes = [byte[]]::new($hex.Length / 2)",
+  "for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [Convert]::ToByte($hex.Substring(2 * $i, 2), 16) }",
+  "$plain = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+  "[Console]::Out.Write([Text.Encoding]::Unicode.GetString($plain))",
 ].join("; ");
 
 // Keep the host credential out of settings, the server environment and all provider processes.
