@@ -90,6 +90,12 @@ it.live(
       expect(active.map((range) => range.toString())).toEqual(["quartermaster"]);
       yield* Effect.promise(() => userEvent.keyboard("{Shift>}{Enter}{/Shift}"));
       yield* Effect.promise(() => expectElement.element(status).toHaveTextContent("1/2"));
+      // Finding again from a step button must not make that button the return target.
+      yield* Effect.promise(() =>
+        userEvent.click(page.getByRole("button", { name: "Next match" }).element()),
+      );
+      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+      yield* Effect.promise(() => expectElement.element(find).toHaveFocus());
       yield* Effect.promise(() => userEvent.keyboard("{Escape}"));
       yield* Effect.promise(() => expectElement.element(find).not.toBeInTheDocument());
       expect(marked()).toBeNull();
