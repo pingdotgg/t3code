@@ -97,7 +97,7 @@ export function DraftHeroHeadline({
     environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
       ?.serverConfig?.settings.threadGroupsEnabled === true;
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const { scratchTarget, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
@@ -141,8 +141,9 @@ export function DraftHeroHeadline({
   const resolvedProjectTitle = activeProject
     ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : activeProjectTitle;
-  const scratchTargetEnvironmentId = scratchEnvironmentId(activeProjectRef?.environmentId ?? null);
-  const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
+  const { environmentId: scratchTargetEnvironmentId, pending } = scratchTarget(
+    activeProjectRef?.environmentId ?? null,
+  );
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
@@ -210,15 +211,18 @@ export function DraftHeroHeadline({
     </button>
   );
 
-  const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
+  const noProjectHint = pending
+    ? gt`Connecting…`
+    : shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
-    scratchWorkspaceRoot !== null && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
+    pending || (draftId !== null && scratchTargetEnvironmentId !== null) ? (
       <Tooltip>
         <TooltipTrigger
           render={
             <InlineButton
               tone="muted"
               className="pointer-events-auto"
+              aria-disabled={pending || undefined}
               onClick={() =>
                 void startScratch().then((started) => {
                   if (started) {
@@ -231,7 +235,7 @@ export function DraftHeroHeadline({
         >
           <T>or start without a project</T>
         </TooltipTrigger>
-        {noProjectShortcut ? <TooltipPopup side="bottom">{noProjectShortcut}</TooltipPopup> : null}
+        {noProjectHint ? <TooltipPopup side="bottom">{noProjectHint}</TooltipPopup> : null}
       </Tooltip>
     ) : null;
 
@@ -266,11 +270,9 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
-        </p>
-      )}
+      <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
+        {isScratchDraft ? projectSelector : orStartWithoutProject}
+      </p>
       {groupName === null || !sendsToGroup ? null : (
         <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
           <ListTreeIcon aria-hidden className="size-4 shrink-0" />
