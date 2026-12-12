@@ -1344,7 +1344,13 @@ it.effect(
       );
       const done = Option.getOrUndefined(finalSnapshot)?.find((job) => job.id === started.id);
       expect(done?.status).toBe("succeeded");
-      expect(done?.canRestart).toBe(true);
+      expect(done?.canRestart).toBe(false);
+      expect(done?.outcome).toMatchObject({
+        build: "succeeded",
+        app: "unverified",
+        installedSha: null,
+        runningSha: null,
+      });
 
       const persisted = JSON.parse(NodeFS.readFileSync(resolveReleaseStatePath(), "utf8")) as {
         deployments: Record<string, { lastDeployedSha: string; isSelfApp?: boolean }>;

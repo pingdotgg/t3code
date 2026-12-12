@@ -879,6 +879,27 @@ async function wasMacAppRestartedSince(appPath: string, sinceMs: number): Promis
   return running.some((proc) => proc.startedAtMs !== null && proc.startedAtMs >= sinceMs - 2_000);
 }
 
+function describeAppRevisions(outcome: ReleaseOutcome) {
+  return `Installed revision: ${outcome.installedSha ?? "unverified"}. Running revision: ${outcome.runningSha ?? "unverified"}.`;
+}
+
+async function runningBundleRevision(
+  appPath: string,
+  installedAt: number,
+  sha: string | null | undefined,
+) {
+  if (!sha || !installedAt) return null;
+  const processes = await findRunningMacAppProcesses(appPath);
+  // Process start times have second precision. Ambiguous launches cannot prove a revision.
+  if (
+    !processes.length ||
+    processes.some((p) => p.startedAtMs === null || p.startedAtMs <= installedAt)
+  )
+    return null;
+  const current = await readPlistCommitSha(NodePath.join(appPath, "Contents", "Info.plist"));
+  return current === sha && getBundleMtimeMs(appPath) === installedAt ? sha : null;
+}
+
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -1996,8 +2017,26 @@ export const ReleaseServiceLive = Layer.effect(
                 startedAtMs,
               })
             : null;
-        appInstalled = isMac && isAppInstall && (isSelf || detected !== null);
-        if (appInstalled) outcome = { ...outcome, app: "needs_restart" };
+        const bundle =
+          isSelf && isMac && isAppInstall
+            ? findInstalledAppForBaseline(projectTitle, true)
+            : detected?.appPath;
+        const bundleTime = bundle ? getBundleMtimeMs(bundle) : 0;
+        appInstalled = bundleTime >= buildStartedAtMs;
+        if (isAppInstall) {
+          const installedSha =
+            bundle && appInstalled
+              ? yield* Effect.promise(() =>
+                  readPlistCommitSha(NodePath.join(bundle, "Contents", "Info.plist")),
+                )
+              : null;
+          outcome = {
+            ...outcome,
+            app: appInstalled ? "needs_restart" : "unverified",
+            installedSha,
+            runningSha: null,
+          };
+        }
         const builtLabel = appInstalled
           ? `Built and installed ${detected?.appName ?? projectTitle}`
           : isAppInstall
@@ -2133,7 +2172,7 @@ export const ReleaseServiceLive = Layer.effect(
                 headSha: merged?.refreshed ? merged.mergedSha : headSha,
                 ...(merged ? { baseBranch: merged.baseBranch, baseHeadSha: merged.mergedSha } : {}),
                 deployedAt,
-                ...(detected ? { appPath: detected.appPath } : {}),
+                ...(bundle && appInstalled ? { appPath: bundle } : {}),
                 isSelfApp: isSelf,
               });
             }
@@ -2149,7 +2188,11 @@ export const ReleaseServiceLive = Layer.effect(
         let detail = `Ran: ${command}`;
         let autoRestarted = false;
 
-        if (isMac && isAppInstall && !isSelf && detected) {
+        if (isAppInstall && !appInstalled) {
+          summary = "Build finished. App installation and running version could not be verified.";
+          step = "Built · installation unverified";
+        }
+        if (appInstalled && detected) {
           const installCutoffMs = Math.max(buildStartedAtMs, getBundleMtimeMs(detected.appPath));
           const alreadyRestartedByScript = yield* Effect.promise(() =>
             wasMacAppRestartedSince(detected.appPath, installCutoffMs),
@@ -2176,6 +2219,15 @@ export const ReleaseServiceLive = Layer.effect(
           }
         }
         if (autoRestarted) outcome = { ...outcome, app: "restarted" };
+        if (isAppInstall) {
+          if (bundle && outcome.installedSha && autoRestarted) {
+            const runningSha = yield* Effect.promise(() =>
+              runningBundleRevision(bundle, bundleTime, outcome.installedSha),
+            );
+            outcome = { ...outcome, runningSha };
+          }
+          detail += "\n" + describeAppRevisions(outcome);
+        }
 
         if (merged && !merged.alreadyMerged) {
           summary = `Merged to ${merged.baseBranch}. ${summary}`;
@@ -2217,7 +2269,7 @@ export const ReleaseServiceLive = Layer.effect(
               threadId,
               "failed",
               partial ? "Deploy only partly finished" : "Deploy failed",
-              reason,
+              partial && isAppInstall ? reason + "\n" + describeAppRevisions(outcome) : reason,
             );
             yield* updateJob(jobId, {
               status: "failed",
@@ -2586,7 +2638,16 @@ export const ReleaseServiceLive = Layer.effect(
       if (!result.restarted) {
         return yield* new TaskError({ message: result.detail });
       }
-      const restartedOutcome = job.outcome ? { ...job.outcome, app: "restarted" as const } : null;
+      const runningSha = yield* Effect.promise(() =>
+        runningBundleRevision(
+          target.appPath,
+          getBundleMtimeMs(target.appPath),
+          job.outcome?.installedSha,
+        ),
+      );
+      const restartedOutcome = job.outcome
+        ? { ...job.outcome, app: "restarted" as const, runningSha }
+        : null;
       yield* updateJob(
         key,
         job.status === "succeeded"

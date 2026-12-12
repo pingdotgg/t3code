@@ -367,7 +367,15 @@ export type ReleaseJobStatus = typeof ReleaseJobStatus.Type;
 export const ReleaseOutcome = Schema.Struct({
   build: Schema.Literals(["skipped", "succeeded", "failed"]),
   push: Schema.Literals(["skipped", "not_needed", "succeeded", "failed"]),
-  app: Schema.Literals(["not_applicable", "needs_restart", "restarted", "restart_failed"]),
+  app: Schema.Literals([
+    "not_applicable",
+    "needs_restart",
+    "restarted",
+    "restart_failed",
+    "unverified",
+  ]),
+  installedSha: Schema.optional(Schema.NullOr(Schema.String)),
+  runningSha: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ReleaseOutcome = typeof ReleaseOutcome.Type;
 
