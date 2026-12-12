@@ -183,4 +183,22 @@ describe("DesktopPreReadyPlatform", () => {
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },
   );
+
+  it.effect("turns off vsync-aligned scroll presentation on macOS before startup yields", () => {
+    hasSwitchMock.mockImplementation((name: string) => name === "disable-features");
+    getSwitchValueMock.mockReturnValue("Foo");
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          DesktopPreReadyPlatform.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+            Layer.provide(DesktopConfig.layerTest({})),
+          ),
+        );
+        assert.deepEqual(appendSwitchMock.mock.calls, [
+          ["disable-features", "Foo,VSyncAlignedPresentationForScrolling"],
+        ]);
+      }),
+    );
+  });
 });
