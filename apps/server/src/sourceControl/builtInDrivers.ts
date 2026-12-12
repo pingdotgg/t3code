@@ -62,9 +62,18 @@ const FLAGGED_DRIVERS: Readonly<Record<string, "tanstackSource">> = {
   "tanstack-source": "tanstackSource",
 };
 
-/** @public */
-export const make = Effect.gen(function* () {
-  const flags = yield* FeatureFlags.FeatureFlags;
+interface DriverRegistration {
+  readonly kind: SourceControlProviderKind;
+  readonly load: DriverImport;
+}
+
+export const makeFromRegistrations = Effect.fnUntraced(function* (
+  registrations: ReadonlyArray<DriverRegistration>,
+) {
+  const drivers = new Map(registrations.map((entry) => [entry.kind, entry]));
+  if (drivers.size !== registrations.length) {
+    return yield* Effect.die(new Error("Duplicate source control driver kind."));
+  }
   const serverScope = yield* Effect.scope;
   const loaded = new Map<SourceControlProviderKind, SourceControlDriverInstance>();
 
@@ -73,6 +82,11 @@ export const make = Effect.gen(function* () {
     load: DriverImport,
   ) {
     const { driver } = yield* Effect.promise(load);
+    if (driver.kind !== kind) {
+      return yield* Effect.die(
+        new Error(`Expected source control driver ${kind}, got ${driver.kind}.`),
+      );
+    }
     // A driver's state lives as long as the server, but an abandoned build leaves nothing behind.
     const scope = yield* Scope.fork(serverScope);
     const instance = yield* driver.make.pipe(
@@ -83,8 +97,7 @@ export const make = Effect.gen(function* () {
     return instance;
   });
   const builds = yield* Cache.makeWith(
-    (driver: { readonly kind: SourceControlProviderKind; readonly load: DriverImport }) =>
-      build(driver.kind, driver.load),
+    (driver: DriverRegistration) => build(driver.kind, driver.load),
     {
       capacity: Number.POSITIVE_INFINITY,
       // A failed import or build is retried by the next request instead of lasting until restart.
@@ -92,15 +105,6 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const drivers = new Map(
-    sourceControlDefinitions.definitions.flatMap(({ kind }) => {
-      const load = DRIVERS[kind];
-      const flag = FLAGGED_DRIVERS[kind];
-      return load === undefined || (flag !== undefined && !flags[flag])
-        ? []
-        : [[kind, { kind, load }] as const];
-    }),
-  );
   const kinds = [...drivers.keys()];
 
   return SourceControlDrivers.of({
@@ -111,6 +115,17 @@ export const make = Effect.gen(function* () {
     }),
     loaded: () => kinds.flatMap((kind) => loaded.get(kind) ?? []),
   });
+});
+
+/** @public */
+export const make = Effect.gen(function* () {
+  const flags = yield* FeatureFlags.FeatureFlags;
+  const registrations = sourceControlDefinitions.definitions.flatMap(({ kind }) => {
+    const load = DRIVERS[kind];
+    const flag = FLAGGED_DRIVERS[kind];
+    return load === undefined || (flag !== undefined && !flags[flag]) ? [] : [{ kind, load }];
+  });
+  return yield* makeFromRegistrations(registrations);
 });
 
 export const layer = Layer.effect(SourceControlDrivers, make).pipe(
