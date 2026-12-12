@@ -180,7 +180,7 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
@@ -1206,9 +1206,12 @@ function OpenCommandPaletteDialog(props: {
       cloneLookupGeneration.current += 1;
       setIsRemoteProjectLookingUp(false);
     }
-    const browseOs = browseEnvironment?.serverConfig?.environment.platform.os;
     const resolvedQuery = canBrowsePaths
-      ? resolvePastedPath(query, nextQuery, browseOs === "darwin" || browseOs === "linux")
+      ? resolvePastedPath(
+          query,
+          nextQuery,
+          isPosixOs(browseEnvironment?.serverConfig?.environment.platform.os),
+        )
       : nextQuery;
     // A rewritten paste has no matching offsets, so its caret lands at the end.
     if (

@@ -8,7 +8,7 @@ import {
   getCloneDirectoryPath,
   projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import {
   type EnvironmentId,
   type ProjectIgnoredFile,
@@ -405,12 +405,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 id={`${id}-path`}
                 value={destinationPath}
                 onChange={(event) => {
-                  const os = targetEnvironment?.serverConfig?.environment.platform.os;
                   setPathOverride(
                     resolvePastedPath(
                       destinationPath,
                       event.target.value,
-                      os === "darwin" || os === "linux",
+                      isPosixOs(targetEnvironment?.serverConfig?.environment.platform.os),
                     ),
                   );
                   setError(null);

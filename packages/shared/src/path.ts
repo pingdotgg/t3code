@@ -224,6 +224,11 @@ function isPastedFolderPath(value: string): boolean {
   return isAbsolutePath(value) || value.startsWith("~/");
 }
 
+/** True for a machine known to be macOS or Linux, by the `os` its server reports. */
+export function isPosixOs(os: string | null | undefined): boolean {
+  return os === "darwin" || os === "linux";
+}
+
 /**
  * What a folder box holds after a change. A full path pasted into it replaces the box, even after
  * the text already there, because `~/'/a b'` would create that nested folder.

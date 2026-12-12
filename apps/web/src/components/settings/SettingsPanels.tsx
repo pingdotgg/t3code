@@ -39,7 +39,7 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -2083,6 +2083,10 @@ export function ThreadsSettingsPanel() {
     true,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
+  // One folder is saved to every machine in scope, so escapes are read only when all are POSIX.
+  const posixScope =
+    hasServerTargets &&
+    connectedEnvironments.every((entry) => isPosixOs(entry.serverConfig?.environment.platform.os));
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
   return (
@@ -2112,7 +2116,7 @@ export function ThreadsSettingsPanel() {
               className="w-full sm:w-72"
               value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
               onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
-              normalizeDraft={resolvePastedPath}
+              normalizeDraft={(previous, next) => resolvePastedPath(previous, next, posixScope)}
               placeholder={mixedAddProjectBaseDirectory ? gt`Mixed` : "~/"}
               spellCheck={false}
               aria-label={gt`Add project base directory`}

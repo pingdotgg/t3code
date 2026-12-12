@@ -96,7 +96,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t3tools/contracts";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -2053,6 +2053,7 @@ function ScheduledTaskEditorForm({
                     existingWorktreePath: resolvePastedPath(
                       current.existingWorktreePath,
                       event.target.value,
+                      isPosixOs(environment?.serverConfig?.environment.platform.os),
                     ),
                   }))
                 }

@@ -34,7 +34,7 @@ import {
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixOs, resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -1000,7 +1000,11 @@ function ScheduledTaskEditor(props: {
             onChange={(checkoutPath) =>
               updateDraft((current) => ({
                 ...current,
-                checkoutPath: resolvePastedPath(current.checkoutPath, checkoutPath),
+                checkoutPath: resolvePastedPath(
+                  current.checkoutPath,
+                  checkoutPath,
+                  isPosixOs(config?.environment.platform.os),
+                ),
               }))
             }
           />
