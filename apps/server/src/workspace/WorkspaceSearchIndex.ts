@@ -315,6 +315,7 @@ function caseForms(letter: string): ReadonlyArray<string> {
   const lower = letter.toLowerCase();
   const upper = letter.toUpperCase();
   if (upper === "Σ") return ["Σ", "σ", "ς"];
+  if (lower === "ß") return ["ß", "ẞ"];
   const forms = [letter];
   if (lower !== letter) forms.push(lower);
   // Don't turn a literal letter into a different word (for example, ß into SS).
