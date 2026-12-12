@@ -167,3 +167,39 @@ it("splits a pasted pairing link and preserves the code during address edits", (
     act(() => root.unmount());
   }
 });
+
+it("ignores a repeated pairingUrl but still prefills a single one", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", true);
+  harness.pendingConnectionError = null;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const fields = () => [
+    container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value,
+    container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value,
+  ];
+
+  try {
+    // React Navigation parses `?pairingUrl=a&pairingUrl=b` into an array.
+    const repeated = ["http://127.0.0.1:3773/#token=first", "http://127.0.0.1:3773/#token=second"];
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{ params: { pairingUrl: repeated as unknown as string } }}
+        />,
+      ),
+    );
+    expect(fields()).toEqual(["", ""]);
+
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{ params: { pairingUrl: "http://127.0.0.1:3773/#token=first" } }}
+        />,
+      ),
+    );
+    expect(fields()).toEqual(["http://127.0.0.1:3773", "first"]);
+  } finally {
+    act(() => root.unmount());
+  }
+});
