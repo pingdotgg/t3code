@@ -128,6 +128,52 @@ describe("ssh command", () => {
     }).pipe(Effect.provide(layerProcess));
   });
 
+  it.effect.each([
+    {
+      name: "surfaces stdout when stderr only contains known_hosts warnings",
+      stdout: "ServerOwnsDatabaseError: Another T3 Code process owns ~/.t3/userdata\n",
+      stderr:
+        "Warning: Permanently added '192.0.2.10' (ED25519) to the list of known hosts.\r\n" +
+        "Warning: Permanently added '198.51.100.20' (ED25519) to the list of known hosts.\r\n",
+      expectedMessage: "ServerOwnsDatabaseError: Another T3 Code process owns ~/.t3/userdata",
+    },
+    {
+      name: "keeps real stderr errors when preceded by known_hosts warnings",
+      stdout: "",
+      stderr:
+        "Warning: Permanently added '192.0.2.10' (ED25519) to the list of known hosts.\r\n" +
+        "julius@devbox: Permission denied (publickey).\r\n",
+      expectedMessage: "julius@devbox: Permission denied (publickey).",
+    },
+  ])("$name", ({ stdout, stderr, expectedMessage }) => {
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.succeed(makeFailedProcess({ stdout, stderr })),
+    );
+    const layerProcess = Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+
+    return Effect.gen(function* () {
+      const failure = yield* runSshCommand(
+        {
+          alias: "devbox",
+          hostname: "devbox.example.com",
+          username: "julius",
+          port: 2222,
+        },
+        { remoteCommandArgs: ["sh", "-s"] },
+      ).pipe(Effect.flip);
+
+      assert.instanceOf(failure, SshCommandError);
+      if (failure._tag === "SshCommandError") {
+        assert.equal(failure.message, expectedMessage);
+        assert.equal(failure.stderr, stderr);
+      }
+    }).pipe(Effect.provide(layerProcess));
+  });
+
   it.effect("keeps redacted output the command emitted before timing out", () => {
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(

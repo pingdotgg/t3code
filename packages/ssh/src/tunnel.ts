@@ -38,6 +38,7 @@ import {
   controlMasterArgs,
   findLiveControlPath,
   getLastNonEmptyOutputLine,
+  normalizeSshErrorMessage,
   remoteStateKey,
   resolveSshCommand,
   resolveSshTarget,
@@ -258,11 +259,6 @@ const remoteNodeEngineCheckMain = function remoteNodeEngineCheckMain() {
 function buildRemoteNodeEngineCheckScript(): string {
   return `${satisfiesSemverRange.toString()}
 (${remoteNodeEngineCheckMain.toString()})();`;
-}
-
-function normalizeSshErrorMessage(stderr: string, fallbackMessage: string): string {
-  const cleaned = stderr.trim();
-  return cleaned.length > 0 ? cleaned : fallbackMessage;
 }
 
 function stripTrailingNewlines(value: string): string {
@@ -1832,10 +1828,10 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         command: tunnelCommand,
         exitCode,
         stderr,
-        message: normalizeSshErrorMessage(
+        message: normalizeSshErrorMessage({
           stderr,
-          `SSH tunnel exited unexpectedly for ${input.resolvedTarget.alias} (exit ${exitCode}).`,
-        ),
+          fallbackMessage: `SSH tunnel exited unexpectedly for ${input.resolvedTarget.alias} (exit ${exitCode}).`,
+        }),
       });
       return Effect.logWarning("ssh.tunnel.process.exited", {
         ...sshTargetLogFields(input.resolvedTarget),
