@@ -52,7 +52,6 @@ import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { workspaceEntryPath } from "@t3tools/shared/path";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
@@ -1179,40 +1178,27 @@ describe("AssetAccess", () => {
   );
 
   it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
-    "serves an unmapped Windows drive path only when it is marked as a workspace entry",
+    "reports a missing unmapped Windows media path as written",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-drive-media-" });
-        // No wslpath on PATH, as on a Linux host outside WSL.
-        const withoutWslpath = Effect.provideService(HostProcess.Environment, { PATH: root });
         // A typed path keeps its backslashes; a `file:///C:/…` link arrives with forward slashes.
         for (const file of ["C:\\Users\\me\\clip.mp4", "C:/Users/me/clip.mp4"]) {
+          const issue = issueAssetUrl({
+            resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: file },
+            workspaceRoot: root,
+            // No wslpath on PATH, as on a Linux host outside WSL.
+          }).pipe(Effect.provideService(HostProcess.Environment, { PATH: root }));
+          expect(yield* Effect.flip(issue)).toMatchObject({
+            _tag: "AssetWorkspaceAssetNotFoundError",
+            checkedPath: file,
+          });
+          // The Files tree sends a listed entry of that name the same way, and it still plays.
           yield* fileSystem.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
           yield* fileSystem.writeFileString(path.join(root, file), "workspace video");
-          const resources = (filePath: string) =>
-            [
-              { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
-              { _tag: "draft-workspace-file", cwd: root, path: filePath },
-            ] as const;
-          for (const resource of resources(file)) {
-            const error = yield* issueAssetUrl({ resource, workspaceRoot: root }).pipe(
-              withoutWslpath,
-              Effect.flip,
-            );
-            expect(error).toMatchObject({
-              _tag: "AssetWorkspaceAssetNotFoundError",
-              checkedPath: file,
-            });
-          }
-          // The clients open a listed entry through workspaceEntryPath.
-          for (const resource of resources(workspaceEntryPath(file))) {
-            const issued = yield* issueAssetUrl({ resource, workspaceRoot: root }).pipe(
-              withoutWslpath,
-            );
-            expect(issued.relativeUrl).toContain("clip.mp4");
-          }
+          expect((yield* issue).relativeUrl).toContain("clip.mp4");
         }
       }).pipe(Effect.provide(layerTest)),
   );

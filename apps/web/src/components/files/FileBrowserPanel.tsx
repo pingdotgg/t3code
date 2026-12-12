@@ -10,7 +10,6 @@ import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/co
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { workspaceEntryPath } from "@t3tools/shared/path";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
@@ -177,7 +176,7 @@ export default function FileBrowserPanel({
   environmentId,
   cwd,
   projectName,
-  selectedPath: openPath,
+  selectedPath,
   selectedPathRevealId,
   onOpenFile,
   onOpenFilePreview,
@@ -186,10 +185,8 @@ export default function FileBrowserPanel({
   hostFolder = false,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
-  // An opened entry may carry the `./` that marks it as a workspace path; the tree lists it bare.
-  const selectedPath = openPath?.replace(/^\.\//, "") ?? null;
   const panelPath = (relativePath: string) =>
-    hostFolder ? joinHostPath(cwd, relativePath) : workspaceEntryPath(relativePath);
+    hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
   const gt = useGT();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
@@ -290,7 +287,7 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          downloadFile?.(cwd, workspaceEntryPath(relativePath));
+          downloadFile?.(cwd, relativePath);
           return;
         }
         if (clicked === "copy-path" || clicked === "copy-mention") {

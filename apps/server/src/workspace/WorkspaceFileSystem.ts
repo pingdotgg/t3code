@@ -13,7 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isNetworkPath, isWindowsDrivePath } from "@t3tools/shared/path";
+import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -327,14 +327,6 @@ export const make = Effect.gen(function* () {
         ),
       );
       return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
-    }
-    // A drive path this host could not map names a file on another machine.
-    // Clients send a workspace entry of that spelling as `./C:/…`.
-    if (isWindowsDrivePath(hostPath)) {
-      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-      });
     }
 
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({

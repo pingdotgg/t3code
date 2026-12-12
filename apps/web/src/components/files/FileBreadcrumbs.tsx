@@ -18,7 +18,7 @@ import {
 } from "~/components/ui/menu";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
-import { isHostPath, workspaceEntryPath } from "@t3tools/shared/path";
+import { isHostPath } from "@t3tools/shared/path";
 
 import {
   breadcrumbPathOf,
@@ -158,12 +158,11 @@ function BreadcrumbMenuContent(props: {
             value={props.currentFilePath}
             onValueChange={(path) => {
               props.onOpenChange(false);
-              props.onOpenFile(workspaceEntryPath(path));
+              props.onOpenFile(path);
             }}
           >
             {children.map((entry) => {
-              const isCurrentFile =
-                entry.kind === "file" && workspaceEntryPath(entry.path) === props.currentFilePath;
+              const isCurrentFile = entry.kind === "file" && entry.path === props.currentFilePath;
               const row = (
                 <>
                   <PierreEntryIcon pathValue={entry.path} kind={entry.kind} theme={resolvedTheme} />

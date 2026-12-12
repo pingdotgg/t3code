@@ -211,14 +211,6 @@ export function isHostPath(value: string): boolean {
   return isAbsolutePath(value) || value.startsWith("~/") || value.startsWith("~\\");
 }
 
-/**
- * A listed workspace entry can be named like a host path (a folder called `C:`).
- * `./` keeps it a workspace path wherever host paths are told apart by their spelling.
- */
-export function workspaceEntryPath(entryPath: string): string {
-  return isHostPath(entryPath) ? `./${entryPath}` : entryPath;
-}
-
 // Finder and Explorer copy a path ready for a shell: `'/a b'`, `/a\'s\ b`, or `"C:\a b"`.
 // Explorer's `"C:\"` ends in a backslash, so Windows paths are matched before shell escapes are.
 const QUOTED_PATH_AT_END =

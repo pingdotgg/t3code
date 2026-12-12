@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
 import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { fileBasename, workspaceEntryPath } from "@t3tools/shared/path";
+import { fileBasename } from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -74,7 +74,7 @@ function EntryRow(props: Rows["entry"]) {
           if (directory) {
             handlers.onToggleDirectory(node.path, !expanded);
           } else {
-            handlers.onOpenFile(workspaceEntryPath(node.path));
+            handlers.onOpenFile(node.path);
           }
         }}
         layout={{
@@ -224,8 +224,6 @@ function ThreadFilesBrowser(props: {
   const { cwd, projectName } = useThreadWorkspace(threadRef);
   const m = useMessages();
   const access = useFilesystemReadAccess(props.environmentId);
-  // An opened entry may carry the `./` that marks it as a workspace path; the tree lists it bare.
-  const selectedPath = props.selectedPath?.replace(/^\.\//, "");
   const [query, setQuery] = useState("");
   const search = query.trim().slice(0, 256);
   const readable = access.canReadFiles ? cwd : null;
@@ -233,8 +231,8 @@ function ThreadFilesBrowser(props: {
 
   const [treeState, setTreeState] = useState(() => ({
     workspaceKey,
-    revealedSelectedPath: selectedPath ?? null,
-    expandedPaths: initialExpandedSet(props.initialDirectory, selectedPath),
+    revealedSelectedPath: props.selectedPath ?? null,
+    expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
     directoryEntries: new Map<string, ReadonlyArray<ProjectEntry>>() as ReadonlyMap<
       string,
       ReadonlyArray<ProjectEntry>
@@ -244,18 +242,18 @@ function ThreadFilesBrowser(props: {
   if (treeState.workspaceKey !== workspaceKey) {
     setTreeState({
       workspaceKey,
-      revealedSelectedPath: selectedPath ?? null,
-      expandedPaths: initialExpandedSet(props.initialDirectory, selectedPath),
+      revealedSelectedPath: props.selectedPath ?? null,
+      expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
       directoryEntries: new Map(),
       loadingDirectories: new Set(),
     });
-  } else if (treeState.revealedSelectedPath !== (selectedPath ?? null)) {
-    const ancestors = ancestorDirectories(selectedPath);
+  } else if (treeState.revealedSelectedPath !== (props.selectedPath ?? null)) {
+    const ancestors = ancestorDirectories(props.selectedPath);
     const nextExpanded = new Set(treeState.expandedPaths);
     for (const dir of ancestors) nextExpanded.add(dir);
     setTreeState({
       ...treeState,
-      revealedSelectedPath: selectedPath ?? null,
+      revealedSelectedPath: props.selectedPath ?? null,
       expandedPaths: nextExpanded,
     });
   }
@@ -433,7 +431,7 @@ function ThreadFilesBrowser(props: {
         depth,
         expanded: search !== "" ? node.kind === "directory" : expandedPaths.has(node.path),
         loading: loadingDirectories.has(node.path),
-        selected: node.kind === "file" && node.path === selectedPath,
+        selected: node.kind === "file" && node.path === props.selectedPath,
       },
     }));
 
@@ -470,7 +468,7 @@ function ThreadFilesBrowser(props: {
     loadingDirectories,
     rows,
     m,
-    selectedPath,
+    props.selectedPath,
   ]);
 
   const refresh = () => {

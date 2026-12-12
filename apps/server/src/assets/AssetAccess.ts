@@ -662,19 +662,17 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
+      const writtenPath = input.resource.path;
       let requestedPath = expandHomePath(
-        yield* toHostDrivePath(input.resource.path),
+        yield* toHostDrivePath(writtenPath),
         yield* HostProcess.HomeDirectory,
       );
+      // A Windows drive path this host could not map is tried as a workspace entry of that
+      // name, the only file it can be here. A miss means the file is on another machine,
+      // so it reports the path as written, not one joined to the workspace root.
+      const unmappedDrivePath =
+        !path.isAbsolute(requestedPath) && isWindowsDrivePath(requestedPath);
       if (!path.isAbsolute(requestedPath)) {
-        // A drive path this host could not map names a file on another machine.
-        // Clients send a workspace entry of that spelling as `./C:/…` or absolute.
-        if (isWindowsDrivePath(requestedPath)) {
-          return yield* new AssetWorkspaceAssetNotFoundError({
-            resource: input.resource,
-            checkedPath: input.resource.path,
-          });
-        }
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
         }
@@ -693,7 +691,16 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         workspaceRoot: input.workspaceRoot,
         resource: input.resource,
         expiresAt,
-      });
+      }).pipe(
+        Effect.mapError((error) =>
+          unmappedDrivePath && error._tag === "AssetWorkspaceAssetNotFoundError"
+            ? new AssetWorkspaceAssetNotFoundError({
+                resource: input.resource,
+                checkedPath: writtenPath,
+              })
+            : error,
+        ),
+      );
       claims = finalized.claims;
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;
@@ -745,12 +752,6 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         imageDimensions = finalized.imageDimensions;
         fileRevision = finalized.fileRevision;
         break;
-      }
-      if (isWindowsDrivePath(hostPath)) {
-        return yield* new AssetWorkspaceAssetNotFoundError({
-          resource: input.resource,
-          checkedPath: input.resource.path,
-        });
       }
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(draftWorkspaceRoot).pipe(
         Effect.mapError(

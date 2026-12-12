@@ -18,7 +18,6 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { workspaceEntryPath } from "@t3tools/shared/path";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
 
@@ -285,39 +284,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           ]);
           const result = yield* service.readFile({ cwd, relativePath: gitBashPath });
           expect(result).toMatchObject({ contents: "# Notes\n", truncated: false });
-        }),
-    );
-
-    it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
-      "reads an unmapped Windows drive path only when it is marked as a workspace entry",
-      () =>
-        Effect.gen(function* () {
-          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const entries = yield* WorkspaceEntries.WorkspaceEntries;
-          const cwd = yield* makeTempDir;
-          yield* writeTextFile(cwd, "C:\\notes.md", "workspace file");
-          yield* writeTextFile(cwd, "C:/sub/notes.md", "workspace file");
-          const listed = (yield* entries.list({ cwd })).entries.flatMap((entry) =>
-            entry.kind === "file" ? [entry.path] : [],
-          );
-          expect(listed.toSorted()).toEqual(["C:/sub/notes.md", "C:\\notes.md"]);
-          // No wslpath on PATH, as on a Linux host outside WSL.
-          const withoutWslpath = Effect.provideService(HostProcess.Environment, { PATH: cwd });
-          for (const hostPath of listed) {
-            // A link to a file on a Windows machine must not read the entry that shares its name.
-            const error = yield* service
-              .readFile({ cwd, relativePath: hostPath })
-              .pipe(withoutWslpath, Effect.flip);
-            expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
-            // The clients open a listed entry through workspaceEntryPath.
-            const relativePath = workspaceEntryPath(hostPath);
-            const read = yield* service.readFile({ cwd, relativePath }).pipe(withoutWslpath);
-            expect(read.contents).toBe("workspace file");
-            yield* service.writeFile({ cwd, relativePath, contents: "edited" });
-            expect(
-              (yield* service.readFile({ cwd, relativePath }).pipe(withoutWslpath)).contents,
-            ).toBe("edited");
-          }
         }),
     );
 

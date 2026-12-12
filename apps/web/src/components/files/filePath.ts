@@ -18,10 +18,7 @@ export function fileBreadcrumbs(projectName: string, relativePath: string): File
   // `\` is a legal filename character outside Windows paths.
   // The server reads `~\` as home; the rest keeps the usual relative-path spelling.
   const homePath = relativePath.startsWith("~\\") ? `~/${relativePath.slice(2)}` : relativePath;
-  // A workspace entry named like a host path is opened as `./C:/…`; the mark is not a folder.
-  const parts = homePath
-    .split(windowsPath ? /[\\/]/ : "/")
-    .filter((part, index) => part !== "" && !(index === 0 && part === "."));
+  const parts = homePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
   const root = relativePath.startsWith("\\\\") ? "\\\\" : relativePath.startsWith("/") ? "/" : "";
   return [
     ...(hostPath ? [] : [{ label: projectName, path: "", kind: "project" as const }]),
@@ -31,12 +28,7 @@ export function fileBreadcrumbs(projectName: string, relativePath: string): File
         label: part,
         // A bare drive (`C:`) means the drive's current directory; its root is `C:\`.
         // A bare `~` is not a host path; the home folder is `~/`.
-        path:
-          hostPath && /^[A-Za-z]:$/.test(path)
-            ? `${path}\\`
-            : hostPath && path === "~"
-              ? "~/"
-              : path,
+        path: /^[A-Za-z]:$/.test(path) ? `${path}\\` : hostPath && path === "~" ? "~/" : path,
         kind: index === parts.length - 1 ? ("file" as const) : ("directory" as const),
       };
     }),

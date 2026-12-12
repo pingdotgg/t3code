@@ -3,14 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { fileBreadcrumbChildren, fileBreadcrumbs } from "./filePath";
 
 describe("fileBreadcrumbs", () => {
-  it("lists a workspace entry named like a drive path under the project", () => {
-    expect(fileBreadcrumbs("t3code", "./C:/clip.mp4").map((crumb) => crumb.path)).toEqual([
-      "",
-      "C:",
-      "C:/clip.mp4",
-    ]);
-  });
-
   it("starts host paths outside the workspace at the filesystem root", () => {
     expect(fileBreadcrumbs("t3code", "/tmp/t3-cleanup/report.md")).toEqual([
       { label: "tmp", path: "/tmp", kind: "directory" },
