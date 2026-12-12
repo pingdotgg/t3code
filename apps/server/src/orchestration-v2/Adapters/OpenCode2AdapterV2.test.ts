@@ -1030,6 +1030,99 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       }),
   );
 
+  it.effect("streams polled background shell output as deltas, not stored snapshots", () =>
+    Effect.gen(function* () {
+      const shellID = "sh_chatty";
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        event("session.tool.input.started", { ...tool, name: "shell" }),
+        event("session.tool.called", {
+          ...tool,
+          name: "shell",
+          input: { command: "tail -f log", background: true },
+          executed: false,
+        }),
+        event(
+          "session.tool.success",
+          {
+            ...tool,
+            content: [{ type: "text", text: "Launched" }],
+            metadata: { shellID },
+            executed: false,
+          },
+          undefined,
+          2,
+        ),
+        out("shell.output", "<any>"),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "retained\n", cursor: 9, size: 9, truncated: false },
+        }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        out("shell.output", "<any>"),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "more\n", cursor: 14, size: 14, truncated: false },
+        }),
+        out("shell.output", "<any>"),
+        reply("shell.output", {
+          location: { directory: WORK },
+          data: { output: "", cursor: 14, size: 14, truncated: false },
+        }),
+        out("shell.remove", { id: shellID, "location[directory]": WORK }),
+        event("shell.exited", { id: shellID, exit: 143, status: "exited" }),
+        reply("shell.remove", null),
+      ]);
+      const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const launched = yield* Deferred.make<void>();
+      const terminal = yield* Deferred.make<void>();
+      const polled = yield* Deferred.make<void>();
+      const settled = yield* Deferred.make<void>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((e) =>
+          Effect.gen(function* () {
+            if (e.type === "turn.terminal") yield* Deferred.succeed(terminal, undefined);
+            if (e.type === "command_output.delta") {
+              events.push(e);
+              yield* Deferred.succeed(polled, undefined);
+            }
+            if (e.type !== "turn_item.updated" || e.turnItem.type !== "command_execution") return;
+            events.push(e);
+            if (e.turnItem.output === "retained\n") yield* Deferred.succeed(launched, undefined);
+            if (e.turnItem.status !== "running") yield* Deferred.succeed(settled, undefined);
+            else if (e.turnItem.output?.includes("more") === true)
+              yield* Deferred.succeed(polled, undefined);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(withLineage(thread));
+      yield* Deferred.await(launched);
+      yield* Deferred.await(terminal);
+      yield* TestClock.adjust("2 seconds");
+      yield* Deferred.await(polled);
+      yield* runtime.stopTask!({ providerThread: thread, taskId: shellID });
+      yield* Deferred.await(settled);
+      // Each running snapshot is a stored orchestration event carrying the whole retained tail.
+      const items = events.flatMap((e) =>
+        e.type === "turn_item.updated" && e.turnItem.type === "command_execution"
+          ? [e.turnItem]
+          : [],
+      );
+      assert.isFalse(
+        items.some((item) => item.status === "running" && item.output?.includes("more") === true),
+      );
+      assert.deepEqual(
+        events.flatMap((e) => (e.type === "command_output.delta" ? [e.chunk] : [])),
+        ["more\n"],
+      );
+      assert.deepInclude(items.at(-1), { status: "interrupted", output: "retained\nmore\n" });
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
   it.effect.each([
     "shell",
     "job",
