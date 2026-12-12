@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   VoiceInputController,
+  resolveVoiceInputState,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   voiceInputBlocksSubmission,
@@ -16,7 +17,8 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
-import { m as mNow } from "../../i18n/messages.ts";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -61,7 +63,7 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
       throwIfVoiceTranscriptionAborted(signal);
       throw new VoiceTranscriptionError({
         code: "preparation-failed",
-        message: mNow(msg("Voice transcription could not prepare this language.")),
+        ...translatableMessage(msg("Voice transcription could not prepare this language.")),
         cause,
       });
     }
@@ -70,7 +72,7 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   }
   throw new VoiceTranscriptionError({
     code: "unsupported-locale",
-    message: mNow(msg("Voice transcription does not support any of your languages.")),
+    ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
   });
 }
 
@@ -81,7 +83,7 @@ const appleTranscriber: VoiceTranscriber = {
     if (!voice.isAppleSpeechAvailable()) {
       throw new VoiceTranscriptionError({
         code: "unavailable",
-        message: mNow(
+        ...translatableMessage(
           msg`Voice transcription requires a supported device with ${{ platform: "iOS 26" }} or later.`,
         ),
       });
@@ -109,7 +111,7 @@ const appleTranscriber: VoiceTranscriber = {
           if (isVoiceTranscriptionError(cause)) throw cause;
           throw new VoiceTranscriptionError({
             code: "transcription-failed",
-            message: mNow(msg("Voice transcription failed.")),
+            ...translatableMessage(msg("Voice transcription failed.")),
             cause,
           });
         }
@@ -265,7 +267,6 @@ class GlobalVoiceSession {
       }
     });
     this.controller = new VoiceInputController({
-      resolve: mNow,
       recorder: this.recorder,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
@@ -466,10 +467,12 @@ export function useGlobalVoiceInput() {
     globalVoiceSession.getSnapshot,
     globalVoiceSession.getSnapshot,
   );
+  const m = useMessages();
   const localSpeech = useLocalSpeechAvailable();
   const isAvailable = route !== null ? route.transcriber !== null : localSpeech;
   return {
     ...snapshot,
+    state: resolveVoiceInputState(snapshot.state, m),
     isAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,

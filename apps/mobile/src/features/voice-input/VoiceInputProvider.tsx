@@ -21,6 +21,7 @@ import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
+  resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
@@ -181,10 +182,7 @@ export function useGlobalVoiceInput() {
   const m = useMessages();
   return {
     ...snapshot,
-    state:
-      snapshot.state.error === null
-        ? snapshot.state
-        : { ...snapshot.state, error: m(snapshot.state.error) },
+    state: resolveVoiceInputState(snapshot.state, m),
     isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),

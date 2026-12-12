@@ -7,7 +7,7 @@ import {
   openSpeechStream,
   throwIfVoiceTranscriptionAborted,
   transcribeEnvironmentPcm,
-  type VoiceInputErrorCode,
+  type VoiceInputFailure,
   VoiceTranscriptionError,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
@@ -24,7 +24,7 @@ import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech"
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
-import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
@@ -42,7 +42,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
   readonly onText: (text: SpeechStreamText) => void;
-  readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
+  readonly onError: (failure: VoiceInputFailure) => void;
 }) {
   return createBrowserPcmCapture(input, async (options, canStream) => {
     const onStatus = input.getStatusListener?.();
@@ -146,7 +146,7 @@ export function createBrowserVoiceInputPlatform(input: {
         partialText: input.getPartialText?.() ?? true,
         signal: options.signal,
         onText: input.onText,
-        onError: (error) => input.onError(error.message),
+        onError: (error) => input.onError(messageFromError(error)),
       }),
     };
   });
@@ -170,7 +170,7 @@ export function createAppleSpeechVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
-  readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
+  readonly onError: (failure: VoiceInputFailure) => void;
 }) {
   return createBrowserPcmCapture(input, async ({ signal }) => {
     const appleSpeech = window.desktopBridge?.appleSpeech;

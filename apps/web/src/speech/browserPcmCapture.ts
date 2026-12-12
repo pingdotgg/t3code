@@ -3,14 +3,18 @@ import {
   type PreparedVoiceTranscription,
   type VoiceRecorder,
   type VoiceStreamingSession,
-  type VoiceInputErrorCode,
+  type VoiceInputFailure,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
 import { requestMicrophone } from "./requestMicrophone";
 import workletUrl from "./pcmWorklet.ts?worker&url";
-import { getMessages, msg } from "gt-react";
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { msg } from "gt-react";
+import {
+  messageFromError,
+  translatableError,
+  translatableMessage,
+} from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
@@ -22,7 +26,7 @@ export function createBrowserPcmCapture(
   input: {
     readonly getMicrophoneId: () => string | Promise<string>;
     readonly onLevel: (level: number) => void;
-    readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
+    readonly onError: (failure: VoiceInputFailure) => void;
   },
   prepare: (
     options: VoiceTranscriptionOptions,
@@ -63,10 +67,8 @@ export function createBrowserPcmCapture(
       return recordingUri;
     },
     prepareToRecordAsync: async () => {
-      const m = await getMessages();
       const captureSignal = signal;
-      if (!captureSignal)
-        throw new Error((await getMessages())(msg("Voice transcription is not prepared.")));
+      if (!captureSignal) throw translatableError(msg("Voice transcription is not prepared."));
       captureSignal.throwIfAborted();
       if (recordingUri) URL.revokeObjectURL(recordingUri);
       recordingUri = null;
@@ -117,13 +119,18 @@ export function createBrowserPcmCapture(
           else chunks.push(data);
         };
         node.onprocessorerror = () => {
-          stopped?.reject(translatableError(msg("Microphone processing failed.")));
-          input.onError(m(msg("Microphone processing failed.")), "microphone-failed");
+          const error = translatableError(msg("Microphone processing failed."));
+          stopped?.reject(error);
+          input.onError({ ...messageFromError(error), code: "microphone-failed" });
         };
         for (const track of captured.getTracks())
           track.addEventListener(
             "ended",
-            () => input.onError(m(msg("The microphone disconnected.")), "microphone-disconnected"),
+            () =>
+              input.onError({
+                ...translatableMessage(msg("The microphone disconnected.")),
+                code: "microphone-disconnected",
+              }),
             {
               once: true,
             },
@@ -179,7 +186,6 @@ export function createBrowserPcmCapture(
     },
     transcriber: {
       prepare: async (options: VoiceTranscriptionOptions): Promise<PreparedVoiceTranscription> => {
-        const m = await getMessages();
         signal = options.signal;
         let acceptingAudio = true;
         stopAcceptingAudio = () => {
@@ -203,12 +209,12 @@ export function createBrowserPcmCapture(
           .catch((cause: unknown) => {
             const error = new VoiceTranscriptionError({
               code: "preparation-failed",
-              message: isVoiceTranscriptionError(cause)
-                ? cause.message
-                : m(msg("Could not prepare voice transcription.")),
+              ...(isVoiceTranscriptionError(cause)
+                ? messageFromError(cause)
+                : translatableMessage(msg("Could not prepare voice transcription."))),
               cause,
             });
-            if (canStream()) input.onError(error.message);
+            if (canStream()) input.onError(messageFromError(error));
             throw error;
           });
         void pending.catch(() => {});

@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
-import { getMessages, msg, type Msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { Platform } from "react-native";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
 
@@ -81,7 +82,6 @@ async function runOperation<T>(
   fallbackCode: "preparation-failed" | "transcription-failed",
   operation: (id: number) => Promise<T>,
 ): Promise<T> {
-  const m = await getMessages();
   throwIfVoiceTranscriptionAborted(signal);
   const id = ++nextOperationId;
   let cancellation: Promise<void> | undefined;
@@ -99,13 +99,12 @@ async function runOperation<T>(
       typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
     throw new VoiceTranscriptionError({
       code: code === "unavailable" || code === "unsupported-locale" ? code : fallbackCode,
-      message:
-        m(typeof code === "string" ? nativeErrorMessages[code] : undefined) ??
-        (fallbackCode === "preparation-failed"
-          ? m(
-              msg`Voice transcription could not prepare this language. Check ${{ service: "Google speech services" }} and try again.`,
-            )
-          : m(msg("Voice transcription failed."))),
+      ...translatableMessage(
+        (typeof code === "string" ? nativeErrorMessages[code] : undefined) ??
+          (fallbackCode === "preparation-failed"
+            ? msg`Voice transcription could not prepare this language. Check ${{ service: "Google speech services" }} and try again.`
+            : msg("Voice transcription failed.")),
+      ),
       cause: error,
     });
   } finally {

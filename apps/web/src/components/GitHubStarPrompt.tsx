@@ -171,10 +171,13 @@ function showStarPrompt(environmentId: EnvironmentId, m: M) {
       .catch(() => undefined);
   };
   const starInPlace = async () => {
+    toastManager.update(id, {
+      actionProps: { children: (await getMessages())(msg("Starring…")), disabled: true },
+    });
+    const starred = await starRepository(environmentId);
     const m = await getMessages();
-    toastManager.update(id, { actionProps: { children: m(msg("Starring…")), disabled: true } });
-    if (await starRepository(environmentId)) {
-      if (closed) return;
+    if (closed) return;
+    if (starred) {
       if (activeToastId === id) activeToastId = null;
       // Thank them in place: a closing and opening toast would slide under the confetti.
       dismiss();
@@ -189,7 +192,6 @@ function showStarPrompt(environmentId: EnvironmentId, m: M) {
       celebrate();
       return;
     }
-    if (closed) return;
     // Browsers block new tabs once the click's activation expires; desktop opens through its bridge.
     if (window.desktopBridge || navigator.userActivation?.isActive !== false)
       return openInBrowser();
@@ -290,7 +292,6 @@ async function starRepository(environmentId: EnvironmentId) {
  * or once the environment's GitHub account starred the repo.
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
-  const m = await getMessages();
   if (shownThisSession || promptCheckInFlight || isDismissedAnywhere()) return;
   try {
     const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
@@ -312,6 +313,7 @@ export async function recordPromptSent(environmentId: EnvironmentId): Promise<vo
     if (starred === undefined) return;
     if (starred) return dismiss();
     await waitForIdle();
+    const m = await getMessages();
     // Another tab or server can dismiss while the check or the idle wait runs.
     if (!canAsk()) return;
     shownThisSession = true;

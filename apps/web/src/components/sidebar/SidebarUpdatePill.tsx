@@ -153,18 +153,19 @@ export async function downloadLocalUpdate(
     reportError = toastUpdateError,
   }: { readonly notifyDownloaded: boolean; readonly reportError?: ReportLocalUpdateError },
 ): Promise<boolean> {
-  const m = await getMessages();
   try {
     const result = await bridge.downloadUpdate();
     if (result.completed && notifyDownloaded) {
-      showDesktopUpdateDownloadedToast(bridge, result.state, m);
+      showDesktopUpdateDownloadedToast(bridge, result.state, await getMessages());
     }
     const actionError = shouldToastDesktopUpdateActionResult(result)
       ? getDesktopUpdateActionError(result)
       : null;
-    if (actionError) reportError(m(msg("Could not download update")), actionError);
+    if (actionError)
+      reportError((await getMessages())(msg("Could not download update")), actionError);
     return result.completed;
   } catch (error) {
+    const m = await getMessages();
     reportError(
       m(msg("Could not start update download")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
@@ -178,20 +179,20 @@ export async function installLocalUpdate(
   reportError: ReportLocalUpdateError = toastUpdateError,
   expectedVersion?: string,
 ): Promise<boolean> {
-  const m = await getMessages();
   try {
     const result = await installDesktopUpdate(bridge, expectedVersion);
     if (!result.accepted) {
-      showDesktopUpdateDownloadedToast(bridge, result.state, m);
+      showDesktopUpdateDownloadedToast(bridge, result.state, await getMessages());
       return false;
     }
     const actionError = shouldToastDesktopUpdateActionResult(result)
       ? getDesktopUpdateActionError(result)
       : null;
     if (!actionError) return true;
-    reportError(m(msg("Could not install update")), actionError);
+    reportError((await getMessages())(msg("Could not install update")), actionError);
     return false;
   } catch (error) {
+    const m = await getMessages();
     reportError(
       m(msg("Could not install update")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
