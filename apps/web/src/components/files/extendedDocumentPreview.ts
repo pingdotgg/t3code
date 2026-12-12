@@ -742,10 +742,20 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const output = record(group.output);
         const data = record(output.data);
-        for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
-          if (data[mime]) {
-            const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
-            if (base64ImageFits(base64))
+        // Some writers label JPEG as image/jpg; it comes last so a standard key still wins.
+        for (const [key, mime] of [
+          ["image/png", "image/png"],
+          ["image/jpeg", "image/jpeg"],
+          ["image/gif", "image/gif"],
+          ["image/webp", "image/webp"],
+          ["image/jpg", "image/jpeg"],
+        ] as const) {
+          if (data[key]) {
+            // An oversized alias is skipped, not rejected: such notebooks opened before it was read.
+            const limit = 4 * 1024 * 1024;
+            const saved = notebookText(data[key], key === mime ? limit : Infinity);
+            const base64 = saved.length > limit ? "" : saved.replaceAll(/\s/g, "");
+            if (base64 && base64ImageFits(base64))
               return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
           }
         }

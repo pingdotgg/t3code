@@ -263,6 +263,17 @@ describe("document preview contents", () => {
                   output_type: "display_data",
                   data: { "text/plain": "\u001b]0;Analysis\u009cKept\u0007Done" },
                 },
+                {
+                  output_type: "display_data",
+                  data: { "image/jpg": "/9j/wAARCABaAKADAREA", "text/plain": "<Figure>" },
+                },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "image/jpg": "/9j/wAARCABaAKADAREA",
+                    "image/gif": "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+                  },
+                },
               ],
             },
           ],
@@ -297,6 +308,11 @@ describe("document preview contents", () => {
             { kind: "text", text: "Streamed" },
             { kind: "text", text: "Eight-bit" },
             { kind: "text", text: "Kept\u0007Done" },
+            { kind: "image", text: "data:image/jpeg;base64,/9j/wAARCABaAKADAREA" },
+            {
+              kind: "image",
+              text: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+            },
           ],
         },
       ],
