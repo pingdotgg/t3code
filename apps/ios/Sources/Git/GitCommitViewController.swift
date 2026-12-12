@@ -659,7 +659,8 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
                       self.files[$0].path.utf8.elementsEqual(file.path.utf8) && self.files[$0].version == file.version
                   }), files[index].coverage[kind] != coverage, files[index].coverage[kind] != .opened else { return }
             files[index].coverage[kind] = coverage
-            tableView.reloadRows(at: [IndexPath(row: index + 1, section: 1)], with: .none)
+            // The picker is behind both the review and its patch. A row update forces layout offscreen.
+            tableView.reloadData()
             showReview(review, in: nav)
         }
         nav.pushViewController(diff, animated: true)
