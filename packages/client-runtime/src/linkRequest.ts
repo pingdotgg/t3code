@@ -278,11 +278,14 @@ export function linkRequestTarget(
   if (chosen === null) return { kind: "none" };
   if (chosen === ANOTHER_ADDRESS) return { kind: "address" };
   const machine = machines.find((candidate) => candidate.environmentId === chosen);
+  const urls = machine?.urls ?? [];
+  // The server signs in at the first address that answers, so the one asked for leads.
+  const isAsked = (url: string) => asked !== undefined && originOf(url) === asked;
   return {
     kind: "machine",
     environmentId: machine?.environmentId ?? (chosen as EnvironmentId),
     label: machine?.label ?? linkRequestTargetName(item, resolve),
-    urls: machine?.urls ?? [],
+    urls: [...urls.filter(isAsked), ...urls.filter((url) => !isAsked(url))],
     linked: machine?.linked ?? false,
   };
 }

@@ -374,7 +374,7 @@ describe("linkRequestTarget", () => {
       kind: "machine",
       environmentId: box.environmentId,
       label: "Box",
-      urls: box.urls,
+      urls: ["https://box.t3connect.example/", "http://10.0.0.2:3773"],
       linked: false,
     });
     expect(linkRequestTarget({ url: "http://box.t3connect.example" }, [box], null)).toEqual({
@@ -388,6 +388,24 @@ describe("linkRequestTarget", () => {
     const mini = { ...box, environmentId: EnvironmentId.make("environment-mini") };
     expect(linkRequestTarget({ url: "http://10.0.0.2:3773" }, [box, mini], null)).toEqual({
       kind: "address",
+    });
+  });
+
+  it("links a known machine at the address the agent gave first, before its other addresses", () => {
+    // The box answers at its Connect address, listed last, and at a saved
+    // address behind a proxy that may not work for linking.
+    const target = linkRequestTarget({ url: "https://box.t3connect.example" }, [box], null);
+    expect(target).toMatchObject({ kind: "machine", environmentId: box.environmentId });
+    if (target.kind !== "machine") return;
+    const input = linkRequestAnswerInput(item, {
+      type: "link",
+      target,
+      access: "full-access",
+      pairingCode: "abc",
+    });
+    expect(input?.answer).toMatchObject({
+      type: "link",
+      urls: ["https://box.t3connect.example/", "http://10.0.0.2:3773"],
     });
   });
 
