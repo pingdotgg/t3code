@@ -1778,8 +1778,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         image: "square.and.pencil",
       },
     ];
+    // iOS MenuView encodes only three menu levels, so More > Organize > group
+    // submenu would lose its children there.
+    const groupsUnderMore = Platform.OS === "ios";
     const organizeBase: MenuAction[] = [
-      ...groupMenuItems,
+      ...(groupsUnderMore ? [] : groupMenuItems),
       ...(canMoveWorkspace
         ? [
             {
@@ -1832,7 +1835,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ];
     const archiveAction = localized(LEGACY_MENU_ACTIONS[0]!);
     const shared = {
-      secondary: secondaryMetaItems,
+      secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
     const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
