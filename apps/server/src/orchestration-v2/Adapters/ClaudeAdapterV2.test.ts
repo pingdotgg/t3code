@@ -3435,6 +3435,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
     readonly promptSuggestions?: boolean;
     readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["routeModelCatalog"];
+    readonly onUsageLimits?: ClaudeAdapterV2.ClaudeAdapterV2Options["onUsageLimits"];
   }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3501,6 +3502,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         idAllocator,
         ...(options?.onSessionInit ? { onSessionInit: options.onSessionInit } : {}),
         ...(options?.routeModelCatalog ? { routeModelCatalog: options.routeModelCatalog } : {}),
+        ...(options?.onUsageLimits ? { onUsageLimits: options.onUsageLimits } : {}),
         continuationRequests: {
           offer: (request) =>
             Effect.sync(() => {
@@ -14180,7 +14182,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     "carries a rejected wake rate limit into the continuation failure (event=%s)",
     (standaloneEvent) =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const usageReports: Array<unknown> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          onUsageLimits: (report) => Effect.sync(() => void usageReports.push(report)),
+        });
         const now = yield* DateTime.now;
         const resetsAt = 1790298600;
 
@@ -14208,6 +14213,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 rateLimitType: "five_hour",
                 resetsAt,
                 overageStatus: "rejected",
+                unifiedWindows: { five_hour: { utilization: 1, resetsAt, status: "rejected" } },
               },
               uuid: "00000000-0000-4000-8000-000000000630",
               session_id: WAKE_NATIVE_SESSION,
@@ -14273,6 +14279,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (terminal === undefined || terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
         assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
+        // The buffered wake event replays into the continuation; its limits apply once.
+        assert.lengthOf(usageReports, standaloneEvent ? 1 : 0);
         if (standaloneEvent) {
           const pause = yield* Queue.take(harness.systemNoticeReceipts);
           assert.equal(pause.turnItem.type, "system_notice");

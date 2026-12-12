@@ -6997,6 +6997,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const workflowStopRequestedAt = new Map<string, number>();
         // Buffered idle outcomes must not settle a resumed child again.
         const appliedSubagentOutcomes = new WeakSet<SDKMessage>();
+        // An idle rate_limit_event is applied, then replayed with the buffered wake.
+        const appliedRateLimitEvents = new WeakSet<SDKMessage>();
         // A forked skill's frames arrive only after its task_notification; hold that until they are in.
         const forkedSkillToolUseIdsByTaskId = new Map<string, string>();
         const heldForkedSkillNotifications = new Map<string, SDKMessage>();
@@ -11953,7 +11955,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { overageIncluded: undefined };
             const update = claudeRateLimitEventToUpdate(rateLimitInfo, names);
             const now = yield* DateTime.now;
-            if (update && adapterOptions.onUsageLimits) {
+            if (update && adapterOptions.onUsageLimits && !appliedRateLimitEvents.has(message)) {
+              appliedRateLimitEvents.add(message);
               yield* adapterOptions.onUsageLimits({
                 ...update,
                 checkedAt: DateTime.formatIso(now),
