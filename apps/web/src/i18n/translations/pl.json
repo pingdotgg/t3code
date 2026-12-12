@@ -25307,5 +25307,11 @@
   "9bcd5d376f71671d": "Ta karta przeglądarki jest w głównym oknie",
   "8d5cae422ef84b98": "Wróć do głównego okna, aby zobaczyć przeglądarkę",
   "33f48a29f21532b7": "Wątek: Otwórz w osobnym oknie",
-  "4d8fc9313e363b2d": "Otwórz wątek w osobnym oknie z menu jego tytułu lub menu pod prawym przyciskiem myszy."
+  "4d8fc9313e363b2d": "Otwórz wątek w osobnym oknie z menu jego tytułu lub menu pod prawym przyciskiem myszy.",
+  "00965e5fc25107db": ["Przerwij (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Przenieś wyżej",
+  "020d18c320e5dd3f": "Przenieś niżej",
+  "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
+  "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
 }
