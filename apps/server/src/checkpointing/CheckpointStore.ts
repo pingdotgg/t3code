@@ -1,4 +1,5 @@
 import { type CheckpointRef } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -123,9 +124,9 @@ export class CheckpointStore extends Context.Service<
 export const make = Effect.gen(function* () {
   const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
 
-  const resolveCheckpoints = Effect.fn("CheckpointStore.resolveCheckpoints")(function* (
-    cwd: string,
-  ) {
+  const resolveCheckpoints = Effect.fn("CheckpointStore.resolveCheckpoints", {
+    attributes: routineSpan,
+  })(function* (cwd: string) {
     const handle = yield* vcsRegistry.resolve({ cwd });
     return handle.driver.checkpoints satisfies VcsCheckpointOps;
   });
@@ -133,6 +134,7 @@ export const make = Effect.gen(function* () {
   // The registry reads an unreadable repository as none; ask Git again so that fails here.
   const isGitRepository: CheckpointStore["Service"]["isGitRepository"] = Effect.fn(
     "CheckpointStore.isGitRepository",
+    { attributes: routineSpan },
   )(function* (cwd) {
     if ((yield* vcsRegistry.detect({ cwd, requestedKind: "git" })) !== null) return true;
     const git = yield* vcsRegistry.get("git");
@@ -169,6 +171,7 @@ export const make = Effect.gen(function* () {
 
   const hasCheckpointRef: CheckpointStore["Service"]["hasCheckpointRef"] = Effect.fn(
     "hasCheckpointRef",
+    { attributes: routineSpan },
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
     return yield* checkpoints.hasCheckpointRef(input);
@@ -203,6 +206,7 @@ export const make = Effect.gen(function* () {
 
   const listAuthoredPaths: CheckpointStore["Service"]["listAuthoredPaths"] = Effect.fn(
     "listAuthoredPaths",
+    { attributes: routineSpan },
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
     return yield* checkpoints.listAuthoredPaths(input);
