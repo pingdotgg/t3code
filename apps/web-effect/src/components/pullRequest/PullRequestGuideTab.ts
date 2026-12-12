@@ -397,7 +397,9 @@ function GuideRail(h: Html.H<PullRequestGuideTabMessage>, model: Model, m: M) {
               .attr("aria-current", position === index ? "step" : undefined)
               .class(
                 "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                position === index ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+                position === index
+                  ? "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:-outline-offset-4"
+                  : "hover:bg-accent/50",
               )
               .children(
                 h.span
