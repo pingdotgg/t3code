@@ -22,6 +22,7 @@ const issue = (key: string, fields: Record<string, unknown> = {}, extra = {}) =>
   key,
   fields: {
     summary: `Issue ${key}`,
+    project: { key: key.slice(0, key.lastIndexOf("-")), projectTypeKey: "software" },
     status: status("In Progress", "indeterminate"),
     resolution: null,
     resolutiondate: null,
@@ -533,6 +534,68 @@ describe("JiraIssueTracker on Data Center", () => {
       expect(lossy.operation).toBe("update");
       expect(requests.map((request) => request.route)).not.toContain("PUT /issue/PROJ-8");
     }),
+  );
+
+  it.effect(
+    "detects Service Management issues via /project when omitted on the issue, and guards comment visibility",
+    () =>
+      Effect.gen(function* () {
+        let projectOk = true;
+        const { tracker, requests } = fakeDataCenter({
+          "GET /myself": () => user("julius", "Julius"),
+          "GET /issue/HELP-3": () => issue("HELP-3", { project: { key: "HELP" } }),
+          "GET /project/HELP": () =>
+            projectOk
+              ? { key: "HELP", projectTypeKey: "service_desk" }
+              : new Response("", { status: 500 }),
+          "GET /mypermissions": () => ({
+            permissions: {
+              TRANSITION_ISSUES: { havePermission: true },
+              ADD_COMMENTS: { havePermission: true },
+              EDIT_ISSUES: { havePermission: true },
+              ASSIGN_ISSUES: { havePermission: true },
+            },
+          }),
+          "GET /issue/HELP-3/comment": ({ query }) => {
+            expect(query.get("expand")).toBe("properties");
+            return {
+              total: 1,
+              comments: [
+                {
+                  id: "c1",
+                  author: user("theo", "Theo"),
+                  created: "2026-07-02T11:00:00.000+0000",
+                  body: "Internal note",
+                  properties: [{ key: "sd.public.comment", value: { internal: true } }],
+                },
+              ],
+            };
+          },
+          "POST /issue/HELP-3/comment": () => ({ id: "c2" }),
+        });
+        const api = yield* tracker;
+        const help = { ...target, scope: "HELP", key: "HELP-3" };
+        const detail = yield* api.getIssue(help);
+        expect(detail.commentAudiences).toBe(true);
+        expect(detail.comments[0]).toMatchObject({ id: "c1", internal: true });
+
+        yield* api.comment({ ...help, body: "Looking" });
+        expect(requests.at(-1)?.body).toEqual({
+          body: "Looking",
+          properties: [{ key: "sd.public.comment", value: { internal: true } }],
+        });
+        yield* api.comment({ ...help, body: "Fixed", audience: "public" });
+        expect(requests.at(-1)?.body).toEqual({
+          body: "Fixed",
+          properties: [{ key: "sd.public.comment", value: { internal: false } }],
+        });
+
+        // If Jira cannot report the project type, refuse to comment rather than leak an internal note.
+        projectOk = false;
+        const refused = yield* api.comment({ ...help, body: "Secret" }).pipe(Effect.flip);
+        expect(refused.operation).toBe("addComment");
+        expect(refused.detail).toContain("who can see comments");
+      }),
   );
 
   it.effect("offers assignable people by login and the labels Jira suggests", () =>

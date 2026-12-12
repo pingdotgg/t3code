@@ -198,13 +198,20 @@ function toStates(issue: JiraApi.JiraIssue): IssueState[] {
 }
 
 function toComment(comment: JiraApi.JiraComment, issueUrl: string, dialect: Dialect): IssueComment {
+  const audience = comment.properties?.find(({ key }) => key === "sd.public.comment")?.value;
+  const internal =
+    comment.jsdPublic === false ||
+    (typeof audience === "object" &&
+      audience !== null &&
+      "internal" in audience &&
+      (audience.internal === true || audience.internal === "true"));
   return {
     id: comment.id,
     author: actorOf(comment.author),
     body: dialect.toMarkdown(comment.body),
     createdAt: iso(comment.created),
     url: `${issueUrl}?focusedCommentId=${comment.id}`,
-    ...(comment.jsdPublic === false ? { internal: true } : {}),
+    ...(internal ? { internal: true } : {}),
   };
 }
 
@@ -469,6 +476,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           { concurrency: 5 },
         );
         const summary = toSummary(issue, origin, page.total);
+        const projectType = yield* jira
+          .projectType(key, issue.fields.project)
+          .pipe(Effect.orElseSucceed(() => undefined));
         return {
           ...summary,
           body: text.toMarkdown(issue.fields.description),
@@ -485,9 +495,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                 },
           states: toStates(issue),
           comments: page.comments.map((comment) => toComment(comment, summary.url, text)),
-          ...(issue.fields.project?.projectTypeKey === "service_desk"
-            ? { commentAudiences: true }
-            : {}),
+          ...(projectType === "service_desk" ? { commentAudiences: true } : {}),
           commentsCursor: page.total > page.comments.length ? String(page.comments.length) : null,
           events: toEvents(issue.changelog?.histories ?? []),
           linkedPullRequests: [],

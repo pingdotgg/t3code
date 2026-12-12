@@ -138,6 +138,9 @@ const Comment = Schema.Struct({
   created: Schema.String,
   /** False on a Service Management internal note. */
   jsdPublic: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  properties: Schema.optional(
+    Schema.NullOr(Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.Unknown }))),
+  ),
 });
 export type JiraComment = typeof Comment.Type;
 
@@ -328,6 +331,11 @@ export class JiraApi extends Context.Service<
     >;
     /** With the description, the transitions the account may make, and the change history. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    /** Project type key (`software`, `service_desk`, …); Data Center falls back to `/project/{key}`. */
+    readonly projectType: (
+      key: string,
+      project: typeof IssueProject.Type | undefined,
+    ) => Effect.Effect<string | undefined, IssueTrackerError>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -702,12 +710,46 @@ export const make = Effect.gen(function* () {
       },
     });
 
-  const getComments: JiraApi["Service"]["getComments"] = (input) =>
-    send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {
+  const resolveProjectType = Effect.fn("JiraApi.projectType")(function* (
+    key: string,
+    project: typeof IssueProject.Type | undefined,
+    site?: JiraSite,
+  ) {
+    if (project?.projectTypeKey !== undefined) return project.projectTypeKey;
+    const connection = site ?? (yield* storedSite("projectType"));
+    if (connection.deployment === "cloud") return undefined;
+    const projectKey = project?.key ?? key.slice(0, key.lastIndexOf("-"));
+    const answer = yield* send("projectType", Schema.Struct({ projectTypeKey: Schema.String }), {
       method: "GET",
-      path: `/issue/${encodeURIComponent(input.key)}/comment`,
-      query: { startAt: input.startAt, maxResults: input.limit, orderBy: "-created" },
+      path: `/project/${encodeURIComponent(projectKey)}`,
+      site: connection,
     });
+    return answer.projectTypeKey;
+  });
+
+  const projectType: JiraApi["Service"]["projectType"] = (key, project) =>
+    resolveProjectType(key, project);
+
+  const getComments: JiraApi["Service"]["getComments"] = Effect.fn("JiraApi.getComments")(
+    function* (input) {
+      const site = yield* storedSite("getComments");
+      return yield* send(
+        "getComments",
+        Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }),
+        {
+          method: "GET",
+          path: `/issue/${encodeURIComponent(input.key)}/comment`,
+          query: {
+            startAt: input.startAt,
+            maxResults: input.limit,
+            orderBy: "-created",
+            ...(site.deployment === "datacenter" ? { expand: "properties" } : {}),
+          },
+          site,
+        },
+      );
+    },
+  );
 
   const permissions: JiraApi["Service"]["permissions"] = (key, names) =>
     send(
@@ -811,7 +853,10 @@ export const make = Effect.gen(function* () {
       const site = yield* storedSite("addComment");
       const issue = yield* send(
         "addComment",
-        Schema.Struct({ fields: Schema.Struct({ project: Schema.optional(IssueProject) }) }),
+        Schema.Struct({
+          key: Schema.String,
+          fields: Schema.Struct({ project: Schema.optional(IssueProject) }),
+        }),
         {
           method: "GET",
           path: `/issue/${encodeURIComponent(key)}`,
@@ -819,7 +864,19 @@ export const make = Effect.gen(function* () {
           site,
         },
       );
-      const serviceDesk = issue.fields.project?.projectTypeKey === "service_desk";
+      const type = yield* resolveProjectType(issue.key, issue.fields.project, site).pipe(
+        Effect.mapError((error) =>
+          error.reason === "rate-limited"
+            ? error
+            : fail(
+                "addComment",
+                "failed",
+                "Jira could not determine who can see comments on this issue. Reload the issue and try again.",
+                { cause: error },
+              ),
+        ),
+      );
+      const serviceDesk = type === "service_desk";
       if (!serviceDesk && audience === "internal") {
         return yield* fail(
           "addComment",
@@ -929,6 +986,7 @@ export const make = Effect.gen(function* () {
     projects,
     search,
     getIssue,
+    projectType,
     getComments,
     permissions,
     issueTypes,
