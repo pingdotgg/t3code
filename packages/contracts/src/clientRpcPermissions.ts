@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
+import { GuestShareCreateInput } from "./guestShare.ts";
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
@@ -119,6 +120,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodeGuestShareCreate = Schema.decodeUnknownSync(GuestShareCreateInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -143,7 +145,10 @@ export function clientRpcRequiredScopes(
     return [AuthAccessWriteScope, ...held];
   }
   if (method === WS_METHODS.guestShareCreate) {
-    return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+    // A full-access guest runs the thread's agent, so only someone who may do that can grant it.
+    return input !== undefined && decodeGuestShareCreate(input).access === "full"
+      ? [AuthAccessWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
+      : [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {

@@ -1,8 +1,9 @@
-import type {
-  GuestShareView,
-  GuestThreadModel,
-  OrchestrationV2AppThread,
-  ServerProvider,
+import {
+  guestShareAccess,
+  type GuestShareView,
+  type GuestThreadModel,
+  type OrchestrationV2AppThread,
+  type ServerProvider,
 } from "@t3tools/contracts";
 
 /** The thread's model as the owner's composer labels it, from the configured providers. */
@@ -31,6 +32,7 @@ export function guestShareView(
     shareId: share.id,
     title: thread.title,
     guestName: share.guestName,
+    access: guestShareAccess(share),
     expiresAt: share.expiresAt,
     messages: share.messages,
     model,
