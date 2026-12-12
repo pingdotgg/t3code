@@ -2129,6 +2129,7 @@ describe("Android boot and stream readiness", () => {
       const firstListing = yield* Deferred.make<void>();
       const operations = makeOps(
         HttpClient.make((request) =>
+          // oxlint-disable-next-line eslint/require-yield -- a fake HTTP handler: the generator turns its thrown "Missing shutdown body" into a defect and needs no effect to yield
           Effect.gen(function* () {
             if (new URL(request.url).pathname === "/api/devices/shutdown") {
               if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");

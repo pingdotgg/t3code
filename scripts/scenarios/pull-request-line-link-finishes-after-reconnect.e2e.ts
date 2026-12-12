@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The scenario computes GitHub's file anchor digest.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The scenario computes GitHub's file anchor digest.
 import * as NodeCrypto from "node:crypto";
 import {
   EnvironmentHttpApi,

@@ -676,6 +676,7 @@ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavai
 // write would wait for that sync, so a second connection checkpoints beside the writes.
 const CHECKPOINT_FRAMES = 1000;
 const CHECKPOINT_IDLE_MS = 100;
+const CHECKPOINT_NOTIFY_MS = 50;
 // If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
 const WRITER_BACKSTOP_FRAMES = 10_000;
 
@@ -779,12 +780,13 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   return () => {
     if (stopped || scheduled) return;
     scheduled = true;
-    // One check per event-loop turn is enough, however many statements finished in it.
-    setImmediate(() => {
+    // Writes in the window share one check, which also runs after the last write.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Called from the writer's reply callback, outside a fiber.
+    setTimeout(() => {
       scheduled = false;
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
       if (!stopped) worker.postMessage(0);
-    });
+    }, CHECKPOINT_NOTIFY_MS);
   };
 });
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated CLI worker; no server runtime is loaded here.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated CLI worker; no server runtime is loaded here.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeStreamConsumers from "node:stream/consumers";
@@ -115,7 +115,7 @@ const HIDDEN = new Set([
   "bibliography-source",
 ]);
 
-// @effect-diagnostics-next-line extendsNativeError:off - this worker loads no Effect runtime; Truncation is a local throw sentinel.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- this worker loads no Effect runtime; Truncation is a local throw sentinel.
 class Truncation extends Error {}
 
 interface XmlNode {
@@ -192,8 +192,14 @@ function separateRubyReadings(ruby: XmlNode) {
   const isFallback = (part: XmlNode | string | undefined) =>
     typeof part !== "string" && part?.name === "rp";
   for (const [index, part] of parts.entries()) {
-    if (typeof part === "string" || part.name !== "rt" || !part.hasText) continue;
-    if (isFallback(parts[index - 1]) || isFallback(parts[index + 1])) continue;
+    if (typeof part === "string" || (part.name !== "rt" && part.name !== "rtc") || !part.hasText)
+      continue;
+    const rtc = part.name === "rtc";
+    if (rtc && part.children.some(isFallback)) continue;
+    const before = isFallback(parts[index - 1]);
+    const after = isFallback(parts[index + 1]);
+    // A lone <rp> beside an <rtc> closes or opens the <rt> brackets next to it.
+    if (rtc ? before && after : before || after) continue;
     part.children.unshift("(");
     part.children.push(")");
   }
@@ -412,7 +418,7 @@ function xml(
       children: [],
     };
     if (extension === ".epub" && node.name === "table") node.epubTable = true;
-    if (odf && node.name === "s") node.spaceCount = repeatCount(node.attrs.c);
+    if (odf && node.name === "s") node.spaceCount = repeatCount(node.attrs.c, 0);
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
@@ -1226,10 +1232,11 @@ function* inCell(parts: Iterable<TextPart>): Generator<TextPart, void> {
   yield* parts;
   yield CELL_END;
 }
-function repeatCount(value: string | undefined): number {
+// Table repeats are positiveInteger; a space count (`text:c`) is nonNegativeInteger.
+function repeatCount(value: string | undefined, min = 1): number {
   if (value === undefined) return 1;
   const count = Number(value);
-  if (!/^[ \t\r\n]*\+?[0-9]+[ \t\r\n]*$/.test(value) || count < 1)
+  if (!/^[ \t\r\n]*\+?[0-9]+[ \t\r\n]*$/.test(value) || count < min)
     throw new Error("Invalid repeat count");
   return count;
 }
@@ -1588,6 +1595,8 @@ const RTF_CODE_PAGES = new Map([
   [950, "big5"],
   [10000, "macintosh"],
   [10007, MAC_CYRILLIC],
+  [20866, "koi8-r"],
+  [21866, "koi8-u"],
   [54936, "gb18030"],
   [65001, "utf-8"],
 ]);
@@ -1705,9 +1714,11 @@ function* rtfParts(
   };
   // A font's \cpg, else its \fcharset, not the document code page, encodes the bytes written in
   // that font. A \cpg inside \fontfile encodes the font's file name instead.
-  const fonts = new Map<number, typeof state.decoder>();
+  const fontCharsets = new Map<number, RtfDecoder>();
+  const fontCodePages = new Map<number, RtfDecoder>();
   let defaultFont = 0;
-  const decoder = () => fonts.get(state.font) ?? state.decoder;
+  const decoder = () =>
+    fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   let encoded: Uint8Array | undefined;
   let encodedLength = 0;
@@ -1837,14 +1848,17 @@ function* rtfParts(
         else if (control === "deff") state.font = defaultFont = value;
         else if (control === "f") {
           state.font = value;
-          if (state.fontTable) fonts.delete(value);
+          if (state.fontTable) {
+            fontCharsets.delete(value);
+            fontCodePages.delete(value);
+          }
         } else if (control === "fcharset" && state.fontTable) {
           const codePage = FONT_CODE_PAGES.get(value);
-          if (value === 1) fonts.delete(state.font);
-          else if (codePage) fonts.set(state.font, rtfDecoder(codePage));
+          if (value === 1) fontCharsets.delete(state.font);
+          else if (codePage) fontCharsets.set(state.font, rtfDecoder(codePage));
         } else if (control === "cpg" && state.fontTable && !state.fontFile) {
           const fontDecoder = rtfCodePageDecoder(value);
-          if (fontDecoder) fonts.set(state.font, fontDecoder);
+          if (fontDecoder) fontCodePages.set(state.font, fontDecoder);
         }
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;

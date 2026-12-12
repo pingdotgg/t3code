@@ -1,39 +1,45 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  isActiveSubagentStatus,
-  type RuntimeSubagent,
-  type SubagentWorkflowGroup,
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  RuntimeSubagent,
+  SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
-import {
-  ThreadId,
-  type EnvironmentId,
-  type OrchestrationV2Subagent,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useSecondClock } from "../../lib/useSecondClock.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { type Theme, useTheme } from "../../ui/theme.ts";
+import { useTheme } from "../../ui/theme.ts";
+import { TREE_TEXT_INSET, TreeCard, TreeRow, type TreeRowProps } from "../../ui/TreeRow.tsx";
+import {
+  MetaElapsed,
+  MetaSeparator,
+  MetaText,
+  SubagentProviderSegment,
+  SubagentStatusDot,
+  toneColor,
+  useSubagentProvider,
+  type SubagentProvider,
+} from "./SubagentMeta.tsx";
 import {
   nextWorkflowSelection,
   resolveSubagentRowPresentation,
   workflowMemberDetail,
   workflowMemberMetadata,
   workflowRail,
-  type SubagentRowTone,
   type WorkflowRailTone,
 } from "./threadAgentsPresentation.ts";
+import { useSubagentStop } from "./useSubagentStop.ts";
+
+const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 
 const RAIL_ICON: Record<WorkflowRailTone, string> = {
   working: "circle.inset.filled",
@@ -43,101 +49,48 @@ const RAIL_ICON: Record<WorkflowRailTone, string> = {
   queued: "circle.dashed",
 };
 
-function toneColor(theme: Theme, tone: SubagentRowTone): string {
-  switch (tone) {
-    case "working":
-      return theme.working;
-    case "completed":
-      return theme.done;
-    case "failed":
-      return theme.danger;
-    case "stopped":
-      return theme.muted;
-  }
-}
-
-type ElapsedTiming = Parameters<typeof deriveSubagentElapsedMs>[0];
-
-function useElapsedLabel(timing: ElapsedTiming): string | null {
-  const nowMs = useSecondClock(isActiveSubagentStatus(timing.status));
-  const m = useMessages();
-  const elapsedMs = deriveSubagentElapsedMs(timing, nowMs);
-  return elapsedMs === null || elapsedMs === 0 ? null : formatDuration(elapsedMs, m);
-}
-
 /** apps/mobile's ThreadWorkflowGroup: collapsible workflow card with horizontal phase rail and member rows. */
 export function ThreadWorkflowGroup(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
   readonly onOpen: (threadId: ThreadId, title: string) => void;
-  readonly stopButton?: ReactNode;
   readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
-  readonly renderDescendant?: (row: ThreadSubagentOverviewRow) => ReactNode;
+  /** Renders a member's descendants, flattened parent-first, under the member's row. */
+  readonly renderDescendants?: (rows: ReadonlyArray<ThreadSubagentOverviewRow>) => ReactNode;
 }) {
   const { group } = props;
   const theme = useTheme();
   const m = useMessages();
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const provider = config?.providers.find(
-    (candidate) => candidate.instanceId === props.subagent.providerInstanceId,
-  );
+  // Members run on the workflow's provider instance.
+  const provider = useSubagentProvider(props.environmentId, props.subagent);
   const [selected, setSelected] = useState<string | null>(null);
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
-  const presentation = resolveSubagentRowPresentation(props.subagent, false, m);
-  const elapsed = useElapsedLabel(group.workflow);
+  const { statusLabel, tone } = resolveSubagentRowPresentation(props.subagent, false, m);
+  const stop = useSubagentStop({ environmentId: props.environmentId, subagent: props.subagent });
 
   return (
-    <View
-      layout={{ marginTop: 6, marginBottom: 6, borderWidth: 1, overflow: "hidden" }}
-      style={{ background: theme.groupedCard, borderColor: theme.border, cornerRadius: 16 }}
-    >
-      <View layout={{ flexDirection: "row", alignItems: "center" }}>
-        <Pressable
-          onPress={() => {
-            if (rail.length > 0) setSelected(nextWorkflowSelection(rail, selected));
-          }}
-          layout={{
-            flex: 1,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            paddingLeft: 14,
-            paddingRight: 14,
-            paddingTop: 12,
-            paddingBottom: 12,
-          }}
-        >
-          <Icon name="point.3.connected.trianglepath.dotted" size={16} color={theme.iconMuted} />
-          <View layout={{ flex: 1, gap: 2 }}>
-            <Text
-              fontSize={14}
-              fontWeight="medium"
-              color={theme.foreground}
-              numberOfLines={1}
-              iosRenderer="label"
-            >
-              {label}
-            </Text>
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text fontSize={12} fontWeight="medium" color={toneColor(theme, presentation.tone)}>
-                {presentation.statusLabel}
-              </Text>
-              {elapsed === null ? null : (
-                <Text fontSize={12} color={theme.muted}>
-                  {`· ${elapsed}`}
-                </Text>
-              )}
-            </View>
-          </View>
-          {rail.length > 0 ? (
-            <Icon name={open ? "chevron.up" : "chevron.down"} size={12} color={theme.iconSubtle} />
-          ) : null}
-        </Pressable>
-        {props.stopButton ?? null}
-      </View>
+    <TreeCard>
+      <TreeRow
+        level={0}
+        leading={<Icon name="point.3.connected.trianglepath.dotted" size={16} color={theme.icon} />}
+        title={label}
+        meta={
+          <>
+            <MetaText medium color={toneColor(theme, tone)}>
+              {statusLabel}
+            </MetaText>
+            <MetaElapsed timing={group.workflow} />
+          </>
+        }
+        onPress={
+          rail.length === 0 ? undefined : () => setSelected(nextWorkflowSelection(rail, selected))
+        }
+        disclosure={open ? "chevron.up" : "chevron.down"}
+        stop={stop}
+      />
 
       {rail.length > 0 ? (
         <ScrollView layout={{ flex: undefined, flexDirection: "row", height: 42 }}>
@@ -145,8 +98,8 @@ export function ThreadWorkflowGroup(props: {
             layout={{
               flexDirection: "row",
               gap: 8,
-              paddingLeft: 14,
-              paddingRight: 14,
+              paddingLeft: TREE_TEXT_INSET,
+              paddingRight: 16,
               paddingBottom: 12,
             }}
           >
@@ -198,11 +151,16 @@ export function ThreadWorkflowGroup(props: {
 
       {open === undefined ? null : open.members.length === 0 ? (
         <View>
-          <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
+          <View layout={{ height: 1 }} style={{ background: theme.separator }} />
           <Text
-            fontSize={12}
+            fontSize={14}
             color={theme.muted}
-            layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
+            layout={{
+              paddingLeft: TREE_TEXT_INSET,
+              paddingRight: 16,
+              paddingTop: 12,
+              paddingBottom: 12,
+            }}
           >
             {m(msg("No agents yet"))}
           </Text>
@@ -213,29 +171,35 @@ export function ThreadWorkflowGroup(props: {
             member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
           const descendants =
             memberThreadId === null ? undefined : props.memberDescendants?.get(memberThreadId);
+          const hasDescendants = descendants !== undefined && descendants.length > 0;
           return (
-            <Fragment key={member.id}>
+            <View key={member.id}>
+              <View layout={{ height: 1 }} style={{ background: theme.separator }} />
               <WorkflowMemberRow
                 environmentId={props.environmentId}
                 member={member}
                 provider={provider}
+                stem={
+                  hasDescendants
+                    ? { active: descendants.some((descendant) => descendant.subtreeActive) }
+                    : null
+                }
                 onOpen={props.onOpen}
               />
-              {descendants && props.renderDescendant
-                ? descendants.map((descendant) => props.renderDescendant!(descendant))
-                : null}
-            </Fragment>
+              {hasDescendants ? props.renderDescendants?.(descendants) : null}
+            </View>
           );
         })
       )}
-    </View>
+    </TreeCard>
   );
 }
 
 function WorkflowMemberRow(props: {
   readonly environmentId: EnvironmentId;
   readonly member: RuntimeSubagent;
-  readonly provider: ServerProvider | undefined;
+  readonly provider: SubagentProvider;
+  readonly stem: TreeRowProps["stem"];
   readonly onOpen: (threadId: ThreadId, title: string) => void;
 }) {
   const { member } = props;
@@ -243,13 +207,10 @@ function WorkflowMemberRow(props: {
   const m = useMessages();
   const threadId = member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
   const shell = useAtomValue(
-    environmentThreadShells.threadShellAtom(
-      threadId === null
-        ? scopeThreadRef(props.environmentId, ThreadId.make(""))
-        : scopeThreadRef(props.environmentId, threadId),
-    ),
+    threadId === null
+      ? NO_THREAD_SHELL_ATOM
+      : environmentThreadShells.threadShellAtom(scopeThreadRef(props.environmentId, threadId)),
   );
-  const canOpen = threadId !== null && shell !== null;
   const presentation = resolveSubagentRowPresentation(
     {
       title: member.title,
@@ -262,88 +223,60 @@ function WorkflowMemberRow(props: {
     m,
   );
   const { detail, error } = workflowMemberDetail(member);
-  const metadata = workflowMemberMetadata(member, props.provider, m);
-  const labels = [metadata.model, metadata.effort].filter(
-    (value): value is string => value !== null,
-  );
-  const elapsed = useElapsedLabel(member);
-
-  const row = (
-    <View
-      layout={{
-        flexDirection: "row",
-        gap: 10,
-        paddingLeft: 14,
-        paddingRight: 14,
-        paddingTop: 10,
-        paddingBottom: 10,
-      }}
-    >
-      <View
-        layout={{ width: 8, height: 8, marginTop: 5 }}
-        style={{ background: toneColor(theme, presentation.tone), cornerRadius: 4 }}
-      />
-      <View layout={{ flex: 1, gap: 3 }}>
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text
-            fontSize={13}
-            fontWeight="medium"
-            color={theme.foreground}
-            numberOfLines={1}
-            iosRenderer="label"
-            layout={{ flexShrink: 1 }}
-          >
-            {presentation.title}
-          </Text>
-          <Text fontSize={12} color={theme.muted}>
-            ·
-          </Text>
-          <Text fontSize={12} fontWeight="medium" color={toneColor(theme, presentation.tone)}>
-            {presentation.statusLabel}
-          </Text>
-          <View layout={{ flex: 1 }} />
-          {elapsed === null ? null : (
-            <Text fontSize={12} color={theme.muted}>
-              {elapsed}
-            </Text>
-          )}
-          {canOpen ? <Icon name="chevron.right" size={11} color={theme.iconSubtle} /> : null}
-        </View>
-        {labels.length > 0 || metadata.speed !== null ? (
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Text
-              fontSize={11}
-              color={theme.muted}
-              numberOfLines={1}
-              iosRenderer="label"
-              layout={{ flexShrink: 1 }}
-            >
-              {[...labels, ...(metadata.speed !== null ? [metadata.speed] : [])].join(" · ")}
-            </Text>
-          </View>
-        ) : null}
-        {detail ? (
-          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="label">
-            {detail}
-          </Text>
-        ) : null}
-        {error ? (
-          <Text fontSize={11} color={theme.danger} numberOfLines={1} iosRenderer="label">
-            {error}
-          </Text>
-        ) : null}
-      </View>
-    </View>
-  );
-
+  const metadata = workflowMemberMetadata(member, props.provider.provider, m);
+  const labels = [metadata.model, metadata.effort].filter((value) => value !== null);
+  const providerName = props.provider.provider
+    ? resolveProviderInstanceDisplayName(props.provider.provider)
+    : null;
   return (
-    <View>
-      <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
-      {canOpen && threadId !== null ? (
-        <Pressable onPress={() => props.onOpen(threadId, presentation.title)}>{row}</Pressable>
-      ) : (
-        row
-      )}
-    </View>
+    <TreeRow
+      level={0}
+      stem={props.stem}
+      leading={<SubagentStatusDot tone={presentation.tone} />}
+      title={presentation.title}
+      meta={
+        <>
+          <MetaText medium color={toneColor(theme, presentation.tone)}>
+            {presentation.statusLabel}
+          </MetaText>
+          <MetaElapsed timing={member} />
+          {providerName !== null || labels.length > 0 ? (
+            <>
+              <MetaSeparator />
+              <SubagentProviderSegment provider={props.provider} labels={labels} />
+            </>
+          ) : null}
+          {metadata.speed === null ? null : (
+            <>
+              <MetaSeparator />
+              <MetaText color={metadata.fast ? theme.warning : theme.muted}>
+                {metadata.speed}
+              </MetaText>
+            </>
+          )}
+        </>
+      }
+      footer={
+        detail || error ? (
+          <View layout={{ gap: 4 }}>
+            {detail ? (
+              <Text fontSize={13} color={theme.muted} numberOfLines={1} iosRenderer="label">
+                {detail}
+              </Text>
+            ) : null}
+            {error ? (
+              <Text fontSize={13} color={theme.closed} numberOfLines={1} iosRenderer="label">
+                {error}
+              </Text>
+            ) : null}
+          </View>
+        ) : null
+      }
+      onPress={
+        threadId !== null && shell !== null
+          ? () => props.onOpen(threadId, presentation.title)
+          : undefined
+      }
+    />
   );
 }

@@ -33,7 +33,7 @@ test(
     await screen.getByRole("button", /^Agent See/).tap();
 
     try {
-      const link = screen.getByRole("link", FILE);
+      const link = screen.getByRole("link", LABEL);
       await expect(link).toBeVisible();
       await link.tap();
       await expect
