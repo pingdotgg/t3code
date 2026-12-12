@@ -4195,6 +4195,59 @@ it.effect("a popup opens in its opener's appearance and names its opener", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("an agent's popup comes forward when its opener is shown", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* Effect.yieldNow;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false },
+      });
+      const events = yield* manager.subscribeEvents;
+      contexts[0]!.page.emit("popup", makeContext().page);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "navigated" || !event.snapshot.revealRequest)
+        event = yield* PubSub.take(events);
+      expect(event.snapshot).toMatchObject({
+        openerTabId: opened.tabId,
+        automationOwner: expect.any(String),
+        reveal: true,
+        revealRequest: { force: true },
+      });
+      const popup = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId: event.tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(popup.control).toMatchObject({ owner: "agent", ownedByCaller: true });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an agent's popup stays hidden when its opener runs in the background", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      contexts[0]!.page.emit("popup", makeContext().page);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "opened") event = yield* PubSub.take(events);
+      expect(event.snapshot).toMatchObject({ openerTabId: tabId, reveal: false });
+      // The adoption finishes after the popup is published; a reveal would land by the next status.
+      yield* broker.invoke({ scope, tabId: event.tabId, operation: "status", input: {} });
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      const popup = sessions.find((session) => session.tabId === event.tabId);
+      expect(popup).toMatchObject({ reveal: false });
+      expect(popup?.revealRequest).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a popup that loaded before it was adopted reports success", () =>
   Effect.scoped(
     Effect.gen(function* () {

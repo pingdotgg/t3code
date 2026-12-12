@@ -2041,6 +2041,11 @@ const make = Effect.gen(function* () {
     const controller = [...opener.viewers].find(
       (viewer) => viewer.id === opener.control.controller,
     );
+    const openerShown =
+      opener.control.agentId !== null &&
+      (await runPromise(manager.list({ threadId: opener.threadId }))).sessions.some(
+        (session) => session.tabId === opener.tabId && session.reveal === true,
+      );
     await runPromise(
       openTab({
         threadId: opener.threadId,
@@ -2060,8 +2065,14 @@ const make = Effect.gen(function* () {
           }),
       }),
     ).then(
-      (tab) => {
+      async (tab) => {
         if (opener.control.agentId === null) controller?.push({ _tag: "popup", tabId: tab.tabId });
+        // An agent's popup from a tab the panel shows comes forward there, as a browser brings a
+        // popup forward, so a person can finish a sign-in it opens. Background tabs' popups stay hidden.
+        else if (openerShown)
+          await runPromise(
+            manager.requestReveal({ threadId: tab.threadId, tabId: tab.tabId, force: true }),
+          ).catch(constVoid);
       },
       async () => {
         await popup.close().catch(constVoid);
