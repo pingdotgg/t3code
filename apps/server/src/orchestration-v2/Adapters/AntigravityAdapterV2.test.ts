@@ -2015,6 +2015,14 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    readonly onInitialPrompt?: (input: {
+      readonly send: (
+        update: EffectAcpSchema.SessionUpdate,
+      ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+      readonly readTextFile: Parameters<
+        AcpSessionRuntime.AcpSessionRuntime["Service"]["handleReadTextFile"]
+      >[0];
+    }) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly runtimeMode?: "full-access" | "approval-required";
@@ -2053,6 +2061,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
   let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
   let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+  let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
   const send = (update: EffectAcpSchema.SessionUpdate) =>
     sessionUpdate === undefined
       ? Effect.die("the adapter must handle session updates")
@@ -2114,6 +2123,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             Effect.sync(() => {
               requestPermission = handler;
             }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+          handleReadTextFile: (handler) =>
+            Effect.sync(() => {
+              readTextFile = handler;
+            }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
           prompt: (payload, promptOptions) =>
             Effect.gen(function* () {
               prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
@@ -2137,7 +2150,12 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                 yield* Deferred.await(releaseSteer);
                 return { stopReason: "end_turn" as const };
               }
-              if (options?.initialToolCalls !== undefined) {
+              if (options?.onInitialPrompt !== undefined) {
+                if (readTextFile === undefined) {
+                  return yield* Effect.die("the adapter must handle client file reads");
+                }
+                yield* options.onInitialPrompt({ send, readTextFile });
+              } else if (options?.initialToolCalls !== undefined) {
                 for (const toolUpdate of options.initialToolCalls) {
                   yield* send(toolUpdate);
                 }
@@ -6002,5 +6020,149 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       assert.equal(secondTerminal.status, "completed");
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 forwarded child tool calls", () => {
+  it.effect(
+    "drops forwarded child tool updates without splitting replies, overwriting plans, or corrupting read repair",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedPath = path.join(process.cwd(), "package.json");
+        const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        const rootRead = {
+          toolCallId: "call_root_read",
+          kind: "read",
+          title: "Running client_view_file",
+          locations: [{ path: sharedPath }],
+        } as const;
+        const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          undefined,
+          {
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            onInitialPrompt: ({ send: emit, readTextFile: serveRead }) =>
+              Effect.gen(function* () {
+                // Early child fs/read_text_file arrives before its tool_call announcement.
+                yield* serveRead(
+                  { sessionId: "mock-session-1", path: sharedPath },
+                  { requestId: "req-child-early-read", method: "fs/read_text_file" },
+                ).pipe(Effect.orDie);
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  toolCallId: `${childId}:call_early_read`,
+                  kind: "read",
+                  title: "Running client_view_file",
+                  status: "in_progress",
+                  locations: [{ path: sharedPath }],
+                });
+                yield* emit({
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: `${childId}:call_early_read`,
+                  status: "completed",
+                });
+
+                // Parent streams a reply while a background child runs tools, checklist updates, and reads.
+                yield* emit({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "**every " },
+                });
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  toolCallId: `${childId}:call_edit`,
+                  kind: "edit",
+                  title: "Edit src/child.ts",
+                  status: "in_progress",
+                });
+                yield* emit({
+                  sessionUpdate: "tool_call_content_chunk",
+                  toolCallId: `${childId}:call_edit`,
+                  content: { type: "content", content: { type: "text", text: "child patch" } },
+                });
+                yield* emit({
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: `${childId}:call_edit`,
+                  status: "completed",
+                });
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  toolCallId: `${childId}:call_steps`,
+                  kind: "other",
+                  title: "Run update_steps",
+                  status: "in_progress",
+                  rawInput: { steps: [{ title: "Child checklist item", status: "in_progress" }] },
+                });
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  toolCallId: `${childId}:call_read`,
+                  kind: "read",
+                  title: "Running client_view_file",
+                  status: "in_progress",
+                  locations: [{ path: sharedPath }],
+                });
+                yield* serveRead(
+                  { sessionId: "mock-session-1", path: sharedPath },
+                  { requestId: "req-child-read", method: "fs/read_text_file" },
+                ).pipe(Effect.orDie);
+                yield* emit({
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: `${childId}:call_read`,
+                  status: "completed",
+                });
+                yield* emit({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "delegated worker**" },
+                });
+                yield* emit({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+
+                // Root's own read of the same path must not consume the child's early read outcome.
+                yield* emit({
+                  sessionUpdate: "tool_call",
+                  ...rootRead,
+                  status: "in_progress",
+                });
+                yield* emit({
+                  sessionUpdate: "tool_call_update",
+                  ...rootRead,
+                  status: "completed",
+                });
+              }),
+          },
+        );
+
+        yield* startTurn(1, false);
+        yield* TestClock.adjust("3 seconds");
+        const events = yield* throughTerminal;
+
+        const completedReplies = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed"
+            ? [event.turnItem.text]
+            : [],
+        );
+        assert.deepEqual(completedReplies, ["**every delegated worker**"]);
+
+        const leakedChildItems = events.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId?.startsWith(`${childId}:`) === true,
+        );
+        assert.deepEqual(leakedChildItems, []);
+
+        const plans = events.filter((event) => event.type === "plan.updated");
+        assert.deepEqual(plans, []);
+
+        const rootReadStatuses = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === rootRead.toolCallId
+            ? [event.turnItem.status]
+            : [],
+        );
+        assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
   );
 });
