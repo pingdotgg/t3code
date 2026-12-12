@@ -3211,6 +3211,53 @@ describe("CodexAdapterV2 retries, failure classification, reasoning & media", ()
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  const capacityNotice = (attempt: number) => ({
+    willRetry: true,
+    message: `Reconnecting... ${attempt}/5`,
+    additionalDetails: "Selected model is at capacity. Please try a different model.",
+    // After its first notice Codex wraps the overload in a stream disconnect.
+    codexErrorInfo:
+      attempt === 1 ? "serverOverloaded" : { responseStreamDisconnected: { httpStatusCode: null } },
+  });
+
+  it.effect.each(["recovers", "stalls"] as const)(
+    "keeps a Codex turn alive while capacity attempts advance, then %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const recovered = outcome === "recovers";
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `capacity-backoff-${outcome}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                // Codex waits over five minutes between capacity attempts.
+                for (const [index, attempt] of (recovered
+                  ? [1, 2, 3, 4, 5]
+                  : [1, 2, 2]
+                ).entries()) {
+                  if (index > 0) yield* Effect.sleep("340 seconds");
+                  yield* controller.emitError({ threadId, turnId, ...capacityNotice(attempt) });
+                }
+                if (!recovered) return;
+                yield* Effect.sleep("352 seconds");
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+          },
+        });
+        const turn = yield* thread.startTurn("Continue.");
+        yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+        yield* TestClock.adjust("10 minutes");
+        assert.isEmpty(harness.terminals());
+        // A duplicate 2/5 at 680s must not renew the deadline set by the real 2/5 at 340s.
+        yield* TestClock.adjust(recovered ? "19 minutes" : "340 seconds");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, recovered ? "completed" : "failed");
+        assert.lengthOf(harness.terminals(), 1);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     {
       name: "message-reset",

@@ -1614,18 +1614,20 @@ interface ActiveCodexProviderRetry {
   readonly errorInfo?: CodexErrorInfo | null;
   readonly retry: OrchestrationV2ProviderRetry;
   readonly failure: OrchestrationV2ProviderFailure;
+  readonly capacityProgress?: { readonly attempt: number; readonly at: DateTime.Utc };
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinal: number;
   readonly id: TurnItemId | undefined;
 }
 
 function retryRemainingMs(state: ActiveCodexProviderRetry, now: DateTime.Utc) {
-  return Math.max(
-    0,
-    DateTime.toEpochMillis(state.startedAt) +
-      PROVIDER_RETRY_BUDGET_MS -
-      DateTime.toEpochMillis(now),
+  const start = DateTime.toEpochMillis(state.startedAt);
+  const lastProgress = DateTime.toEpochMillis(state.capacityProgress?.at ?? state.startedAt);
+  const deadline = Math.min(
+    lastProgress + PROVIDER_RETRY_BUDGET_MS,
+    start + CODEX_CAPACITY_MAX_RETRIES * PROVIDER_RETRY_BUDGET_MS,
   );
+  return Math.max(0, deadline - DateTime.toEpochMillis(now));
 }
 
 // Each retry episode after a recovery gets its own row, placed after the turn's progress so far.
@@ -6251,6 +6253,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const itemOrdinal =
               previous?.itemOrdinal ??
               (yield* resolveItemOrdinal(context, codexFailureItemKey(context)));
+            // Codex can wait over five minutes per capacity attempt. After the first
+            // notice it wraps the overload in a stream disconnect, retaining the detail.
+            const capacity =
+              code === "serverOverloaded" ||
+              (code === "responseStreamDisconnected" &&
+                codexErrorHttpStatus(payload.error.codexErrorInfo) !== 429 &&
+                additionalDetails?.startsWith("Selected model is at capacity.") === true);
+            const capacityProgress =
+              capacity &&
+              progress?.maxAttempts != null &&
+              progress.attempt <= progress.maxAttempts &&
+              progress.attempt > (previous?.capacityProgress?.attempt ?? 0)
+                ? { attempt: progress.attempt, at: updatedAt }
+                : previous?.capacityProgress;
             const state: ActiveCodexProviderRetry = {
               id: previous === undefined ? codexFailureItemId(context) : previous.id,
               ...(previous?.context === undefined ? {} : { context: previous.context }),
@@ -6265,6 +6281,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               retry,
               failure,
               startedAt: previous?.startedAt ?? updatedAt,
+              ...(capacityProgress === undefined ? {} : { capacityProgress }),
               itemOrdinal,
             };
             yield* Ref.update(providerRetries, (current) => {
@@ -8304,7 +8321,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         const watchProviderRetry = Effect.fn("CodexAdapterV2.watchProviderRetry")(
           function* (context: ActiveCodexTurnContext, state: ActiveCodexProviderRetry) {
-            // Both retry notices and replacement turns keep the original deadline.
+            // Only a new numbered capacity attempt can extend the silence deadline.
             yield* Effect.sleep(retryRemainingMs(state, yield* DateTime.now));
             const generic429 =
               state.failure.class === "transport_error" &&
@@ -8397,6 +8414,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   (yield* resolveItemOrdinal(context, codexFailureItemKey(context))),
                 id: previous === undefined ? codexFailureItemId(context) : previous.id,
                 startedAt: previous?.startedAt ?? now,
+                ...(previous?.capacityProgress === undefined
+                  ? {}
+                  : { capacityProgress: previous.capacityProgress }),
               };
               yield* Ref.update(providerRetries, (current) =>
                 new Map(current).set(context.providerTurnId, state),
