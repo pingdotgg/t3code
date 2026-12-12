@@ -658,9 +658,9 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
         ),
         // The configured URL can carry a collector key under any query name.
         HttpObservability.redactingEveryUrlParam,
-        Effect.orElseSucceed(() =>
-          HttpServerResponse.text("Trace export failed.", { status: 502 }),
-        ),
+        // The spans are already recorded locally; a failure here would pause the browser
+        // exporter and drop later spans from local diagnostics too.
+        Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 204 })),
       );
   }).pipe(
     Effect.catchTags({

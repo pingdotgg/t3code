@@ -47,6 +47,7 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
@@ -54,7 +55,7 @@ import {
 } from "../../lib/imageCompression";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
-import { type RefObject, useRef } from "react";
+import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
 import {
   addPreparingComposerImages,
@@ -86,7 +87,10 @@ export function useComposerAttachmentIntake(input: {
   readonly projectSelectionRequired: boolean;
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentTargetKey: string;
+  readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
+  /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
+  readonly existingAttachmentNames?: ReadonlyArray<string> | undefined;
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
   readonly composerFilesRef: ChatComposerProps["composerFilesRef"];
@@ -136,7 +140,9 @@ export function useComposerAttachmentIntake(input: {
     projectSelectionRequired,
     questionAttachmentTarget,
     attachmentTargetKey,
+    attachmentDraftTarget,
     fileStagingLimit,
+    existingAttachmentNames,
     promptRef,
     composerImagesRef,
     composerFilesRef,
@@ -152,10 +158,7 @@ export function useComposerAttachmentIntake(input: {
     createLocalFileFallbackPathResolver,
     insertLocalFileFallbackPaths,
   } = input;
-  const pastedTextFileNamesRef = useRef<{ targetKey: string; names: Set<string> }>({
-    targetKey: "",
-    names: new Set(),
-  });
+  const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
 
   /** Resolves with whether inline references were inserted and how many attachments the draft took. */
   const stageComposerAttachments = async (
@@ -294,7 +297,7 @@ export function useComposerAttachmentIntake(input: {
         error = attachmentLimitError;
         continue;
       }
-      if (attachmentKind === "unsupported-image") {
+      if (attachmentKind !== "file" && unstageableError !== null) {
         error = unstageableError;
         continue;
       }
@@ -452,10 +455,9 @@ export function useComposerAttachmentIntake(input: {
         continue;
       // A rejection must still reach the cleanup below: a leaked
       // placeholder would block sending from this draft for good.
-      const result = await prepareImageForAttachment(
-        file,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-      ).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+      const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+        resize: readResizeImageAttachments(),
+      }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
       if (!result.ok) {
         compressionErrors.set(
           id,
@@ -647,18 +649,16 @@ It is referenced in your text; removing it also removes every reference.`,
       return true;
     }
 
-    if (pastedTextFileNamesRef.current.targetKey !== attachmentTargetKey) {
-      pastedTextFileNamesRef.current = { targetKey: attachmentTargetKey, names: new Set() };
-    }
-    const reservedNames = pastedTextFileNamesRef.current.names;
-    for (const file of composerFilesRef.current) reservedNames.add(file.name);
-    const foldedFileName = nextPastedTextFileName([...reservedNames]);
-    reservedNames.add(foldedFileName);
+    // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
+    const draftFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
+    const foldedFileName = nextPastedTextFileName([
+      ...(existingAttachmentNames ?? []),
+      ...draftFiles.map((file) => file.name),
+    ]);
     const foldedFile = new File([plainText], foldedFileName, {
       type: "text/plain;charset=utf-8",
     });
     if (foldedFile.size > fileStagingLimit) {
-      reservedNames.delete(foldedFileName);
       if (!wouldExceedInputLimit) return false;
       toastManager.add({
         type: "error",

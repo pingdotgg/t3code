@@ -200,6 +200,22 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it.each([
+    { name: "Linked items", surface: { id: "pull-requests", kind: "pull-requests" } as const },
+    { name: "linked pull request", surface: linkedPullRequest },
+  ])(
+    "keeps a closed proactive $name tab closed when the thread is revisited",
+    async ({ surface }) => {
+      const store = useRightPanelStore.getState();
+      expect(store.openProactive(refA, surface, store.getUserActionRevision(refA))).toBe(true);
+
+      store.closeSurface(refA, surface.id);
+      await reloadRightPanelStore();
+      expect(store.openProactive(refA, surface, store.getUserActionRevision(refA))).toBe(false);
+      expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBeNull();
+    },
+  );
+
   it("offers each completed diff once across dismissal, panel changes, and reload", async () => {
     const store = useRightPanelStore.getState();
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(true);
@@ -834,6 +850,27 @@ describe("rightPanelStore", () => {
     store.reconcileBrowserSurfaces(refB, []);
     unsubscribe();
     expect(writes).toBe(0);
+  });
+
+  it("skips the store write when file reconciliation changes nothing", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "diff");
+    store.openFile(refA, "src/app.ts");
+    let writes = 0;
+    const unsubscribe = useRightPanelStore.subscribe(() => {
+      writes += 1;
+    });
+    store.reconcileFileSurfaces(refA, true);
+    store.reconcileFileSurfaces(refA, false);
+    store.reconcileFileSurfaces(refA, false);
+    store.reconcileFileSurfaces(refB, false);
+    unsubscribe();
+    expect(writes).toBe(1);
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff", kind: "diff" }],
+    });
   });
 
   it("drops panel terminals the server stopped listing, even behind another tab", () => {

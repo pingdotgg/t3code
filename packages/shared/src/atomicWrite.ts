@@ -28,11 +28,6 @@ const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
     ),
   );
 
-const isUnsupportedSync = (error: PlatformError.PlatformError) => {
-  const code = (error.reason.cause as NodeJS.ErrnoException | undefined)?.code;
-  return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS";
-};
-
 /** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
 export const writeFileStringAtomically = (input: {
   readonly filePath: string;
@@ -88,15 +83,12 @@ export const writeFileStringAtomically = (input: {
       );
       if (platform !== "win32") {
         yield* fs.rename(tempPath, targetPath);
-        // Persists the rename. A directory without read access cannot be opened to sync, and
-        // replacing in one needs only write and search access, so that save stands.
+        // Persists the rename. The file has already been replaced, so a failure here must not
+        // report the write as failed: callers undo their other changes when a write fails.
         return yield* fs.open(targetDirectory, { flag: "r" }).pipe(
           Effect.flatMap((directory) => directory.sync),
           Effect.scoped,
-          Effect.catchIf(
-            (error) => error.reason._tag === "PermissionDenied" || isUnsupportedSync(error),
-            (error) => Effect.logWarning(error),
-          ),
+          Effect.catch((error) => Effect.logWarning(error)),
         );
       }
 

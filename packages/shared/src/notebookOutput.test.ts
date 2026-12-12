@@ -7,6 +7,8 @@ it.each([
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
+  ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
+  ["\u001b8\ra\n", "a\n"],
 ])(
   "applies horizontal cursor movement and line erases in a notebook stream (%#)",
   (input, expected) => {
