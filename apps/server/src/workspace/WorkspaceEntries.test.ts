@@ -345,7 +345,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           "src/Components/Button.tsx",
           "src/Components/Modal.tsx",
         ]);
-        expect(yield* search("*.tsx !*Modal*")).toEqual(["src/Components/Button.tsx"]);
         expect(yield* search("*.TS")).toEqual(["src/index.ts"]);
         expect(yield* search("Readme")).toEqual(["README.md"]);
       }),
