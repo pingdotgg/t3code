@@ -3590,7 +3590,7 @@
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Earlier steps are not shown.",
   "31534e5a9b2104e4": "No transcript yet.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Runs on its own"],
+  "80495e728ff94d05": [["statusLabel"], ". It runs on its own and cannot take messages."],
   "5de8bd442d1af980": "Work",
   "43d4ed1d0f0b2b36": "Open parent",
   "79439ef13d052933": "Queue paused",
@@ -12430,13 +12430,6 @@
     " subagent, ",
     ["statusLabel"],
     ". It runs on its own and cannot take messages."
-  ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Runs on its own"
   ],
   "3c7d6219554ab7dc": "Too many attachments.",
   "7a107d22578ec4fd": [["label"], " reference in ", ["source"]],
