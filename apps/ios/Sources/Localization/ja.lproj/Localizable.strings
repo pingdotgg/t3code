@@ -63,6 +63,7 @@
 "Changes in preview (%lld)" = "プレビューの変更箇所（%lld 件）";
 "Could not read this response." = "この応答を読み上げられませんでした。";
 "Drag to reorder. Tap a field to move it or change its style." = "ドラッグして並べ替えます。項目をタップすると移動や表示の変更ができます。";
+"Feedback" = "フィードバック";
 "Fit each thread" = "スレッドごとに合わせる";
 "Fix the flaky deploy check" = "不安定なデプロイチェックを修正";
 "Generate a message with your configured model." = "設定したモデルでメッセージを生成します。";
@@ -115,6 +116,7 @@
 "Steered the active turn" = "アクティブなターンを軌道修正しました";
 "Stop preview" = "プレビューを停止";
 "Stop reading" = "読み上げを停止";
+"Streaming haptics" = "ストリーミング時の触覚フィードバック";
 "Studio Mac" = "スタジオの Mac";
 "System voices" = "システムの音声";
 "Table" = "表";
@@ -136,6 +138,7 @@
 "Staged and unstaged" = "ステージ済みと未ステージの変更";
 "This host pulls into the current branch even if it changes after confirmation." = "このホストは、確認後にブランチが切り替わっても、実行時のブランチにプルします。";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "ステージ済みの変更が置き換わります。その変更をコミットするには「ステージ済みの変更をコミット」を選択してください。";
+"Vibrate while replies stream in." = "返信のストリーミング中に振動します。";
 "Working files" = "作業ファイル";
 "Add machine" = "マシンを追加";
 "Add this machine only if it shows the same code." = "マシンに同じコードが表示されている場合のみ追加してください。";

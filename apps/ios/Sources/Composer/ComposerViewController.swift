@@ -101,7 +101,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
     private var running = false
     private var enabled = false
-    private var preferences = ChatInputPreferences.current
+    private(set) var preferences = ChatInputPreferences.current
     private var redirectingApproval = false
     private var supportsSteer = false
     private var sendSymbol: String?

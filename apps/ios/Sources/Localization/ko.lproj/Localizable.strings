@@ -63,6 +63,7 @@
 "Changes in preview (%lld)" = "미리보기의 변경 사항(%lld개)";
 "Could not read this response." = "이 응답을 읽을 수 없습니다.";
 "Drag to reorder. Tap a field to move it or change its style." = "드래그하여 순서를 바꾸세요. 필드를 탭하면 위치나 표시 방식을 바꿀 수 있습니다.";
+"Feedback" = "피드백";
 "Fit each thread" = "스레드마다 맞춤";
 "Fix the flaky deploy check" = "불안정한 배포 검사 고치기";
 "Generate a message with your configured model." = "설정된 모델로 메시지를 생성합니다.";
@@ -115,6 +116,7 @@
 "Steered the active turn" = "활성 턴의 방향을 조정함";
 "Stop preview" = "미리 듣기 중지";
 "Stop reading" = "읽기 중지";
+"Streaming haptics" = "스트리밍 햅틱";
 "Studio Mac" = "스튜디오 Mac";
 "System voices" = "시스템 음성";
 "Table" = "표";
@@ -136,6 +138,7 @@
 "Staged and unstaged" = "스테이징된 변경 및 스테이징되지 않은 변경";
 "This host pulls into the current branch even if it changes after confirmation." = "이 호스트는 확인 후 브랜치가 바뀌어도 실행 시점의 브랜치로 pull합니다.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "스테이징한 변경 사항을 덮어씁니다. 해당 변경 사항을 커밋하려면 ‘스테이징한 변경 사항 커밋’을 선택하세요.";
+"Vibrate while replies stream in." = "답변이 스트리밍되는 동안 진동합니다.";
 "Working files" = "작업 파일";
 "Add machine" = "머신 추가";
 "Add this machine only if it shows the same code." = "머신에 같은 코드가 표시되는 경우에만 추가하세요.";

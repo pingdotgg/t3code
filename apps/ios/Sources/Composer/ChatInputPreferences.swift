@@ -16,6 +16,7 @@ enum ComposerReturnKey: String, CaseIterable {
 struct ChatInputPreferences: Equatable {
     var followUp: ComposerFollowUp = .steer
     var returnKey: ComposerReturnKey = .send
+    var streamingHaptics = false
 
     static let didChange = Notification.Name("chatInputPreferencesChanged")
 
@@ -24,12 +25,14 @@ struct ChatInputPreferences: Equatable {
             let defaults = UserDefaults.standard
             return Self(
                 followUp: defaults.string(forKey: "composer.followUp").flatMap(ComposerFollowUp.init) ?? .steer,
-                returnKey: defaults.string(forKey: "composer.returnKey").flatMap(ComposerReturnKey.init) ?? .send
+                returnKey: defaults.string(forKey: "composer.returnKey").flatMap(ComposerReturnKey.init) ?? .send,
+                streamingHaptics: defaults.bool(forKey: "composer.streamingHaptics")
             )
         }
         set {
             UserDefaults.standard.set(newValue.followUp.rawValue, forKey: "composer.followUp")
             UserDefaults.standard.set(newValue.returnKey.rawValue, forKey: "composer.returnKey")
+            UserDefaults.standard.set(newValue.streamingHaptics, forKey: "composer.streamingHaptics")
             NotificationCenter.default.post(name: didChange, object: nil)
         }
     }

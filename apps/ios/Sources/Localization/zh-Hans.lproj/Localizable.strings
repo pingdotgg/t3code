@@ -63,6 +63,7 @@
 "Changes in preview (%lld)" = "预览中的更改（%lld 处）";
 "Could not read this response." = "无法朗读此回复。";
 "Drag to reorder. Tap a field to move it or change its style." = "拖动即可重新排序。轻点字段可移动字段或更改样式。";
+"Feedback" = "触感反馈";
 "Fit each thread" = "适应每个线程";
 "Fix the flaky deploy check" = "修复不稳定的部署检查";
 "Generate a message with your configured model." = "使用已配置的模型生成提交信息。";
@@ -115,6 +116,7 @@
 "Steered the active turn" = "引导了当前这一轮";
 "Stop preview" = "停止试听";
 "Stop reading" = "停止朗读";
+"Streaming haptics" = "流式触感反馈";
 "Studio Mac" = "工作室 Mac";
 "System voices" = "系统语音";
 "Table" = "表格";
@@ -136,6 +138,7 @@
 "Staged and unstaged" = "已暂存和未暂存的更改";
 "This host pulls into the current branch even if it changes after confirmation." = "即使确认后切换了分支，此主机也会将更改拉取到执行时的当前分支。";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "这将覆盖已暂存的更改。要提交这些更改，请选择“提交已暂存的更改”。";
+"Vibrate while replies stream in." = "回复流式输出时振动。";
 "Working files" = "工作区文件";
 "Add machine" = "添加机器";
 "Add this machine only if it shows the same code." = "仅当这台机器显示相同的验证码时才添加它。";

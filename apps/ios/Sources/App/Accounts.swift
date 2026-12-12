@@ -261,6 +261,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
         add(.input, String(localized: "Chat input"), "keyboard", terms: [
             ComposerFollowUp.steer.title, ComposerFollowUp.queue.title, String(localized: "Return on a hardware keyboard"),
             String(localized: "Send message"), String(localized: "Insert new line"),
+            String(localized: "Streaming haptics"), String(localized: "Vibrate while replies stream in."),
         ])
         add(.device, String(localized: "This device"), "iphone", detail: DeviceReport.app, terms: [
             String(localized: "Language"), String(localized: "Offline previews"), String(localized: "Clear previews"),

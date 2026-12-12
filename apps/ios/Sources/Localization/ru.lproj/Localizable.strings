@@ -63,6 +63,7 @@
 "Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
 "Could not read this response." = "Не удалось прочитать этот ответ.";
 "Drag to reorder. Tap a field to move it or change its style." = "Перетащите поля, чтобы изменить порядок. Нажмите на поле, чтобы переместить его или изменить стиль.";
+"Feedback" = "Отклик";
 "Fit each thread" = "По содержимому треда";
 "Fix the flaky deploy check" = "Починить нестабильную проверку деплоя";
 "Generate a message with your configured model." = "Создать сообщение с помощью выбранной модели.";
@@ -115,6 +116,7 @@
 "Steered the active turn" = "Скорректировало активный ход";
 "Stop preview" = "Остановить пример";
 "Stop reading" = "Остановить чтение";
+"Streaming haptics" = "Тактильный отклик при потоке";
 "Studio Mac" = "Mac в студии";
 "System voices" = "Системные голоса";
 "Table" = "Таблица";
@@ -136,6 +138,7 @@
 "Staged and unstaged" = "В индексе и вне индекса";
 "This host pulls into the current branch even if it changes after confirmation." = "Этот хост выполняет pull в текущую ветку, даже если она изменилась после подтверждения.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Изменения в индексе будут заменены. Чтобы сохранить их в коммите, выберите «Закоммитить изменения из индекса».";
+"Vibrate while replies stream in." = "Вибрировать во время потоковой передачи ответов.";
 "Working files" = "Рабочие файлы";
 "Add machine" = "Добавить компьютер";
 "Add this machine only if it shows the same code." = "Добавляйте компьютер, только если на нём показан тот же код.";

@@ -39,11 +39,18 @@ final class ChatInputSettingsViewController: SettingsList {
             Section(String(localized: "While the agent is running"), followUps,
                     footer: String(localized: "Touch and hold Send to choose how to deliver one message.")),
             Section(String(localized: "Return on a hardware keyboard"), keys, footer: shortcut),
+            Section(String(localized: "Feedback"), [
+                Row(String(localized: "Streaming haptics"), detail: String(localized: "Vibrate while replies stream in."),
+                    accessory: .toggle(ChatInputPreferences.current.streamingHaptics, { enabled in
+                        ChatInputPreferences.current.streamingHaptics = enabled
+                    })),
+            ]),
         ]
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = super.tableView(tableView, cellForRowAt: indexPath)
+        guard indexPath.section < 2 else { return cell }
         let settings = ChatInputPreferences.current
         let selected = indexPath.section == 0
             ? ComposerFollowUp.allCases[indexPath.row] == settings.followUp

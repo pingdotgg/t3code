@@ -63,6 +63,7 @@
 "Changes in preview (%lld)" = "Cambios en la vista previa (%lld)";
 "Could not read this response." = "No se pudo leer esta respuesta.";
 "Drag to reorder. Tap a field to move it or change its style." = "Arrastra para reordenar. Toca un campo para moverlo o cambiar su estilo.";
+"Feedback" = "Respuesta háptica";
 "Fit each thread" = "Ajustar a cada hilo";
 "Fix the flaky deploy check" = "Arreglar la comprobación de despliegue inestable";
 "Generate a message with your configured model." = "Generar un mensaje con el modelo configurado.";
@@ -115,6 +116,7 @@
 "Steered the active turn" = "Redirigió el turno activo";
 "Stop preview" = "Detener la vista previa";
 "Stop reading" = "Dejar de leer";
+"Streaming haptics" = "Háptica al transmitir";
 "Studio Mac" = "Mac del estudio";
 "System voices" = "Voces del sistema";
 "Table" = "Tabla";
@@ -136,6 +138,7 @@
 "Staged and unstaged" = "Con y sin preparar";
 "This host pulls into the current branch even if it changes after confirmation." = "Este servidor ejecuta el pull en la rama activa, aunque cambie después de confirmar.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Esto sustituye los cambios preparados. Para confirmarlos, elige «Confirmar cambios preparados».";
+"Vibrate while replies stream in." = "Vibrar mientras llegan las respuestas.";
 "Working files" = "Archivos de trabajo";
 "Add machine" = "Añadir máquina";
 "Add this machine only if it shows the same code." = "Añade esta máquina solo si muestra el mismo código.";

@@ -63,6 +63,7 @@
 "Changes in preview (%lld)" = "Ändringar i förhandsvisningen (%lld)";
 "Could not read this response." = "Det gick inte att läsa upp det här svaret.";
 "Drag to reorder. Tap a field to move it or change its style." = "Dra för att ändra ordningen. Tryck på ett fält för att flytta det eller ändra dess utseende.";
+"Feedback" = "Haptik";
 "Fit each thread" = "Anpassa efter varje tråd";
 "Fix the flaky deploy check" = "Fixa den instabila deploy-kontrollen";
 "Generate a message with your configured model." = "Skapa ett meddelande med den valda modellen.";
@@ -115,6 +116,7 @@
 "Steered the active turn" = "Styrde om den aktiva omgången";
 "Stop preview" = "Stoppa förhandsvisningen";
 "Stop reading" = "Sluta läsa upp";
+"Streaming haptics" = "Haptik vid strömning";
 "Studio Mac" = "Studio-Mac";
 "System voices" = "Systemröster";
 "Table" = "Tabell";
@@ -136,6 +138,7 @@
 "Staged and unstaged" = "I och utanför indexet";
 "This host pulls into the current branch even if it changes after confirmation." = "Värden gör en pull till den aktuella grenen även om grenen byts efter bekräftelsen.";
 "This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Det här ersätter ändringarna i indexet. Välj ”Committa ändringar i indexet” för att committa dem i stället.";
+"Vibrate while replies stream in." = "Vibrera medan svar strömmas in.";
 "Working files" = "Arbetsfiler";
 "Add machine" = "Lägg till dator";
 "Add this machine only if it shows the same code." = "Lägg bara till datorn om den visar samma kod.";

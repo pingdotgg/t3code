@@ -1,5 +1,21 @@
 import UIKit
 
+struct StreamingHaptics {
+    private var lastTick: TimeInterval = 0
+
+    mutating func tick(from old: ThreadDetail?, to next: ThreadDetail, at now: TimeInterval) -> Bool {
+        // Opening a conversation or receiving a fresh snapshot after reconnect is silent.
+        guard let old, old.timelineSnapshot == next.timelineSnapshot, old.subscription == next.subscription,
+              !old.isCached, !next.isCached, next.thread.isRunning,
+              let reply = next.items.last(where: { $0.kind == .assistant && $0.isStreaming }) else { return false }
+        if let previous = old.items.last(where: { $0.kind == .assistant && $0.isStreaming }), previous.id == reply.id {
+            guard previous !== reply, now >= lastTick + 0.32, reply.text.utf16.count > previous.text.utf16.count else { return false }
+        }
+        lastTick = now
+        return true
+    }
+}
+
 final class ChatController: UIViewController {
     weak var workspace: WorkspaceController?
     private(set) var project: Project
@@ -147,6 +163,7 @@ final class ChatController: UIViewController {
     private var loadingHistory: TimelineRequest?
     private var streamError: String?
     private var hasAppeared = false
+    private var streamingHaptics = StreamingHaptics()
     private var coveredByTool: Bool {
         navigationController?.parent is ChatColumns && navigationController?.viewIfLoaded?.isHidden == true
     }
@@ -956,6 +973,12 @@ final class ChatController: UIViewController {
         prompts.display(next)
         if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
         displayTimeline()
+        if composer.preferences.streamingHaptics, hasAppeared, !pendingTimeline, isChatVisible,
+           workspace?.chat === self, presentedViewController == nil, workspace?.presentedViewController == nil,
+           view.window?.windowScene?.activationState == .foregroundActive, activeSubscription != nil,
+           streamingHaptics.tick(from: old, to: next, at: CACurrentMediaTime()) {
+            UISelectionFeedbackGenerator(view: view).selectionChanged()
+        }
         if subscriptionChanged { workspace?.restoreToolIfReady() }
         if let old, subscriptionChanged || old.nonForkableProviderThreadIDs != next.nonForkableProviderThreadIDs {
             timeline.refreshReplyActions()
