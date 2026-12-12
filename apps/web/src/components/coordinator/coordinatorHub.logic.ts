@@ -75,7 +75,10 @@ export function isHardReadOnlyCoordinatorProvider(
   entry: Pick<ProviderInstanceEntry, "instanceId" | "displayName" | "driverKind"> | undefined,
 ): boolean {
   if (!entry) return false;
-  return entry.driverKind === "claudeAgent" && isCoordinatorProviderEntry(entry);
+  return (
+    (entry.driverKind === "antigravity" || entry.driverKind === "claudeAgent") &&
+    isCoordinatorProviderEntry(entry)
+  );
 }
 
 export function isCoordinatorThreadTitle(title: string): boolean {
@@ -115,11 +118,18 @@ export function resolveCoordinatorProviderCandidate(input: {
     coordinatorEntry !== null && coordinatorEntry.enabled && coordinatorEntry.isAvailable
       ? coordinatorEntry
       : undefined;
+  const antigravityFallback = selectable.find((entry) => entry.driverKind === "antigravity");
   const claudeFallback = selectable.find((entry) => entry.driverKind === "claudeAgent");
   const healthyFallback =
     selectable.find(isProviderInstancePickerReady) ?? selectable[0] ?? undefined;
 
-  const selectedEntry = preferred ?? readyCoordinator ?? claudeFallback ?? healthyFallback ?? null;
+  const selectedEntry =
+    preferred ??
+    readyCoordinator ??
+    antigravityFallback ??
+    claudeFallback ??
+    healthyFallback ??
+    null;
   const defaultModel = selectedEntry
     ? getDefaultProviderInstanceModel(input.providers, selectedEntry.instanceId)
     : undefined;

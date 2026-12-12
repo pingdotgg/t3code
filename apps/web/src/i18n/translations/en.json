@@ -15751,7 +15751,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23132,34 +23141,83 @@
   "4a615c9a5b7cc1df": "Select worker",
   "30e92cc0cc8fc480": "Open worker thread in main view",
   "bad1a3ceba8f76d1": "Worker thread",
-  "cc66e9383863c1b4": ["Board (", { "i": 1, "v": "v" }, ")"],
+  "cc66e9383863c1b4": [
+    "Board (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "fcbce7a967704a9e": "Diff",
   "0d21598ffa2f8223": "Worker",
-  "60d0b30642b6a0bc": [{ "i": 1, "v": "v" }, " waiting"],
-  "75f16d657263dc00": [{ "i": 1, "v": "v" }, " running"],
-  "f61e95ab0cf3b0f2": ["Dispatched (", { "i": 1, "v": "v" }, ")"],
-  "ec6a01d925cb40d5": ["All project (", { "i": 1, "v": "v" }, ")"],
-  "05577a4c32ba0980": [{ "i": 1, "v": "v" }, " done"],
+  "60d0b30642b6a0bc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " waiting"
+  ],
+  "75f16d657263dc00": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " running"
+  ],
+  "f61e95ab0cf3b0f2": [
+    "Dispatched (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "ec6a01d925cb40d5": [
+    "All project (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "05577a4c32ba0980": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " done"
+  ],
   "baecd77e75b42653": "No dispatched workers yet",
   "6e35ead266281281": "No worker tasks in this project",
   "d3d38d405254ee9e": "Describe your goal to the Coordinator on the left. Parallel workers it dispatches appear here with live status and one-click Diff review.",
-  "3e5f494b7bc89234": ["Show all project threads (", { "i": 1, "v": "v" }, ")"],
+  "3e5f494b7bc89234": [
+    "Show all project threads (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "c45458479459e3f9": "Chat",
   "359a4ddc7c4b8ad6": "Start or select a Coordinator thread first, or open this worker directly.",
   "750af44c1cdd4667": "Open in main view",
   "51b46e076f407666": ["Stop worker ", ["title"]],
   "870ab6723c105063": ["Open ", ["title"], " in main view"],
   "8a2e151cb9d41617": "Needs input",
-  "a83f413d7d81390d": ["PR ", { "i": 1, "v": "v" }],
+  "a83f413d7d81390d": [
+    "PR ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5f6f945bcbdb9943": "Inspect",
   "3cc3183723babc67": "No enabled provider available",
-  "f4368fce3a36acc4": "Enable Claude or another provider in Settings → Providers first.",
   "d45f0c1d923f75da": "Could not start Coordinator thread",
   "51fbcea8ef449310": "Could not stop worker",
   "6fe83ac412759d8b": [["project"], " Coordinator"],
   "22e18a62399d020f": "Coordinator",
-  "f7c49fdf18e387e9": "Running on a dedicated Claude Coordinator instance with tool write/shell deny rules.",
-  "4c60c9e4721cc081": "Switch this Coordinator to your dedicated Claude Coordinator provider instance in Settings → Providers for hard read-only isolation.",
   "5cba25782c2c4fca": "Pick Coordinator thread",
   "353048dd33294ee6": ["Create a fresh Coordinator thread for ", ["project"]],
   "dc1e9d403a24c6b7": "Open Coordinator in full thread view",
@@ -23175,33 +23233,43 @@
   "fe45a7c51bfdc202": "Read-only lock",
   "7bb22ec389c80920": "Soft mode",
   "c474bb6edb1497a1": "New Coordinator",
-  "70189fd0731a6a3a": [
-    "This Coordinator is not bound to a dedicated read-only Claude Coordinator instance yet. Configure a Claude provider instance pointing to",
-    " ",
-    { "t": "code", "i": 1, "c": "~/.claude-coordinator" },
-    " for hard read-only isolation."
+  "c266269883cd6507": [
+    "Launch Coordinator for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
-  "c266269883cd6507": ["Launch Coordinator for ", { "i": 1, "v": "v" }],
   "ff08b8f2ec9f6d0b": "Your project Coordinator only plans, talks with you, dispatches parallel workers in isolated worktrees, and reviews results, without editing code directly.",
   "4393ea8dfb27d0b0": "Coordinator provider instance",
   "ec0351b28b3e703a": "Hard read-only ready",
   "8b640ac90d904c0e": "Needs dedicated instance",
   "3e22dd56c4716460": "No enabled providers found on this environment.",
-  "ab482c97f11418fa": [
-    "Add a Claude provider instance named",
-    " ",
-    { "t": "code", "i": 1, "c": "Claude Coordinator" },
-    " with",
-    " ",
-    { "t": "code", "i": 2, "c": "CLAUDE_CONFIG_DIR" },
-    " set to",
-    " ",
-    { "t": "code", "i": 3, "c": "~/.claude-coordinator" },
-    "."
-  ],
   "f6ce0f90b214fab8": "Open Providers",
   "0fde56e5bb5f3bb8": "Start Project Coordinator",
   "5f78b31df313f6e2": ["Expand ", ["project"]],
   "d6bfde8400d08134": ["Collapse ", ["project"]],
-  "978bdddbdb72cafd": ["Open Coordinator Hub for ", ["project"]]
+  "978bdddbdb72cafd": ["Open Coordinator Hub for ", ["project"]],
+  "fc6f7efdc346bd38": "Enable Antigravity or another provider in Settings → Providers first.",
+  "e16d92b0de6985fb": "Running on a dedicated Coordinator provider instance with read-only tool lock.",
+  "ac2db4fc1ce30d84": "Switch this Coordinator to a dedicated Antigravity Coordinator or Claude Coordinator instance in Settings → Providers for hard read-only isolation.",
+  "df2c9b8ffa85449f": "This Coordinator is not bound to a dedicated read-only Coordinator instance yet. Add an Antigravity Coordinator instance in Providers and run the read-only hook installer for hard isolation.",
+  "3e4e973d7a74702b": [
+    "Add a second Antigravity provider instance named",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "Antigravity Coordinator"
+    },
+    ", then run",
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "scripts/coordinator/install-antigravity-coordinator-hook.ps1"
+    },
+    " ",
+    "to enforce hard read-only hooks on its isolated profile."
+  ]
 }

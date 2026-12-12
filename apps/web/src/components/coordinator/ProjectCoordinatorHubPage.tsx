@@ -239,7 +239,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       toastManager.add({
         type: "error",
         title: gt`No enabled provider available`,
-        description: gt`Enable Claude or another provider in Settings → Providers first.`,
+        description: gt`Enable Antigravity or another provider in Settings → Providers first.`,
       });
       return;
     }
@@ -426,8 +426,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               }
               label={
                 activeCoordinatorIsHardReadOnly
-                  ? gt`Running on a dedicated Claude Coordinator instance with tool write/shell deny rules.`
-                  : gt`Switch this Coordinator to your dedicated Claude Coordinator provider instance in Settings → Providers for hard read-only isolation.`
+                  ? gt`Running on a dedicated Coordinator provider instance with read-only tool lock.`
+                  : gt`Switch this Coordinator to a dedicated Antigravity Coordinator or Claude Coordinator instance in Settings → Providers for hard read-only isolation.`
               }
               side="bottom"
             />
@@ -522,10 +522,9 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-warning/25 bg-warning/8 px-3 py-1.5 text-xs text-warning-foreground">
                   <span className="min-w-0 flex-1">
                     <T>
-                      This Coordinator is not bound to a dedicated read-only Claude Coordinator
-                      instance yet. Configure a Claude provider instance pointing to{" "}
-                      <code className="font-mono text-2xs">~/.claude-coordinator</code> for hard
-                      read-only isolation.
+                      This Coordinator is not bound to a dedicated read-only Coordinator instance
+                      yet. Add an Antigravity Coordinator instance in Providers and run the
+                      read-only hook installer for hard isolation.
                     </T>
                   </span>
                   <Button
@@ -628,10 +627,12 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-2xs text-muted-foreground">
                       <span>
                         <T>
-                          Add a Claude provider instance named{" "}
-                          <code className="font-mono">Claude Coordinator</code> with{" "}
-                          <code className="font-mono">CLAUDE_CONFIG_DIR</code> set to{" "}
-                          <code className="font-mono">~/.claude-coordinator</code>.
+                          Add a second Antigravity provider instance named{" "}
+                          <code className="font-mono">Antigravity Coordinator</code>, then run{" "}
+                          <code className="font-mono">
+                            scripts/coordinator/install-antigravity-coordinator-hook.ps1
+                          </code>{" "}
+                          to enforce hard read-only hooks on its isolated profile.
                         </T>
                       </span>
                       <Button

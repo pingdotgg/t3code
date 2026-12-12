@@ -14786,7 +14786,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -21813,7 +21821,15 @@
   "1d0c0c1419decff5": "置顶",
   "aefb74928bd5de6a": "搞定",
   "4412f47232ce48f8": "移交",
-  "079c938b15263152": [["count", "plural", { "other": [["shown"], "个包含拉取请求的线程"] }]],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["shown"], "个包含拉取请求的线程"]
+      }
+    ]
+  ],
   "41c31c6ea26aba37": "整理",
   "cdba86ce40c29852": "交接",
   "1957ad8996a70911": [
@@ -21849,34 +21865,83 @@
   "4a615c9a5b7cc1df": "选择 Worker",
   "30e92cc0cc8fc480": "在主视图打开 Worker 线程",
   "bad1a3ceba8f76d1": "Worker 线程",
-  "cc66e9383863c1b4": ["看板 (", { "i": 1, "v": "v" }, ")"],
+  "cc66e9383863c1b4": [
+    "看板 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "fcbce7a967704a9e": "Diff",
   "0d21598ffa2f8223": "Worker",
-  "60d0b30642b6a0bc": [{ "i": 1, "v": "v" }, " 待处理"],
-  "75f16d657263dc00": [{ "i": 1, "v": "v" }, " 运行中"],
-  "f61e95ab0cf3b0f2": ["已派发 (", { "i": 1, "v": "v" }, ")"],
-  "ec6a01d925cb40d5": ["本项目全部 (", { "i": 1, "v": "v" }, ")"],
-  "05577a4c32ba0980": [{ "i": 1, "v": "v" }, " 已完成"],
+  "60d0b30642b6a0bc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 待处理"
+  ],
+  "75f16d657263dc00": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 运行中"
+  ],
+  "f61e95ab0cf3b0f2": [
+    "已派发 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "ec6a01d925cb40d5": [
+    "本项目全部 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "05577a4c32ba0980": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 已完成"
+  ],
   "baecd77e75b42653": "暂无已派发的 Worker",
   "6e35ead266281281": "此项目暂无 Worker 任务",
   "d3d38d405254ee9e": "在左侧与 Coordinator 对话并下达目标，它派发出的并行 Worker 会实时显示在这里，并支持一键看 Diff。",
-  "3e5f494b7bc89234": ["查看本项目全部线程 (", { "i": 1, "v": "v" }, ")"],
+  "3e5f494b7bc89234": [
+    "查看本项目全部线程 (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "c45458479459e3f9": "对话",
   "359a4ddc7c4b8ad6": "请先启动或绑定项目的 Coordinator 线程，或直接打开此 Worker。",
   "750af44c1cdd4667": "在主视图打开",
   "51b46e076f407666": ["停止 Worker ", ["title"]],
   "870ab6723c105063": ["在主视图打开 ", ["title"]],
   "8a2e151cb9d41617": "需输入",
-  "a83f413d7d81390d": ["PR ", { "i": 1, "v": "v" }],
+  "a83f413d7d81390d": [
+    "PR ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5f6f945bcbdb9943": "详情",
   "3cc3183723babc67": "没有可用的已启用 Provider",
-  "f4368fce3a36acc4": "请先在 设置 → Providers 中启用 Claude 或其他 Provider。",
   "d45f0c1d923f75da": "无法创建 Coordinator 线程",
   "51fbcea8ef449310": "无法停止 Worker",
   "6fe83ac412759d8b": [["project"], " Coordinator"],
   "22e18a62399d020f": "Coordinator",
-  "f7c49fdf18e387e9": "正运行在专属只读 Claude Coordinator 实例上，底层已硬禁用文件写入与 Shell 工具。",
-  "4c60c9e4721cc081": "在 设置 → Providers 中配置并切换到专属 Claude Coordinator 实例，即可开启硬只读隔离。",
   "5cba25782c2c4fca": "选择 Coordinator 线程",
   "353048dd33294ee6": ["为 ", ["project"], " 新建 Coordinator 线程"],
   "dc1e9d403a24c6b7": "在完整线程视图打开 Coordinator",
@@ -21892,29 +21957,41 @@
   "fe45a7c51bfdc202": "硬只读锁",
   "7bb22ec389c80920": "软约束模式",
   "c474bb6edb1497a1": "新建 Coordinator",
-  "70189fd0731a6a3a": [
-    "当前 Coordinator 尚未绑定专属只读 Claude Coordinator 实例。请在 Providers 设置中添加指向 ",
-    { "t": "code", "i": 1, "c": "~/.claude-coordinator" },
-    " 的 Claude 实例以开启硬只读隔离。"
+  "c266269883cd6507": [
+    "为 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 启动 Coordinator"
   ],
-  "c266269883cd6507": ["为 ", { "i": 1, "v": "v" }, " 启动 Coordinator"],
   "ff08b8f2ec9f6d0b": "项目 Coordinator 只负责与你沟通、规划拆单、在独立 worktree 派发并行 Worker 并汇总验收，不直接修改代码。",
   "4393ea8dfb27d0b0": "Coordinator Provider 实例",
   "ec0351b28b3e703a": "硬只读已就绪",
   "8b640ac90d904c0e": "需配置专属只读实例",
   "3e22dd56c4716460": "当前环境未找到已启用的 Provider。",
-  "ab482c97f11418fa": [
-    "添加一个名为 ",
-    { "t": "code", "i": 1, "c": "Claude Coordinator" },
-    " 的 Claude Provider 实例，并将 ",
-    { "t": "code", "i": 2, "c": "CLAUDE_CONFIG_DIR" },
-    " 指向 ",
-    { "t": "code", "i": 3, "c": "~/.claude-coordinator" },
-    "。"
-  ],
   "f6ce0f90b214fab8": "打开 Providers 设置",
   "0fde56e5bb5f3bb8": "启动项目 Coordinator",
   "5f78b31df313f6e2": ["展开 ", ["project"]],
   "d6bfde8400d08134": ["折叠 ", ["project"]],
-  "978bdddbdb72cafd": ["打开 ", ["project"], " 的 Coordinator 主控台"]
+  "978bdddbdb72cafd": ["打开 ", ["project"], " 的 Coordinator 主控台"],
+  "fc6f7efdc346bd38": "请先在 设置 → Providers 中启用 Antigravity 或其他 Provider。",
+  "e16d92b0de6985fb": "正运行在专属只读 Coordinator 实例上，底层已硬禁用文件写入与 Shell 工具。",
+  "ac2db4fc1ce30d84": "在 设置 → Providers 中切换到专属 Antigravity Coordinator 或 Claude Coordinator 实例，即可开启硬只读隔离。",
+  "df2c9b8ffa85449f": "当前 Coordinator 尚未绑定专属只读实例。请在 Providers 中新增 Antigravity Coordinator 实例并运行只读 Hook 安装脚本以开启硬隔离。",
+  "3e4e973d7a74702b": [
+    "新增第二个名为 ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "Antigravity Coordinator"
+    },
+    " 的 Antigravity 实例，然后运行 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "scripts/coordinator/install-antigravity-coordinator-hook.ps1"
+    },
+    " 为其独立配置目录挂载硬只读 Hook。"
+  ]
 }

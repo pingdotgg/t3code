@@ -81,7 +81,17 @@ function makeShell(
 }
 
 describe("coordinatorHub.logic", () => {
-  it("detects dedicated read-only Claude Coordinator provider instances", () => {
+  it("detects dedicated read-only Antigravity and Claude Coordinator provider instances", () => {
+    const antigravityCoordinator = {
+      instanceId: ProviderInstanceId.make("antigravity-coordinator"),
+      displayName: "Antigravity Coordinator",
+      driverKind: ProviderDriverKind.make("antigravity"),
+    } as const;
+    const regularAntigravity = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      displayName: "Antigravity",
+      driverKind: ProviderDriverKind.make("antigravity"),
+    } as const;
     const claudeCoordinator = {
       instanceId: ProviderInstanceId.make("claude-coordinator"),
       displayName: "Claude Coordinator",
@@ -98,6 +108,9 @@ describe("coordinatorHub.logic", () => {
       driverKind: ProviderDriverKind.make("codex"),
     } as const;
 
+    expect(isCoordinatorProviderEntry(antigravityCoordinator)).toBe(true);
+    expect(isHardReadOnlyCoordinatorProvider(antigravityCoordinator)).toBe(true);
+    expect(isHardReadOnlyCoordinatorProvider(regularAntigravity)).toBe(false);
     expect(isCoordinatorProviderEntry(claudeCoordinator)).toBe(true);
     expect(isHardReadOnlyCoordinatorProvider(claudeCoordinator)).toBe(true);
     expect(isHardReadOnlyCoordinatorProvider(regularClaude)).toBe(false);
