@@ -579,6 +579,8 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
+  /** The checkpoint a cold open is preparing to roll back to. */
+  readonly initialRollbackCheckpointId?: CheckpointId;
 }
 
 export interface ProviderAdapterV2EnsureThreadInput {

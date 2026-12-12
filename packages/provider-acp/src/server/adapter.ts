@@ -2817,8 +2817,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
       return Effect.succeed(acpSelectionTransition(input));
     }),
     openSession: Effect.fn("AcpAdapterV2.openSession")(
-      function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
+      function* (openInput: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const sessionScope = yield* Effect.scope;
+        let pendingInitialRollback =
+          driver === "antigravity" ? openInput.initialRollbackCheckpointId : undefined;
+        // A cold rollback needs a new session. Do not restore the session it will discard.
+        const input =
+          pendingInitialRollback === undefined
+            ? openInput
+            : { ...openInput, initialNativeThreadId: undefined };
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
           (input.initialNativeThreadId === undefined ? 2 : undefined);
@@ -10180,6 +10187,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return replacementExit.value.started;
         });
 
+        const rollbackSnapshot = (
+          providerThread: OrchestrationV2ProviderThread,
+          sessionId: string,
+          now: DateTime.Utc,
+        ): ProviderAdapter.ProviderAdapterV2ThreadSnapshot => ({
+          providerThread: {
+            ...providerThread,
+            nativeThreadRef: {
+              driver,
+              nativeId: sessionId,
+              strength: "strong",
+            },
+            nativeConversationHeadRef: null,
+            nativeMetadata: {
+              ...providerThread.nativeMetadata,
+              itemIdentityVersion: 2,
+            },
+            status: "idle",
+            updatedAt: now,
+          },
+          messages: [],
+          runtimeRequests: [],
+        });
+
         const commitReplacementSession = Effect.fn("AcpAdapterV2.commitReplacementSession")(
           function* (
             threadId: ThreadId | null,
@@ -10248,7 +10279,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // Read before the session exists: its own config updates replace what the client showed.
         const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
         const initialStart = yield* Effect.result(
-          startAcpRuntime(input.threadId, input.initialNativeThreadId),
+          pendingInitialRollback === undefined
+            ? startAcpRuntime(input.threadId, input.initialNativeThreadId)
+            : Effect.gen(function* () {
+                if (runtimeScope !== undefined) {
+                  yield* advanceRuntimeCallbackGeneration;
+                  yield* runtimeCallbackPermit.withPermit(awaitAdmittedNativeResponses);
+                  yield* Scope.close(runtimeScope, Exit.void);
+                  runtimeScope = undefined;
+                }
+                yield* Ref.set(runtimeRestartRequired, false);
+                prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
+                return yield* startAcpRuntime(input.threadId);
+              }).pipe(Effect.retry({ times: 1 })),
         );
         let started;
         if (Result.isSuccess(initialStart)) {
@@ -10284,6 +10327,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             : null,
         );
         yield* Ref.set(loadingSessionId, null);
+        const initialRollbackGeneration =
+          pendingInitialRollback === undefined
+            ? undefined
+            : yield* Ref.get(runtimeCallbackGeneration);
         yield* setActiveSessionSetup(started);
         rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
         yield* runtime.drainEvents;
@@ -12121,6 +12168,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const startTurnUnlocked = Effect.fn("AcpAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
+            pendingInitialRollback = undefined;
             yield* awaitRuntimeTeardown();
             const existing = yield* Ref.get(activeTurn);
             if (existing !== null) {
@@ -13871,6 +13919,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   yield* awaitRuntimeTeardown();
                   itemIdentityVersion = 2;
+                  const threadId = rollbackInput.providerThread.appThreadId;
+                  const matchesInitialRollback =
+                    pendingInitialRollback === rollbackInput.target.checkpointId &&
+                    input.threadId === threadId;
+                  pendingInitialRollback = undefined;
+                  const initialSession = matchesInitialRollback
+                    ? yield* runtimeCallbackPermit.withPermit(
+                        Effect.gen(function* () {
+                          yield* awaitAdmittedNativeResponses;
+                          if (
+                            (yield* Ref.get(runtimeRestartRequired)) ||
+                            (yield* Ref.get(runtimeCallbackGeneration)) !==
+                              initialRollbackGeneration ||
+                            (yield* Ref.get(activeSessionId)) !== started.sessionId
+                          ) {
+                            return undefined;
+                          }
+                          yield* commitReplacementSession(threadId, started);
+                          return started;
+                        }),
+                      )
+                    : undefined;
+                  if (initialSession !== undefined) {
+                    return rollbackSnapshot(
+                      rollbackInput.providerThread,
+                      initialSession.sessionId,
+                      yield* DateTime.now,
+                    );
+                  }
                   prepareTerminalEnvironment(
                     yield* readMcpContext(rollbackInput.providerThread.appThreadId),
                   );
@@ -13878,25 +13955,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     rollbackInput.providerThread.appThreadId,
                   ).pipe(Effect.retry({ times: 1 }));
                   const now = yield* DateTime.now;
-                  return {
-                    providerThread: {
-                      ...rollbackInput.providerThread,
-                      nativeThreadRef: {
-                        driver,
-                        nativeId: replacement.sessionId,
-                        strength: "strong" as const,
-                      },
-                      nativeConversationHeadRef: null,
-                      nativeMetadata: {
-                        ...rollbackInput.providerThread.nativeMetadata,
-                        itemIdentityVersion: 2 as const,
-                      },
-                      status: "idle" as const,
-                      updatedAt: now,
-                    },
-                    messages: [],
-                    runtimeRequests: [],
-                  };
+                  return rollbackSnapshot(rollbackInput.providerThread, replacement.sessionId, now);
                 }),
               )
               .pipe(
