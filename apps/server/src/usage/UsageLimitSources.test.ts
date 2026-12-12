@@ -61,6 +61,7 @@ it.effect("keeps malformed source URLs encodable for config subscribers", () =>
         label: (provider) => Effect.succeed(provider),
         read: (references) => Effect.succeed(references.map(() => undefined)),
         invalidate: () => Effect.void,
+        readFailureHint: () => Effect.undefined,
         refreshUnattended: () => Effect.succeedNone,
       }),
       ServerSettings.layerTest({
@@ -165,6 +166,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
       Layer.succeed(SecretResolver.SecretResolver, {
         label: (provider) => Effect.succeed(provider),
         read: (references) => Effect.succeed(references.map(() => undefined)),
+        readFailureHint: () => Effect.undefined,
         refreshUnattended: () => Effect.succeedNone,
         invalidate: () => Effect.void,
       }),
@@ -238,6 +240,7 @@ it.effect("reads a management key from its secret provider", () => {
             ),
           ),
         invalidate: () => Effect.void,
+        readFailureHint: () => Effect.undefined,
         refreshUnattended: () => Effect.succeedNone,
       }),
       Layer.succeed(
@@ -303,6 +306,7 @@ it.effect("keeps an account's last good reading when the hub's next read of it i
       Layer.succeed(SecretResolver.SecretResolver, {
         label: (provider) => Effect.succeed(provider),
         read: (references) => Effect.succeed(references.map(() => undefined)),
+        readFailureHint: () => Effect.undefined,
         refreshUnattended: () => Effect.succeedNone,
         invalidate: () => Effect.void,
       }),

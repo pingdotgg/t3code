@@ -5,7 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isDarwinHost, isWindowsHost } from "@t3tools/shared/testing/hostPlatform";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -144,7 +144,11 @@ describe("1Password driver", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "cs-op-test-" });
-      const env = { ...process.env, LOCALAPPDATA: root };
+      const env = {
+        ...process.env,
+        LOCALAPPDATA: root,
+        PSModulePath: windowsSystem32Path(process.env, String.raw`WindowsPowerShell\v1.0\Modules`),
+      };
       const token = "ops_" + "x".repeat(846);
       yield* fs.makeDirectory(NodePath.join(root, "codeship-1password"));
       NodeChildProcess.execFileSync(
@@ -185,8 +189,11 @@ describe("1Password driver", () => {
 
   it("offers recovery for the configured authentication method", () => {
     assert.match(driver.readFailureHint?.({ account }) ?? "", /unlock/i);
-    assert.match(driver.readFailureHint?.(localServiceAccount) ?? "", /CLI.*token/i);
-    assert.match(driver.readFailureHint?.(serviceAccount) ?? "", /field grant/i);
+    assert.match(
+      driver.readFailureHint?.(localServiceAccount) ?? "",
+      /macOS.*Windows.*CLI.*token/i,
+    );
+    assert.match(driver.readFailureHint?.(serviceAccount) ?? "", /Linux.*field grant/i);
     assert.isUndefined(driver.readFailureHint?.({ auth: "unknown" }));
   });
 

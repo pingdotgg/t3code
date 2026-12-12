@@ -73,10 +73,10 @@ describe("SecretResolver", () => {
     return Effect.gen(function* () {
       const resolver = yield* SecretResolver.SecretResolver;
       const reference = ref("fake://key");
-      assert.equal(yield* resolver.readFailureHint!(reference), "Check the token.");
+      assert.equal(yield* resolver.readFailureHint(reference), "Check the token.");
       config = fake("personal");
-      assert.equal(yield* resolver.readFailureHint!(reference), "Unlock the app.");
-      assert.isUndefined(yield* resolver.readFailureHint!(ref("fake://key", work)));
+      assert.equal(yield* resolver.readFailureHint(reference), "Unlock the app.");
+      assert.isUndefined(yield* resolver.readFailureHint(ref("fake://key", work)));
       assert.isEmpty(reads);
     }).pipe(Effect.provide(resolverLayer(driver, () => ({ [personal]: config }))));
   });

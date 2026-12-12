@@ -536,9 +536,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     const fields = resolved.requiredUnreadable.map(({ field }) => field);
     const hints = new Set<string>();
     for (const { reference } of resolved.requiredUnreadable) {
-      const hint = resolver.readFailureHint
-        ? yield* resolver.readFailureHint(reference)
-        : undefined;
+      const hint = yield* resolver.readFailureHint(reference);
       hints.add(hint ?? DEFAULT_SECRET_READ_HINT);
     }
     return {

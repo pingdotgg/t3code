@@ -28,6 +28,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SecretCheck from "./SecretCheck.ts";
+import { requireSettingsSecret } from "./settingsSecretValue.ts";
 
 const FAKE_KIND = SecretProviderKind.make("fake");
 const secretProvider = SecretProviderId.make("personal");
@@ -72,6 +73,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
 
   const secretDriver = defineSecretProviderDriver({
     kind: FAKE_KIND,
+    readFailureHint: () => "Verify the server token.",
     definition: defineSecretProvider({
       kind: FAKE_KIND,
       label: "Fake",
@@ -242,7 +244,11 @@ it.layer(layerTest)("SecretCheck", (it) => {
       const result = yield* server.secretCheck.check(wanted);
 
       assert.strictEqual(result._tag, "Failed");
-      if (result._tag === "Failed") assert.include(result.detail, "Personal");
+      if (result._tag === "Failed") {
+        assert.include(result.detail, "Personal");
+        assert.include(result.detail, "Verify the server token.");
+        assert.notInclude(result.detail, wanted.reference);
+      }
       assert.deepStrictEqual(server.created.slice(createdBefore), []);
       assert.deepStrictEqual(server.refreshed, []);
       assert.deepStrictEqual(
@@ -250,6 +256,18 @@ it.layer(layerTest)("SecretCheck", (it) => {
         [dependent],
       );
     }),
+  );
+
+  it.effect(
+    "an unreadable settings credential gives the source's advice without its reference",
+    () =>
+      Effect.gen(function* () {
+        const { resolver } = yield* setup(new Map([[other.reference, ["other-key"]]]));
+        const error = yield* requireSettingsSecret(resolver, wanted).pipe(Effect.flip);
+        assert.include(error.message, "Personal");
+        assert.include(error.message, "Verify the server token.");
+        assert.notInclude(error.message, wanted.reference);
+      }),
   );
 
   it.effect("a failed check keeps the value the server already holds", () =>

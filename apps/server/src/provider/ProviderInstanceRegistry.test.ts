@@ -597,6 +597,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
               ),
             ),
           invalidate: () => Effect.void,
+          readFailureHint: () => Effect.undefined,
           refreshUnattended: () => Effect.succeedNone,
         });
         const settingsLayer = ServerSettings.layerTest({
@@ -1315,6 +1316,7 @@ describe("ProviderInstanceRegistry secret environment", () => {
     options?: {
       readonly includeEnvSecret?: boolean;
       readonly providerLabel?: string;
+      readonly hints?: Readonly<Record<string, string>>;
     },
   ) {
     const vault = new Map(Object.entries(initial));
@@ -1346,6 +1348,7 @@ describe("ProviderInstanceRegistry secret environment", () => {
     const gate = Deferred.makeUnsafe<void>();
     const resolver = Layer.succeed(SecretResolver.SecretResolver, {
       label: (provider) => Effect.succeed(options?.providerLabel ?? provider),
+      readFailureHint: ({ provider }) => Effect.succeed(options?.hints?.[provider]),
       read: (references) =>
         Deferred.await(gate).pipe(
           Effect.andThen(
@@ -1450,6 +1453,33 @@ describe("ProviderInstanceRegistry secret environment", () => {
       expect(yield* registry.listUnavailable).toHaveLength(1);
     });
   });
+
+  it.effect(
+    "gives each failed required source's recovery advice once across environment and config",
+    () => {
+      const machine = SecretProviderId.make("machine");
+      const fixture = setup(
+        {},
+        Schema.Struct({ first: SettingsSecretValue, second: SettingsSecretValue }),
+        {
+          first: { ...secret, reference: "op://Private/Build/token" },
+          second: { provider: machine, reference: "op://Work/Build/key" },
+        },
+        { hints: { personal: "Unlock the app.", machine: "Check the machine token." } },
+      );
+      return Effect.gen(function* () {
+        const { registry } = yield* fixture.make;
+        const [unavailable] = yield* registry.listUnavailable;
+        const reason = unavailable?.unavailableReason;
+        expect(reason).toContain("OPENAI_API_KEY");
+        expect(reason).toContain("first");
+        expect(reason).toContain("second");
+        expect(reason?.match(/Unlock the app\./g)).toHaveLength(1);
+        expect(reason?.match(/Check the machine token\./g)).toHaveLength(1);
+        expect(reason).not.toContain("op://");
+      });
+    },
+  );
 
   it.effect("does not read the secrets of an instance its config decodes as disabled", () => {
     const fixture = setup({ [secret.reference]: "sk-live" }, DisabledByDefaultConfig);
@@ -1712,6 +1742,7 @@ describe("ProviderInstanceRegistry secret environment", () => {
         {
           includeEnvSecret: false,
           providerLabel: "1Password",
+          hints: { "1password": "Verify the service token." },
         },
       );
       return Effect.gen(function* () {
@@ -1735,7 +1766,11 @@ describe("ProviderInstanceRegistry secret environment", () => {
         const afterLocked = yield* registry.getInstance(instanceId);
         expect(afterLocked).toBe(initial);
         expect(afterLocked?.optionalSecretIssues).toEqual({
-          apiKey: { status: "unreadable", providerLabel: "1Password" },
+          apiKey: {
+            status: "unreadable",
+            providerLabel: "1Password",
+            readFailureHint: "Verify the service token.",
+          },
         });
         expect(fixture.created).toHaveLength(1);
 
@@ -1920,6 +1955,7 @@ describe("ProviderInstanceRegistry secret environment", () => {
           Effect.provideService(SecretResolver.SecretResolver, {
             label: () => Effect.sync(() => label),
             read: (references) => Effect.succeed(references.map(() => undefined)),
+            readFailureHint: () => Effect.undefined,
             refreshUnattended: () => Effect.succeedNone,
             invalidate: () => Effect.void,
           }),

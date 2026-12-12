@@ -28,7 +28,10 @@ Install the CLI at `/usr/local/bin/op` or `/opt/homebrew/bin/op`. In Terminal
 using zsh, paste the whole block, then enter the token at the hidden prompt.
 The built-in Keychain password prompt cuts long tokens off at 128 characters.
 This block sends the token over standard input and checks every character
-after saving it. Compare the reported length with the original.
+after saving it. To check the original length without displaying the token,
+copy it on the Mac and run `/usr/bin/pbpaste | /usr/bin/wc -c`. Compare the
+count with the length reported below. If the token is longer than 1,023
+characters, use Keychain Access instead, since Terminal can limit pasted lines.
 
 ```zsh
 (

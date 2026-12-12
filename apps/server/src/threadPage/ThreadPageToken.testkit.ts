@@ -46,6 +46,7 @@ export function fakeVault(token: string | undefined) {
         if (references === undefined) cache.clear();
         else for (const { reference } of references) cache.delete(reference);
       }),
+    readFailureHint: () => Effect.undefined,
     refreshUnattended: () => Effect.succeedNone,
   });
   return { vault, resolver };

@@ -214,9 +214,9 @@ export const driver = defineSecretProviderDriver({
   readFailureHint: (config) => {
     switch (config.auth) {
       case "service-account":
-        return "Check the server’s 1Password CLI, service account token and vault reference.";
+        return "This method requires macOS or Windows. Check the server’s 1Password CLI, service account token and vault reference.";
       case "linux-service-account":
-        return "Check the server’s 1Password CLI, field grant and vault reference.";
+        return "This method requires Linux. Check the server’s 1Password CLI, field grant and vault reference.";
       default:
         return "Check the vault reference and unlock 1Password on the server if needed.";
     }

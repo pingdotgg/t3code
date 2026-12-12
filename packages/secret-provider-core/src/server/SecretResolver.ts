@@ -28,7 +28,7 @@ export class SecretResolver extends Context.Service<
     readonly invalidate: (references?: ReadonlyArray<SecretReference>) => Effect.Effect<void>;
     /** The name the user gave a secret provider, or its id when it has none or is gone. */
     readonly label: (provider: SecretReference["provider"]) => Effect.Effect<string>;
-    readonly readFailureHint?: (reference: SecretReference) => Effect.Effect<string | undefined>;
+    readonly readFailureHint: (reference: SecretReference) => Effect.Effect<string | undefined>;
     /** First checks every reference. An interactive source or a failed read leaves the cache intact. */
     readonly refreshUnattended: (
       references: ReadonlyArray<SecretReference>,
@@ -226,8 +226,6 @@ export const failureDetails = Effect.fn("SecretResolver.failureDetails")(functio
   reference: SecretReference,
 ) {
   const provider = yield* resolver.label(reference.provider);
-  const readFailureHint = resolver.readFailureHint
-    ? yield* resolver.readFailureHint(reference)
-    : undefined;
+  const readFailureHint = yield* resolver.readFailureHint(reference);
   return { provider, ...(readFailureHint ? { readFailureHint } : {}) };
 });

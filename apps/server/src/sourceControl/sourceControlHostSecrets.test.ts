@@ -43,6 +43,7 @@ function countingResolver() {
         }),
       ),
     invalidate: () => Effect.void,
+    readFailureHint: () => Effect.undefined,
     refreshUnattended: () => Effect.succeedNone,
   });
   return { reads, resolver };
@@ -130,6 +131,7 @@ it.effect(
             if (references === undefined) cache.clear();
             else for (const reference of references) cache.delete(reference.reference);
           }),
+        readFailureHint: () => Effect.undefined,
         refreshUnattended: () => Effect.succeedNone,
       });
       const read = () => resolveSourceControlHostSecrets(resolver, hosts, "bitbucket");

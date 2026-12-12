@@ -41,6 +41,7 @@ const fakeVault = () => {
   const state = { unlocked: true, values: new Map([["fake://github/token", "ghp_from_vault"]]) };
   const driver = defineSecretProviderDriver({
     kind: FAKE_KIND,
+    readFailureHint: () => "Unlock the desktop vault.",
     definition: defineSecretProvider({
       kind: FAKE_KIND,
       label: "Fake",
@@ -247,6 +248,8 @@ it.effect(
             .pipe(Effect.flip);
           assert.equal(locked.reason, "reference_unreadable");
           assert.include(locked.message, '"Vault"');
+          assert.include(locked.message, "Unlock the desktop vault.");
+          assert.notInclude(locked.message, reference.reference);
           assert.deepEqual(dispatched, []);
           assert.deepEqual(valuesOf(stored), []);
 
@@ -279,6 +282,7 @@ it.effect("a reference to a secret provider that is not configured fails", () =>
         .pipe(Effect.flip);
       assert.equal(error.reason, "reference_unreadable");
       assert.include(error.message, '"constructor"');
+      assert.notInclude(error.message, "Unlock the desktop vault.");
       assert.deepEqual(dispatched, []);
     }),
   ),
