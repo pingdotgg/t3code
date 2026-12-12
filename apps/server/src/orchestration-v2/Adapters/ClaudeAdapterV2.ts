@@ -2005,9 +2005,11 @@ export const layerQueryRunner: Layer.Layer<
         },
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
+      // A Windows job wraps nothing, so it also holds a CLI that node runs from a script.
       const binaryPath = queryOptions.pathToClaudeCodeExecutable;
       const launch =
-        binaryPath === undefined || CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.endsWith(ext))
+        binaryPath === undefined ||
+        (platform !== "win32" && CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.endsWith(ext)))
           ? undefined
           : yield* agentScope.wrap({
               command: binaryPath,
