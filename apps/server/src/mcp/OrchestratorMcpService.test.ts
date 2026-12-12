@@ -1515,9 +1515,14 @@ describe("OrchestratorMcpService provider resolution", () => {
           hasReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
           getThreadRecords: (threadId) =>
             Effect.succeed(
               threadId === parentThreadId ? parentProjection([task]) : childProjection,
+            ),
+          getProjectThreadRecords: (input) =>
+            Effect.succeed(
+              input.threadId === parentThreadId ? parentProjection([task]) : childProjection,
             ),
           getThreadEventSequence: () => Effect.succeed(0),
           delegatedTaskResultPending: () => Effect.succeed(false),
@@ -1572,8 +1577,40 @@ describe("OrchestratorMcpService provider resolution", () => {
           completionWake: "always",
         });
 
-        yield* service.waitForThread(scope, { threadId: parentThreadId, ...budget });
-        assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
+        if (scenario.timeoutMs === undefined) {
+          yield* service.waitForThread(scope, { threadId: parentThreadId });
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
+        } else {
+          const overCap = yield* service
+            .waitForThread(scope, { threadId: parentThreadId, timeoutMs: scenario.timeoutMs })
+            .pipe(Effect.flip);
+          assert.equal(overCap.code, "invalid_request");
+          assert.include(overCap.message, "45000");
+          const nonPositive = yield* service
+            .waitForThread(scope, { threadId: parentThreadId, timeoutMs: 0 })
+            .pipe(Effect.flip);
+          assert.equal(nonPositive.code, "invalid_request");
+          assert.include(nonPositive.message, "45000");
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), []);
+
+          yield* service.waitForThread(scope, {
+            threadId: parentThreadId,
+            timeoutMs: scenario.budgetMs,
+          });
+          // Older linked peers still send 50 s slices and stay compatible.
+          yield* service.waitForThread(
+            {
+              ...scope,
+              thread: undefined,
+              client: { sessionId: "peer", label: "peer", access: "auto", linked: true },
+            },
+            { threadId: parentThreadId, timeoutMs: 50_000 },
+          );
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [
+            scenario.budgetMs,
+            scenario.budgetMs,
+          ]);
+        }
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
