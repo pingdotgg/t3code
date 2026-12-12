@@ -394,7 +394,7 @@ function numberInContext(
   const clock = time(
     words,
     prev !== undefined && isTimeLead(prev) && !(next && isAmountWord(norm(next))),
-    next !== undefined && isTimeFollower(next),
+    next,
   );
   if (clock !== undefined) return clock;
   const ordinal = ORDINALS.find(([said]) => said === lastWord);
@@ -547,13 +547,14 @@ const isTimeLead = (prev: string) =>
   !/[,;:]$/u.test(trimEndChars(prev, CLOCK_EDGE)) &&
   TIME_LEADS.includes(norm(prev));
 
+export const isClockZone = (word: string, next?: string) =>
+  ["hours", "utc", "gmt", "est", "pst", "cet"].includes(word) ||
+  (word === "local" && norm(next ?? "") === "time");
+
 /** A time marker after a spoken clock span. */
 const isTimeFollower = (next: string) => {
   const word = norm(next);
-  return (
-    MERIDIEMS.includes(word) ||
-    ["o'clock", "hours", "local", "utc", "gmt", "est", "pst", "cet"].includes(word)
-  );
+  return MERIDIEMS.includes(word) || word === "o'clock" || isClockZone(word);
 };
 
 const hour = (word: string) => {
@@ -562,7 +563,7 @@ const hour = (word: string) => {
 };
 
 /** `HH:MM` (or `H am`) when the words are anchored as a clock time. */
-function time(words: ReadonlyArray<string>, timeLead: boolean, timeFollower: boolean) {
+function time(words: ReadonlyArray<string>, timeLead: boolean, next: string | undefined) {
   if (words.length < 2) return undefined;
   let core = [...words];
   let ampm = "";
@@ -577,9 +578,7 @@ function time(words: ReadonlyArray<string>, timeLead: boolean, timeFollower: boo
     }
   }
   if (core.length === 0) return undefined;
-  const anchor = ["hours", "local", "utc", "gmt", "est", "pst", "cet"].includes(core.at(-1)!)
-    ? core.pop()!
-    : "";
+  const anchor = isClockZone(core.at(-1)!, next) ? core.pop()! : "";
   const clockAnchor = anchor !== "";
   const zone = anchor === "hours" || anchor === "local" ? anchor : anchor.toUpperCase();
   const suffixed = (text: string) => [text, ampm, zone].filter((part) => part !== "").join(" ");
@@ -592,7 +591,7 @@ function time(words: ReadonlyArray<string>, timeLead: boolean, timeFollower: boo
     return hh === undefined ? undefined : suffixed(String(hh));
   }
   if (core.length < 2) return undefined;
-  const explicitAnchor = ampm !== "" || clockAnchor || timeFollower;
+  const explicitAnchor = ampm !== "" || clockAnchor || (next !== undefined && isTimeFollower(next));
   if (!explicitAnchor && !timeLead) return undefined;
   const split =
     core.length >= 3 && core[0] === "twenty" && ["one", "two", "three"].includes(core[1]!) ? 2 : 1;

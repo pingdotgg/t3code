@@ -1,4 +1,4 @@
-import { endsSentence, isAmountWord, MERIDIEMS, norm, TIME_LEADS } from "./itn.ts";
+import { endsSentence, isAmountWord, isClockZone, MERIDIEMS, norm, TIME_LEADS } from "./itn.ts";
 import type { ProtectedTerms } from "./safety.ts";
 import { trimEndChars, whitespaceWords } from "./text.ts";
 
@@ -73,7 +73,6 @@ const AMOUNT_FOLLOWERS = [
   "dollars",
 ];
 const NON_TIME_LEADS = ["in", "since", "year", "port", "rfc", "iso", "over", "under"];
-const ZONES = ["hours", "local", "utc", "gmt", "est", "pst", "cet"];
 /** Words before "at" that make it a version: "pin the package at 2.30". */
 const VERSION_LEADS = ["version", "versions", "package", "packages", "release", "pin", "bump"];
 const RANGE_WORDS = ["to", "until", "through", "and", "or"];
@@ -117,7 +116,8 @@ const amount = (word: string) => {
 const timeAnchor = (next: string, following: string) => {
   const bare = norm(next);
   return (
-    ZONES.includes(bare) || (["your", "my", "our"].includes(bare) && norm(following) === "time")
+    isClockZone(bare, following) ||
+    (["your", "my", "our"].includes(bare) && norm(following) === "time")
   );
 };
 
