@@ -1617,10 +1617,28 @@ function ComposerPromptEditorTiptapInner(
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {
-          // Composer commands keep precedence; otherwise true skips the editor's keymaps without
-          // preventDefault, so a bound app command still runs.
-          keydown: (_view, event) => {
+          keydown: (view, event) => {
             lastKeydownCodeRef.current = event.code;
+            if (
+              event.key === "Escape" &&
+              event.target === view.dom &&
+              view.editable &&
+              readCallbacks().onCommandKeyDown &&
+              !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+            ) {
+              if (view.composing || event.isComposing || event.keyCode === 229) {
+                event.stopPropagation();
+                return true;
+              }
+              // Run the composer and editor keymaps, skipping ProseMirror's unconditional
+              // Escape preventDefault so an unclaimed press can bubble to the chat.
+              if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
+                event.preventDefault();
+              }
+              return true;
+            }
+            // Composer commands keep precedence; otherwise true skips the editor's keymaps
+            // without preventDefault, so a bound app command still runs.
             if (!isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
