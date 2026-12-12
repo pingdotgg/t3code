@@ -261,8 +261,9 @@ jobs:
           done
           put cli/SHA256SUMS "v$VERSION/SHA256SUMS"
           dmg_name="$(cat meta/desktop-dmg-name)"
+          # R2 has no object tagging: the CLI's default copy reads the source's tags and fails.
           aws s3 cp "$R2_BUCKET_PREFIX/$dmg_name" "$R2_BUCKET_PREFIX/slop3-latest-arm64.dmg" \
-            --endpoint-url "$R2_ENDPOINT" --only-show-errors
+            --endpoint-url "$R2_ENDPOINT" --only-show-errors --copy-props metadata-directive
           released="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
           for feed in latest-linux.yml latest-linux-arm64.yml; do
             printf "version: %s\nfiles: []\nreleaseDate: '%s'\n" "$VERSION" "$released" > "$feed"
