@@ -120,3 +120,38 @@ it.each([
   await screen.getByRole("button", { name: "Remove feedback" }).click();
   await expect.element(screen.getByText("No feedback yet")).toBeVisible();
 });
+
+it("shows the word toolbar immediately and keeps it stationary through the third click", async () => {
+  const viewport = document.createElement("div");
+  viewport.style.cssText = "position:fixed;inset:0;padding:80px";
+  const onCite = vi.fn(() => true);
+  await using screen = await render(
+    <>
+      <p data-assistant-citation-source="paragraph">
+        A <span>word</span> inside a paragraph.
+      </p>
+      <AssistantSelectionToolbar
+        viewport={viewport}
+        onCite={onCite}
+        threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") }}
+      />
+    </>,
+    { container: viewport },
+  );
+  await screen.getByText("word", { exact: true }).dblClick();
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
+  await expect.element(toolbar, { timeout: 200 }).toBeVisible();
+  expect(window.getSelection()?.toString()).toBe("word");
+  const original = toolbar.element();
+  const bounds = original.getBoundingClientRect().toJSON();
+  await commands.pointerDown(3);
+  expect(toolbar.element()).toBe(original);
+  await commands.pointerUp(3);
+  expect(toolbar.element()).toBe(original);
+  expect(original.getBoundingClientRect().toJSON()).toEqual(bounds);
+  await page.getByRole("button", { name: "Cite selection", exact: true }).click();
+  expect(onCite).toHaveBeenCalledWith(
+    expect.objectContaining({ text: "A word inside a paragraph." }),
+    expect.anything(),
+  );
+});

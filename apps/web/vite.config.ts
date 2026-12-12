@@ -169,11 +169,11 @@ const browserTestProject = {
           await page.mouse.move(-1, -1);
         },
         // A press held across a render: userEvent only offers whole clicks.
-        pointerDown: async ({ page }) => {
-          await page.mouse.down();
+        pointerDown: async ({ page }, clickCount = 1) => {
+          await page.mouse.down({ clickCount });
         },
-        pointerUp: async ({ page }) => {
-          await page.mouse.up();
+        pointerUp: async ({ page }, clickCount = 1) => {
+          await page.mouse.up({ clickCount });
         },
       },
     },

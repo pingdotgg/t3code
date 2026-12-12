@@ -62,7 +62,7 @@ export function observeSelectionActions({
   element,
   getActionElement,
   restoreAfterScroll = false,
-  immediateTripleClick = false,
+  immediateMultiClick = false,
   onSelection,
   onDismiss,
 }: {
@@ -70,10 +70,10 @@ export function observeSelectionActions({
   getActionElement?: () => HTMLElement | null;
   restoreAfterScroll?: boolean;
   /**
-   * Show a completed triple-click selection at once instead of waiting out the multi-click
+   * Show each completed selection at once instead of waiting out the multi-click
    * interval. The action must then sit clear of the spot where a following click lands.
    */
-  immediateTripleClick?: boolean;
+  immediateMultiClick?: boolean;
   onSelection: (release?: SelectionReleasePoint) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
@@ -83,6 +83,8 @@ export function observeSelectionActions({
   let gestureActive = false;
   let dismissed = false;
   let restorable = false;
+  let wordRelease: SelectionReleasePoint | undefined;
+  let extendingWord = false;
   let timer: number | null = null;
   let frame: number | null = null;
 
@@ -96,6 +98,8 @@ export function observeSelectionActions({
   };
   const cancel = () => {
     cancelPending();
+    wordRelease = undefined;
+    extendingWord = false;
     pointerDown = gestureActive = false;
     dismissed = true;
     restorable = false;
@@ -131,8 +135,29 @@ export function observeSelectionActions({
     gestureActive = false;
     dismissed = true;
     restorable = false;
+    extendingWord = false;
+    // Pointer events have no click count. Let the following mousedown distinguish a
+    // third click from a new gesture before removing the visible word toolbar.
+    if (
+      inside &&
+      pointerDown &&
+      immediateMultiClick &&
+      event.pointerType === "mouse" &&
+      wordRelease &&
+      getActionElement?.()
+    )
+      return;
+    wordRelease = undefined;
     if (inside) onDismiss("interaction");
     else if (getActionElement?.()) onDismiss("cancel");
+  };
+  const onMouseDown = (event: MouseEvent) => {
+    if (!wordRelease || !pointerDown || isActionTarget(event.target)) return;
+    extendingWord = event.detail === 3;
+    if (!extendingWord) {
+      wordRelease = undefined;
+      onDismiss("interaction");
+    }
   };
   const onSelectionStart = (event: PointerEvent) => {
     if (!event.isPrimary) return;
@@ -150,14 +175,13 @@ export function observeSelectionActions({
     pointerDown = false;
     if (!gestureActive) return;
     gestureActive = false;
+    const point = { x: event.clientX, y: event.clientY };
+    const release = extendingWord ? wordRelease : point;
+    wordRelease = immediateMultiClick && event.detail === 2 ? point : undefined;
+    extendingWord = false;
     schedule(
-      event.detail >= 2 && !(immediateTripleClick && event.detail >= 3)
-        ? SELECTION_MULTI_CLICK_INTERVAL_MS
-        : 0,
-      {
-        x: event.clientX,
-        y: event.clientY,
-      },
+      event.detail >= 2 && !immediateMultiClick ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0,
+      release,
     );
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -192,6 +216,7 @@ export function observeSelectionActions({
 
   document.addEventListener("pointerdown", onPointerDown, true);
   element.addEventListener("pointerdown", onSelectionStart);
+  element.addEventListener("mousedown", onMouseDown, true);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
   view.addEventListener("pointercancel", dismiss);
@@ -211,7 +236,7 @@ export function observeSelectionActions({
     selectionChanged() {
       if (isActionTarget(document.activeElement)) return;
       if (pointerDown || gestureActive) {
-        onDismiss("cancel");
+        if (!extendingWord) onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {
         schedule(0);
       }
@@ -220,6 +245,7 @@ export function observeSelectionActions({
       cancel();
       document.removeEventListener("pointerdown", onPointerDown, true);
       element.removeEventListener("pointerdown", onSelectionStart);
+      element.removeEventListener("mousedown", onMouseDown, true);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
       view.removeEventListener("pointercancel", dismiss);
