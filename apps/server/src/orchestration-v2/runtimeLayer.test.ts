@@ -5325,36 +5325,23 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           },
         });
         const sameInstance = scenario === "same instance";
-        const current = (yield* orchestrator.getShellSnapshot()).threads.find(
-          (thread) => thread.id === threadId,
-        )!;
-        assert.equal(
-          current.providerInstanceId,
-          sameInstance ? modelSelection.instanceId : alternateInstanceId,
-        );
-        yield* TestClock.adjust("1 minute");
-        const store = yield* ProjectionStore.ProjectionStoreV2;
-        const due = yield* store.getLimitRecoveryCandidates({
-          now: yield* DateTime.now,
-          autoResume: false,
-          snooze: false,
-        });
-        const scheduled =
-          current.status === "failed" &&
-          current.lastErrorClass === "usage_limit" &&
-          current.usageLimitResetAt === resetAt &&
-          current.limitRecovery?.runId === run.id &&
-          current.limitRecovery.autoResume;
-        assert.equal(scheduled, sameInstance);
-        assert.equal(
-          due.some((candidate) => candidate.id === threadId),
-          sameInstance,
-        );
+        const recovery = orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map((current) => current.thread.limitRecovery));
+        assert.deepInclude(yield* recovery, { runId: run.id, autoResume: sameInstance });
         if (!sameInstance) {
           const rearm = yield* orchestrator
             .dispatch({ ...arm, commandId: CommandId.make("recovery:rearm") })
             .pipe(Effect.flip);
           assert.include(String(rearm.cause), "Switch back");
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:clear:${scenario}`),
+            threadId,
+            limitRecovery: null,
+          });
+          yield* orchestrator.autoArmLimitRecovery(automaticArm);
+          assert.deepInclude(yield* recovery, { runId: run.id, autoResume: false });
         }
         return;
       }

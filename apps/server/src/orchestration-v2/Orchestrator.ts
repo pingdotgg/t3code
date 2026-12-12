@@ -19608,13 +19608,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // A Stop that reached the run before its limit failure landed had nothing to disarm.
           const stopped = yield* stopReachedRun(command, input.threadId, input.limitRecovery.runId);
+          // A switch away from the limited instance before the arm keeps the snooze, not the resume.
+          const run = yield* projectionStore
+            .getRun(input.threadId, input.limitRecovery.runId)
+            .pipe(mapDispatchError(command));
+          const switched =
+            run !== undefined && run.providerInstanceId !== thread.providerInstanceId;
           yield* dispatchWithReceiptEffect(
             stopped
               ? {
                   ...command,
                   limitRecovery: { ...input.limitRecovery, autoResume: false, snooze: false },
                 }
-              : command,
+              : switched
+                ? { ...command, limitRecovery: { ...input.limitRecovery, autoResume: false } }
+                : command,
           );
         }),
       );
