@@ -1931,6 +1931,7 @@ function ScheduledTaskEditorForm({
           <Field label={gt`Name`} htmlFor="scheduled-task-title">
             <Input
               id="scheduled-task-title"
+              dir="auto"
               placeholder={gt`e.g. Check for Sentry issues`}
               value={draft.title}
               onChange={(event) =>
