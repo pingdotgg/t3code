@@ -13,6 +13,7 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { useAttachWavWithAstra } from "~/hooks/useAttachWavWithAstra";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -43,6 +44,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        <AttachWavWithAstraRow />
         <ThreadGroupsRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
@@ -83,6 +85,21 @@ function BoringSidebarRow() {
         </div>
       ) : null}
     </SettingsRow>
+  );
+}
+
+function AttachWavWithAstraRow() {
+  const searchableSetting = useSearchableSetting();
+  const setting = searchableSetting("attach-wav-with-astra");
+  const [enabled, setEnabled] = useAttachWavWithAstra();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...setting}
+      devicePreference
+      description={gt`With GPT-6.3 Astra, the microphone and dictation shortcut attach a WAV file instead of typing what you say.`}
+      control={<Switch checked={enabled} onCheckedChange={setEnabled} aria-label={setting.title} />}
+    />
   );
 }
 

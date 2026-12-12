@@ -165,6 +165,7 @@ import {
   readComposerImageBytes,
   clipboardImageNotReady,
 } from "./composerAttachmentFiles";
+import { useAttachWavWithAstra } from "../../hooks/useAttachWavWithAstra";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { prepareImageForAttachment } from "../../lib/imageCompression";
 import {
@@ -2249,7 +2250,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }),
         })
       : undefined;
+  const [attachWavWithAstra] = useAttachWavWithAstra();
   const recordAudio =
+    attachWavWithAstra &&
     !activePendingProgress &&
     multipleModelSelections === null &&
     selectedProvider === "codex" &&

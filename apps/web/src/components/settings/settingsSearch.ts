@@ -560,6 +560,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "attach-wav-with-astra",
+    title: msg("Attach WAV with Astra"),
+    to: "/settings/labs",
+    searchTerms: [
+      msg("GPT-6.3 Codex microphone dictation shortcut audio recording voice transcription"),
+    ],
+  },
+  {
     id: "thread-groups",
     title: msg("Thread groups"),
     to: "/settings/labs",
