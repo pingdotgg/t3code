@@ -253,6 +253,35 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 
+  // Sandboxes such as OpenShell deny kill() with a negative PID with EPERM, group or not.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "does not escalate to SIGKILL after the command exits when process-group signals are denied",
+    () =>
+      Effect.gen(function* () {
+        const kill = process.kill.bind(process);
+        const groupSignals: Array<string | number | undefined> = [];
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+              if (pid >= 0) return kill(pid, signal);
+              groupSignals.push(signal);
+              throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+            }),
+          ),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const result = yield* runner.run({ command: "git", args: ["--version"] });
+
+        expect(result.code).toBe(0);
+        // Escalating means the runner waited out forceKillAfter for a group it cannot observe.
+        expect(groupSignals).not.toContain("SIGKILL");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))),
+      ),
+  );
+
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "kills descendants that ignore SIGTERM when a run is interrupted",
     () =>
