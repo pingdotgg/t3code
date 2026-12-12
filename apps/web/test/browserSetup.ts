@@ -1,6 +1,7 @@
 import { beforeEach } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
+import { startHoverMarkers } from "../src/hoverMarkers";
 import { initializeI18n } from "../src/i18n/initializeI18n";
 
 declare module "vite-plus/test/browser" {
@@ -41,3 +42,6 @@ beforeEach(async () => {
 
 // The app initializes GT at startup; components using its hooks need the same here.
 initializeI18n();
+
+// index.css hover variants need the markers the app's entry sets.
+startHoverMarkers();

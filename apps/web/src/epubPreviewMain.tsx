@@ -8,10 +8,12 @@ import { SharedTooltipProvider } from "./components/ui/shared-tooltip";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { refreshTheme } from "./hooks/useTheme";
+import { startHoverMarkers } from "./hoverMarkers";
 
 const request = epubPreviewRequest(new URL(location.href));
 const root = document.getElementById("t3-epub-preview");
 if (root) {
+  startHoverMarkers();
   refreshTheme();
   startI18n();
   void whenLocaleReady().then(() =>
