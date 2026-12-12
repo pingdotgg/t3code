@@ -38,6 +38,7 @@ describe("resolvePastedPath", () => {
     ["Finder, an apostrophe", "", "/Users/me/Bob\\'s\\ Stuff", "/Users/me/Bob's Stuff"],
     ["Explorer, a drive", "", '"C:\\Users\\me\\My Code"', "C:\\Users\\me\\My Code"],
     ["after a prefilled folder", "~/", "~/'/Users/me/My Code'", "/Users/me/My Code"],
+    ["over its parent folder", "/Users/me/", "/Users/me/My\\ Code", "/Users/me/My Code"],
   ])("reads the path copied from %s", (_source, previous, next, expected) => {
     expect(resolvePastedPath(previous, next)).toBe(expected);
   });

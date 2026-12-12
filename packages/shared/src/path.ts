@@ -247,7 +247,9 @@ export function resolvePastedPath(previous: string, next: string): string {
 
   // Without a trailing separator, `/a` then `/a/b` is a longer path, not one pasted after a folder.
   const afterFolder = /[/\\]$/.test(previous) && next.startsWith(previous);
-  const path = afterFolder ? next.slice(previous.length) : next;
+  const tail = afterFolder ? next.slice(previous.length) : next;
+  // A full path that starts with the folder already in the box replaced it rather than following it.
+  const path = isPastedFolderPath(tail) ? tail : next;
   if (!isPastedFolderPath(path)) return next;
   // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
   return isWindowsAbsolutePath(path) ? path : path.replace(SHELL_ESCAPE, "$1");
