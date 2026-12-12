@@ -68,16 +68,26 @@ export function turnItemsSinceContextBoundary(
   };
 }
 
-/** A user's own turn: not a wake, a schedule or a delegated completion. Unknown when its message was not read. */
+/**
+ * A user's own turn: not a wake or a schedule, and a delegated completion only for a user's run.
+ * Unknown when its message was not read.
+ */
 function isUserRun(
-  run: OrchestrationV2Run,
-  messages: OrchestrationV2ThreadProjection["messages"],
+  run: Pick<OrchestrationV2Run, "userMessageId">,
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
 ): boolean | undefined {
-  if (run.delegatedCompletion !== undefined) return false;
-  const message = messages.find((candidate) => candidate.id === run.userMessageId);
-  return message === undefined
-    ? undefined
-    : message.createdBy === "user" && message.scheduledTaskId === undefined;
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  if (message === undefined) return undefined;
+  if (message.delegatedCompletion !== undefined) {
+    const parentRunId = message.delegatedCompletion.parentRunId;
+    const parent = projection.runs.find((candidate) => candidate.id === parentRunId);
+    return parent === undefined ? undefined : isUserRun(parent, projection);
+  }
+  return (
+    message.createdBy === "user" &&
+    message.scheduledTaskId === undefined &&
+    message.notification === undefined
+  );
 }
 
 /**
@@ -112,7 +122,7 @@ export function scheduledSideSessionPredicate(
       (run) =>
         run.providerThreadId === providerThread.id &&
         run.ordinal > (providerThread.firstRunOrdinal ?? 0) &&
-        isUserRun(run, projection.messages) === true,
+        isUserRun(run, projection) === true,
     );
 }
 
@@ -131,5 +141,5 @@ export function scheduledSessionRunPredicate(
     isScheduledFreshRun(run, projection.turnItems) ||
     (run.providerThreadId !== null &&
       scheduledProviderThreadIds.has(run.providerThreadId) &&
-      isUserRun(run, projection.messages) === false);
+      isUserRun(run, projection) === false);
 }
