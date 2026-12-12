@@ -1,4 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  isReasoningSelect,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -169,24 +173,32 @@ const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
-function descriptor(descriptors: ReadonlyArray<ProviderOptionDescriptor>, id: string) {
-  return descriptors.find((candidate) => candidate.id === id);
-}
-
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
   const { current, selection } = useThreadPicks(ref);
-  const effort = descriptor(optionDescriptors(current, selection), "effort");
+  const effort = optionDescriptors(current, selection).find(isReasoningSelect);
   const effortValue = getProviderOptionCurrentValue(effort, selection);
-  const effortLabel =
-    effort?.type === "select"
-      ? effort.options.find((option) => option.id === effortValue)?.label
-      : undefined;
+  const choices = effort ? selectableProviderOptionChoices(effort) : [];
+  const label = current?.shortName ?? selection?.model ?? m(msg("Model"));
+  const effortLabel = effort?.options.find((option) => option.id === effortValue)?.label;
   return {
     driver: current?.driver ?? null,
-    label: current?.shortName ?? selection?.model ?? m(msg("Model")),
+    label,
     effortLabel,
+    effortMenu:
+      effort && selection && choices.length > 0
+        ? {
+            accessibilityTitle: [label, effort.label, effortLabel].filter(Boolean).join(", "),
+            items: choices.map((choice) => ({
+              id: choice.id,
+              title: choice.label,
+              group: "",
+              on: choice.id === effortValue,
+            })),
+            onSelect: (id: string) => selectThreadModel(ref, withOption(selection, effort.id, id)),
+          }
+        : null,
   };
 }
 
