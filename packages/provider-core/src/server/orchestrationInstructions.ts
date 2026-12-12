@@ -29,13 +29,13 @@ Ordinary coding tasks need no T3 tools.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
-- A CLI/API token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff (for website logins in an external browser tab, use \`preview_act(action:"handoff")\` instead). Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
+- For CLI/API tokens, PINs, pairing codes or sudo passwords only the user has, call \`request_secret\`. Never ask in chat or hand off for these. For website sign-in in an external browser, use \`preview_act(action:"handoff")\` instead. If \`sudo -n <cmd>\` needs a password, use \`delivery:"file"\` and \`sudo -S -p '' <cmd> < "$file"\` (stdin is the password, pass other input by file). For scheduling alone, \`schedule_task\` without running it.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 
-- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+- Chart trends and comparisons. Show requested visuals here via \`html_preview\` then \`html_render\` (HTML file or inline). Never start a server for it. Screenshots on disk and page tools do not show results here. For an image to post, send or use elsewhere, give a PNG file and path, never \`html_render\`.
+- Use \`preview_*\` only for browser work requested this turn (including recording edits) or a named page/tab. Never verify your own edit unasked or repeat prior preview calls. Use web fetch/search for public pages unless asked for browser work, then preview only. Close tabs you opened before replying unless requested open or in use. Page writes require a user request.`,
 ];
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
@@ -47,7 +47,7 @@ export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## T3 Code browser
 
-When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Pass \`snapshot:true\` on \`preview_open\`/\`preview_navigate\`/\`preview_act\` to inspect in the same call, and batch multi-step flows into \`preview_act(actions:[...], snapshot:true, close:true)\` (including \`navigate\`, \`waitFor\`, \`evaluate\`) instead of separate calls per step. On a website login, passkey, or 2FA page in an external browser tab, call \`preview_act(action:"handoff")\` immediately so their browser's Touch ID / password manager signs in and you resume automatically; never ask for site passwords in chat or \`request_secret\`. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+Use the shared browser: \`preview_status\` first, \`preview_open\` if no usable tab. Prefer snapshot locators. For an inline accessibility tree use \`snapshot:true\` on open, navigate or act. Batch steps via \`preview_act(actions:[...])\`. For external login, passkeys or 2FA immediately use \`preview_act(action:"handoff")\`. Never ask for site passwords. Switch only on user request, missing tools, unsupported open or two failures on one step. Quote any error first.
 `;
 
 const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];

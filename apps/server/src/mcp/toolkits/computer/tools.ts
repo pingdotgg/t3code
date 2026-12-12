@@ -86,7 +86,7 @@ export const ComputerAppToolResult = Schema.Struct({
 
 const ComputerStatusTool = Tool.make("computer_status", {
   description:
-    "Check Computer Use readiness, control owner, open native windows, and apps on this machine or a linked environment. For browsers use preview_*; for mobile simulators use device_*.",
+    "Check desktop control, apps and windows. Use preview_* for browsers and device_* for simulators.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
   }),
@@ -103,24 +103,16 @@ const ComputerStatusTool = Tool.make("computer_status", {
 
 export const ComputerSnapshotTool = Tool.make("computer_snapshot", {
   description:
-    "Capture a native app window or desktop screenshot plus accessibility refs (c-<gen>-<idx>). Use for native desktop apps only; use preview_* for browsers and web pages.",
+    "Capture a native window and accessibility refs. Use app name, bundle ID or 'desktop'. Filter elements by query.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    app: Schema.optional(
-      Schema.String.annotate({
-        description: "App name, bundle ID, or 'desktop' for primary display.",
-      }),
-    ),
-    windowId: Schema.optional(
-      Schema.String.annotate({ description: "Specific window ID from computer_status." }),
-    ),
-    query: Schema.optional(
-      Schema.String.annotate({ description: "Filter accessibility elements by text." }),
-    ),
+    app: Schema.optional(Schema.String),
+    windowId: Schema.optional(Schema.String),
+    query: Schema.optional(Schema.String),
     includeImage: Schema.optional(Schema.Boolean),
     includeTree: Schema.optional(Schema.Boolean),
-    maxElements: Schema.optional(Schema.Number),
-    maxImageDimension: Schema.optional(Schema.Number),
+    maxElements: Schema.optional(Schema.Finite),
+    maxImageDimension: Schema.optional(Schema.Finite),
   }),
   success: ComputerSnapshotToolResult,
   failure: ComputerToolFailure,
@@ -135,16 +127,14 @@ export const ComputerSnapshotTool = Tool.make("computer_snapshot", {
 
 const ComputerActTool = Tool.make("computer_act", {
   description:
-    "Run 1-12 batched actions (click, type, key, scroll, drag, move, wait) against a native app window or desktop. Prefer refs from computer_snapshot; halts on first error. Use computer_app to launch/focus apps and preview_* for browsers.",
+    "Run 1-12 native actions until first error. Prefer computer_snapshot refs. Use batchId for idempotent retries.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     actions: Schema.Array(ComputerActionItem),
-    app: Schema.optional(
-      Schema.String.annotate({ description: "Target app name, bundle ID, or 'desktop'." }),
-    ),
-    windowId: Schema.optional(Schema.String.annotate({ description: "Target window ID." })),
+    app: Schema.optional(Schema.String),
+    windowId: Schema.optional(Schema.String),
     dispatch: Schema.optional(Schema.Literals(["background", "foreground"])),
-    batchId: Schema.optional(Schema.String.annotate({ description: "Optional idempotency key." })),
+    batchId: Schema.optional(Schema.String),
   }),
   success: ComputerActToolResult,
   failure: ComputerToolFailure,
@@ -158,13 +148,12 @@ const ComputerActTool = Tool.make("computer_act", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.computerToolsEnabled);
 
 const ComputerAppTool = Tool.make("computer_app", {
-  description:
-    "List, launch, focus, or quit a native desktop application on this machine or a linked environment.",
+  description: "Manage a native app by name, bundle ID or windowId.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["list", "launch", "focus", "quit"]),
-    app: Schema.optional(Schema.String.annotate({ description: "App name or bundle ID." })),
-    windowId: Schema.optional(Schema.String.annotate({ description: "Window ID to focus." })),
+    app: Schema.optional(Schema.String),
+    windowId: Schema.optional(Schema.String),
   }),
   success: ComputerAppToolResult,
   failure: ComputerToolFailure,
@@ -178,16 +167,11 @@ const ComputerAppTool = Tool.make("computer_app", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.computerToolsEnabled);
 
 const ComputerHandoffTool = Tool.make("computer_handoff", {
-  description:
-    "Pause computer control for the user (e.g. sign-in, 2FA, CAPTCHA), ask the user inline to resume paused control (action='request_resume'), or check control status. Only the user can approve resuming control.",
+  description: "Pause for user sign-in, 2FA or CAPTCHA. Only the user can approve request_resume.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["pause", "request_resume", "status"]),
-    reason: Schema.optional(
-      Schema.String.annotate({
-        description: "Why you are handing control to the user or asking to resume.",
-      }),
-    ),
+    reason: Schema.optional(Schema.String),
   }),
   success: ComputerControlState,
   failure: ComputerToolFailure,
@@ -214,7 +198,7 @@ export const ComputerRecordToolResult = Schema.Struct({
 
 const ComputerRecordTool = Tool.make("computer_record", {
   description:
-    "Record Computer Use proof video with checkpoints: action='start' (optional title), 'checkpoint' (title, status, optional brief detail), or 'stop' to publish an inline proof card.",
+    "Record desktop proof. Checkpoint with title and status. Stop publishes inline proof.",
   parameters: Schema.Struct({
     action: Schema.Literals(["start", "checkpoint", "stop"]),
     title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),

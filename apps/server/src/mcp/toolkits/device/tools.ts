@@ -32,13 +32,11 @@ const DeviceToolFailure = Schema.Union([DeviceToolError, OrchestratorMcpFailure]
 
 const DeviceListTool = Tool.make("device_list", {
   description:
-    "List iOS Simulators and Android Emulators on every device host, what each host can run, and what is open in this thread's Device panel. Call before `device_open` when you do not know a device id.",
+    "List iOS simulators, Android emulators, host capabilities and open devices. Get hostId and deviceId before device_open.",
   // An empty struct serializes as `anyOf [object, array]`, which some
   // providers reject and then drop every tool on the server with it.
   parameters: Schema.Struct({
-    hostId: Schema.optional(
-      Schema.String.annotate({ description: "Limit to one device host. Defaults to all hosts." }),
-    ),
+    hostId: Schema.optional(Schema.String),
   }),
   success: DeviceToolListResult,
   failure: DeviceToolFailure,
@@ -53,7 +51,7 @@ const DeviceListTool = Tool.make("device_list", {
 
 const DeviceOpenTool = Tool.make("device_open", {
   description:
-    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`. Boots it if needed and shows it in the user's Device panel. Returns the `agent-device` CLI call pinned to that device. Drive the device with that CLI.",
+    "Boot and show the device in this thread. Pass hostId and deviceId from device_list. Drive it with the returned agent-device command.",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
@@ -74,8 +72,7 @@ const DeviceOpenTool = Tool.make("device_open", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const DeviceScreenshotTool = Tool.make("device_screenshot", {
-  description:
-    "Get a PNG of an open device's screen. For taps and text, use the `agent-device` CLI.",
+  description: "Capture an open device as PNG.",
   parameters: DeviceToolTargetInput,
   success: DeviceToolScreenshotResult,
   failure: DeviceToolFailure,
@@ -89,8 +86,7 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const DeviceCloseTool = Tool.make("device_close", {
-  description:
-    "Remove a device from this thread's Device panel. `shutdown=true` also turns it off.",
+  description: "Remove from this panel. shutdown:true also powers off.",
   parameters: DeviceToolCloseInput,
   success: Schema.Record(Schema.String, Schema.Never),
   failure: DeviceToolFailure,
@@ -117,7 +113,7 @@ export const DeviceRecordToolResult = Schema.Struct({
 
 const DeviceRecordTool = Tool.make("device_record", {
   description:
-    "Record an open device proof video with checkpoints: action='start' (optional title), 'checkpoint' (title, status, optional brief detail), or 'stop' to publish an inline proof card.",
+    "Record an open device. Checkpoint with title and status. Stop publishes inline proof.",
   parameters: Schema.Struct({
     hostId: DeviceToolTargetInput.fields.hostId,
     deviceId: DeviceToolTargetInput.fields.deviceId,

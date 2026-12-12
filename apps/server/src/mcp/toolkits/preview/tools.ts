@@ -67,7 +67,7 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
 
 const PreviewStatusTool = Tool.make("preview_status", {
   description:
-    "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: thread tabs; `profiles`: logins. `externalHosts`: the user's own connected browsers; if more than one is connected and `boundBrowserHostId` is unset, ask the user which browser to start before calling `preview_open`. A `boundBrowserHostId` missing from `externalHosts` is offline. Read any tab; act on yours or unclaimed tabs without human control.",
+    "Check tabs, control, dialogs, profiles and externalHosts. If tabId is null, use preview_open. If externalHosts lacks the bound host, it is offline. Read any tab. Act only on yours or unclaimed tabs without human control.",
   parameters: PreviewAutomationTabTargetInput,
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,
@@ -85,7 +85,7 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
-      'Open a preview tab in this thread and show it. Pass `snapshot=true` to return a compact accessibility tree in the same call. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`. When the user asks for their real browser or the task needs their logged-in sessions, pass `browserHostId` from `preview_status.externalHosts` (or `"builtin"` for the built-in preview). If multiple `externalHosts` are connected and this thread is unbound, ask the user which browser to start instead of guessing.',
+      "Open a tab. Use url for sites, target for dev servers. For the user's browser or logins, set browserHostId to preview_status.externalHosts[].clientId (builtin for built-in). Multiple hosts and no binding? Ask which. Parallel agents must set reuseExistingTab:false and use their returned tabId.",
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
@@ -104,7 +104,7 @@ const PreviewOpenTool = browserTool(
 const PreviewDialogTool = browserTool(
   Tool.make("preview_dialog", {
     description:
-      "Answer `preview_status` dialogs with `promptText` for prompts. HTTP sign-in is user-only. Dismiss it with its `authChallengeId`.",
+      "Answer a dialog with optional promptText. Only users sign in to HTTP prompts. Dismiss via authChallengeId.",
     parameters: PreviewAutomationDialogInput,
     success: PreviewAutomationStatus,
     failure: PreviewToolFailure,
@@ -114,8 +114,7 @@ const PreviewDialogTool = browserTool(
 
 const PreviewNavigateTool = safeBrowserTool(
   Tool.make("preview_navigate", {
-    description:
-      "Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Pass `snapshot=true` to return a compact accessibility tree in the same call.",
+    description: "Navigate by url or target {kind:'environment-port',port} for a dev server.",
     parameters: PreviewAutomationNavigateInput,
     success: Schema.Struct({
       ...PreviewAutomationStatus.fields,
@@ -129,7 +128,7 @@ const PreviewNavigateTool = safeBrowserTool(
 const PreviewResizeTool = safeBrowserTool(
   Tool.make("preview_resize", {
     description:
-      "Resize the chosen tab: {mode:'fill'}, {mode:'freeform',width,height}, or {mode:'preset',preset,orientation}. Changes CSS size only, not the user agent.",
+      "CSS viewport only. Use fill, freeform with width and height, or preset with optional orientation.",
     parameters: PreviewAutomationResizeInput,
     success: Schema.Struct({ ...PreviewAutomationResizeResult.fields, ...presentationFields }),
     failure: PreviewToolFailure,
@@ -141,8 +140,7 @@ const PreviewResizeTool = safeBrowserTool(
 
 const PreviewSetAppearanceTool = safeBrowserTool(
   Tool.make("preview_set_appearance", {
-    description:
-      "Set `prefers-color-scheme` for the chosen tab: 'dark', 'light', or 'system' to clear the override.",
+    description: "Override prefers-color-scheme. system resets it.",
     parameters: PreviewAutomationSetColorSchemeInput,
     success: Schema.Struct({
       ...PreviewAutomationSetColorSchemeResult.fields,
@@ -159,7 +157,7 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     description:
-      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; on your own or an unclaimed tab, `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
+      "Only for requested browser work. Read state, diagnostics and accessibilityTree even under human control. Use locator='aria-ref=<ref>' across frames until navigation, snapshot or handoff. Text caps at 20 KB. To show a requested PNG, save:true then embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(
@@ -193,7 +191,7 @@ const PreviewHandoffResult = Schema.Struct({
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the chosen tab: either one `action` or a batched `actions` array (1-25 steps: click, type, hover, select, drag, upload, press, scroll, navigate, waitFor, evaluate, handoff; halts on first error). Pass `snapshot=true` to return the updated compact accessibility tree and `close=true` to close the tab when done. Target with `locator='aria-ref=<ref>'` from the latest snapshot; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right. handoff: in an external browser tab, focus the login/passkey/2FA field for autofill/Touch ID, pause for the user (with `reason`), and wait until sign-in completes or they click Hand back; once it returns with `resumed:true`, continue immediately; never type passwords or 2FA codes.",
+      "Pass action or actions (sequential, stop on error). Use locator='aria-ref=<ref>' from the latest snapshot or x,y. Click 1-3 times. Type literal text (clear replaces). Select native values by value or label, click custom options. Drag source to target. Upload absolute paths to a file input or pending picker ([] cancels). Press key with modifiers after focusing. Scroll by deltaX/Y (right/down), optionally within locator. For external login, passkey or 2FA, use handoff immediately. Continue on resumed:true. Never enter credentials.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
       Schema.Struct({
@@ -229,7 +227,7 @@ export const PreviewEvaluateResult = Schema.Struct({
 const PreviewEvaluateTool = browserTool(
   Tool.make("preview_evaluate", {
     description:
-      "Run JavaScript in the page. It can change page state. Returns `{value}`, up to 64 KB. Needs your tab, or an unclaimed one. To read a tab the user drives, use `preview_snapshot`. Page tools write only on user request. Show results with `html_render`, never page tools.",
+      "Run page JS on tabs you own or can claim (64 KB result). Write only on request. For human-controlled tabs use preview_snapshot. Show results via html_render.",
     parameters: PreviewAutomationEvaluateInput,
     success: PreviewEvaluateResult,
     failure: PreviewToolFailure,
@@ -239,8 +237,7 @@ const PreviewEvaluateTool = browserTool(
 
 const PreviewWaitForTool = readonlyBrowserTool(
   Tool.make("preview_wait_for", {
-    description:
-      "Wait until all given locator, selector, text, and URL conditions match in the chosen tab.",
+    description: "Wait for all supplied conditions.",
     parameters: PreviewAutomationWaitForInput,
     success: PreviewActionResult,
     failure: PreviewToolFailure,
@@ -250,7 +247,7 @@ const PreviewWaitForTool = readonlyBrowserTool(
 
 const PreviewRecordingStartTool = safeBrowserTool(
   Tool.make("preview_recording_start", {
-    description: "Start recording the chosen tab. Optional title enables inline proof playback.",
+    description: "Start tab video. A title enables inline playback.",
     parameters: PreviewAutomationRecordingStartInput,
     success: Schema.Struct({
       ...PreviewAutomationRecordingStatus.fields,
@@ -264,8 +261,7 @@ const PreviewRecordingStartTool = safeBrowserTool(
 
 const PreviewRecordingCheckpointTool = safeBrowserTool(
   Tool.make("preview_recording_checkpoint", {
-    description:
-      "Mark a verified step during a recording; optional concise 1-line detail is shown on the active or failed step.",
+    description: "Mark a verified step (default passed). Keep detail to one short line.",
     parameters: PreviewAutomationRecordingCheckpointInput,
     success: Schema.Struct({
       ...PreviewAutomationRecordingCheckpointResult.fields,
@@ -278,8 +274,7 @@ const PreviewRecordingCheckpointTool = safeBrowserTool(
 
 const PreviewRecordingStopTool = safeBrowserTool(
   Tool.make("preview_recording_stop", {
-    description:
-      "Stop recording the chosen tab (max 50 MiB). Shows inline proof playback when titled or checkpointed.",
+    description: "Stop tab video (50 MiB max). Inline by default with title or checkpoints.",
     parameters: PreviewAutomationRecordingStopInput,
     success: Schema.Struct({
       ...PreviewAutomationRecordingArtifact.fields,

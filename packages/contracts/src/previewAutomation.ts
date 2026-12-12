@@ -15,9 +15,6 @@ import { BrowserProfileId } from "./browserProfile.ts";
 const BoundedUrl = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isNonEmpty())
   .check(Schema.isMaxLength(2048));
-const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
-const PROFILE_GUIDANCE =
-  "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
 const OptionalTimeoutMs = Schema.optional(
   Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(60_000)),
 ).annotate({ description: "Default 15000." });
@@ -176,36 +173,16 @@ export type PreviewAutomationDialogInput = typeof PreviewAutomationDialogInput.T
 export const PreviewAutomationOpenInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
   url: Schema.optional(BoundedUrl).annotate({
-    description: `First page URL. ${URL_GUIDANCE} Omit to open a blank tab.`,
+    description: "HTTP(S) URL or host. Omit for blank.",
   }),
-  open: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Show the preview to the user. Default true. False for background only.",
-    }),
-  ),
-  show: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Old alias for `open`.",
-    }),
-  ),
-  reuseExistingTab: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Reuse `tabId`, or your current tab. Default true. False makes a new tab.",
-    }),
-  ),
+  open: Schema.optional(Schema.Boolean).annotate({ description: "False for background." }),
+  show: Schema.optional(Schema.Boolean).annotate({ description: "Alias for open." }),
+  reuseExistingTab: Schema.optional(Schema.Boolean).annotate({ description: "Default true." }),
   profileId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
-    description: PROFILE_GUIDANCE,
+    description: "New tabs only. ID or name from preview_status.",
   }),
-  browserHostId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
-    description:
-      "External browser host `clientId` from `preview_status.externalHosts` to open a dedicated agent tab there instead of the built-in preview.",
-  }),
-  snapshot: Schema.optional(
-    Schema.Boolean.annotate({
-      description:
-        "Return a compact accessibility snapshot (`url`, `title`, `accessibilityTree`, errors) with this call to avoid a separate `preview_snapshot`.",
-    }),
-  ),
+  browserHostId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  snapshot: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (input) =>
@@ -218,44 +195,26 @@ export type PreviewAutomationOpenInput = typeof PreviewAutomationOpenInput.Type;
 export const BrowserNavigationTarget = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("url"),
-    url: BoundedUrl.annotate({
-      description: `Website URL. ${URL_GUIDANCE}`,
-    }),
+    url: BoundedUrl,
   }),
   Schema.Struct({
     kind: Schema.Literal("environment-port"),
-    port: Schema.Int.check(Schema.isGreaterThan(0))
-      .check(Schema.isLessThan(65_536))
-      .annotate({ description: "Dev-server port here." }),
-    protocol: Schema.optional(
-      Schema.Literals(["http", "https"]).annotate({
-        description: "Default http.",
-      }),
-    ),
-    path: Schema.optional(
-      Schema.String.annotate({
-        description: "Path, query, and fragment, such as /settings?tab=account.",
-      }),
-    ),
+    port: Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThan(65_536)),
+    protocol: Schema.optional(Schema.Literals(["http", "https"])),
+    path: Schema.optional(Schema.String),
   }),
 ]);
 export type BrowserNavigationTarget = typeof BrowserNavigationTarget.Type;
 
 export const PreviewAutomationNavigateInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  url: Schema.optional(BoundedUrl).annotate({
-    description: `Website URL. ${URL_GUIDANCE} For public pages.`,
-  }),
+  url: Schema.optional(BoundedUrl),
   target: Schema.optional(BrowserNavigationTarget),
   readiness: Schema.optional(Schema.Literals(["load", "domContentLoaded", "none"])).annotate({
     description: "Default 'load'. 'none': return at once.",
   }),
   timeoutMs: OptionalTimeoutMs,
-  snapshot: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Return a compact accessibility snapshot with this call.",
-    }),
-  ),
+  snapshot: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (input) =>
@@ -555,10 +514,7 @@ export const PreviewAutomationActInput = Schema.Struct({
       Schema.isMinLength(1),
       Schema.isMaxLength(25),
     ),
-  ).annotate({
-    description:
-      "Run 1-25 sequential steps (click, type, hover, select, drag, upload, press, scroll, navigate, waitFor, evaluate, handoff) in one call; halts on first error.",
-  }),
+  ),
   ...PreviewAutomationTabTargetFields,
   locator: Schema.optional(Locator),
   selector: Schema.optional(LegacySelector),
@@ -578,14 +534,10 @@ export const PreviewAutomationActInput = Schema.Struct({
   deltaY: Schema.optional(Schema.Finite),
   reason: Schema.optional(Schema.String),
   timeoutMs: Schema.optional(Schema.Int),
-  snapshot: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Return a compact accessibility snapshot after the action(s) complete.",
-    }),
-  ),
+  snapshot: Schema.optional(Schema.Boolean),
   close: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Close the tab after the action(s) succeed (and after snapshot, if requested).",
+      description: "Close after success and snapshot.",
     }),
   ),
 }).check(
@@ -735,24 +687,15 @@ export type PreviewAutomationRecordingCheckpoint = typeof PreviewAutomationRecor
 
 export const PreviewAutomationRecordingStartInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))).annotate({
-    description: "Optional short proof title shown inline in chat when the recording stops.",
-  }),
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
 });
 export type PreviewAutomationRecordingStartInput = typeof PreviewAutomationRecordingStartInput.Type;
 
 export const PreviewAutomationRecordingCheckpointInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)).annotate({
-    description: "Short checkpoint label for the step just verified.",
-  }),
-  status: Schema.optional(PreviewAutomationRecordingCheckpointStatus).annotate({
-    description: "Default 'passed'. Use 'failed' when the check did not match.",
-  }),
-  detail: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(280))).annotate({
-    description:
-      "Optional brief 1-line outcome or failure note shown on the active/failed step (keep under ~80 chars).",
-  }),
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  status: Schema.optional(PreviewAutomationRecordingCheckpointStatus),
+  detail: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(280))),
 });
 export type PreviewAutomationRecordingCheckpointInput =
   typeof PreviewAutomationRecordingCheckpointInput.Type;
@@ -769,13 +712,8 @@ export type PreviewAutomationRecordingCheckpointResult =
 
 export const PreviewAutomationRecordingStopInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))).annotate({
-    description: "Optional title override for inline proof playback.",
-  }),
-  showInChat: Schema.optional(Schema.Boolean).annotate({
-    description:
-      "Show the recording inline in chat. Defaults to true when a title or checkpoints were recorded.",
-  }),
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
+  showInChat: Schema.optional(Schema.Boolean),
 });
 export type PreviewAutomationRecordingStopInput = typeof PreviewAutomationRecordingStopInput.Type;
 
