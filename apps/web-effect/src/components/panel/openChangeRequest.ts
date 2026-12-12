@@ -24,26 +24,13 @@ import * as FilesApi from "../../services/FilesApi.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
 import { Toaster } from "../../ui/Toaster.ts";
 import { PanelAsk } from "./panelRequest.ts";
+import { parsesAsIssue } from "../issue/issueLinkShape.ts";
 
 // apps/web useOpenChangeRequestLink and useOpenIssueLink: a pull request, issue or commit link a
 // reader follows in the thread opens beside it, in the thread's right panel. A side chat has no
 // panel of its own, so its links open in its parent's (apps/web rightPanelHostRef).
 
 const parsesAsCommit = (url: string) => sourceControlClients.parseCommitUrl(url) !== null;
-
-// A self-hosted forge's issue link parses only as its provider's; the resolver then needs a
-// project bound to that host, as apps/web's resolveIssueLinkTarget.
-const SELF_HOSTED_ISSUE_KINDS = ["github", "gitlab", "forgejo", "bitbucket", "azure-devops"];
-const parsesAsIssue = (url: string) =>
-  sourceControlClients.parseIssueUrl(url) !== null ||
-  SELF_HOSTED_ISSUE_KINDS.some(
-    (kind) =>
-      sourceControlClients.find(kind) !== undefined &&
-      sourceControlClients.parseIssueUrl(
-        url,
-        kind as Parameters<typeof sourceControlClients.parseIssueUrl>[1],
-      ) !== null,
-  );
 
 /** Whether a link could open in the panel, judged by its shape alone; the click then waits for it. */
 export const mayOpenInPanel = (url: string): boolean => {

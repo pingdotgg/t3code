@@ -118,6 +118,8 @@ import {
 } from "./markdown/contextChips.ts";
 import { LinkUrlTooltip } from "./markdown/linkUrlTooltip.ts";
 import { LazyPullRequestLinkCard } from "../components/pullRequest/lazyPullRequestLinkCard.ts";
+import { LazyIssueLinkCard } from "../components/issue/lazyIssueLinkCard.ts";
+import { mayBeIssueLink } from "../components/issue/issueLinkShape.ts";
 import { LazyThreadChipCard } from "../components/thread/lazyThreadChipCard.ts";
 import { MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
 import {
@@ -1829,6 +1831,8 @@ type DrawEvent =
       readonly url: string;
       readonly anchorId: string;
       readonly pullRequest: boolean;
+      /** Shaped like an issue link, whose card shows the issue (apps/web's IssueLinkPreview). */
+      readonly issue: boolean;
       /** A pull request chip's context, whose details stand in when no preview shows. */
       readonly contextId: string | null;
       readonly thread: HoveredThread | null;
@@ -1860,6 +1864,7 @@ const externalLinkOf = (target: EventTarget | null) => {
       link: threadChip,
       url: "",
       pullRequest: false,
+      issue: false,
       contextId: null,
       thread: {
         environmentId: threadChip.dataset.threadChipEnvironment ?? "",
@@ -1874,6 +1879,7 @@ const externalLinkOf = (target: EventTarget | null) => {
       link: chip,
       url: "",
       pullRequest: true,
+      issue: false,
       contextId: chip.dataset.pullRequestChip ?? "",
       thread: null,
     };
@@ -1885,8 +1891,15 @@ const externalLinkOf = (target: EventTarget | null) => {
       ? sourceControlClients.changeRequestUrlFromReferenceAutolink(link.href)
       : link.href;
   return url !== null && sourceControlClients.parseChangeRequestUrl(url) !== null
-    ? { link, url, pullRequest: true, contextId: null, thread: null }
-    : { link, url: link.href, pullRequest: false, contextId: null, thread: null };
+    ? { link, url, pullRequest: true, issue: false, contextId: null, thread: null }
+    : {
+        link,
+        url: link.href,
+        pullRequest: false,
+        issue: mayBeIssueLink(link.href),
+        contextId: null,
+        thread: null,
+      };
 };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
@@ -2094,11 +2107,12 @@ const DrawChatMarkdown = Mount.makeStream(
           hoveredLink = found.link;
           if (found.link.id === "") found.link.id = `t3-markdown-link-${++linkCardAnchorSeq}`;
           const anchorId = found.link.id;
-          const { url, pullRequest, contextId, thread } = found;
+          const { url, pullRequest, issue, contextId, thread } = found;
           clearTimeout(openTimer);
           openTimer = setTimeout(
-            () => offer({ _tag: "linkHover", url, anchorId, pullRequest, contextId, thread }),
-            pullRequest ? LINK_CARD_OPEN_DELAY_MS : LINK_TOOLTIP_OPEN_DELAY_MS,
+            () =>
+              offer({ _tag: "linkHover", url, anchorId, pullRequest, issue, contextId, thread }),
+            pullRequest || issue ? LINK_CARD_OPEN_DELAY_MS : LINK_TOOLTIP_OPEN_DELAY_MS,
           );
         };
         const leaveLink = (event: Event) => {
@@ -2244,6 +2258,7 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
     url: Schema.String,
     anchorId: Schema.String,
     pullRequest: Schema.Boolean,
+    issue: Schema.optional(Schema.Boolean),
     contextId: Schema.NullOr(Schema.String),
     thread: Schema.NullOr(HoveredThread),
   },
@@ -2676,6 +2691,8 @@ export const ChatMarkdown = Html.component({
         url: Schema.String,
         anchorId: Schema.String,
         pullRequest: Schema.Boolean,
+        /** An issue link, whose card shows the issue once a project can read it. */
+        issue: Schema.optional(Schema.Boolean),
         /** A pull request chip's details, shown when its preview can't be. */
         details: Schema.NullOr(PullRequestContextMetadata),
         /** A thread chip or link, whose card shows its thread. */
@@ -2708,7 +2725,7 @@ export const ChatMarkdown = Html.component({
       overLinkCard: false,
     }),
     update: {
-      HoveredLink: ($, { url, anchorId, pullRequest, contextId, thread }) => {
+      HoveredLink: ($, { url, anchorId, pullRequest, issue, contextId, thread }) => {
         if (thread !== null) {
           const environmentId =
             thread.environmentId === ""
@@ -2742,6 +2759,7 @@ export const ChatMarkdown = Html.component({
             url: details?.url ?? url,
             anchorId,
             pullRequest: details !== null || (pullRequest && $.props.environmentId !== undefined),
+            issue: issue === true && $.props.environmentId !== undefined,
             details,
           }),
           overLink: () => true,
@@ -3080,6 +3098,7 @@ export const ChatMarkdown = Html.component({
                     url: event.url,
                     anchorId: event.anchorId,
                     pullRequest: event.pullRequest,
+                    issue: event.issue,
                     contextId: event.contextId,
                     thread: event.thread,
                   });
@@ -3125,6 +3144,31 @@ export const ChatMarkdown = Html.component({
         linkCard !== null &&
           linkCard.thread === undefined &&
           !linkCard.pullRequest &&
+          linkCard.issue === true &&
+          props.environmentId !== undefined &&
+          LazyIssueLinkCard(h, {
+            key: `issue-card:${linkCard.anchorId}`,
+            props: {
+              url: linkCard.url,
+              anchorId: linkCard.anchorId,
+              environmentId: props.environmentId,
+              ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "EnteredCard":
+                  return ChatMarkdownMessage.EnteredLinkCard();
+                case "LeftCard":
+                  return ChatMarkdownMessage.LeftLinkCard();
+                case "RequestedClose":
+                  return ChatMarkdownMessage.ClosedLinkCard();
+              }
+            },
+          }),
+        linkCard !== null &&
+          linkCard.thread === undefined &&
+          !linkCard.pullRequest &&
+          linkCard.issue !== true &&
           LinkUrlTooltip(h, {
             url: linkCard.url,
             anchorId: linkCard.anchorId,

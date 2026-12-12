@@ -1,7 +1,7 @@
 import { Component } from "effect/ui";
 import { BrowserHost, Html } from "effect/ui/html";
 import { it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { RepositoryIdentity, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -10,7 +10,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { memoryEnvironmentId, memoryShell } from "../../services/T3Server.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { ChatMarkdown } from "../wordsMarkdown.ts";
@@ -81,6 +81,27 @@ const Host = Html.component({
       }),
   })
   .pipe(Component.provide(ImageLightbox.layer));
+
+// The project's GitHub remote, which binds its issue links to its tracker.
+const decodeRepositoryIdentity = Schema.decodeSync(RepositoryIdentity);
+const issueShell = {
+  ...memoryShell,
+  projects: memoryShell.projects.map((project) => ({
+    ...project,
+    repositoryIdentity: decodeRepositoryIdentity({
+      canonicalKey: "github.com/pingdotgg/t3code",
+      provider: "github",
+      displayName: "pingdotgg/t3code",
+      owner: "pingdotgg",
+      name: "t3code",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:pingdotgg/t3code.git",
+      },
+    }),
+  })),
+};
 
 const cardText = () =>
   document.querySelector("[data-slot='preview-card-popup']")?.textContent ?? null;
@@ -246,4 +267,56 @@ it.live("resting on a thread chip shows the thread's card, as apps/web's ThreadC
       yield* Effect.promise(() => expect.poll(card, { timeout: 5_000 }).toBeNull());
     }),
   ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+);
+
+it.live(
+  "resting on an issue link shows its card, its title laid out in its own direction, as apps/web's IssueLinkPreview (#53955)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (container) => Effect.sync(() => container.remove()),
+        );
+        yield* Layer.build(
+          BrowserHost.mount(
+            Host,
+            {
+              markdown:
+                "Tracked in [the issue](https://github.com/pingdotgg/t3code/issues/98) and [a lost one](https://github.com/pingdotgg/t3code/issues/404).",
+            },
+            container,
+          ),
+        );
+        const link = (text: string) =>
+          [...container.querySelectorAll("a")].find((a) => a.textContent === text) ?? null;
+        const outside = () => container.querySelector("p") ?? container;
+        yield* Effect.promise(() =>
+          expect.poll(() => link("the issue"), { timeout: 20_000 }).not.toBeNull(),
+        );
+
+        yield* Effect.promise(() => userEvent.hover(link("the issue") ?? container));
+        yield* Effect.promise(() =>
+          expect
+            .poll(cardText, { timeout: 20_000 })
+            .toContain("Add @pierre/highlights syntax highlighting to Effect UI markdown"),
+        );
+        expect(cardText()).toContain("#98");
+        expect(cardText()).toContain("Open");
+        expect(
+          document.querySelector("[data-slot='preview-card-popup'] p")?.getAttribute("dir"),
+        ).toBe("ltr");
+        yield* Effect.promise(() => userEvent.hover(outside()));
+        yield* Effect.promise(() => expect.poll(cardText, { timeout: 5_000 }).toBeNull());
+
+        // An issue its tracker can't read shows the link's URL.
+        yield* Effect.promise(() => userEvent.hover(link("a lost one") ?? container));
+        yield* Effect.promise(() =>
+          expect
+            .poll(tooltipText, { timeout: 20_000 })
+            .toBe("https://github.com/pingdotgg/t3code/issues/404"),
+        );
+        expect(cardText()).toBeNull();
+      }),
+    ).pipe(Effect.provide(LayersFixtures.makeBrowser({ server: { shell: issueShell } }))),
 );
