@@ -216,6 +216,15 @@ struct SidebarList: Sendable {
     var nextWake: Date?
     var hasHiddenRows = false
 
+    var showsEmptyState: Bool {
+        rows.allSatisfy { row in
+            switch row {
+            case .connection, .hideAgain: true
+            default: false
+            }
+        }
+    }
+
     func thread(at index: Int) -> ThreadSummary? {
         guard index >= 0 else { return nil }
         var remaining = index

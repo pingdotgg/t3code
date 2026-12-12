@@ -244,13 +244,9 @@ final class SidebarViewController: ThreadListViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
-        navigationController?.setToolbarHidden(true, animated: animated)
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
         renderTask?.cancel()
         renderTask = nil
+        navigationController?.setToolbarHidden(true, animated: animated)
     }
 
     deinit {
@@ -701,7 +697,7 @@ final class SidebarViewController: ThreadListViewController {
             ?? (restoreTop ? nil : firstSurvivingRow(in: source, next: snapshot))
         let top = -tableView.adjustedContentInset.top
         resetLayoutAnchor()
-        if restoreTop {
+        if restoreTop || (old.showsEmptyState && anchor == nil) {
             tableView.contentOffset.y = top
             source.applySnapshotUsingReloadData(snapshot)
         } else {
@@ -716,12 +712,7 @@ final class SidebarViewController: ThreadListViewController {
     }
 
     private func updateEmptyState() {
-        guard list.rows.allSatisfy({ row in
-            switch row {
-            case .connection, .hideAgain: true
-            default: false
-            }
-        }) else {
+        guard list.showsEmptyState else {
             if tableView.backgroundView != nil { tableView.backgroundView = nil }
             return
         }
