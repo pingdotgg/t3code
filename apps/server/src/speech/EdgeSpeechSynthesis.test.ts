@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vite-plus/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { describe, expect, vi } from "vite-plus/test";
 import {
+  EdgeSpeechSynthesis,
+  layer,
   buildEdgeCatalog,
   createEdgeWordMatcher,
   escapeEdgeSsmlText,
@@ -91,4 +100,53 @@ describe("EdgeSpeechSynthesis helpers", () => {
       "Madina - Uzbek (Uzbekistan) (Female)",
     );
   });
+});
+
+describe("Edge speech stream", () => {
+  it.effect("keeps the last audio frame before turn.end and fails an early close", () =>
+    Effect.gen(function* () {
+      let endNormally = true;
+      class FakeSocket extends EventTarget {
+        static OPEN = 1;
+        static CONNECTING = 0;
+        readyState = 1;
+        constructor() {
+          super();
+          queueMicrotask(() => {
+            const header = new TextEncoder().encode("Path:audio");
+            const bytes = new Uint8Array([0, header.length, ...header, 42]);
+            this.dispatchEvent(new MessageEvent("message", { data: new Blob([bytes]) }));
+            if (endNormally)
+              this.dispatchEvent(new MessageEvent("message", { data: "Path:turn.end" }));
+            else this.dispatchEvent(new Event("close"));
+          });
+        }
+        send() {}
+        close() {
+          this.readyState = 3;
+        }
+      }
+      vi.stubGlobal("WebSocket", FakeSocket);
+      try {
+        const service = yield* EdgeSpeechSynthesis.pipe(
+          Effect.provide(
+            layer.pipe(
+              Layer.provide(NodeServices.layer),
+              Layer.provide(NodeCrypto.layerSecureRandom),
+              Layer.provide(FetchHttpClient.layer),
+            ),
+          ),
+        );
+        const request = { text: "Hello", model: "", voice: "", speed: 1, language: "en" };
+        const result = yield* service.stream(request).pipe(Stream.runCollect);
+        expect(
+          Array.from(result, (part) => (part instanceof Uint8Array ? [...part] : part)),
+        ).toEqual([[42]]);
+        endNormally = false;
+        yield* service.stream(request).pipe(Stream.runCollect, Effect.flip);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }),
+  );
 });

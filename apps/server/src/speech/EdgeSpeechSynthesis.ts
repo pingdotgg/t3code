@@ -543,15 +543,13 @@ const make = Effect.gen(function* () {
   const loadCatalog = Effect.fn("EdgeSpeechSynthesis.loadCatalog")(function* () {
     const gec = generateEdgeSecMsGec(nowSeconds());
     const url = `${EDGE_VOICE_LIST_URL}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=${SEC_MS_GEC_VERSION}`;
-    const response = yield* http
-      .execute(
-        HttpClientRequest.get(url).pipe(
-          HttpClientRequest.setHeader("User-Agent", EDGE_USER_AGENT),
-          HttpClientRequest.setHeader("Accept", "*/*"),
-          HttpClientRequest.setHeader("Accept-Language", "en-US,en;q=0.9"),
-        ),
-      )
-      .pipe(Effect.timeout("15 seconds"));
+    const response = yield* http.execute(
+      HttpClientRequest.get(url).pipe(
+        HttpClientRequest.setHeader("User-Agent", EDGE_USER_AGENT),
+        HttpClientRequest.setHeader("Accept", "*/*"),
+        HttpClientRequest.setHeader("Accept-Language", "en-US,en;q=0.9"),
+      ),
+    );
     const dateHeader = response.headers["date"];
     if (dateHeader) {
       const serverSeconds = Date.parse(dateHeader) / 1000;
@@ -563,6 +561,7 @@ const make = Effect.gen(function* () {
   });
 
   const cachedCatalog = yield* loadCatalog().pipe(
+    Effect.timeout("15 seconds"),
     Effect.orElseSucceed(() => buildEdgeCatalog(FALLBACK_VOICES)),
     Effect.cachedWithTTL((exit) =>
       Exit.isSuccess(exit) && exit.value.models[0]!.voices.length > FALLBACK_VOICES.length
@@ -605,6 +604,7 @@ const make = Effect.gen(function* () {
         let settled = false;
         let receivedAudio = false;
         let totalBytes = 0;
+        let pendingMessages = Promise.resolve();
 
         const finish = (error?: SpeechSynthesisError) => {
           if (settled) return;
@@ -643,45 +643,50 @@ const make = Effect.gen(function* () {
         });
 
         socket.addEventListener("message", (event) => {
-          if (settled) return;
-          if (typeof event.data === "string") {
-            if (event.data.includes("Path:turn.end")) {
-              finish(receivedAudio ? undefined : unavailable("Edge TTS returned no audio."));
-              return;
-            }
-            if (event.data.includes("Path:audio.metadata")) {
-              const bodyStart = event.data.indexOf("\r\n\r\n");
-              if (bodyStart === -1) return;
-              try {
-                const parsed = decodeEdgeMetadata(event.data.slice(bodyStart + 4));
-                const words: SpeechSynthesisWord[] = [];
-                for (const item of parsed.Metadata ?? []) {
-                  if (item.Type !== "WordBoundary") continue;
-                  const spoken = item.Data?.text?.Text;
-                  const offset = item.Data?.Offset;
-                  const duration = item.Data?.Duration;
-                  if (spoken === undefined || offset === undefined || duration === undefined)
-                    continue;
-                  const matched = matchWord(spoken, offset, duration);
-                  if (matched) words.push(matched);
+          pendingMessages = pendingMessages
+            .then(async () => {
+              if (settled) return;
+              if (typeof event.data === "string") {
+                if (event.data.includes("Path:turn.end")) {
+                  finish(receivedAudio ? undefined : unavailable("Edge TTS returned no audio."));
+                  return;
                 }
-                if (words.length) Queue.offerUnsafe(queue, { words });
-              } catch {
-                // Ignore malformed optional metadata frames; audio continues uninterrupted.
+                if (event.data.includes("Path:audio.metadata")) {
+                  const bodyStart = event.data.indexOf("\r\n\r\n");
+                  if (bodyStart === -1) return;
+                  try {
+                    const parsed = decodeEdgeMetadata(event.data.slice(bodyStart + 4));
+                    const words: SpeechSynthesisWord[] = [];
+                    for (const item of parsed.Metadata ?? []) {
+                      if (item.Type !== "WordBoundary") continue;
+                      const spoken = item.Data?.text?.Text;
+                      const offset = item.Data?.Offset;
+                      const duration = item.Data?.Duration;
+                      if (spoken === undefined || offset === undefined || duration === undefined)
+                        continue;
+                      const matched = matchWord(spoken, offset, duration);
+                      if (matched) words.push(matched);
+                    }
+                    if (words.length) Queue.offerUnsafe(queue, { words });
+                  } catch {
+                    // Ignore malformed optional metadata frames; audio continues uninterrupted.
+                  }
+                }
+                return;
               }
-            }
-            return;
-          }
-          void Promise.resolve(
-            event.data instanceof ArrayBuffer
-              ? new Uint8Array(event.data)
-              : event.data instanceof Blob
-                ? event.data.arrayBuffer().then((buffer) => new Uint8Array(buffer))
-                : ArrayBuffer.isView(event.data)
-                  ? new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength)
-                  : new Uint8Array(0),
-          ).then(
-            (bytes) => {
+              const bytes = await Promise.resolve(
+                event.data instanceof ArrayBuffer
+                  ? new Uint8Array(event.data)
+                  : event.data instanceof Blob
+                    ? event.data.arrayBuffer().then((buffer) => new Uint8Array(buffer))
+                    : ArrayBuffer.isView(event.data)
+                      ? new Uint8Array(
+                          event.data.buffer,
+                          event.data.byteOffset,
+                          event.data.byteLength,
+                        )
+                      : new Uint8Array(0),
+              );
               if (settled || bytes.byteLength < 2) return;
               const headerLength = (bytes[0]! << 8) | bytes[1]!;
               const audioStart = 2 + headerLength;
@@ -697,14 +702,13 @@ const make = Effect.gen(function* () {
               }
               receivedAudio = true;
               Queue.offerUnsafe(queue, audio);
-            },
-            (cause) => finish(unavailable(cause)),
-          );
+            })
+            .catch((cause) => finish(unavailable(cause)));
         });
 
         socket.addEventListener("error", (event) => finish(unavailable(event)));
         socket.addEventListener("close", () => {
-          finish(receivedAudio ? undefined : unavailable("Edge TTS WebSocket closed early."));
+          void pendingMessages.then(() => finish(unavailable("Edge TTS WebSocket closed early.")));
         });
 
         return Stream.fromQueue(queue).pipe(
