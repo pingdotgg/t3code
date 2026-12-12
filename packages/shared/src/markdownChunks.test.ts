@@ -418,15 +418,16 @@ describe("chunked Markdown footnotes", () => {
     ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", false],
     ["> [^1]: Footnote one\n$$x = 1$$ continues the note.", true],
   ] as const)(
-    "keeps a quoted footnote line that starts with inline double-dollar math: %j, math %s",
+    "keeps a quoted footnote line with inline double-dollar math after a link definition: %j, math %s",
     (note, math) => {
       const filler = "Filler words here. ".repeat(300);
       const { chunks, definitions, footnotes } = splitMarkdown(
-        `Body ref[^1].\n\n${filler}\n\n${note}\n`,
+        `[Guide][guide] and body ref[^1].\n\n${filler}\n\n> [guide]: /guide\n${note}\n`,
         undefined,
         { math },
       );
       expect(chunks.length).toBeGreaterThan(1);
+      expect(definitions).toBe("[guide]: </guide>");
       expect(footnotes!.definitions).toBe(note);
       expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toContain(
         "$$x = 1$$ continues the note.",
