@@ -1,4 +1,5 @@
 import {
+  ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
@@ -11,8 +12,14 @@ import * as Schema from "effect/Schema";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 
+const antigravity = ProviderDriverKind.make("antigravity");
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(ServerProviderSchema),
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...ServerProviderSchema.fields,
+      antigravityThinkingVersion: Schema.optionalKey(Schema.Literal(1)),
+    }),
+  ),
 );
 
 const mergeProviderModels = (
@@ -125,7 +132,20 @@ export const readProviderStatusCache = Effect.fn("providerStatusCache.readProvid
             path: filePath,
             errorTag: causeErrorTag(cause),
           }).pipe(Effect.as(undefined)),
-        onSuccess: Effect.succeed,
+        onSuccess: ({ antigravityThinkingVersion, ...provider }) => {
+          if (provider.driver !== antigravity || antigravityThinkingVersion !== undefined) {
+            return Effect.succeed(provider);
+          }
+          // Older agy snapshots used [] for both unseen models and confirmed absence of a selector.
+          return Effect.succeed({
+            ...provider,
+            models: provider.models.map((model) =>
+              model.capabilities?.optionDescriptors?.length === 0
+                ? { ...model, capabilities: null }
+                : model,
+            ),
+          });
+        },
       }),
     );
   },
@@ -138,6 +158,12 @@ export const writeProviderStatusCache = (input: {
   const { updateState: _updateState, ...cacheableProvider } = input.provider;
   return writeFileStringAtomically({
     filePath: input.filePath,
-    contents: `${JSON.stringify(cacheableProvider, null, 2)}\n`,
+    contents: `${JSON.stringify(
+      cacheableProvider.driver === antigravity
+        ? { ...cacheableProvider, antigravityThinkingVersion: 1 }
+        : cacheableProvider,
+      null,
+      2,
+    )}\n`,
   });
 };
