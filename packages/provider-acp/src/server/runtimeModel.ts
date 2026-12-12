@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -245,6 +246,7 @@ export type AcpPlanUpdate =
 export interface AcpPermissionRequest {
   readonly kind: string | "unknown";
   readonly detail?: string;
+  readonly reason?: string;
   readonly toolCall?: AcpToolCallState;
 }
 
@@ -1361,11 +1363,14 @@ export function withTrackedPermissionToolCall(
 ): EffectAcpSchema.RequestPermissionRequest {
   if (tracked === undefined) return params;
   const { title, kind, rawInput, locations, content } = params.toolCall;
+  const compatibleTrackedKind =
+    params.subject?.type !== "command" || tracked.kind === undefined || tracked.kind === "execute";
   const missingRawInput =
-    rawInput === undefined ||
-    (isEmptyRecord(rawInput) &&
-      tracked.data.rawInput !== null &&
-      !isEmptyRecord(tracked.data.rawInput));
+    compatibleTrackedKind &&
+    (rawInput === undefined ||
+      (isEmptyRecord(rawInput) &&
+        tracked.data.rawInput !== null &&
+        !isEmptyRecord(tracked.data.rawInput)));
   const inheritKind =
     kind === undefined &&
     tracked.kind !== undefined &&
@@ -1511,13 +1516,55 @@ const PERMISSION_RAW_INPUT_PATH_KEYS = [
   "oldPath",
 ] as const;
 
+const PERMISSION_RAW_INPUT_REASON_KEYS = [
+  "toolSummary",
+  "description",
+  "summary",
+  "reason",
+] as const;
+
+const PERMISSION_REASON_LIMIT = 512;
+
 const GENERIC_TOOL_SUMMARIES = new Set([
+  "Run command",
+  "Running command",
   "Ran command",
   "Changed files",
   "Read file",
   "Searched files",
   TOOL_FALLBACK_SUMMARY,
 ]);
+
+function isGenericToolTitle(title: string): boolean {
+  const trimmed = title.trim();
+  if (trimmed.length === 0) return true;
+  if (GENERIC_TOOL_SUMMARIES.has(trimmed) || isGenericReadTitle(trimmed)) return true;
+  const normalized = trimmed.toLowerCase();
+  return (
+    normalized === "run command" ||
+    normalized === "running command" ||
+    normalized === "ran command" ||
+    normalized === "command"
+  );
+}
+
+function extractPermissionReason(rawInput: unknown): string | undefined {
+  if (!isRecord(rawInput)) return undefined;
+  for (const key of PERMISSION_RAW_INPUT_REASON_KEYS) {
+    const value = rawInput[key];
+    if (typeof value === "string") {
+      const trimmed = NodeUtil.stripVTControlCharacters(value).trim();
+      if (trimmed.length > 0) {
+        if (trimmed.length <= PERMISSION_REASON_LIMIT) return trimmed;
+        const prefix = trimmed
+          .slice(0, PERMISSION_REASON_LIMIT - 3)
+          .replace(/[\uD800-\uDBFF]$/u, "");
+        return `${prefix}...`;
+      }
+    }
+  }
+  return undefined;
+}
 
 function dedupPermissionPathKey(path: string): string {
   return path.startsWith("file://") ? path.slice("file://".length) : path;
@@ -1672,12 +1719,15 @@ export function parsePermissionRequest(
         ? readPaths.map((path) => `Read ${path}`).join("\n")
         : undefined;
   const specificPresentationTitle =
-    toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
+    toolCall?.title !== undefined && !isGenericToolTitle(toolCall.title)
       ? toolCall.title === sentTitle?.trim()
         ? sentTitle
         : toolCall.title
       : undefined;
-  const detail =
+  const specificSentTitle =
+    sentTitle !== undefined && !isGenericToolTitle(sentTitle) ? sentTitle : undefined;
+  const extractedReason = extractPermissionReason(params.toolCall.rawInput);
+  const concreteDetail =
     subjectCommand ??
     (toolCall?.command === undefined
       ? undefined
@@ -1686,13 +1736,24 @@ export function parsePermissionRequest(
     (fileChangePaths.length > 0 ? fileChangePaths.join("\n") : undefined) ??
     readDetail ??
     specificPresentationTitle ??
+    specificSentTitle;
+  const detail =
+    concreteDetail ??
+    extractedReason ??
     sentTitle ??
     toolCall?.detail ??
     toolCall?.title ??
     (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
+  const normalizedDetail =
+    detail === undefined ? undefined : NodeUtil.stripVTControlCharacters(detail).trim();
+  const reason =
+    extractedReason !== undefined && extractedReason !== normalizedDetail
+      ? extractedReason
+      : undefined;
   return {
     kind,
     ...(detail ? { detail } : {}),
+    ...(reason ? { reason } : {}),
     ...(toolCall ? { toolCall } : {}),
   };
 }

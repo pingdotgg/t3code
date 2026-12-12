@@ -891,6 +891,64 @@ describe("ClaudeAdapterV2 approval presentation", () => {
       ],
     });
   });
+
+  it("surfaces toolDescription as reason alongside decisionReason without duplicating prompt", () => {
+    assert.deepEqual(
+      ClaudeAdapterV2.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: "pnpm test",
+        toolDescription: "Run project test suite",
+        callbackOptions: {},
+      }),
+      {
+        reason: "Run project test suite",
+      },
+    );
+
+    assert.deepEqual(
+      ClaudeAdapterV2.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: "rm -rf dist",
+        toolDescription: "Clean build output",
+        callbackOptions: {
+          decisionReason: "Deletes files outside temp directory",
+        },
+      }),
+      {
+        reason: "Clean build output\nDeletes files outside temp directory",
+      },
+    );
+
+    assert.deepEqual(
+      ClaudeAdapterV2.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: "\u001b[32mpnpm test\u001b[39m",
+        toolDescription: "pnpm test",
+        callbackOptions: {},
+      }),
+      {},
+    );
+
+    const longDescription = "a".repeat(600);
+    const bounded = ClaudeAdapterV2.claudeApprovalPresentation({
+      permissionMode: "default",
+      prompt: "pnpm test",
+      toolDescription: longDescription,
+      callbackOptions: {},
+    });
+    assert.equal(bounded.reason?.length, 512);
+    assert.equal(bounded.reason?.endsWith("..."), true);
+
+    assert.deepEqual(
+      ClaudeAdapterV2.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: longDescription,
+        toolDescription: longDescription,
+        callbackOptions: {},
+      }),
+      {},
+    );
+  });
 });
 
 describe("ClaudeAdapterV2 session permissions", () => {

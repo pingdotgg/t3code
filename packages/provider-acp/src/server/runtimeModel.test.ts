@@ -423,6 +423,88 @@ describe("AcpRuntimeModel", () => {
 
     expect(
       parse({
+        toolCall: {
+          toolCallId: "cmd-running-with-summary",
+          kind: "execute",
+          title: "Running command",
+          rawInput: {
+            command: "git status --short",
+            toolSummary: "Check git working tree status",
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: "execute",
+      detail: "git status --short",
+      reason: "Check git working tree status",
+    });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "cmd-running-summary-only",
+          kind: "execute",
+          title: "Running command",
+          rawInput: {
+            description: "Run database migrations",
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: "execute",
+      detail: "Run database migrations",
+    });
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "cmd-running-summary-only",
+          kind: "execute",
+          title: "Running command",
+          rawInput: {
+            description: "Run database migrations",
+          },
+        },
+      }).reason,
+    ).toBeUndefined();
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "specific-title-with-description",
+          kind: "edit",
+          title: "Approve plan changes",
+          rawInput: {
+            description: "Updates architecture milestones",
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: "edit",
+      detail: "Approve plan changes",
+      reason: "Updates architecture milestones",
+    });
+
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "cmd-vt-description",
+          kind: "execute",
+          title: "Running command",
+          rawInput: {
+            command: "git status",
+            toolSummary: "\u001b[31m   \u001b[0m",
+            description: "\u001b[31mCheck status\u001b[0m",
+          },
+        },
+      }),
+    ).toMatchObject({
+      kind: "execute",
+      detail: "git status",
+      reason: "Check status",
+    });
+
+    expect(
+      parse({
         toolCall: { toolCallId: "edit-title", kind: "edit", title: "Approve plan changes" },
       }),
     ).toMatchObject({ kind: "edit", detail: "Approve plan changes" });
