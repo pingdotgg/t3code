@@ -438,16 +438,6 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
   }
 });
 
-it("drops an inherited idle OSC 133 prompt but keeps a command that was still running", () => {
-  const neutralize = (history: string) =>
-    TerminalManager.neutralizeInheritedHistory(history, 5_000, 8 * 1024 * 1024);
-  const prompt = "\u001b]133;A\u0007user@host:~$ ";
-  const ran = `${prompt}echo HELLO\r\n\u001b]133;C\u0007HELLO\r\n`;
-  expect(neutralize(`${ran}${prompt}`).startsWith(`${ran}\u001b[?1049h`)).toBe(true);
-  const running = `${ran}${prompt}sleep 99\r\n\u001b]133;C\u0007still going`;
-  expect(neutralize(running)).toContain(`${prompt}sleep 99\r\n\u001b]133;C\u0007still going`);
-});
-
 it("resends a stripped query without the controls history already ran", () => {
   const omitted: string[] = [];
   expect(TerminalManager.sanitizeTerminalHistoryChunk("", "a\u001b[6\nnb", omitted)).toEqual({
@@ -1852,6 +1842,28 @@ it.layer(
 
       const reopened = yield* manager.open(openInput());
       assert.equal(reopened.history, "before after after after after\n");
+    }),
+  );
+
+  it.effect("drops bash's idle prompt from reopened history but keeps a running command", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      // Captured from bash 5.2 with Ubuntu's default prompt and no shell integration.
+      const prompt =
+        "\u001b[?2004h\u001b]0;user@host: ~\u0007\u001b[01;32muser@host\u001b[00m:\u001b[01;34m~\u001b[00m$ ";
+      const idle = `${prompt}echo HELLO\r\n\u001b[?2004l\rHELLO\r\n`;
+      const running = `${prompt}echo working; read answer\r\n\u001b[?2004l\rworking\r\n`;
+
+      yield* manager.open(openInput());
+      ptyAdapter.processes[0]!.emitData(`${idle}${prompt}`);
+      yield* manager.close({ threadId: "thread-1" });
+      expect((yield* manager.open(openInput())).history.startsWith(`${idle}\u001b[?1049h`)).toBe(
+        true,
+      );
+
+      ptyAdapter.processes[1]!.emitData(running);
+      yield* manager.close({ threadId: "thread-1" });
+      expect((yield* manager.open(openInput())).history).toContain(running);
     }),
   );
 

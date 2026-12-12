@@ -1428,13 +1428,7 @@ const INHERITED_INPUT_RESET =
   "\u001b[?1;9;66;67;1000;1002;1003;1004;1005;1006;1015;2004l" +
   "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m";
 
-const OSC_133_PROMPT_START = /\u001b\]133;A(?:;[^\u0007\u001b]*)?(?:\u0007|\u001b\\)/gu;
-
-export function neutralizeInheritedHistory(
-  history: string,
-  maxLines: number,
-  maxBytes: number,
-): string {
+function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes: number): string {
   // Scan exactly the cold replay window, reserving the entire longest reset so
   // neither the server nor the client can trim away the entry after we choose its exit.
   const resetBytes = history.includes("\u001b")
@@ -1447,11 +1441,12 @@ export function neutralizeInheritedHistory(
     Math.max(0, maxBytes - resetBytes),
   ).value();
   if (!history.includes("\u001b")) return history;
-  // A trailing OSC 133 prompt that never reached command start (133;C) is idle;
-  // the new shell draws its own, so replaying it would duplicate the prompt.
-  const promptStart = Array.from(history.matchAll(OSC_133_PROMPT_START)).at(-1)?.index;
-  if (promptStart !== undefined && !history.includes("\u001b]133;C", promptStart)) {
-    history = history.slice(0, promptStart);
+  // Readline enables bracketed paste before drawing its prompt and disables it once a
+  // line is accepted. If the history ends with it still on and the cursor on that line,
+  // it ends with an idle prompt the new shell will redraw.
+  const lineEditorStart = history.lastIndexOf("\u001b[?2004h");
+  if (lineEditorStart >= 0 && !/\u001b\[\?2004l|\n/u.test(history.slice(lineEditorStart))) {
+    history = history.slice(0, lineEditorStart);
   }
   // An unconditional 1049 reset restores a stale saved cursor on the main
   // screen. The exit must match the inherited screen's cursor-save behavior.
