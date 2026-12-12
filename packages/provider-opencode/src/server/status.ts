@@ -45,10 +45,17 @@ const OPENCODE_PRESENTATION = {
   showInteractionModeToggle: false,
 } as const;
 
-class OpenCodeProbeError extends Schema.TaggedError<OpenCodeProbeError>()("OpenCodeProbeError", {
-  cause: Schema.optional(Schema.Defect()),
-  detail: Schema.String,
-}) {}
+export class OpenCodeProbeError extends Schema.TaggedError<OpenCodeProbeError>()(
+  "OpenCodeProbeError",
+  {
+    cause: Schema.optional(Schema.Defect()),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
 
 const isOpenCodeProbeError = Schema.is(OpenCodeProbeError);
 
