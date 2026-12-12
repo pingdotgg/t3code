@@ -29,6 +29,7 @@ export const canMoveThreadWorkspaceAtom = Atom.family((environmentId: Environmen
 );
 
 export interface ThreadWorkspaceDialogRequest {
+  readonly id: number;
   readonly thread: ScopedThreadRef;
   readonly mode: "project" | "scratch";
   /** Preselected destination, set when the thread was dropped on a project folder. */
@@ -39,20 +40,22 @@ export const threadWorkspaceDialogAtom = Atom.make<ThreadWorkspaceDialogRequest 
   Atom.keepAlive,
 );
 
-registerThreadOverlay((threadKey) => {
+registerThreadOverlay((shown) => {
   const current = appAtomRegistry.get(threadWorkspaceDialogAtom);
-  if (current !== null && scopedThreadKey(current.thread) !== threadKey) {
+  if (current !== null && !shown(scopedThreadKey(current.thread))) {
     appAtomRegistry.set(threadWorkspaceDialogAtom, null);
   }
   const palette = useCommandPaletteStore.getState();
   if (
     palette.open &&
     palette.openIntent?.kind === "change-workspace-folder" &&
-    scopedThreadKey(palette.openIntent.target.thread) !== threadKey
+    !shown(scopedThreadKey(palette.openIntent.target.thread))
   ) {
     dispatchCommandPalette({ _tag: "SetOpen", open: false });
   }
 });
+
+let nextRequestId = 0;
 
 export function openThreadWorkspaceDialog(
   thread: ScopedThreadRef,
@@ -65,10 +68,12 @@ export function openThreadWorkspaceDialog(
     }
     return;
   }
-  appAtomRegistry.set(
-    threadWorkspaceDialogAtom,
-    projectId === undefined ? { thread, mode } : { thread, mode, projectId },
-  );
+  appAtomRegistry.set(threadWorkspaceDialogAtom, {
+    id: ++nextRequestId,
+    thread,
+    mode,
+    ...(projectId !== undefined ? { projectId } : {}),
+  });
 }
 
 /** Closes the dialog only while it still shows `request`, so a late move result spares a newer one. */

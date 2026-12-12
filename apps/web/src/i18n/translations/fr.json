@@ -6334,6 +6334,7 @@
   "6218c3fb8624cbcd": "Notifications uniquement",
   "763ad513af5fa9d2": "Son uniquement",
   "9dd3469b2a5a9163": "Notifications avec son",
+  "1fc9a5b50f2757e7": "Impossible d’ouvrir la fenêtre du fil",
   "19b2e495ea84d16a": "Chargement des messages...",
   "4998b32b94fbd13b": "Synchronisation des messages...",
   "b93a0fc300745519": "Impossible de synchroniser les messages",
@@ -6374,6 +6375,8 @@
   "39616a09efe97827": "Standard",
   "46869d51bf04342d": "Verrouiller le format",
   "7dbe0ec516217751": "Déverrouiller le format",
+  "9bcd5d376f71671d": "Cet onglet de navigateur se trouve dans la fenêtre principale",
+  "8d5cae422ef84b98": "Revenir à la fenêtre principale pour voir le navigateur",
   "42ca532c7d78db39": "Impossible de redimensionner la fenêtre d’affichage du navigateur",
   "ccb938b1de43bad1": [["label"], ". Utilisez les flèches pour redimensionner."],
   "8fef72f17b8b2003": "Redimensionner la fenêtre d’affichage depuis le bord gauche",
@@ -6754,6 +6757,7 @@
   "809d0e3585ae77f9": "Les fils de sous-agents ne peuvent pas lancer de discussions annexes.",
   "2bf8fbd744403f7e": "Les discussions annexes ne sont pas encore prêtes. Réessayez dans un instant.",
   "d8eefaa63f4e7c6d": "Mettez à jour le serveur T3 Code de cet environnement pour utiliser les discussions annexes.",
+  "7ce4baaec52762dd": "Revenez à la fenêtre principale pour lancer une discussion annexe.",
   "04c97ae61f290b83": "Les discussions annexes sont disponibles après le premier message.",
   "48b6684ebd5e0190": "Disponible une fois le worktree du fil configuré.",
   "f8abce94738017ae": "Échec du compactage du contexte.",
@@ -7264,6 +7268,9 @@
   "b787aa9ced655c64": "Ordinateur portable",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Station de travail",
+  "de15a761c845d969": "Résultat précédent",
+  "0a64b8e3c2f85eed": "Résultat suivant",
+  "a5c773ea160bd33a": "Fermer la recherche",
   "02f954df6654aca8": "Récupération des dernières modifications...",
   "d200c02e56cb9211": "Lancement de l’action de gestion de versions...",
   "ee305820609daa52": [
@@ -8775,6 +8782,7 @@
   "0f1b6a056664b5d9": "Impossible d’ouvrir le chemin",
   "6a3e1703658aff72": "Impossible d’initialiser libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Fermez et rouvrez le terminal pour réessayer."],
+  "75564189a4660dd1": "Rechercher dans le terminal",
   "7ddf4a6c388df5f9": "Unique",
   "8439849a7c713585": "Empilés",
   "bceed73aed25e9b6": "Côte à côte",
@@ -11172,9 +11180,6 @@
   "eb14f029220a1981": "Ignorer l’erreur",
   "e2dd1df33d37f171": "Limite d’utilisation ChatGPT atteinte",
   "847d9f569fae7112": "Copier la demande pour l’administrateur",
-  "de15a761c845d969": "Résultat précédent",
-  "0a64b8e3c2f85eed": "Résultat suivant",
-  "a5c773ea160bd33a": "Fermer la recherche",
   "4a4f474fd09e90fd": ["Déplacement vers ", ["machine"]],
   "735861fe5a3126ac": ["Se poursuit sur ", ["machine"]],
   "54636ba8f7b5d514": "Ce fil a été déplacé ici via un lien limité",
@@ -17899,6 +17904,7 @@
   "1c49865d3474a6fc": "Fil : suivant",
   "f3d8f81de0f3f663": "Fil : clore",
   "81af34b9e2bb4ed7": "Fil : épingler",
+  "33f48a29f21532b7": "Fil : détacher dans une fenêtre",
   "8298dd9ebe225f36": "Fil : régénérer le titre",
   "e1fd2948276c18e3": "Fil : annuler",
   "a3bcedcc70a86ee9": "Utilisation : coût",
@@ -17975,7 +17981,7 @@
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
-  "3c308ae0ad70a2b1": "Faites un clic droit sur un fil pour l’ouvrir dans sa propre fenêtre.",
+  "4d8fc9313e363b2d": "Ouvrez un fil dans sa propre fenêtre, depuis le menu de son titre ou par un clic droit.",
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
   "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
   "8d64869059ad6f90": "Liens invités",
@@ -22441,6 +22447,26 @@
       {
         "one": [["servers"], " serveur mis à jour"],
         "other": [["servers"], " serveurs mis à jour"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Mettre à jour ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " fournisseur"],
+        "other": [["providers"], " fournisseurs"]
+      }
+    ],
+    " sur ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " machine"],
+        "other": [["machines"], " machines"]
       }
     ]
   ],

@@ -6303,6 +6303,7 @@
   "6218c3fb8624cbcd": "Solo notificaciones",
   "763ad513af5fa9d2": "Solo sonido",
   "9dd3469b2a5a9163": "Notificaciones con sonido",
+  "1fc9a5b50f2757e7": "No se pudo abrir la ventana del hilo",
   "19b2e495ea84d16a": "Cargando mensajes...",
   "4998b32b94fbd13b": "Sincronizando mensajes...",
   "b93a0fc300745519": "No se pudieron sincronizar los mensajes",
@@ -6343,6 +6344,8 @@
   "39616a09efe97827": "Estándar",
   "46869d51bf04342d": "Bloquear relación de aspecto",
   "7dbe0ec516217751": "Desbloquear relación de aspecto",
+  "9bcd5d376f71671d": "Esta pestaña del navegador está en la ventana principal",
+  "8d5cae422ef84b98": "Volver a la ventana principal para ver el navegador",
   "42ca532c7d78db39": "No se puede cambiar el tamaño del viewport",
   "ccb938b1de43bad1": [["label"], ". Usa las flechas para cambiar el tamaño."],
   "8fef72f17b8b2003": "Cambiar el tamaño del viewport desde el borde izquierdo",
@@ -6710,6 +6713,7 @@
   "809d0e3585ae77f9": "Los hilos de subagentes no pueden iniciar chats laterales.",
   "2bf8fbd744403f7e": "Los chats laterales aún no están listos. Vuelve a intentarlo en un momento.",
   "d8eefaa63f4e7c6d": "Actualiza el servidor de T3 Code de este entorno para usar chats laterales.",
+  "7ce4baaec52762dd": "Vuelve a la ventana principal para iniciar un chat lateral.",
   "04c97ae61f290b83": "Los chats laterales empiezan después del primer mensaje.",
   "48b6684ebd5e0190": "Disponible cuando el worktree del hilo esté configurado.",
   "f8abce94738017ae": "No se pudo compactar el contexto.",
@@ -7220,6 +7224,9 @@
   "b787aa9ced655c64": "Portátil",
   "1dee05196915a0c0": "Mini PC",
   "e72aa4c8d6e56a06": "Estación de trabajo",
+  "de15a761c845d969": "Coincidencia anterior",
+  "0a64b8e3c2f85eed": "Coincidencia siguiente",
+  "a5c773ea160bd33a": "Cerrar búsqueda",
   "02f954df6654aca8": "Obteniendo los últimos cambios...",
   "d200c02e56cb9211": "Iniciando la acción de control de versiones...",
   "ee305820609daa52": [
@@ -8732,6 +8739,7 @@
   "0f1b6a056664b5d9": "No se puede abrir la ruta",
   "6a3e1703658aff72": "No se puede inicializar libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Cierra y vuelve a abrir la terminal para reintentarlo."],
+  "75564189a4660dd1": "Buscar en la terminal",
   "7ddf4a6c388df5f9": "Individual",
   "8439849a7c713585": "Apiladas",
   "bceed73aed25e9b6": "En paralelo",
@@ -11099,9 +11107,6 @@
   "eb14f029220a1981": "Descartar error",
   "e2dd1df33d37f171": "Se alcanzó el límite de uso de ChatGPT",
   "847d9f569fae7112": "Copiar solicitud para el administrador",
-  "de15a761c845d969": "Coincidencia anterior",
-  "0a64b8e3c2f85eed": "Coincidencia siguiente",
-  "a5c773ea160bd33a": "Cerrar búsqueda",
   "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
   "735861fe5a3126ac": ["Continúa en ", ["machine"]],
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",
@@ -17811,6 +17816,7 @@
   "1c49865d3474a6fc": "Hilo: siguiente",
   "f3d8f81de0f3f663": "Hilo: resolver",
   "81af34b9e2bb4ed7": "Hilo: fijar",
+  "33f48a29f21532b7": "Hilo: abrir en ventana independiente",
   "8298dd9ebe225f36": "Hilo: regenerar título",
   "e1fd2948276c18e3": "Hilo: deshacer",
   "a3bcedcc70a86ee9": "Uso: coste",
@@ -17887,7 +17893,7 @@
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "d15c3375b72fa1de": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, los elementos que colocas en la tarjeta de hilo de la barra lateral en Apariencia.",
   "6601877529f4e924": "Filas de carpeta en dos líneas",
-  "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
+  "4d8fc9313e363b2d": "Abre un hilo en su propia ventana desde el menú de su título o con clic derecho.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
   "53d1365efb943e75": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en T3 Connect para usar enlaces de invitado.",
   "8d64869059ad6f90": "Enlaces de invitado",
@@ -22322,6 +22328,26 @@
       {
         "one": ["Se actualizó ", ["servers"], " servidor"],
         "other": ["Se actualizaron ", ["servers"], " servidores"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Actualizar ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " proveedor"],
+        "other": [["providers"], " proveedores"]
+      }
+    ],
+    " en ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " máquina"],
+        "other": [["machines"], " máquinas"]
       }
     ]
   ],
