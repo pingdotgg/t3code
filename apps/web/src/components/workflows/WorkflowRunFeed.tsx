@@ -40,6 +40,7 @@ import {
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
+import { textDirection } from "~/textDirection";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -1929,7 +1930,9 @@ function DecisionLink({
       <span className={cn("text-xs font-medium", WORKFLOW_TONE_CLASS.input)}>
         <T context="the workflow run waits on a person">Needs you</T>
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm">{view.title}</span>
+      <span className="min-w-0 flex-1 truncate text-left text-sm" dir={textDirection(view.title)}>
+        {view.title}
+      </span>
       <span className="text-xs text-muted-foreground">
         <RelativeLabel value={question.askedAt} />
       </span>
