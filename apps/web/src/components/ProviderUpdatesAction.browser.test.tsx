@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   }[],
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   requests: [] as EnvironmentId[],
+  updates: [] as { environmentId: EnvironmentId; instanceId: string }[],
   checks: [] as { environmentId: EnvironmentId; input: unknown }[],
   checkResult: null as AsyncResult.AsyncResult<unknown, unknown> | null,
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
@@ -51,6 +52,10 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     async ({ environmentId, input }: { environmentId: EnvironmentId; input: unknown }) => {
       if (command !== "refresh") {
         state.requests.push(environmentId);
+        state.updates.push({
+          environmentId,
+          instanceId: (input as { instanceId?: string }).instanceId ?? "",
+        });
         return AsyncResult.success(undefined);
       }
       state.checks.push({ environmentId, input });
@@ -110,6 +115,7 @@ function setup() {
     state.environments.map(({ environmentId }) => [environmentId, [provider]]),
   );
   state.requests = [];
+  state.updates = [];
   state.checks = [];
   state.checkResult = null;
   const sessions = new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(
@@ -186,4 +192,43 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await updates.updateAll({ quiet: true });
   });
   expect(state.requests).toEqual([]);
+});
+
+it("updateAll with an include filter runs only the selected providers", async () => {
+  setup();
+  const writableId = state.environments[1]!.environmentId;
+  const claude: ServerProvider = {
+    ...provider,
+    instanceId: ProviderInstanceId.make("claude"),
+    driver: ProviderDriverKind.make("claude"),
+  };
+  state.providers.set(writableId, [provider, claude]);
+  let updates!: ReturnType<typeof useProviderUpdates>;
+  function Probe() {
+    const nextUpdates = useProviderUpdates();
+    useEffect(() => {
+      updates = nextUpdates;
+    }, [nextUpdates]);
+    return null;
+  }
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <Probe />
+    </RegistryContext.Provider>,
+  );
+
+  let runs!: Awaited<ReturnType<typeof updates.updateAll>>;
+  await act(async () => {
+    runs = await updates.updateAll({
+      quiet: true,
+      include: {
+        provider: (environmentId, instanceId) =>
+          environmentId === writableId && instanceId === claude.instanceId,
+        server: () => false,
+      },
+    });
+  });
+
+  expect(runs.map(({ instanceId }) => instanceId)).toEqual([claude.instanceId]);
+  expect(state.updates).toEqual([{ environmentId: writableId, instanceId: claude.instanceId }]);
 });

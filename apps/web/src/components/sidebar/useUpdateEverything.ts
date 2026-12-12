@@ -28,6 +28,7 @@ import {
   describeUpdateEverything,
   resolveFleetTargetVersion,
   runUpdateEverything,
+  type UpdateEverythingInclude,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
 import {
@@ -132,22 +133,42 @@ export function useUpdateEverything(
   return {
     hasUpdates: servers.length > 0 || providers.machines.length > 0,
     machines,
+    servers: moving,
+    providerMachines: providers.machines,
+    activeProviderTargets: providerUpdates.activeTargets,
     ...view,
     restarts,
     run: async ({
       downloadLocal,
       installLocal,
+      include,
+      signal,
     }: {
       downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
       installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
+      include?: UpdateEverythingInclude;
+      signal?: AbortSignal;
     }) => {
       const localFailures: Array<string> = [];
       const reportLocalError: ReportLocalUpdateError = (title, description) => {
         localFailures.push(`${title}: ${description}`);
       };
+      const selectedProviderMachines = include
+        ? providers.machines
+            .map((machine) => ({
+              ...machine,
+              candidates: machine.candidates.filter((candidate) =>
+                include.provider(machine.environmentId, candidate.instanceId),
+              ),
+            }))
+            .filter((machine) => machine.candidates.length > 0)
+        : providers.machines;
+      const selectedServers = include
+        ? servers.filter((server) => include.server(server.environmentId))
+        : servers;
       const startedAt = Date.now();
       const machinesById = new Map<UpdateRunMachine["environmentId"], UpdateRunMachine>();
-      for (const machine of providers.machines) {
+      for (const machine of selectedProviderMachines) {
         machinesById.set(machine.environmentId, {
           environmentId: machine.environmentId,
           label: machine.label,
@@ -160,7 +181,7 @@ export function useUpdateEverything(
           providerFailure: null,
         });
       }
-      for (const server of servers) {
+      for (const server of selectedServers) {
         const existing = machinesById.get(server.environmentId);
         machinesById.set(server.environmentId, {
           environmentId: server.environmentId,
@@ -188,7 +209,10 @@ export function useUpdateEverything(
         const outcome = await runUpdateEverything({
           ...(downloadLocal ? { downloadLocal: () => downloadLocal(reportLocalError) } : {}),
           updateProviders: async () => {
-            const runs = await providers.updateAll({ quiet: true });
+            const runs = await providers.updateAll({
+              quiet: true,
+              ...(include ? { include } : {}),
+            });
             const outcomes = runs.map((run) => {
               const runOutcome = getProviderUpdateRunOutcome(run);
               if (runOutcome.status !== "updated") {
@@ -222,11 +246,11 @@ export function useUpdateEverything(
             );
             return outcomes;
           },
-          ...(providers.machines.length > 0
+          ...(selectedProviderMachines.length > 0
             ? {
                 stageServers: () =>
                   new Map(
-                    servers
+                    selectedServers
                       .filter(
                         (server) =>
                           machines.find((machine) => machine.environmentId === server.environmentId)
@@ -243,16 +267,18 @@ export function useUpdateEverything(
               }
             : {}),
           updateServers: async (staged) => {
-            const runs = servers.map(async (server) => {
+            const runs = selectedServers.map(async (server) => {
               await staged.get(server.environmentId);
-              const serverOutcome = await updateServer(server, { quiet: true });
+              const serverOutcome: ServerUpdateOutcome = signal?.aborted
+                ? { status: "skipped" }
+                : await updateServer(server, { quiet: true });
               settleUpdateRunMachine(
                 server.environmentId,
                 serverOutcome.status === "failed"
                   ? serverOutcome.message
                   : (providerFailures.get(server.environmentId) ?? null),
                 {
-                  serverUpdated: serverOutcome.status !== "failed",
+                  serverUpdated: serverOutcome.status === "updated",
                   providerFailure: providerFailures.get(server.environmentId) ?? null,
                 },
               );
@@ -261,7 +287,7 @@ export function useUpdateEverything(
               return finished;
             });
             await Promise.all(
-              servers.map((server, index) =>
+              selectedServers.map((server, index) =>
                 waitForServerUpdateHandoff(server.environmentId, runs[index]!),
               ),
             );
@@ -281,7 +307,7 @@ export function useUpdateEverything(
               (run) => run && { ...run, phase: "installing", restartAt: null },
             );
             saveUpdateEverythingResult({ ...result(finishedServers), localVersion });
-            if (await installLocal(reportLocalError)) return;
+            if (await installLocal(reportLocalError)) return true;
             clearSavedUpdateEverythingResult();
           }
         }
@@ -295,7 +321,13 @@ export function useUpdateEverything(
               localVersion: null,
             }),
         );
-        showUpdateEverythingResult(result(await Promise.all(outcome.servers)));
+        const completedServers = await Promise.all(outcome.servers);
+        if (signal?.aborted) return false;
+        showUpdateEverythingResult(result(completedServers));
+        return (
+          outcome.providers.every((provider) => provider.status === "updated") &&
+          completedServers.every(({ outcome }) => outcome.status === "updated")
+        );
       } catch (error) {
         setUpdateEverythingRun(() => null);
         throw error;
