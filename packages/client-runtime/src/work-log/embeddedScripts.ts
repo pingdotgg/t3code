@@ -699,9 +699,7 @@ function wordText(word: Word, source: string): MappedText | undefined {
         }
         break;
       case "AnsiCQuoted":
-        // $'…' escapes such as \x41 do not map character for character.
-        if (part.value !== part.text.slice(2, -1)) return undefined;
-        builder.addRaw(part.value, part.pos + 2);
+        if (!builder.addAnsiCQuoted(part)) return undefined;
         break;
       default:
         builder.addRaw(source.slice(part.pos, part.end), part.pos);
@@ -717,6 +715,27 @@ class MappedTextBuilder {
 
   addRaw(text: string, pos: number) {
     for (let index = 0; index < text.length; index += 1) this.push(text[index]!, pos + index, 1);
+  }
+
+  addAnsiCQuoted(part: { pos: number; text: string; value: string }) {
+    const text = part.text.slice(2, -1);
+    const pos = part.pos + 2;
+    if (text === part.value) {
+      this.addRaw(text, pos);
+      return true;
+    }
+    const before = this.text.length;
+    for (let index = 0; index < text.length; index += 1) {
+      if (text[index] === "\\") {
+        const escape = "abeEfnrtv\\'\"?".indexOf(text[index + 1] ?? "\0");
+        if (escape === -1) return false;
+        this.push("\x07\b\x1b\x1b\f\n\r\t\v\\'\"?"[escape]!, pos + index, 2);
+        index += 1;
+      } else {
+        this.push(text[index]!, pos + index, 1);
+      }
+    }
+    return this.text.slice(before) === part.value;
   }
 
   addDoubleQuotedChild(child: DoubleQuotedChild): boolean {
