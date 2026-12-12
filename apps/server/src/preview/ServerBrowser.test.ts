@@ -448,6 +448,7 @@ const shownDesktopTabs = new (class extends Set<string> {
 })();
 const releasedDesktopTabs: Array<string> = [];
 const desktopViewerSizes: Array<string | null> = [];
+const desktopAgentActions: Array<string> = [];
 const desktopViewerSizeOffers = new NodeEvents.EventEmitter();
 const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
 const desktopTurns = new NodeEvents.EventEmitter();
@@ -555,6 +556,10 @@ const dependencies = Layer.mergeAll(
         }),
       ),
     pointer: () => Effect.void,
+    agentAction: (key, active) =>
+      Effect.sync(() => {
+        desktopAgentActions.push(`${key.tabId}:${active}`);
+      }),
     viewerSize: (_key, size) =>
       Effect.sync(() => {
         desktopViewerSizes.push(size && `${size.width}x${size.height}`);
@@ -646,6 +651,7 @@ beforeEach(() => {
   desktopReleased = Promise.withResolvers<void>();
   releasedDesktopTabs.length = 0;
   desktopViewerSizes.length = 0;
+  desktopAgentActions.length = 0;
   desktopConnections.length = 0;
 });
 
@@ -3226,6 +3232,27 @@ it.live("a click on a native select offers its options to the viewer and takes i
       expect(yield* chosen()).toEqual({ value: "Three", events: "" });
       yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
       expect(yield* chosen()).toEqual({ value: "One", events: "input change " });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("tells the desktop which page commands on its tab are an agent's tool at work", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      // Opening sets the page up with the server's own commands, which are not the agent's.
+      expect(desktopAgentActions).toEqual([]);
+
+      yield* broker.invoke({ scope, tabId, operation: "evaluate", input: { expression: "1" } });
+
+      expect(desktopAgentActions).toEqual([`${tabId}:true`, `${tabId}:false`]);
     }),
   ).pipe(Effect.provide(layer)),
 );

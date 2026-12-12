@@ -1042,10 +1042,17 @@ describe("DesktopBrowserHost", () => {
       host.guestPressed(debuggee.tab.webContents);
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
 
+      // A turn alone marks nothing: the server sets every loaded page up while the model thinks.
       yield* host.handleCommandLine(
         encodeJson({ type: "turn", threadId: key.threadId, active: true }),
       );
       yield* evaluate;
+      host.guestPressed(debuggee.tab.webContents);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+
+      yield* host.handleCommandLine(encodeJson({ type: "agentAction", ...key, active: true }));
+      yield* evaluate;
+      yield* host.handleCommandLine(encodeJson({ type: "agentAction", ...key, active: false }));
       host.guestPressed(debuggee.tab.webContents);
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
     }),

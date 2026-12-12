@@ -44,6 +44,8 @@ export const DesktopBrowserCommand = Schema.Union([
     ...TabKey,
     size: Schema.NullOr(Schema.Struct({ width: Schema.Int, height: Schema.Int })),
   }),
+  /** Whether an agent's browser tool acts on the tab, which tells its page commands from the server's own. */
+  Schema.Struct({ type: Schema.Literal("agentAction"), ...TabKey, active: Schema.Boolean }),
   /** Whether an agent turn runs on the thread, so the tabs it uses stay focused between steps. */
   Schema.Struct({
     type: Schema.Literal("turn"),

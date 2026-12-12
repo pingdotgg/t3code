@@ -60,6 +60,7 @@ export class DesktopBrowserChannel extends Context.Service<
       key: DesktopTabKey,
       size: { readonly width: number; readonly height: number } | null,
     ) => Effect.Effect<void>;
+    readonly agentAction: (key: DesktopTabKey, active: boolean) => Effect.Effect<void>;
     /** Never fails. A failed write means a broken channel; the next backend starts with no turns. */
     readonly turn: (threadId: string, active: boolean) => Effect.Effect<void>;
   }
@@ -96,6 +97,9 @@ const make = Effect.gen(function* () {
         return Effect.void;
       }),
       pointer: Effect.fn("DesktopBrowserChannel.pointer")(function () {
+        return Effect.void;
+      }),
+      agentAction: Effect.fn("DesktopBrowserChannel.agentAction")(function () {
         return Effect.void;
       }),
       viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize")(function () {
@@ -290,6 +294,9 @@ const make = Effect.gen(function* () {
     }),
     pointer: Effect.fn("DesktopBrowserChannel.pointer")(function (key, pointer) {
       return command({ type: "pointer", ...key, ...pointer });
+    }),
+    agentAction: Effect.fn("DesktopBrowserChannel.agentAction")(function (key, active) {
+      return command({ type: "agentAction", ...key, active });
     }),
     viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize")(function (key, size) {
       return command({ type: "viewerSize", ...key, size });

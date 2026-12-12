@@ -29,7 +29,7 @@ const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent)
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
 const lineEncoder = new TextEncoder();
 const AGENT_INPUT_COMMAND = /"method":"Input\./;
-/** The agent's during its turn; otherwise the server's own, such as when a page opens or reloads. */
+/** The agent's while its tool acts on the tab; otherwise the server's own, such as on every page load. */
 const AGENT_PAGE_COMMAND = /"method":"(?:Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
@@ -151,8 +151,10 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
-  /** When the server last set the page up outside an agent turn, with no press in the guest since. */
+  /** When the server last set the page up on its own, with no press in the guest since. */
   agentPageAt: number;
+  /** The agent's browser tool operations the server says are running on the tab. */
+  agentActions: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -541,6 +543,7 @@ export const make = Effect.gen(function* () {
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
     tab.agentUsed = false;
+    tab.agentActions = 0;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
   };
@@ -865,6 +868,7 @@ export const make = Effect.gen(function* () {
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
       agentPageAt: Number.NEGATIVE_INFINITY,
+      agentActions: 0,
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -1034,13 +1038,17 @@ export const make = Effect.gen(function* () {
         dropRelay(tab);
         return;
       }
+      if (command.value.type === "agentAction") {
+        tab.agentActions = Math.max(0, tab.agentActions + (command.value.active ? 1 : -1));
+        return;
+      }
       if (command.value.type === "viewerSize") {
         setViewerSize(tab, command.value.size);
         return;
       }
       if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
       else if (AGENT_PAGE_COMMAND.test(command.value.message)) {
-        if (agentTurns.has(tab.key.threadId)) tab.agentInputAt = performance.now();
+        if (tab.agentActions > 0) tab.agentInputAt = performance.now();
         else tab.agentPageAt = performance.now();
       }
       relayFor(tab).receive(command.value.message);

@@ -3055,7 +3055,8 @@ const make = Effect.gen(function* () {
                 reason: "dialogPending",
               });
             if (existing) {
-              if (url) await navigate(tab, url, "load", navigationTimeout);
+              if (url)
+                await asAgentOnDesktop(tab, () => navigate(tab, url, "load", navigationTimeout));
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
               await Promise.resolve(tab.initialNavigation)
@@ -3212,7 +3213,28 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const executeTabOperation = async (
+  /**
+   * The desktop sees the agent's page commands and the server's own, such as the title watch
+   * on every load, as the same CDP lines; only this tells it which a download followed.
+   */
+  const asAgentOnDesktop = async <A>(tab: ServerTab, run: () => Promise<A>): Promise<A> => {
+    if (!tab.desktop) return run();
+    const key = { threadId: tab.threadId, tabId: tab.tabId };
+    await runPromise(desktopChannel.agentAction(key, true));
+    try {
+      return await run();
+    } finally {
+      await runPromise(desktopChannel.agentAction(key, false));
+    }
+  };
+
+  const executeTabOperation = (
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    deadlineMs: number,
+  ) => asAgentOnDesktop(tab, () => performTabOperation(tab, request, deadlineMs));
+
+  const performTabOperation = async (
     tab: ServerTab,
     request: PreviewAutomationRequest,
     deadlineMs: number,
