@@ -241,7 +241,9 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 headerButton.isEnabled = header.enabled || labelOnly
                 headerButton.isUserInteractionEnabled = !labelOnly
                 headerButton.accessibilityTraits = labelOnly ? .staticText : .button
-                headerButton.accessibilityLabel = header.title
+                headerButton.accessibilityLabel = header.checkpointTime.map {
+                    header.title + ", " + $0.formatted(date: .omitted, time: .shortened)
+                } ?? header.title
                 headerButton.accessibilityValue = switch header.disclosure {
                 case .expanded: String(localized: "Expanded")
                 case .collapsed: String(localized: "Collapsed")
@@ -559,7 +561,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         if let text, text.hasAccessories {
             let lines = text.accessories(from: max(0, accessoryWindow.lowerBound - frame.minY),
                                          to: min(frame.height, accessoryWindow.upperBound - frame.minY))
-            body.updateAccessories(lines, thumbnail: workspaceThumbnail, open: openURL)
+            body.updateAccessories(lines, replyTime: replyActions?.timestamp, thumbnail: workspaceThumbnail, open: openURL)
             body.layoutAccessories(lines, in: contentView)
         }
         more?.frame = CGRect(x: x, y: y + height, width: width, height: footer)

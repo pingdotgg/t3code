@@ -23,6 +23,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
 
     private let storage: NSTextStorage
     private var controls: [MarkdownAccessory: Controls] = [:]
+    private var replyTime: String?
 
     // A growing reply must keep the same accessibility elements when it passes
     // the height where a file reader would switch to a window of paragraphs.
@@ -65,7 +66,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     }
 
     func updateAccessories(
-        _ accessories: [MarkdownAccessory: CGRect], thumbnail: ((URL) async -> UIImage?)? = nil, open: ((URL) -> Void)? = nil
+        _ accessories: [MarkdownAccessory: CGRect], replyTime: String? = nil,
+        thumbnail: ((URL) async -> UIImage?)? = nil, open: ((URL) -> Void)? = nil
     ) {
         guard !controls.isEmpty || !accessories.isEmpty else { return }
         for (key, control) in controls where accessories[key] == nil {
@@ -74,6 +76,13 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             control.handle?.removeFromSuperview()
             control.insert?.removeFromSuperview()
             controls.removeValue(forKey: key)
+        }
+        if self.replyTime != replyTime {
+            self.replyTime = replyTime
+            for (key, control) in controls where key.image == nil {
+                control.button.accessibilityLabel = codeLabel(String(localized: "Copy code"), for: key)
+                control.insert?.accessibilityLabel = codeLabel(String(localized: "Insert"), for: key)
+            }
         }
         for accessory in accessories.keys where controls[accessory] == nil {
             if let url = accessory.image, let thumbnail {
@@ -98,7 +107,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 let button = TrailingMenuButton(type: .system)
                 button.tintColor = .secondaryLabel
                 button.setPreferredSymbolConfiguration(.init(pointSize: 15, weight: .regular), forImageIn: .normal)
-                button.accessibilityLabel = String(localized: "Copy code")
+                button.accessibilityIdentifier = "code.copy"
+                button.accessibilityLabel = codeLabel(String(localized: "Copy code"), for: accessory)
                 button.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
                 let copy = UIAction(title: String(localized: "Copy code"), image: UIImage(systemName: "doc.on.doc")) {
                     [weak self, weak button] _ in
@@ -133,6 +143,11 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 controls[accessory] = Controls(button: button, handle: handle)
             }
         }
+    }
+
+    private func codeLabel(_ action: String, for block: MarkdownAccessory) -> String {
+        let title = block.codeNumber > 1 ? action + " " + block.codeNumber.formatted() : action
+        return replyTime.map { title + ", " + $0 } ?? title
     }
 
     private func insertion(for button: UIButton) -> UIDeferredMenuElement {
@@ -201,6 +216,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 insert.titleLabel?.adjustsFontForContentSizeCategory = true
                 insert.titleLabel?.adjustsFontSizeToFitWidth = true
                 insert.accessibilityIdentifier = "code.insert"
+                insert.accessibilityLabel = codeLabel(String(localized: "Insert"), for: accessory)
                 insert.menu = UIMenu(children: [insertion(for: control.button)])
                 insert.showsMenuAsPrimaryAction = true
                 controls[accessory]?.insert = insert

@@ -417,13 +417,11 @@ final class ChatController: UIViewController {
         if navigationItem.rightBarButtonItems != trailing { navigationItem.rightBarButtonItems = trailing }
         let active = threadTools?.activeTool
         let tool = active ?? .files
-        if filesButton.accessibilityLabel != tool.label.title {
-            filesButton.image = .workspaceIcon(tool.label.symbol)
-            filesButton.accessibilityLabel = tool.label.title
-            filesButton.updateChatButton()
-        }
         let open = active != nil
-        if filesButton.isSelected != open {
+        let label = open ? String(localized: "Hide") + ", " + tool.label.title : tool.label.title
+        if filesButton.accessibilityLabel != label || filesButton.isSelected != open {
+            filesButton.image = .workspaceIcon(tool.label.symbol)
+            filesButton.accessibilityLabel = label
             filesButton.isSelected = open
             filesButton.updateChatButton()
         }

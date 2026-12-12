@@ -6,13 +6,16 @@ struct MarkdownAccessory: Hashable {
     let index: Int
     let image: URL?
     let isCommand: Bool
+    let codeNumber: Int
 
     static func collect(in text: NSAttributedString) -> [Self] {
         var result: [Self] = []
+        var codeNumber = 0
         text.enumerateAttribute(.chatAccessory, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let value else { return }
+            if value is Bool { codeNumber += 1 }
             let command = text.attribute(.chatTerminalCommand, at: range.location, effectiveRange: nil) as? Bool
-            result.append(Self(index: range.location, image: value as? URL, isCommand: command == true))
+            result.append(Self(index: range.location, image: value as? URL, isCommand: command == true, codeNumber: codeNumber))
         }
         return result
     }

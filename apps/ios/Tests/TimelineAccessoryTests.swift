@@ -10,7 +10,7 @@ final class TimelineAccessoryTests: XCTestCase {
         cell.layoutIfNeeded()
         let body = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
         let buttons = cell.contentView.subviews.compactMap { $0 as? UIButton }.filter {
-            $0.accessibilityLabel == String(localized: "Copy code")
+            $0.accessibilityIdentifier == "code.copy"
         }
         XCTAssertLessThan(buttons.count, 20)
         var visible = 0

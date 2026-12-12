@@ -222,6 +222,7 @@ struct TimelineRow {
         var active = false
         var enabled = true
         var action = false
+        var checkpointTime: Date?
     }
 
     func header(in items: [TimelineItem], loading: Bool, cwd: String? = nil) -> Header? {
@@ -253,7 +254,8 @@ struct TimelineRow {
                 default: disclosure = expanded ? .expanded : .collapsed
                 }
                 return Header(title: item.stepTitle(relativeTo: cwd), icon: item.stepIcon,
-                              disclosure: disclosure, failed: item.failed, active: item.isStreaming)
+                              disclosure: disclosure, failed: item.failed, active: item.isStreaming,
+                              checkpointTime: item.raw["type"] == "checkpoint" ? item.createdAt : nil)
             case .plan:
                 return Header(title: item.stepTitle, icon: "checklist")
             case .system:
