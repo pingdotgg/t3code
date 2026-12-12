@@ -1079,9 +1079,11 @@ describe("snapshotComposerSend", () => {
     const prompt = `before ${marker} after`;
     const snapshot = snapshotComposerSend({ ...contents(prompt), files: [clip] });
     expect(snapshot.draftText).toBe(prompt);
+    const record = attachmentContextRecord({ attachment: clip, attachmentId: "uploaded-clip" });
+    expect(record).toMatchObject({ kind: "file", nativeAudio: true });
     const projected = projectComposerContextForProvider({
       text: snapshot.messageText,
-      records: [attachmentContextRecord({ attachment: clip, attachmentId: "uploaded-clip" })],
+      records: [record],
     });
     expect(projected).toContain("before [File: recording.wav; ref=file_clip] after");
     expect(projected).toContain("attachmentId: uploaded-clip");

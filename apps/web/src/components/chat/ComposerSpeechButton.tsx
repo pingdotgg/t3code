@@ -133,7 +133,6 @@ function ComposerMicButton({
                 size="icon-sm"
                 variant="ghost"
                 aria-label={recordByDefault ? gt`Record audio` : gt`Start voice input`}
-                aria-expanded={open}
                 onPointerDown={keepFocus}
                 onKeyDown={(event) => {
                   if (event.key === "ArrowDown") {

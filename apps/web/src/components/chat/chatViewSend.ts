@@ -419,7 +419,7 @@ export function restoreComposerDraft(
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
   store.addImages(draftTarget, images);
-  store.addFiles(draftTarget, snapshot.files);
+  store.addFiles(draftTarget, snapshot.files, { allowDuplicates: true });
   store.setTerminalContexts(
     draftTarget,
     withRestored(current?.terminalContexts, snapshot.terminalContexts, (context) => context.id),

@@ -1870,11 +1870,7 @@ export function useComposerSend(input: ComposerSendInput) {
                     children: m(msg("Copy message")),
                     onClick: () => {
                       if (failedFragment) {
-                        rememberCopiedComposerAttachments(
-                          environmentId,
-                          failedFiles,
-                          composerFilesSnapshot,
-                        );
+                        rememberCopiedComposerAttachments(environmentId, failedFiles);
                       }
                       // Text alone would paste chips with no attachment behind them.
                       void writeTextToClipboard(

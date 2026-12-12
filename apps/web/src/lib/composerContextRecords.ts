@@ -673,7 +673,7 @@ export function attachmentContextRecord(
         kind: "image",
         ...(attachment.source !== undefined ? { source: attachment.source } : {}),
       }
-    : { ...base, kind: "file" };
+    : { ...base, kind: "file", ...(attachment.nativeAudio ? { nativeAudio: true as const } : {}) };
 }
 
 export function buildMessageContext(input: {
