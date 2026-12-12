@@ -1,17 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type EnvironmentId,
   type GuestMessageId,
+  type GuestShareAccess,
+  guestShareAccess,
   type ScopedThreadRef,
   type ThreadGuestShare,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { msg, T, useGT, plural, part } from "gt-react";
-import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, TriangleAlertIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -24,6 +29,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DialogWindow } from "../DialogWindow";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -35,6 +41,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Radio, RadioGroup } from "../ui/radio-group";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -60,7 +67,12 @@ export function GuestShareDialogHost() {
 type CreateState =
   | { readonly status: "idle" }
   | { readonly status: "creating" }
-  | { readonly status: "created"; readonly url: string }
+  | {
+      readonly status: "created";
+      readonly url: string;
+      /** A server older than access levels made a link whose messages wait for the owner. */
+      readonly olderServer: boolean;
+    }
   | { readonly status: "failed"; readonly message: string };
 
 function GuestShareDialog({
@@ -75,6 +87,8 @@ function GuestShareDialog({
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
+  // The server asks this of a full-access link too: its guest runs the thread's agent.
+  const canGrantFull = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
@@ -86,33 +100,40 @@ function GuestShareDialog({
     },
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  const [access, setAccess] = useState<GuestShareAccess>("view");
+  const busy = state.status === "creating";
+
+  /** What a failed command reports, or null when it was interrupted and nothing is shown. */
+  const failureText = (result: AtomCommandResult<unknown, unknown>, fallback: string) => {
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+    const error = squashAtomCommandFailure(result);
+    return error instanceof Error ? error.message : fallback;
+  };
+  const showFailure = (message: string | null) =>
+    setState(message === null ? { status: "idle" } : { status: "failed", message });
+
+  const issueLink = async (environmentId: EnvironmentId, threadId: ThreadId) => {
+    setState({ status: "creating" });
+    const result = await createGuestShare({ environmentId, input: { threadId, access } });
+    if (result._tag !== "Success") return result;
+    setState({
+      status: "created",
+      url: result.value.url,
+      olderServer: result.value.share.access === undefined,
+    });
+    return null;
+  };
 
   const create = async () => {
-    setState({ status: "creating" });
-    const result = await createGuestShare({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    });
-    if (result._tag === "Success") {
-      setState({ status: "created", url: result.value.url });
-      return;
-    }
-    if (isAtomCommandInterrupted(result)) {
-      setState({ status: "idle" });
-      return;
-    }
-    const error = squashAtomCommandFailure(result);
-    setState({
-      status: "failed",
-      message: error instanceof Error ? error.message : gt`Could not create a guest link.`,
-    });
+    const failure = await issueLink(threadRef.environmentId, threadRef.threadId);
+    if (failure !== null) showFailure(failureText(failure, gt`Could not create a guest link.`));
   };
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && state.status !== "creating") onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <DialogPopup className="max-w-lg">
@@ -123,36 +144,93 @@ function GuestShareDialog({
           <DialogDescription>
             <T>
               The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
+              reasoning. Only you can change who it is shared with or stop sharing.
             </T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {state.status === "created" ? (
-            <div className="flex items-center gap-2">
-              <Input
-                readOnly
-                aria-label={gt`Guest link`}
-                value={state.url}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <Button size="sm" variant="outline" onClick={() => copyToClipboard(state.url)}>
-                {isCopied ? <CheckIcon /> : <CopyIcon />}
-                {isCopied ? gt`Copied` : gt({ context: "verb, copy the link" })`Copy`}
-              </Button>
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">
-              {activeShare !== null
-                ? gt`A new link ends the current one.`
-                : gt`The link works once and expires in 24 hours.`}
-            </p>
-          )}
-          {state.status === "failed" ? (
-            <p role="alert" className="text-destructive text-xs">
-              {state.message}
-            </p>
-          ) : null}
+          <div className="flex flex-col gap-4">
+            {state.status === "created" ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <Input
+                    readOnly
+                    aria-label={gt`Guest link`}
+                    value={state.url}
+                    onFocus={(event) => event.currentTarget.select()}
+                  />
+                  <Button size="sm" variant="outline" onClick={() => copyToClipboard(state.url)}>
+                    {isCopied ? <CheckIcon /> : <CopyIcon />}
+                    {isCopied ? gt`Copied` : gt({ context: "verb, copy the link" })`Copy`}
+                  </Button>
+                </div>
+                {state.olderServer ? (
+                  <p className="text-muted-foreground text-xs">
+                    <T>
+                      This machine runs an older T3 Code, so each message the guest sends waits for
+                      your approval.
+                    </T>
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <RadioGroup
+                  aria-label={gt`What the guest can do`}
+                  value={access}
+                  onValueChange={(value) => setAccess(value as GuestShareAccess)}
+                >
+                  <label className="flex items-start gap-2.5 text-sm">
+                    <Radio className="mt-0.5" value="view" disabled={busy} />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-medium">
+                        <T context="guest link access level">Can view</T>
+                      </span>
+                      <span className="text-muted-foreground text-xs">
+                        <T>Watches the thread live. They cannot send messages or act on it.</T>
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2.5 text-sm">
+                    <Radio className="mt-0.5" value="full" disabled={busy || !canGrantFull} />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-medium">
+                        <T context="guest link access level">Full access</T>
+                      </span>
+                      <span className="text-muted-foreground text-xs">
+                        <T>
+                          Sends messages to the agent, stops turns, and answers the agent&apos;s
+                          questions and approvals.
+                        </T>
+                      </span>
+                    </span>
+                  </label>
+                </RadioGroup>
+                {access === "full" ? (
+                  <Alert variant="warning">
+                    <TriangleAlertIcon />
+                    <AlertDescription>
+                      <T>
+                        The guest runs the agent on the thread&apos;s machine with the thread&apos;s
+                        permission mode, as you would. Share full access only with someone you trust
+                        with that machine.
+                      </T>
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+                <p className="text-muted-foreground text-sm">
+                  {activeShare !== null
+                    ? gt`A new link ends the current one.`
+                    : gt`The link works once and expires in 24 hours.`}
+                </p>
+              </>
+            )}
+            {state.status === "failed" ? (
+              <p role="alert" className="text-destructive text-xs">
+                {state.message}
+              </p>
+            ) : null}
+          </div>
         </DialogPanel>
         <DialogFooter>
           {state.status === "created" ? (
@@ -161,19 +239,10 @@ function GuestShareDialog({
             </Button>
           ) : (
             <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onClose}
-                disabled={state.status === "creating"}
-              >
+              <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>
                 <T>Cancel</T>
               </Button>
-              <Button
-                size="sm"
-                onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
-              >
+              <Button size="sm" onClick={() => void create()} disabled={!canCreate || busy}>
                 {state.status === "creating" ? gt`Creating...` : gt`Create link`}
               </Button>
             </>
@@ -226,11 +295,15 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
       </span>
     );
   }
+  const access = guestShareAccess(share);
   return (
     <span>
       {share.guestName !== null
         ? gt`${{ guestName: share.guestName }} is a guest`
         : gt`Guest link active`}
+      {access === "propose"
+        ? null
+        : ` · ${access === "full" ? gt({ context: "guest link access level" })`Full access` : gt({ context: "guest link access level" })`Can view`}`}
     </span>
   );
 }

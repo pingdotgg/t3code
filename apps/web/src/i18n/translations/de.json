@@ -9939,7 +9939,6 @@
   "ff14af278ec777a8": ["Nachricht von ", ["guestName"], " verwerfen"],
   "8f08cbfce09b2162": ["Nachricht von ", ["guestName"], " senden"],
   "1b8e5125412bfefb": "Mit Gast teilen",
-  "356ec2ce33231586": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten. Jede Nachricht, die er sendet, wartet auf dich.",
   "abd89e9eefedf11b": "Fertig",
   "18d166056c1ab6ff": "Freigabe beenden",
   "7a2d510eac9e4587": "Gastlink abgelaufen",
@@ -23503,5 +23502,15 @@
   "7800498c2a9d0972": "Nur der Besitzer kann diese Anfrage beantworten.",
   "8938d69d147dbe3f": "Ablehnen",
   "f26a0fc98ac9d7e7": "Genehmigen",
-  "2ce25cbd97c6d683": "Antworten"
+  "2ce25cbd97c6d683": "Antworten",
+  "1cd397b6675e63cb": "Was der Gast tun kann",
+  "7cabeda5bdf173f0": "Vollzugriff",
+  "e216f702052633c6": "Kann ansehen",
+  "776cfc95597953df": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgaben und der Überlegungen des Agenten. Nur du kannst ändern, mit wem er geteilt wird, oder das Teilen beenden.",
+  "db66114e7d349bd3": "Auf diesem Rechner läuft eine ältere Version von T3 Code, daher wartet jede Nachricht des Gasts auf deine Genehmigung.",
+  "b34789468aa8c22c": "Kann ansehen",
+  "2f7a70fc54b23f1b": "Verfolgt den Thread live. Der Gast kann keine Nachrichten senden und nichts darin tun.",
+  "d73021b221188fbb": "Vollzugriff",
+  "62bd46f4e242899c": "Sendet Nachrichten an den Agenten, stoppt Durchläufe und beantwortet Fragen und Genehmigungen des Agenten.",
+  "9893d8e5122260a3": "Der Gast steuert den Agenten auf dem Rechner des Threads mit dessen Berechtigungsmodus, so wie du. Gib Vollzugriff nur jemandem, dem du diesen Rechner anvertraust."
 }

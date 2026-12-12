@@ -9914,7 +9914,6 @@
   "ff14af278ec777a8": ["Ignorer le message de ", ["guestName"]],
   "8f08cbfce09b2162": ["Envoyer le message de ", ["guestName"]],
   "1b8e5125412bfefb": "Partager avec un invité",
-  "356ec2ce33231586": "L’invité voit le fil comme vous, y compris la sortie des commandes et le raisonnement de l’agent. Chaque message qu’il envoie attend votre validation.",
   "abd89e9eefedf11b": "Terminé",
   "18d166056c1ab6ff": "Arrêter le partage",
   "7a2d510eac9e4587": "Lien invité expiré",
@@ -23540,5 +23539,15 @@
   "7800498c2a9d0972": "Seul le propriétaire peut répondre à cette demande.",
   "8938d69d147dbe3f": "Refuser",
   "f26a0fc98ac9d7e7": "Approuver",
-  "2ce25cbd97c6d683": "Répondre"
+  "2ce25cbd97c6d683": "Répondre",
+  "1cd397b6675e63cb": "Ce que l'invité peut faire",
+  "7cabeda5bdf173f0": "Accès complet",
+  "e216f702052633c6": "Peut consulter",
+  "776cfc95597953df": "L'invité voit le fil comme vous, y compris la sortie des commandes et le raisonnement de l'agent. Vous seul pouvez changer avec qui il est partagé ou arrêter le partage.",
+  "db66114e7d349bd3": "Cette machine utilise une ancienne version de T3 Code : chaque message de l'invité attend donc votre approbation.",
+  "b34789468aa8c22c": "Peut consulter",
+  "2f7a70fc54b23f1b": "Suit le fil en direct. L'invité ne peut ni envoyer de messages ni agir dessus.",
+  "d73021b221188fbb": "Accès complet",
+  "62bd46f4e242899c": "Envoie des messages à l'agent, arrête les tours et répond aux questions et approbations de l'agent.",
+  "9893d8e5122260a3": "L'invité pilote l'agent sur la machine du fil avec le mode d'autorisation du fil, comme vous. Ne partagez l'accès complet qu'avec quelqu'un à qui vous confieriez cette machine."
 }

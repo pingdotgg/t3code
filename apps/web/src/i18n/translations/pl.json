@@ -10825,7 +10825,6 @@
   "ff14af278ec777a8": ["Zamknij wiadomość od ", ["guestName"]],
   "8f08cbfce09b2162": ["Wyślij wiadomość od ", ["guestName"]],
   "1b8e5125412bfefb": "Udostępnij gościowi",
-  "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wynikami poleceń i rozumowaniem agenta. Każda wiadomość od niego czeka na Ciebie.",
   "abd89e9eefedf11b": "Gotowe",
   "18d166056c1ab6ff": "Przestań udostępniać",
   "7a2d510eac9e4587": "Link gościa wygasł",
@@ -25079,5 +25078,15 @@
   "7800498c2a9d0972": "Tylko właściciel może odpowiedzieć na tę prośbę.",
   "8938d69d147dbe3f": "Odrzuć",
   "f26a0fc98ac9d7e7": "Zatwierdź",
-  "2ce25cbd97c6d683": "Odpowiedz"
+  "2ce25cbd97c6d683": "Odpowiedz",
+  "1cd397b6675e63cb": "Co może robić gość",
+  "7cabeda5bdf173f0": "Pełny dostęp",
+  "e216f702052633c6": "Może wyświetlać",
+  "776cfc95597953df": "Gość widzi wątek tak jak ty, w tym wyniki poleceń i rozumowanie agenta. Tylko ty możesz zmienić, komu go udostępniasz, lub zakończyć udostępnianie.",
+  "db66114e7d349bd3": "Na tym komputerze działa starsza wersja T3 Code, więc każda wiadomość gościa czeka na twoją akceptację.",
+  "b34789468aa8c22c": "Może wyświetlać",
+  "2f7a70fc54b23f1b": "Ogląda wątek na żywo. Nie może wysyłać wiadomości ani nic w nim robić.",
+  "d73021b221188fbb": "Pełny dostęp",
+  "62bd46f4e242899c": "Wysyła wiadomości do agenta, zatrzymuje tury i odpowiada na pytania i prośby o zatwierdzenie agenta.",
+  "9893d8e5122260a3": "Gość uruchamia agenta na komputerze wątku z trybem uprawnień wątku, tak jak ty. Udostępniaj pełny dostęp tylko osobie, której powierzyłbyś ten komputer."
 }
