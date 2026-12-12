@@ -962,6 +962,77 @@ it.effect(
     }),
 );
 
+it.effect("waitForThread returns once a start retry queued mid-wait is declined", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:wait-retry-declined");
+    const threadId = ThreadId.make("thread:thread-management:wait-retry-declined");
+    const cutRunId = RunId.make("run:thread-management:wait-retry-declined:1");
+    const runId = RunId.make("run:thread-management:wait-retry-declined:2");
+    const subscribed = yield* Deferred.make<void>();
+    const retryObserved = yield* Deferred.make<void>();
+    const declined = yield* Deferred.make<void>();
+    const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    const continuation = { id: runId, restartContinuationOfRunId: cutRunId };
+    let runs = [
+      { id: cutRunId, status: "cancelled" },
+      { ...continuation, status: "starting" },
+    ];
+    let pending = false;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadEventSequence: () => Effect.succeed(0),
+          restartContinuationPending: (run) =>
+            pending && run.id === runId
+              ? Deferred.succeed(retryObserved, undefined).pipe(Effect.as(true))
+              : Effect.succeed(false),
+          awaitRestartContinuation: () => Deferred.await(declined),
+          streamStoredEventsFrom: (input) =>
+            input?.eventType === "run.updated"
+              ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.fromQueue(events)),
+                )
+              : Stream.never,
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                ({
+                  thread: { id: threadId, projectId, deletedAt: null },
+                  runs,
+                }) as unknown as OrchestrationV2ThreadProjection,
+            ),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const fiber = yield* service
+      .waitForThread({ projectId, threadId, runId, timeoutMs: 300_000 })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(subscribed);
+    // The resumed turn fails to start and the reactor queues a retry.
+    runs = [runs[0]!, { ...continuation, status: "failed" }];
+    pending = true;
+    yield* Queue.offer(events, {
+      sequence: 1,
+      event: { threadId, type: "run.updated", payload: runs[1] },
+    } as unknown as OrchestrationV2StoredEvent);
+    yield* Deferred.await(retryObserved);
+    // Continuing after restarts is turned off before the retry runs, so it settles without an event.
+    pending = false;
+    yield* Deferred.succeed(declined, undefined);
+    // The clock never reaches the 300s deadline, so only the settled retry can end the wait.
+    const result = yield* Fiber.join(fiber);
+
+    expect(result).toMatchObject({ timedOut: false, run: { id: runId, status: "failed" } });
+  }),
+);
+
 it.effect.each([
   "live",
   "no-match",
