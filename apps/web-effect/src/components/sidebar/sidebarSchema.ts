@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   EnvironmentIdentificationMode,
   IssueState,
+  ProjectId,
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -364,6 +365,8 @@ export const SidebarModel = Schema.Struct({
   fileDrops: Schema.optional(Schema.Number),
   /** A file drag is over the thread list, which adds dropped folders as projects. */
   folderDropActive: Schema.optional(Schema.Boolean),
+  /** The project folder (`projectKey`) a dragged thread would move to if dropped now. */
+  threadMoveOver: Schema.optional(Schema.NullOr(Schema.String)),
   guestShare: Schema.NullOr(
     Schema.Struct({
       thread: ScopedThreadRef,
@@ -522,6 +525,9 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   },
   /** A drag left a row; `row` is the `threadKey` or heading id it left. */
   LeftDropRow: { row: Schema.String },
+  DraggedOverProjectFolder: { project: ScopedProjectRef },
+  LeftProjectFolder: { project: ScopedProjectRef },
+  DroppedOnProjectFolder: { project: ScopedProjectRef, dragged: ScopedThreadRef },
   DroppedOnThread: {
     thread: ScopedThreadRef,
     dragged: ScopedThreadRef,
@@ -673,8 +679,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedForkThread: { thread: ScopedThreadRef },
   RequestedCreateThreadOnBranch: { project: ScopedProjectRef, branch: Schema.String },
   RequestedOpenProjectSettings: { project: ScopedProjectRef },
-  /** "Move to project…": App's dialog for the thread. */
-  RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
+  /** "Move to project…": App's dialog for the thread, with `projectId` chosen after a folder drop. */
+  RequestedMoveThreadWorkspace: { thread: ScopedThreadRef, projectId: Schema.optional(ProjectId) },
   /** "Continue on another machine…": App's handoff dialog for the thread. */
   RequestedThreadHandoff: { thread: ScopedThreadRef },
   /** "Pop out into window", or with `open` false "Return to main window". */

@@ -1152,7 +1152,7 @@ export const AppNoDeps = Html.component({
       RequestedForkThread: ($, { thread }) => $.run(ForkThread.make({ thread })),
       RequestedTogglePinThread: ($, { thread, pinned }) =>
         $.run(RunThreadAction.make({ thread, action: pinned ? "pin" : "unpin" })),
-      RequestedThreadWorkspace: ($, { thread, mode }) =>
+      RequestedThreadWorkspace: ($, { thread, mode, projectId }) =>
         mode === "directory" || mode === "project-directory"
           ? $.evolve({
               commandPaletteOpen: true,
@@ -1161,7 +1161,10 @@ export const AppNoDeps = Html.component({
               commandPaletteWorkspaceFolder: { thread, mode },
               commandPaletteQuery: null,
             })
-          : $.evolve({ threadWorkspaceDialog: { thread, mode } }),
+          : $.evolve({
+              threadWorkspaceDialog:
+                projectId === undefined ? { thread, mode } : { thread, mode, projectId },
+            }),
       ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
       RequestedThreadHandoff: ($, { thread }) => $.evolve({ threadHandoffDialog: thread }),
       RequestedThreadPopout: ($, { thread, open }) => {

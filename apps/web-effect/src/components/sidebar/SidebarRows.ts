@@ -1905,15 +1905,37 @@ const FOLDER_DOT_LABEL = {
   working: msg({ context: "project folder status, read after its name" })`, working`,
 } as const;
 
-export function FolderHeader(h: H, m: M, folder: FolderPage) {
+export function FolderHeader(
+  h: H,
+  m: M,
+  folder: FolderPage,
+  /** A dragged thread would move here (`movable`) and is over the folder now (`moveOver`). */
+  move: { readonly movable: boolean; readonly moveOver: boolean },
+) {
   const { project, collapsed, hidden } = folder;
   const count = folder.threads.length;
   const dot = hidden.length > 0 ? resolveFolderDot(hidden) : null;
+  const button = PlainButton(h, {
+    onPress: SidebarMessage.ToggledProjectFolder({ project: project.ref }),
+  });
+  // apps/web: a lone thread dropped on another project's folder opens "Move to project…".
+  const target = move.movable
+    ? button
+        .dropTarget({ accepts: [THREAD_DRAG_TYPE], dropEffect: "move" })
+        .on("dragover", () => SidebarMessage.DraggedOverProjectFolder({ project: project.ref }))
+        .on("dragleave", () => SidebarMessage.LeftProjectFolder({ project: project.ref }))
+        .on("drop", ({ data }) => {
+          const dragged = threadOfDomKey(data[THREAD_DRAG_TYPE]);
+          return dragged
+            ? SidebarMessage.DroppedOnProjectFolder({ project: project.ref, dragged })
+            : undefined;
+        })
+    : button;
   return h.li
     .key(`folder:${projectKey(project.ref)}`)
     .class("group/project-folder relative mt-2 list-none first:mt-0")
     .children(
-      PlainButton(h, { onPress: SidebarMessage.ToggledProjectFolder({ project: project.ref }) })
+      target
         .ref(TreeButtonRef.at(folderRowId(project.ref)))
         .attr("data-sidebar-row", folderRowId(project.ref))
         .attr("aria-expanded", collapsed ? "false" : "true")
@@ -1926,6 +1948,7 @@ export function FolderHeader(h: H, m: M, folder: FolderPage) {
         )
         .class(
           "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          move.moveOver && "bg-sidebar-row-hover ring-1 ring-inset ring-primary/70",
         )
         .children(
           ProjectBadge(h, project),

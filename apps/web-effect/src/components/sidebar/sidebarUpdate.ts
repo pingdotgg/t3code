@@ -434,6 +434,65 @@ export const ctxFor = (
 ) => ctxOf($.props, $.model, $);
 
 /** A thread in the scratch project that has its own folder can become a project. */
+/**
+ * apps/web's folder drop: the project a lone dragged thread moves to when dropped on a folder, as
+ * "Move to project…" allows it; null when the folder is its own or the move can't start.
+ */
+export function folderMoveProject(
+  model: Pick<SidebarModel, "dragging" | "workspaceMoveEnvironments">,
+  derived: SidebarDerived,
+  folder: SidebarProject,
+): ProjectId | null {
+  const thread = model.dragging === null ? undefined : threadOf(derived, model.dragging.thread);
+  if (
+    thread === undefined ||
+    thread.handoffActive === true ||
+    isThreadActiveStatus(thread.status) ||
+    !model.workspaceMoveEnvironments.includes(thread.ref.environmentId) ||
+    folder.archived === true ||
+    folder.ref.environmentId !== thread.ref.environmentId ||
+    folder.id === thread.projectId ||
+    sameProjectRef(folder.ref, thread.groupProject)
+  ) {
+    return null;
+  }
+  return folder.id;
+}
+
+export const draggedOverProjectFolder = (project: ScopedProjectRef) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const folder = projectOf(ctx.derived, project);
+    const over =
+      folder !== undefined && folderMoveProject($.model, ctx.derived, folder) !== null
+        ? projectKey(project)
+        : null;
+    return ($.model.threadMoveOver ?? null) === over ? $ : $.evolve({ threadMoveOver: over });
+  });
+
+export const leftProjectFolder = (project: ScopedProjectRef) =>
+  SidebarDef.update(($) =>
+    $.model.threadMoveOver === projectKey(project) ? $.evolve({ threadMoveOver: null }) : $,
+  );
+
+export const droppedOnProjectFolder = (project: ScopedProjectRef, dragged: ScopedThreadRef) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const folder = projectOf(ctx.derived, project);
+    const projectId =
+      folder === undefined
+        ? null
+        : folderMoveProject(
+            { ...$.model, dragging: { thread: dragged, section: "active" } },
+            ctx.derived,
+            folder,
+          );
+    const cleared = $.evolve({ dragging: null, threadMoveOver: null });
+    return projectId === null
+      ? cleared
+      : cleared.emit(SidebarEvents.RequestedMoveThreadWorkspace({ thread: dragged, projectId }));
+  });
+
 export function canTurnIntoProject(ctx: Ctx, thread: SidebarThread): boolean {
   const root = ctx.model.environment.scratchWorkspaceRoot;
   if (!ctx.model.environment.canTurnIntoProject || !thread.worktreePath || root === null) {

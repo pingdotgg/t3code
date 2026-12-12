@@ -218,6 +218,8 @@ export const ThreadWorkspaceDialogProps = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   projectId: Schema.NullOr(ProjectId),
   worktreePath: Schema.NullOr(Schema.String),
+  /** The destination chosen before the dialog opened, as by a drop on a project folder. */
+  preselected: Schema.optional(ProjectId),
 });
 export type ThreadWorkspaceDialogProps = typeof ThreadWorkspaceDialogProps.Type;
 
@@ -288,7 +290,13 @@ function targetOf(
 
 /** apps/web ThreadWorkspaceDialog: Move to project… and Continue without project. */
 export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
-  init: () => ({ selection: null, search: "", pending: false, error: null, scratchRoot: null }),
+  init: ({ props }) => ({
+    selection: props.preselected ?? null,
+    search: "",
+    pending: false,
+    error: null,
+    scratchRoot: null,
+  }),
   update: {
     Selected: ($, { value }) => $.evolve({ selection: value }),
     ChangedSearch: ($, { value }) => $.evolve({ search: value }),

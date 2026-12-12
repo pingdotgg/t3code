@@ -916,6 +916,7 @@ export function AppView(
                     return AppMessage.RequestedThreadWorkspace({
                       thread: event.thread,
                       mode: "project",
+                      ...(event.projectId === undefined ? {} : { projectId: event.projectId }),
                     });
                   case "RequestedThreadHandoff":
                     return AppMessage.RequestedThreadHandoff({ thread: event.thread });
@@ -1819,6 +1820,7 @@ function threadWorkspaceDialog(h: Html.H<AppMessage>, model: AppState) {
       projects: model.projects.filter((project) => project.environmentId === thread.environmentId),
       projectId: shell?.projectId ?? null,
       worktreePath: shell?.worktreePath ?? null,
+      ...(request.projectId === undefined ? {} : { preselected: request.projectId }),
     },
     onEmit: () => AppMessage.ClosedThreadWorkspaceDialog(),
   });

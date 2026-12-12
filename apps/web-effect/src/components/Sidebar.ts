@@ -190,8 +190,11 @@ import {
   DiscardDraft,
   RestoreDrafts,
   restoredDrafts,
+  draggedOverProjectFolder,
+  droppedOnProjectFolder,
   droppedOnSection,
   droppedOnThread,
+  folderMoveProject,
   LoadOlderSettled,
   menuItemsFor,
   openThreadMenu,
@@ -242,6 +245,7 @@ import {
   draggedOverThread,
   draggedOverGroupHeading,
   leftDropRow,
+  leftProjectFolder,
   listedGroups,
   unsentDraftProjectKey,
   messageSearchFailed,
@@ -1195,7 +1199,7 @@ export const SidebarNoDeps = SidebarDef.make({
     ReleasedJumpModifier: ($) => ($.model.jumpHints ? $.evolve({ jumpHints: false }) : $.model),
     StartedThreadDrag: ($, { thread, section }) =>
       $.evolve({ dragging: { thread, section }, menu: null }),
-    EndedThreadDrag: ($) => $.evolve({ dragging: null, dropSlot: null }),
+    EndedThreadDrag: ($) => $.evolve({ dragging: null, dropSlot: null, threadMoveOver: null }),
     StartedGroupDrag: ($, { groupId, section }) =>
       $.evolve({ draggingGroup: { groupId, section }, menu: null }),
     EndedGroupDrag: ($) => $.evolve({ draggingGroup: null, dropSlot: null }),
@@ -1203,6 +1207,10 @@ export const SidebarNoDeps = SidebarDef.make({
     DraggedOverGroupHeading: ($, { groupId, section }) =>
       $.combine(draggedOverGroupHeading(groupId, section)),
     LeftDropRow: ($, { row }) => $.combine(leftDropRow(row)),
+    DraggedOverProjectFolder: ($, { project }) => $.combine(draggedOverProjectFolder(project)),
+    LeftProjectFolder: ($, { project }) => $.combine(leftProjectFolder(project)),
+    DroppedOnProjectFolder: ($, { project, dragged }) =>
+      $.combine(droppedOnProjectFolder(project, dragged)),
     DroppedOnThread: ($, input) => $.combine(droppedOnThread(input)),
     DroppedOnSection: ($, { section, dragged }) => $.combine(droppedOnSection(section, dragged)),
     ResizedSidebar: ($, { width }) =>
@@ -1911,7 +1919,10 @@ export const SidebarNoDeps = SidebarDef.make({
                       ),
               )
             : derived.folders.flatMap((folder) => [
-                FolderHeader(h, m, folder),
+                FolderHeader(h, m, folder, {
+                  movable: folderMoveProject(model, derived, folder.project) !== null,
+                  moveOver: model.threadMoveOver === projectKey(folder.project.ref),
+                }),
                 ...folder.shown.map((thread) =>
                   SlimRow(h, rows, thread, "active", jumpOf(thread.ref)),
                 ),

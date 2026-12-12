@@ -237,6 +237,31 @@ describe("Sidebar", () => {
       ),
   );
 
+  it("a thread dropped on another project's folder opens Move to project with it chosen, as apps/web (#53170)", () => {
+    const moving = { ...first!, projectId: ProjectId.make("proj-1") };
+    const effect = projects[1]!;
+    const s = story({
+      ...props,
+      projectFolders: true,
+      threads: [moving, { ...second!, projectId: effect.id, groupProject: effect.ref }],
+    })
+      .send(
+        SidebarMessage.ChangedWorkspaceMoveEnvironments({ environmentIds: [memoryEnvironmentId] }),
+      )
+      .send(SidebarMessage.StartedThreadDrag({ thread: moving.ref, section: "active" }));
+    // Its own folder takes no drop.
+    s.send(SidebarMessage.DraggedOverProjectFolder({ project: projects[0]!.ref }));
+    assert.isNull(s.model.threadMoveOver ?? null);
+    s.send(SidebarMessage.DraggedOverProjectFolder({ project: effect.ref }));
+    assert.strictEqual(s.model.threadMoveOver, projectKey(effect.ref));
+    s.send(
+      SidebarMessage.DroppedOnProjectFolder({ project: effect.ref, dragged: moving.ref }),
+    ).emitted(
+      SidebarEvents.RequestedMoveThreadWorkspace({ thread: moving.ref, projectId: effect.id }),
+    );
+    assert.isNull(s.model.dragging);
+  });
+
   it("opens the thread on its running terminal from the row's terminal badge", () => {
     story()
       .send(SidebarMessage.PressedTerminalBadge({ thread: second!.ref, terminalId: "term-2" }))

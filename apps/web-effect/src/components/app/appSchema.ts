@@ -139,7 +139,11 @@ export const AppModel = Schema.Struct({
   ),
   /** apps/web's ThreadWorkspaceDialog: Move to project… or Continue without project. */
   threadWorkspaceDialog: Schema.NullOr(
-    Schema.Struct({ thread: ScopedThreadRef, mode: Schema.Literals(["project", "scratch"]) }),
+    Schema.Struct({
+      thread: ScopedThreadRef,
+      mode: Schema.Literals(["project", "scratch"]),
+      projectId: Schema.optional(ProjectId),
+    }),
   ),
   /** apps/web's ThreadHandoffDialog: the thread "Continue on another machine" is open for. */
   threadHandoffDialog: Schema.NullOr(ScopedThreadRef),
@@ -267,6 +271,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedThreadWorkspace: {
     thread: ScopedThreadRef,
     mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
+    /** Chosen in the dialog already, as a thread dropped on a project folder. */
+    projectId: Schema.optional(ProjectId),
   },
   ClosedThreadWorkspaceDialog: {},
   /** apps/web openThreadHandoffDialog. */
