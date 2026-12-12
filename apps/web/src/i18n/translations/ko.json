@@ -20828,6 +20828,24 @@
     ],
     " 업데이트됨"
   ],
+  "44f4b38d4af447bd": [
+    [
+      "machines",
+      "plural",
+      {
+        "other": ["머신 ", ["machines"], "대"]
+      }
+    ],
+    "에서 ",
+    [
+      "providers",
+      "plural",
+      {
+        "other": ["제공자 ", ["providers"], "개"]
+      }
+    ],
+    " 업데이트"
+  ],
   "e1d8d85e5aa14824": [
     [
       "providers",

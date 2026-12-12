@@ -20985,6 +20985,24 @@
     ],
     "を更新しました"
   ],
+  "44f4b38d4af447bd": [
+    [
+      "machines",
+      "plural",
+      {
+        "other": [["machines"], " 台のマシン"]
+      }
+    ],
+    "で",
+    [
+      "providers",
+      "plural",
+      {
+        "other": [["providers"], " 個のプロバイダー"]
+      }
+    ],
+    "を更新"
+  ],
   "e1d8d85e5aa14824": [
     [
       "providers",
