@@ -79,10 +79,12 @@ export function FoldedSettingsSection({
                 open && "rotate-90",
               )}
             />
-            <span className="shrink-0 text-sm font-medium">{title}</span>
-            {summary ? (
-              <span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span>
-            ) : null}
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="shrink-0 text-sm font-medium">{title}</span>
+              {summary ? (
+                <span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span>
+              ) : null}
+            </span>
           </CollapsibleTrigger>
           {control ? (
             <div className="ms-auto flex max-w-full items-center py-1.5">{control}</div>
