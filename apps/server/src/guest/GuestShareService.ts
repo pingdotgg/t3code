@@ -4,6 +4,7 @@ import {
   CommandId,
   GUEST_SHARE_TTL_MS,
   GuestMessageId,
+  type GuestRespondRequest,
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
@@ -152,7 +153,10 @@ const SessionClaims = Schema.Struct({
 type SessionClaims = typeof SessionClaims.Type;
 const decodeSessionClaims = Schema.decodeUnknownOption(Schema.fromJsonString(SessionClaims));
 
+const GUEST_APPROVAL_DECISIONS = ["accept", "decline"] as const;
+
 const inactive = new GuestShareAccessError({ reason: "inactive" });
+const unavailable = new GuestShareAccessError({ reason: "unavailable" });
 
 export class GuestShareService extends Context.Service<
   GuestShareService,
@@ -179,6 +183,11 @@ export class GuestShareService extends Context.Service<
     readonly stop: (
       session: string,
       request: GuestStopRequest,
+    ) => Effect.Effect<void, GuestShareAccessError>;
+    /** A full-access guest's answer to an approval or question the owner could answer. */
+    readonly respond: (
+      session: string,
+      request: GuestRespondRequest,
     ) => Effect.Effect<void, GuestShareAccessError>;
     readonly stream: (
       session: string,
@@ -605,6 +614,69 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const notAllowed = new GuestShareAccessError({ reason: "not_allowed" });
+
+  const respond = Effect.fn("GuestShareService.respond")(function* (
+    session: string,
+    request: GuestRespondRequest,
+  ) {
+    const { thread, share } = yield* authorizeFull(session, request.shareId);
+    const { runtimeRequests } = yield* orchestrator
+      .getThreadRecords(thread.id, ["runtimeRequests"], { runtimeRequestStatuses: ["pending"] })
+      .pipe(Effect.mapError(() => unavailable));
+    const pending = runtimeRequests.find(
+      (candidate) => candidate.id === request.requestId && candidate.status === "pending",
+    );
+    if (pending === undefined) return yield* unavailable;
+    if (pending.kind === "user_input") {
+      if (request.answers === undefined || request.decision !== undefined) return yield* notAllowed;
+    } else {
+      if (
+        pending.kind === "auth_refresh" ||
+        pending.kind === "dynamic_tool_call" ||
+        request.decision === undefined ||
+        request.answers !== undefined
+      ) {
+        return yield* notAllowed;
+      }
+      // Raising the thread's access or running a repository's push hooks is the owner's call, and
+      // so is an approval whose provider offers no plain approve and decline. An approval whose
+      // card cannot be read is treated as one of those.
+      const { turnItems } = yield* orchestrator
+        .getThreadRecords(thread.id, ["turnItems"], {
+          turnItemTypes: ["approval_request"],
+          turnItemNodeIds: [pending.nodeId],
+          messageRoles: [],
+        })
+        .pipe(Effect.mapError(() => unavailable));
+      const item = turnItems.findLast(
+        (candidate) => candidate.type === "approval_request" && candidate.requestId === pending.id,
+      );
+      if (
+        item?.type !== "approval_request" ||
+        item.fullAccessOverride !== undefined ||
+        item.pushHooks !== undefined ||
+        (item.options !== undefined &&
+          !GUEST_APPROVAL_DECISIONS.every((decision) =>
+            item.options?.some((option) => option.decision === decision),
+          ))
+      ) {
+        return yield* notAllowed;
+      }
+    }
+    yield* dispatchGuestCommand({
+      type: "runtime-request.respond",
+      commandId: yield* commandId("respond"),
+      threadId: thread.id,
+      requestId: pending.id,
+      ...(request.decision === undefined ? {} : { decision: request.decision }),
+      ...(request.answers === undefined ? {} : { answers: request.answers }),
+      createdBy: "user",
+      creationSource: "web",
+      guestActor: { shareId: share.id },
+    });
+  });
+
   const endsShareFor = (shareId: GuestShareId) => (event: OrchestrationV2DomainEvent) => {
     if (event.type === "thread.archived" || event.type === "thread.deleted") return true;
     const updated = threadOf(event);
@@ -783,8 +855,6 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const unavailable = new GuestShareAccessError({ reason: "unavailable" });
-
   /** An item of the shared thread, read after the session check. */
   const threadItem = Effect.fn("GuestShareService.threadItem")(function* (
     session: string,
@@ -939,6 +1009,7 @@ const make = Effect.gen(function* () {
     check,
     submit,
     stop,
+    respond,
     stream,
     render,
     item,

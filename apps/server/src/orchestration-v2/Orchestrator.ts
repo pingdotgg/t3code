@@ -479,10 +479,17 @@ type GuestActed<Type extends OrchestrationV2Command["type"], Actor> = Extract<
 export type DispatchCommand =
   | Exclude<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.stop" | "message.dispatch" }
+      {
+        readonly type:
+          | "run.interrupt"
+          | "thread.stop"
+          | "runtime-request.respond"
+          | "message.dispatch";
+      }
     >
   | RunInterruptCommand
   | GuestActed<"thread.stop", GuestActor>
+  | GuestActed<"runtime-request.respond", GuestActor>
   | GuestActed<"message.dispatch", GuestMessageActor>;
 
 export interface OrchestratorV2DispatchResult {
@@ -18227,6 +18234,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchPreparedRunRetry(command, events);
         break;
       case "runtime-request.respond":
+        if (command.guestActor !== undefined) {
+          yield* requireLiveFullGuestShare(command, command.guestActor);
+        }
         yield* dispatchRuntimeRequestRespond(command, events, effects);
         break;
       case "thread.user-input.dismiss":

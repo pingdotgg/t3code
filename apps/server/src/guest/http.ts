@@ -11,6 +11,8 @@ import {
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   GUEST_SHARE_TTL_MS,
   GuestRedeemRequest,
+  GuestRespondRequest,
+  GUEST_RESPOND_ROUTE,
   GUEST_STOP_ROUTE,
   GuestStopRequest,
   GuestStreamEvent,
@@ -47,6 +49,7 @@ const FILE_HEADERS = {
 const decodeRedeem = Schema.decodeUnknownEffect(GuestRedeemRequest);
 const decodeSubmit = Schema.decodeUnknownEffect(GuestSubmitRequest);
 const decodeStop = Schema.decodeUnknownEffect(GuestStopRequest);
+const decodeRespond = Schema.decodeUnknownEffect(GuestRespondRequest);
 // The owner's thread types hold DateTime values; the JSON codec writes them as strings.
 const encodeStreamEvent = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)),
@@ -232,6 +235,12 @@ const stopRoute = guestActionRoute(GUEST_STOP_ROUTE, decodeStop, (guestShares, s
   guestShares.stop(session, body),
 );
 
+const respondRoute = guestActionRoute(
+  GUEST_RESPOND_ROUTE,
+  decodeRespond,
+  (guestShares, session, body) => guestShares.respond(session, body),
+);
+
 const streamRoute = HttpRouter.add(
   "GET",
   `${GUEST_ROUTE_PREFIX}/stream`,
@@ -398,6 +407,7 @@ export const layer = Layer.mergeAll(
   sessionRoute,
   submitRoute,
   stopRoute,
+  respondRoute,
   streamRoute,
   renderRoute,
   itemRoute,
