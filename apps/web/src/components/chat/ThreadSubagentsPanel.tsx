@@ -10,7 +10,6 @@ import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
-  subagentDetailPreview,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -89,6 +88,7 @@ import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 import {
   resolvePanelSubagentStopTarget,
   toSubagentElapsedInput,
+  subagentRowPreview,
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
 
@@ -127,16 +127,6 @@ const PanelCtx = createContext<PanelCtxValue | null>(null);
 function nonEmptyTitle(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : null;
-}
-
-function formatCompactPreview(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = raw
-    .replace(/^Requested model [^;\n]+;\s*the provider reported running [^.\n]+\.\s*/i, "")
-    .replace(/\[([^\]]+)\]\([^)\s]*(?:\)|$)/g, "$1")
-    .replace(/[*`#]+/g, "")
-    .trim();
-  return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
 }
 
 function focusOpenedPanelThread(parentRef: ScopedThreadRef, childThreadId: ThreadId) {
@@ -366,7 +356,7 @@ function RemoteSubagentRow(props: {
   const provider = ctx.providersByEnvironment
     .get(remoteChild.environmentId)
     ?.find((entry) => entry.instanceId === subagent.providerInstanceId);
-  const preview = formatCompactPreview(subagentDetailPreview(subagent));
+  const preview = subagentRowPreview(subagent);
 
   return (
     <li className="list-none">
@@ -487,12 +477,11 @@ function SubagentRowItem(props: {
       : attentionKind === "user_input"
         ? gt`Needs input`
         : null;
-  const preview = formatCompactPreview(
-    (subagent ? subagentDetailPreview(subagent) : null) ??
-      (childShell?.latestVisibleMessage?.role === "assistant"
-        ? childShell.latestVisibleMessage.text
-        : null),
-  );
+  const preview =
+    (subagent ? subagentRowPreview(subagent) : null) ??
+    (childShell?.latestVisibleMessage?.role === "assistant"
+      ? subagentCardDetail(childShell.latestVisibleMessage.text)
+      : null);
   const timing = toSubagentElapsedInput(row);
   const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
   const stopTarget = resolvePanelSubagentStopTarget({
