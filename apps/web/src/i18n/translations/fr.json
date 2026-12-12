@@ -23414,6 +23414,10 @@
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
   "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "291741e84bb0c0fd": "Redimensionner les images jointes",
+  "0385e3e3daecde0e": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils. Enregistré sur cet appareil.",
+  "1665f300c7036112": "Réinitialiser le redimensionnement des images jointes par défaut",
+  "299583213d216715": "redimensionner réduire 2000px original pleine résolution photo capture envoi éditeur",
   "ade31d8f3cd4a6ba": [
     "Copier le lien ",
     [
