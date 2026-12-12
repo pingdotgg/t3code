@@ -474,6 +474,8 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
+        /** A remote from `resolvePushRemoteChoices`, used only when Git config names none. */
+        readonly chosenRemoteName?: string | undefined;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
@@ -481,8 +483,27 @@ export class GitVcsDriver extends Context.Service<
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
     readonly resolvePushTarget: (
       cwd: string,
-      current: { readonly branch: string; readonly hasUpstream: boolean },
+      current: {
+        readonly branch: string;
+        readonly hasUpstream: boolean;
+        readonly chosenRemoteName?: string | undefined;
+      },
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
+    /**
+     * The remotes to ask between before publishing a branch: null unless there are several, none
+     * is `origin`, and `remote.pushDefault` is unset. `currentRemoteName` is where `branch`
+     * already pushes, or null when a push would need the choice.
+     */
+    readonly resolvePushRemoteChoices: (
+      cwd: string,
+      current: { readonly branch: string; readonly hasUpstream: boolean },
+    ) => Effect.Effect<
+      {
+        readonly remoteNames: ReadonlyArray<string>;
+        readonly currentRemoteName: string | null;
+      } | null,
+      GitCommandError
+    >;
     readonly readRangeContext: (
       cwd: string,
       baseRef: string,

@@ -9910,6 +9910,65 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.each([
+      { branch: "a new branch", startPoint: [] },
+      { branch: "a branch tracking upstream/main", startPoint: ["--track", "upstream/main"] },
+    ])("pushes $branch only to a chosen remote when several have no origin", ({ startPoint }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const upstreamRemote = yield* makeTmpDir("git-upstream-remote-");
+        const forkRemote = yield* makeTmpDir("git-fork-remote-");
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(upstreamRemote, ["init", "--bare"]);
+        yield* git(forkRemote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "upstream", upstreamRemote]);
+        yield* git(cwd, ["remote", "add", "fork", forkRemote]);
+        yield* git(cwd, ["push", "upstream", "main"]);
+        yield* git(cwd, ["checkout", "-b", "topic", ...startPoint]);
+        yield* writeTextFile(cwd, "topic.txt", "topic\n");
+        yield* git(cwd, ["add", "-A"]);
+        yield* driver.commit(cwd, "Add topic", "");
+        const current = { branch: "topic", hasUpstream: startPoint.length > 0 };
+        const pushedTo = Effect.fn(function* () {
+          const pushed: string[] = [];
+          for (const [name, remote] of [
+            ["upstream", upstreamRemote],
+            ["fork", forkRemote],
+          ] as const) {
+            if (yield* git(remote, ["--git-dir=.", "for-each-ref", "refs/heads/topic"])) {
+              pushed.push(name);
+            }
+          }
+          return pushed;
+        });
+
+        assert.deepEqual(yield* driver.resolvePushRemoteChoices(cwd, current), {
+          remoteNames: ["fork", "upstream"],
+          currentRemoteName: null,
+        });
+        const unchosen = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
+        assert.include(unchosen.detail, "won't guess");
+        const notARemote = yield* driver
+          .pushCurrentBranch(cwd, null, { chosenRemoteName: forkRemote })
+          .pipe(Effect.flip);
+        assert.include(notARemote.detail, "is not a remote");
+        assert.deepEqual(yield* pushedTo(), []);
+
+        const pushed = yield* driver.pushCurrentBranch(cwd, null, { chosenRemoteName: "fork" });
+
+        assert.equal(pushed.upstreamBranch, "fork/topic");
+        assert.deepEqual(yield* pushedTo(), ["fork"]);
+        assert.deepEqual(
+          yield* driver.resolvePushRemoteChoices(cwd, { branch: "topic", hasUpstream: true }),
+          { remoteNames: ["fork", "upstream"], currentRemoteName: "fork" },
+        );
+        yield* git(cwd, ["config", "remote.pushDefault", "upstream"]);
+        assert.equal(yield* driver.resolvePushRemoteChoices(cwd, current), null);
+      }),
+    );
+
     it.effect.each(["branch.topic.pushRemote"] as const)(
       "pushes a branch tracking its upstream head to the %s remote",
       (configKey) =>
