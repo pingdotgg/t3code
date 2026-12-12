@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProjectId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 
 import {
@@ -158,11 +160,9 @@ describe("collectBulkProviderUpdateCandidates", () => {
   const claude = provider({ driver: driver("claudeAgent") });
   const codex = provider({ driver: driver("codex") });
   const cursor = provider({ driver: driver("cursor") });
-  type Settings = Parameters<typeof collectBulkProviderUpdateCandidates>[1];
-  const ids = (settings: Partial<Settings>) =>
+  const ids = (settings: Partial<ServerSettings>) =>
     collectBulkProviderUpdateCandidates([claude, codex, cursor], {
-      providerInstances: {},
-      projectSettingsOverrides: {},
+      ...DEFAULT_SERVER_SETTINGS,
       ...settings,
     }).map((candidate) => candidate.instanceId);
 
@@ -205,7 +205,36 @@ describe("collectBulkProviderUpdateCandidates", () => {
     ).toEqual([claude.instanceId, cursor.instanceId]);
   });
 
-  it("keeps every default instance of a server that records no setup", () => {
-    expect(ids({})).toEqual([claude.instanceId, codex.instanceId, cursor.instanceId]);
+  it("includes a default instance chosen for a task, which runs no chat session", () => {
+    const model = (instanceId: ProviderInstanceId) => ({ instanceId, model: "any" });
+    expect(
+      ids({
+        setUpProviderInstances: [],
+        sourceControlWriterModelSelection: model(claude.instanceId),
+      }),
+    ).toEqual([claude.instanceId, cursor.instanceId]);
+    expect(
+      ids({
+        setUpProviderInstances: [],
+        projectSettingsOverrides: {
+          ["project-a" as ProjectId]: { textGenerationModelSelection: model(claude.instanceId) },
+        },
+      }),
+    ).toEqual([claude.instanceId, cursor.instanceId]);
+    // The built-in title model is Codex for everyone, chosen or not.
+    expect(DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.instanceId).toBe(codex.instanceId);
+    expect(
+      ids({
+        setUpProviderInstances: [],
+        textGenerationModelSelection: model(claude.instanceId),
+      }),
+    ).toEqual([cursor.instanceId]);
+  });
+
+  it("judges a server that records no setup on its settings alone", () => {
+    expect(ids({})).toEqual([cursor.instanceId]);
+    expect(
+      ids({ providerInstances: { [codex.instanceId]: { driver: codex.driver, enabled: true } } }),
+    ).toEqual([codex.instanceId, cursor.instanceId]);
   });
 });

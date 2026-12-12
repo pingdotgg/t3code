@@ -1539,7 +1539,7 @@ export const ServerSettings = Schema.Struct({
   /**
    * Instances the user signed in to or ran in T3 Code, recorded by the server and kept apart from
    * `providerInstances` so resetting an instance stays a reset. Absent from a server that predates
-   * the record, which says nothing about its instances.
+   * the record.
    */
   setUpProviderInstances: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   /** Rename old default provider names once so users can choose them again. */
@@ -2013,28 +2013,52 @@ const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new S
 export const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
   DEFAULT_ENABLED_DEFAULT_INSTANCES.has(instanceId);
 
+// The machine's `textGenerationModelSelection` is left out: it defaults to Codex and the server
+// swaps in another instance when that one is off, so its value is not a choice the user made.
+const MACHINE_MODEL_ASSIGNMENT_KEYS = [
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+  "speechPostProcessingModelSelection",
+] as const satisfies ReadonlyArray<keyof ServerSettings>;
+
+const PROJECT_MODEL_ASSIGNMENT_KEYS = [
+  "defaultModelSelection",
+  "textGenerationModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+] as const satisfies ReadonlyArray<keyof ProjectSettingsOverrides>;
+
+type ProviderInstanceSetUpSettings = Pick<
+  ServerSettings,
+  | "providerInstances"
+  | "projectSettingsOverrides"
+  | "setUpProviderInstances"
+  | (typeof MACHINE_MODEL_ASSIGNMENT_KEYS)[number]
+>;
+
 /**
  * Whether the user set the instance up in T3 Code. A Claude or Codex default that is only on by
  * default is not, and neither is one whose entry holds just a usage access answer: its CLI may be
- * one the user runs outside T3 Code.
+ * one the user runs outside T3 Code. A server that keeps no `setUpProviderInstances` is judged on
+ * what its settings say alone.
  */
 export const isProviderInstanceSetUp = (
-  settings: Pick<
-    ServerSettings,
-    "providerInstances" | "projectSettingsOverrides" | "setUpProviderInstances"
-  >,
+  settings: ProviderInstanceSetUpSettings,
   instanceId: ProviderInstanceId,
 ): boolean => {
   if (!isUnconfiguredDefaultInstanceEnabled(instanceId)) return true;
-  // A server that keeps no record cannot tell, so its instances stay as they were.
-  if (settings.setUpProviderInstances === undefined) return true;
-  if (settings.setUpProviderInstances.includes(instanceId)) return true;
-  if (
-    Object.values(settings.projectSettingsOverrides).some(
-      (overrides) => overrides?.providerInstances?.[instanceId]?.enabled === true,
-    )
-  ) {
+  if (settings.setUpProviderInstances?.includes(instanceId) === true) return true;
+  if (MACHINE_MODEL_ASSIGNMENT_KEYS.some((key) => settings[key]?.instanceId === instanceId)) {
     return true;
+  }
+  for (const overrides of Object.values(settings.projectSettingsOverrides)) {
+    if (overrides === undefined) continue;
+    if (overrides.providerInstances?.[instanceId]?.enabled === true) return true;
+    if (PROJECT_MODEL_ASSIGNMENT_KEYS.some((key) => overrides[key]?.instanceId === instanceId)) {
+      return true;
+    }
   }
   if (!Object.hasOwn(settings.providerInstances, instanceId)) return false;
   const {

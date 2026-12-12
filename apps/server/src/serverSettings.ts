@@ -257,7 +257,6 @@ function withoutUnknownSecretProviderConfigs(
   ) as ServerSettings["secretProviders"];
 }
 
-// Always leaves the list present: clients read an absent one as a server that keeps no record.
 const withProviderInstancesSetUp = (
   settings: ServerSettings,
   instanceIds: ReadonlyArray<ProviderInstanceId>,
@@ -1756,7 +1755,6 @@ const make = Effect.gen(function* () {
   );
 
   // Sessions opened before the record existed count: imported transcripts never open one.
-  // A failed read leaves the list absent, which clients read as no record.
   const recordInstancesWithSessions = sql<{ readonly instanceId: string }>`
     SELECT DISTINCT provider_instance_id AS "instanceId"
     FROM orchestration_v2_projection_provider_sessions

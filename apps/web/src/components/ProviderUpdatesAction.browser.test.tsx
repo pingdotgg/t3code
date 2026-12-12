@@ -6,6 +6,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -23,6 +24,7 @@ const state = vi.hoisted(() => ({
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   // Absent for a server that predates the record.
   setUp: new Map<EnvironmentId, ReadonlyArray<ProviderInstanceId>>(),
+  instances: new Map<EnvironmentId, ServerSettings["providerInstances"]>(),
   requests: [] as EnvironmentId[],
   checks: [] as { environmentId: EnvironmentId; input: unknown }[],
   checkResult: null as AsyncResult.AsyncResult<unknown, unknown> | null,
@@ -35,7 +37,7 @@ vi.mock(import("~/state/entities"), () => ({
       state.environments.flatMap(({ environmentId }) => {
         const setUpProviderInstances = state.setUp.get(environmentId);
         const settings = {
-          providerInstances: {},
+          providerInstances: state.instances.get(environmentId) ?? {},
           projectSettingsOverrides: {},
           ...(setUpProviderInstances ? { setUpProviderInstances } : {}),
         };
@@ -128,6 +130,7 @@ function setup() {
   state.setUp = new Map(
     state.environments.map(({ environmentId }) => [environmentId, [provider.instanceId]]),
   );
+  state.instances = new Map();
   state.requests = [];
   state.checks = [];
   state.checkResult = null;
@@ -207,7 +210,7 @@ it("provider updates and checks exclude connections without a confirmed manageme
   expect(state.requests).toEqual([]);
 });
 
-it("bulk updates skip an unset-up default only where the server records setup", async () => {
+it("bulk updates skip an unset-up default, whether or not the server records setup", async () => {
   setup();
   const [recording, older] = ["recording", "older"].map((id) => EnvironmentId.make(id));
   state.environments = [recording!, older!].map((environmentId) => ({
@@ -215,16 +218,24 @@ it("bulk updates skip an unset-up default only where the server records setup", 
     label: environmentId,
     connection: { phase: "connected" },
   }));
+  const claude: ServerProvider = {
+    ...provider,
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+  };
   const cursor: ServerProvider = {
     ...provider,
     instanceId: ProviderInstanceId.make("cursor"),
     driver: ProviderDriverKind.make("cursor"),
   };
   state.providers = new Map(
-    state.environments.map(({ environmentId }) => [environmentId, [provider, cursor]]),
+    state.environments.map(({ environmentId }) => [environmentId, [provider, claude, cursor]]),
   );
-  // The older server ran Codex with nothing saved, and never reports that it did.
-  state.setUp = new Map([[recording!, []]]);
+  // The older server reports no setup; only what its settings hold can speak for a default.
+  state.setUp = new Map([[recording!, [provider.instanceId]]]);
+  state.instances = new Map([
+    [older!, { [claude.instanceId]: { driver: claude.driver, enabled: true } }],
+  ]);
   state.sessions = new Map(
     state.environments.map(({ environmentId }) => [
       environmentId,
@@ -251,7 +262,7 @@ it("bulk updates skip an unset-up default only where the server records setup", 
       candidates.map((candidate) => candidate.instanceId),
     ]),
   ).toEqual([
-    [recording, [cursor.instanceId]],
-    [older, [provider.instanceId, cursor.instanceId]],
+    [recording, [provider.instanceId, cursor.instanceId]],
+    [older, [claude.instanceId, cursor.instanceId]],
   ]);
 });
