@@ -54,6 +54,7 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import {
   withCheckpointRestoreReservation,
+  withTurnStartLease,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -357,7 +358,7 @@ effectIt.effect("restores a missing worktree before a send only under the worksp
   Effect.gen(function* () {
     const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
     const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
-    yield* withWorkspaceLease(
+    yield* withTurnStartLease(
       worktreePath,
       Effect.gen(function* () {
         const restoring = yield* restore({
