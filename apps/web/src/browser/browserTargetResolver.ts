@@ -85,13 +85,15 @@ export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined)
 const resolveLoopbackUrlOrThrow = (
   environmentId: EnvironmentId,
   rawUrl: string,
-  tunnelled: boolean,
+  external: boolean,
 ): string => {
   const normalizedUrl = normalizePreviewUrl(rawUrl);
   const parsed = new URL(normalizedUrl);
   const host = parsed.hostname;
-  if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host) && !isLocalhostSubdomain(host)))
-    return normalizedUrl;
+  // An in-app tab loads in a browser that already resolves *.localhost on the environment.
+  const rewritesHost =
+    isLoopbackHost(host) || isWildcardHost(host) || (external && isLocalhostSubdomain(host));
+  if ((!external && isElectron) || !rewritesHost) return normalizedUrl;
   const target = readPreparedConnection(environmentId)?.target;
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
   return resolveEnvironmentPortTarget(
@@ -111,10 +113,10 @@ const resolveLoopbackUrlOrThrow = (
 const resolveLoopbackUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
-  tunnelled: boolean,
+  external: boolean,
 ): string => {
   try {
-    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, tunnelled);
+    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, external);
   } catch {
     return rawUrl;
   }
@@ -122,14 +124,14 @@ const resolveLoopbackUrl = (
 
 /** The URL an in-app tab loads. A desktop webview keeps localhost; its partition reaches the environment. */
 export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
-  resolveLoopbackUrl(environmentId, rawUrl, isElectron);
+  resolveLoopbackUrl(environmentId, rawUrl, false);
 
 /** The URL for the system browser, which has no tunnel and needs an address it can reach itself. */
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
-  resolveLoopbackUrl(environmentId, rawUrl, false);
+  resolveLoopbackUrl(environmentId, rawUrl, true);
 
 /** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
 export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
-): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, true);
