@@ -2455,9 +2455,12 @@ function renderEntry(
       : read === null
         ? workEntryLabel(entry, m, props.cwd)
         : threadReadText(m, read);
+  // apps/web: an open edit row wraps a cut-off file name, which its panel no longer repeats.
+  const wrapsFileName = open && entry.itemType === "file_change";
   const label = h.span
     .class(
-      "min-w-0 flex-1 truncate text-left",
+      "min-w-0 flex-1 text-left",
+      wrapsFileName ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
       // apps/web's headingClass.
       entry.destructive === true
         ? "font-medium text-destructive"
@@ -2562,7 +2565,11 @@ function renderEntry(
               entry.failed ? m(msg`${{ label: name }}, tool call failed`) : undefined,
             )
             .class(rowClass, "cursor-pointer")
-            .children(h.span.class(WORK_LINE).children(...content))
+            .children(
+              h.span
+                .class(wrapsFileName ? WORK_LINE.replace("items-center", "items-start") : WORK_LINE)
+                .children(...content),
+            )
         : h.div.class(rowClass).children(h.span.class(WORK_LINE).children(...content)),
       hasDetail &&
         open &&
