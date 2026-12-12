@@ -942,7 +942,7 @@ final class TerminalViewController: UIViewController {
 
     private func fileActions(in text: String) -> [UIMenuElement] {
         guard let chat = terminalChat, let subscription = attached?.subscription else { return [] }
-        return chat.diagnosticActions(in: text) { [weak self, weak chat] in
+        return chat.diagnosticActions(in: text, from: self) { [weak self, weak chat] in
             guard let self, let chat else { return false }
             return terminalChat === chat && attached?.subscription == subscription
         }

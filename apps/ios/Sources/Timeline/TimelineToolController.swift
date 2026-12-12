@@ -31,6 +31,8 @@ final class TimelineToolController: OutputReaderController {
 
     var openAttachment: ((JSON, [JSON]) -> Void)?
     var commandStream: CommandStream?
+    var commandDirectory: String?
+    private var diagnostics: [TerminalLocation] = []
     var onVisibility: ((Bool) -> Void)?
     private let item: TimelineItem
     func displays(_ other: TimelineItem) -> Bool {
@@ -79,8 +81,9 @@ final class TimelineToolController: OutputReaderController {
         }
         updateLineSpacing()
         text.accessibilityOpenURL = { [weak self] url in
-            guard let self, let image = attachment(at: url) else { return }
-            openAttachment?(image, images)
+            guard let self else { return }
+            if let image = attachment(at: url) { openAttachment?(image, images) }
+            else { fileAction(at: url)?.performWithSender(nil, target: nil) }
         }
         text.accessibilityBeginReading = { [weak self] in
             self?.text.stopFollowingMatch()
@@ -110,13 +113,14 @@ final class TimelineToolController: OutputReaderController {
         } else {
             navigationItem.titleMenuProvider = nil
             if item.raw["type"] == "command_execution" {
+                let compact = tools.source?.workspace?.hasHinge == true && !item.isStreaming
                 let options = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
                     UIDeferredMenuElement.uncached { [weak self] done in
-                        done(self?.outputMenu(includingRefresh: false).children ?? [])
+                        done(self?.outputMenu(includingRefresh: compact).children ?? [])
                     }
                 ]))
                 options.accessibilityLabel = String(localized: "Command actions")
-                navigationItem.rightBarButtonItems = [searchButton, refresh, options].compactMap { $0 }
+                navigationItem.rightBarButtonItems = [searchButton, compact ? nil : refresh, options].compactMap { $0 }
             } else {
                 navigationItem.rightBarButtonItems = [searchButton, copyOutput, refresh].compactMap { $0 }
             }
@@ -135,10 +139,20 @@ final class TimelineToolController: OutputReaderController {
 
     private func fileActions(in selection: NSRange? = nil) -> [UIMenuElement] {
         guard let chat = fileChat else { return [] }
-        return chat.diagnosticActions(in: text.diagnosticLines(in: selection)) { [weak self, weak chat] in
+        return chat.diagnosticActions(in: text.diagnosticLines(in: selection), from: self) { [weak self, weak chat] in
             guard let chat else { return false }
             return self?.fileChat === chat
         }
+    }
+
+    private func fileAction(at url: URL) -> UIAction? {
+        guard url.scheme == "t3-diagnostic", let host = url.host, let index = Int(host),
+              diagnostics.indices.contains(index), let chat = fileChat,
+              commandDirectory?.utf8.elementsEqual(chat.cwd.utf8) == true else { return nil }
+        return chat.diagnosticActions(for: [diagnostics[index]], from: self) { [weak self, weak chat] in
+            guard let chat else { return false }
+            return self?.fileChat === chat
+        }.first
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
@@ -331,7 +345,7 @@ final class TimelineToolController: OutputReaderController {
         // Opening Find or selecting text must pause even before the first frame arrives.
         if stream != nil { setMode(.following, String(localized: "Loading output…")) }
         else { setMode(.loading) }
-        task = Task { [weak self, load, commandStream, finalTail] in
+        task = Task { [weak self, load, commandStream, finalTail, commandDirectory] in
             var final = finalTail
             var followed = false
             if let stream {
@@ -387,10 +401,11 @@ final class TimelineToolController: OutputReaderController {
                     copyOutput.isEnabled = true
                     return
                 }
-                let result = await Self.format(raw, fallback: item.text, font: font)
+                let result = await Self.format(raw, fallback: item.text, font: font, directory: commandDirectory)
                 guard !Task.isCancelled, let self else { return }
                 setMode(.ready, loadError ?? message)
                 images = result.images
+                diagnostics = result.diagnostics
                 if output != result.text {
                     output = result.text
                     text.replaceOutput(presented(result.text), in: view)
@@ -419,8 +434,30 @@ final class TimelineToolController: OutputReaderController {
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
-        guard case .link(let url) = textItem.content, let image = attachment(at: url) else { return defaultAction }
+        guard case .link(let url) = textItem.content else { return defaultAction }
+        if url.scheme == "t3-diagnostic" { return fileAction(at: url) }
+        guard let image = attachment(at: url) else { return defaultAction }
         return UIAction { [weak self, images] _ in self?.openAttachment?(image, images) }
+    }
+
+    func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
+                  defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+        guard case .link(let url) = textItem.content, url.scheme == "t3-diagnostic" else { return .init(menu: defaultMenu) }
+        let source = text.parts?.source ?? textView.textStorage
+        let index = (text.parts?.offset ?? 0) + textItem.range.location
+        var range = NSRange()
+        guard index < source.length, source.attribute(.link, at: index, effectiveRange: &range) as? URL == url else { return nil }
+        let output = source.string as NSString
+        let location = output.substring(with: range)
+        let line = output.substring(with: output.lineRange(for: range)).trimmingCharacters(in: .newlines)
+        let copy = UIAction(title: String(localized: "Copy location"), image: UIImage(systemName: "doc.on.doc")) { _ in
+            UIPasteboard.general.string = location
+        }
+        let copyLine = UIAction(title: String(localized: "Copy line"), image: UIImage(systemName: "text.alignleft")) { _ in
+            UIPasteboard.general.string = line
+        }
+        let actions = [fileAction(at: url), copy, copyLine].compactMap { $0 }
+        return .init(menu: UIMenu(title: fileChat?.checkoutLabel ?? "", children: actions))
     }
 
     private func attachment(at url: URL) -> JSON? {
@@ -428,7 +465,8 @@ final class TimelineToolController: OutputReaderController {
         return images[index]
     }
 
-    @concurrent private static func format(_ raw: JSON, fallback: String, font: UIFont) async -> sending (text: NSAttributedString, images: [JSON]) {
+    @concurrent private static func format(_ raw: JSON, fallback: String, font: UIFont, directory: String?) async
+        -> sending (text: NSAttributedString, images: [JSON], diagnostics: [TerminalLocation]) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         func display(_ value: JSON) -> String? {
@@ -462,7 +500,7 @@ final class TimelineToolController: OutputReaderController {
         }
         var contents = [input, output, raw["diffStr"].string].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         if contents.isEmpty && images.isEmpty { contents = String(localized: "No output") }
-        if raw["diffStr"].string != nil { return (ChatCode.highlight(contents, language: "diff", font: font), []) }
+        if raw["diffStr"].string != nil { return (ChatCode.highlight(contents, language: "diff", font: font), [], []) }
         contents = contents.replacingOccurrences(of: #"\x1B\[[0-?]*[ -/]*[@-~]"#, with: "", options: .regularExpression)
         let result = NSMutableAttributedString(string: contents, attributes: [.font: font, .foregroundColor: UIColor.label])
         for (index, image) in images.enumerated() {
@@ -472,6 +510,28 @@ final class TimelineToolController: OutputReaderController {
                 .font: font, .link: url
             ]))
         }
-        return (result, images)
+        // Parse a completed result off the main thread. Keep live output cheap,
+        // and leave menu lookup available for dense logs after the link limit.
+        var diagnostics: [TerminalLocation] = []
+        if let directory, contents.utf8.contains(UInt8(ascii: ":")) {
+            let root = directory.hasSuffix("/") ? directory : directory + "/"
+            var remaining = contents[...]
+            var offset = 0
+            while !remaining.isEmpty && diagnostics.count < 256 && !Task.isCancelled {
+                let end = remaining.firstIndex(where: \.isNewline) ?? remaining.endIndex
+                let row = remaining[..<end]
+                if let (location, match) = TerminalLocation.parse(row, root: root),
+                   let url = URL(string: "t3-diagnostic://\(diagnostics.count)") {
+                    var range = NSRange(match, in: row)
+                    range.location += offset
+                    result.addAttribute(.link, value: url, range: range)
+                    diagnostics.append(location)
+                }
+                if end == remaining.endIndex { break }
+                offset += remaining[...end].utf16.count
+                remaining = remaining[remaining.index(after: end)...]
+            }
+        }
+        return (result, images, diagnostics)
     }
 }

@@ -600,6 +600,9 @@ final class ChatController: UIViewController {
             }
             reader.resumePosition = bookmark
             if item.raw["type"] == "command_execution" {
+                if self.threadID == threadID, workspace?.availableActions(for: self).contains(.files) == true {
+                    reader.commandDirectory = cwd
+                }
                 reader.commandStream = { [data, weak workspace] id in
                     guard workspace?.catalog?.supportsCommandOutput == true else { return nil }
                     return try await data.commandOutput(threadID: threadID, itemID: id)

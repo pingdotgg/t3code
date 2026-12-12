@@ -157,40 +157,51 @@ struct TerminalLocation {
     let column: DiagnosticColumn?
 
     // Only an absolute diagnostic identifies the file after the shell changes directories.
+    static func parse(_ row: Substring, root: String) -> (Self, Range<String.Index>)? {
+        guard row.utf8.contains(UInt8(ascii: ":")) else { return nil }
+        var source = row.drop(while: { $0 == " " || $0 == "\t" })
+        let rust = source.hasPrefix("--> ")
+        let include = source.hasPrefix("In file included from ")
+        let continuation = source.hasPrefix("from ") && (source.startIndex != row.startIndex || source.last == ",")
+        if rust { source = source.trimmingPrefix("--> ") }
+        if include { source = source.trimmingPrefix("In file included from ") }
+        if continuation { source = source.trimmingPrefix("from ") }
+        let start = source.startIndex
+        let absolute = source.utf8.starts(with: root.utf8)
+        if absolute {
+            guard let end = String.Index(source.utf8.index(start, offsetBy: root.utf8.count), within: source) else { return nil }
+            source = source[end...]
+        }
+        if source.hasPrefix("./") { source = source.dropFirst(2) }
+        guard let colon = source.utf8.firstIndex(of: UInt8(ascii: ":")),
+              source.utf8[..<colon].contains(UInt8(ascii: ".")),
+              let match = source.prefixMatch(of: #/([^:]+):([0-9]+)(?::([0-9]+))?/#),
+              let line = Int32(match.2), line > 0 else { return nil }
+        let tail = source[match.range.upperBound...]
+        if rust {
+            guard match.3 != nil, tail.allSatisfy(\.isWhitespace) else { return nil }
+        } else if (include || continuation) && tail.first == "," {
+            guard tail.dropFirst().allSatisfy(\.isWhitespace) else { return nil }
+        } else {
+            guard tail.first == ":", tail.dropFirst().first?.isWhitespace != false else { return nil }
+        }
+        let file = String(match.1)
+        // Don't treat a shell prompt and the command after it as a relative filename.
+        if !absolute && file.contains(#/(?:^| )[$%#>] /#) { return nil }
+        guard isFilePath(file), !(file as NSString).pathExtension.isEmpty else { return nil }
+        let location = Self(path: file, line: Int(line), absolute: absolute, column: DiagnosticColumn(match.3, message: tail))
+        return (location, start..<match.range.upperBound)
+    }
+
     static func visible(in text: String, cwd: String) -> [Self] {
         let root = cwd.hasSuffix("/") ? cwd : cwd + "/"
         var result: [Self] = []
         // A rerun can report a different missing name at the same position.
         for row in text.split(whereSeparator: \.isNewline).reversed() {
-            var source = row.drop(while: { $0 == " " || $0 == "\t" })
-            let rust = source.hasPrefix("--> ")
-            let include = source.hasPrefix("In file included from ")
-            let continuation = source.hasPrefix("from ") && (source.startIndex != row.startIndex || source.last == ",")
-            if rust { source = source.trimmingPrefix("--> ") }
-            if include { source = source.trimmingPrefix("In file included from ") }
-            if continuation { source = source.trimmingPrefix("from ") }
-            let absolute = source.utf8.starts(with: root.utf8)
-            if absolute { source = String(decoding: source.utf8.dropFirst(root.utf8.count), as: UTF8.self)[...] }
-            if source.hasPrefix("./") { source = source.dropFirst(2) }
-            guard let match = source.prefixMatch(of: #/([^:]+):([0-9]+)(?::([0-9]+))?/#),
-                  let line = Int32(match.2), line > 0 else { continue }
-            let tail = source[match.range.upperBound...]
-            if rust {
-                guard match.3 != nil, tail.allSatisfy(\.isWhitespace) else { continue }
-            } else if (include || continuation) && tail.first == "," {
-                guard tail.dropFirst().allSatisfy(\.isWhitespace) else { continue }
-            } else {
-                guard tail.first == ":", tail.dropFirst().first?.isWhitespace != false else { continue }
-            }
-            let file = String(match.1)
-            // Don't treat a shell prompt and the command after it as a relative filename.
-            if !absolute && file.contains(#/(?:^| )[$%#>] /#) { continue }
-            guard isFilePath(file), !(file as NSString).pathExtension.isEmpty else { continue }
-            let location = Self(path: file, line: Int(line), absolute: absolute,
-                                column: DiagnosticColumn(match.3, message: tail))
+            guard let (location, _) = parse(row, root: root) else { continue }
             if result.contains(where: {
                 $0.line == location.line && $0.column?.number == location.column?.number &&
-                    $0.absolute == absolute && $0.path.utf8.elementsEqual(file.utf8)
+                    $0.absolute == location.absolute && $0.path.utf8.elementsEqual(location.path.utf8)
             }) { continue }
             result.append(location)
             if result.count == 6 { break }

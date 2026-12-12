@@ -246,8 +246,15 @@ extension ChatController {
         }
     }
 
-    func diagnosticActions(in text: String, isCurrent: @escaping () -> Bool) -> [UIMenuElement] {
-        guard let workspace, let socket = workspace.socketID, let thread, CheckoutPath.root(cwd) != nil,
+    func diagnosticActions(in text: String, from page: UIViewController, isCurrent: @escaping () -> Bool) -> [UIMenuElement] {
+        let locations = TerminalLocation.visible(in: text, cwd: cwd)
+        let actions = diagnosticActions(for: locations, from: page, isCurrent: isCurrent)
+        return actions.isEmpty ? [] : [UIMenu(title: checkoutLabel, options: .displayInline, children: actions)]
+    }
+
+    func diagnosticActions(for locations: [TerminalLocation], from page: UIViewController,
+                           isCurrent: @escaping () -> Bool) -> [UIAction] {
+        guard !locations.isEmpty, let workspace, let socket = workspace.socketID, let thread, CheckoutPath.root(cwd) != nil,
               workspace.availableActions(for: self).contains(.files) else { return [] }
         let destination = checkoutLabel
         let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: cwd)
@@ -260,9 +267,7 @@ extension ChatController {
                   workspace.availableActions(for: self).contains(.files), isCurrent() else { return nil }
             return self
         }
-        let locations = TerminalLocation.visible(in: text, cwd: cwd)
-        guard !locations.isEmpty else { return [] }
-        let items: [UIMenuElement] = locations.map { location in
+        return locations.map { location in
             let file = (location.path as NSString).lastPathComponent
             let folder = (location.path as NSString).deletingLastPathComponent
             let position = String(location.line) + (location.column.map { ":\($0.number)" } ?? "")
@@ -276,15 +281,21 @@ extension ChatController {
                 return open(location.path, title: file, subtitle: folder.isEmpty ? position : "\(position) · \(folder)")
             }
 
-            let choices = UIDeferredMenuElement.uncached { done in
-                Task { @MainActor in
-                    guard current() != nil else { done([]); return }
+            let subtitle = locations.count > 1 && !folder.isEmpty ? "\(label)\n\(folder)" : label
+            return UIAction(title: String(localized: "Choose file"), subtitle: subtitle,
+                            image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak page] _ in
+                guard let page, page.presentedViewController == nil, current() != nil else { return }
+                let picker = FileActionList(title: label)
+                picker.contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
+                page.presentWorkspaceSheet(picker)
+                Task { @MainActor [weak picker] in
                     let result = try? await files.list(directory: "", query: location.path, contents: false)
-                    guard current() != nil else { done([]); return }
+                    guard let picker else { return }
+                    guard current() != nil else { picker.dismiss(animated: true); return }
                     let paths = (result?.entries ?? []).compactMap { entry in
                         !entry.folder && location.matches(entry.path) ? entry.path : nil
                     }
-                    // Keep the first differing folder visible even in a narrow menu.
+                    // Keep the first differing folder visible even when paths share a long prefix.
                     var shared = ""
                     if paths.count > 1 {
                         let prefix = paths.dropFirst().reduce(paths[0]) { $0.commonPrefix(with: $1, options: .literal) }
@@ -305,14 +316,10 @@ extension ChatController {
                                                 image: UIImage(systemName: "folder")) { _ in current()?.files() })
                     }
                     let heading = shared.isEmpty ? destination : "\(destination) / \(shared.dropLast())"
-                    done([UIMenu(title: heading, options: .displayInline, children: actions)])
+                    picker.show(actions, in: heading) { current() != nil }
                 }
             }
-            let subtitle = locations.count > 1 && !folder.isEmpty ? "\(label)\n\(folder)" : label
-            return UIMenu(title: String(localized: "Choose file"), subtitle: subtitle,
-                          image: UIImage(systemName: "doc.text.magnifyingglass"), children: [choices])
         }
-        return [UIMenu(title: destination, options: .displayInline, children: items)]
     }
 
     func files(path: String? = nil, line: Int? = nil, column: DiagnosticColumn? = nil) {
