@@ -1,7 +1,13 @@
+// oxlint-disable effecttsgo/node-builtin-import -- macOS needs native realpath to resolve the stored filename spelling.
+import * as NodeFS from "node:fs";
+import * as NodeUtil from "node:util";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -28,6 +34,25 @@ function extractFileIdentity(info: FileSystem.File.Info): VerifiedFileIdentity |
 function sameFileIdentity(a: VerifiedFileIdentity, b: VerifiedFileIdentity | undefined): boolean {
   return b !== undefined && a.dev === b.dev && a.ino === b.ino;
 }
+
+const realPathNative = NodeUtil.promisify<string, string>(NodeFS.realpath.native);
+const realPath = Effect.fn("AntigravityClientFiles.realPath")(function* (
+  fileSystem: FileSystem.FileSystem,
+  filePath: string,
+) {
+  if ((yield* HostProcess.Platform) !== "darwin") return yield* fileSystem.realPath(filePath);
+  return yield* Effect.tryPromise({
+    try: () => realPathNative(filePath),
+    catch: (cause) =>
+      PlatformError.systemError({
+        _tag: "Unknown",
+        module: "FileSystem",
+        method: "realPath",
+        pathOrDescriptor: filePath,
+        cause,
+      }),
+  });
+});
 
 const statIdentity = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
@@ -69,7 +94,8 @@ const readBoundedBytes = Effect.fn("AntigravityClientFiles.readBoundedBytes")(fu
       READ_CHUNK_MAX_BYTES,
     );
   }
-  return total > maxBytes ? undefined : Buffer.concat(chunks, total);
+  if (total > maxBytes) return undefined;
+  return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total);
 });
 
 const readGitPointer = Effect.fn("AntigravityClientFiles.readGitPointer")(function* (
@@ -118,7 +144,7 @@ const readMetadataLine = (fileSystem: FileSystem.FileSystem, filePath: string) =
 
 const isVerifiedRootIntact = Effect.fn("AntigravityClientFiles.isVerifiedRootIntact")(
   function* (fileSystem: FileSystem.FileSystem, root: VerifiedClientFileRoot) {
-    if ((yield* fileSystem.realPath(root.path)) !== root.path) return false;
+    if ((yield* realPath(fileSystem, root.path)) !== root.path) return false;
     return sameFileIdentity(root.identity, yield* statIdentity(fileSystem, root.path, "Directory"));
   },
   Effect.orElseSucceed(() => false),
@@ -138,7 +164,7 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
     const { fileSystem, path, cwd } = input;
     if (!cwd?.trim()) return undefined;
     // Walk the canonical parents, so a workspace symlinked into a worktree still finds its `.git`.
-    let dir = yield* fileSystem.realPath(path.resolve(cwd));
+    let dir = yield* realPath(fileSystem, path.resolve(cwd));
     while (true) {
       const dotGit = path.join(dir, ".git");
       const info = yield* fileSystem.lstat(dotGit).pipe(
@@ -162,13 +188,13 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
         return undefined;
       }
 
-      const gitDirectory = yield* fileSystem.realPath(path.resolve(dir, gitdir));
+      const gitDirectory = yield* realPath(fileSystem, path.resolve(dir, gitdir));
       const gitDirIdentity = yield* statIdentity(fileSystem, gitDirectory, "Directory");
       if (gitDirIdentity === undefined) return undefined;
 
       const commonDir = yield* readMetadataLine(fileSystem, path.join(gitDirectory, "commondir"));
       if (!commonDir) return undefined;
-      const realCommonDir = yield* fileSystem.realPath(path.resolve(gitDirectory, commonDir));
+      const realCommonDir = yield* realPath(fileSystem, path.resolve(gitDirectory, commonDir));
       if (
         (yield* fileSystem.lstat(realCommonDir)).type !== "Directory" ||
         path.dirname(gitDirectory) !== path.join(realCommonDir, "worktrees")
@@ -178,7 +204,7 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
 
       const backlink = yield* readMetadataLine(fileSystem, path.join(gitDirectory, "gitdir"));
       if (!backlink) return undefined;
-      const realTarget = yield* fileSystem.realPath(path.resolve(gitDirectory, backlink));
+      const realTarget = yield* realPath(fileSystem, path.resolve(gitDirectory, backlink));
       const targetIdentity = yield* statIdentity(fileSystem, realTarget, "File");
       if (realTarget !== dotGit || !sameFileIdentity(pointer.identity, targetIdentity)) {
         return undefined;
@@ -227,7 +253,7 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     const missingSuffix: Array<string> = [];
     let real: string;
     while (true) {
-      const canonical = yield* fileSystem.realPath(candidate).pipe(Effect.option);
+      const canonical = yield* realPath(fileSystem, candidate).pipe(Effect.option);
       if (Option.isSome(canonical)) {
         real = path.join(canonical.value, ...missingSuffix);
         break;
@@ -244,7 +270,7 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
       candidate = parent;
     }
     for (const root of input.allowedRoots) {
-      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+      const realRoot = yield* realPath(fileSystem, root).pipe(Effect.orElseSucceed(() => root));
       if (isInsideRoot(path, realRoot, real)) return { filePath: real, verifiedRoot: undefined };
     }
     const verifiedRoot = yield* resolveGitWorktreeDirectory({ fileSystem, path, cwd: input.cwd });
@@ -312,7 +338,7 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
           const stillInside = yield* Effect.gen(function* () {
             if (fdIdentity === undefined) return false;
             if (!(yield* isVerifiedRootIntact(fileSystem, verifiedRoot))) return false;
-            if ((yield* fileSystem.realPath(filePath)) !== filePath) return false;
+            if ((yield* realPath(fileSystem, filePath)) !== filePath) return false;
             return sameFileIdentity(
               fdIdentity,
               extractFileIdentity(yield* fileSystem.lstat(filePath)),
