@@ -17263,13 +17263,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   it.effect("takes a forked skill's result from its Skill call, not the notification", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        for (const notificationFirst of [true, false]) {
+        for (const [id, notificationFirst, outcome] of [
+          ["a", true, "completed"],
+          ["b", false, "completed"],
+          ["c", true, "stopped"],
+        ] as const) {
           const harness = yield* makeWakeHarness;
-          const id = notificationFirst ? "a" : "b";
-          const subagentResults = () =>
+          const subagents = () =>
             harness.events.flatMap((event) =>
-              event.type === "subagent.updated" ? [event.subagent.result] : [],
+              event.type === "subagent.updated" ? [event.subagent] : [],
             );
+          const subagentResults = () => subagents().map((subagent) => subagent.result);
           yield* harness.runtime.startTurn(
             makeClaudeTestTurnInput({
               threadId: harness.threadId,
@@ -17303,17 +17307,24 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             }),
           );
           yield* harness.offerAndWait(
-            makeSubagentTaskStartedFrame({
-              taskId: `agent-forked-skill-${id}`,
-              toolUseId: `toolu-skill-${id}`,
-              uuid: `00000000-0000-4000-8000-0000000009${id}2`,
+            claudeSdkFrame({
+              ...makeSubagentTaskStartedFrame({
+                taskId: `agent-forked-skill-${id}`,
+                toolUseId: `toolu-skill-${id}`,
+                uuid: `00000000-0000-4000-8000-0000000009${id}2`,
+              }),
+              description: "/code-review",
+              is_backgrounded: false,
             }),
           );
-          const notification = makeSubagentNotificationFrame({
-            taskId: `agent-forked-skill-${id}`,
-            toolUseId: `toolu-skill-${id}`,
-            summary: "/code-review",
-            uuid: `00000000-0000-4000-8000-0000000009${id}3`,
+          const notification = claudeSdkFrame({
+            ...makeSubagentNotificationFrame({
+              taskId: `agent-forked-skill-${id}`,
+              toolUseId: `toolu-skill-${id}`,
+              summary: "/code-review",
+              uuid: `00000000-0000-4000-8000-0000000009${id}3`,
+            }),
+            status: outcome,
           });
           const skillResult = claudeSdkFrame({
             type: "user",
@@ -17344,9 +17355,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             : [skillResult, notification]) {
             yield* harness.offerAndWait(frame);
           }
-          yield* harness.until(() => subagentResults().length === 3);
+          yield* harness.until(() => subagents().length === 3);
           assert.equal(subagentResults().at(-1), "No findings.");
           assert.notInclude(subagentResults(), "/code-review");
+          assert.equal(subagents().at(-1)?.status, outcome === "stopped" ? "cancelled" : outcome);
         }
       }).pipe(Effect.provide(layerAdapterTest)),
     ),
