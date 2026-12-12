@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -76,10 +77,12 @@ export function UsageLimitRecoveryCard(props: {
   )
     return null;
   const resumesUpcoming = canSchedule && scheduled && !displayPassed;
+  const waitsForWake = resumesUpcoming && displayAt !== null && isIndefiniteSnooze(displayAt);
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt ? formatResetDate(shownAt) : null;
-  const resetText =
-    resetDate === null
+  const resetText = waitsForWake
+    ? m(msg("Resumes when you wake this thread."))
+    : resetDate === null
       ? null
       : resumesUpcoming
         ? m(msg`Resumes ${{ date: resetDate }}.`)
@@ -153,17 +156,19 @@ export function UsageLimitRecoveryCard(props: {
         )
     : chatGptLimit
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
-      : resetDate !== null
-        ? resumesUpcoming
-          ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
-          : resetPassed
-            ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
-            : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
-        : m(
-            msg(
-              "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
-            ),
-          );
+      : waitsForWake
+        ? m(msg("Usage limit reached. Resumes when you wake this thread."))
+        : resetDate !== null
+          ? resumesUpcoming
+            ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
+            : resetPassed
+              ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
+              : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
+          : m(
+              msg(
+                "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+              ),
+            );
 
   return (
     <View

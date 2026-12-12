@@ -9,6 +9,7 @@ import {
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
@@ -99,12 +100,14 @@ function usageLimitRecoveryBannerItem(
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
   ) : null;
   const resumesUpcoming = resumes && !displayPassed;
+  const waitsForWake = resumesUpcoming && displayAt !== null && isIndefiniteSnooze(displayAt);
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
-  const resetDescription =
-    formattedTime !== null
+  const resetDescription = waitsForWake
+    ? resolve(msg("Resumes when you wake this thread"))
+    : formattedTime !== null
       ? resumesUpcoming
         ? resolve(msg`Resumes ${{ time: formattedTime }}`)
         : resetPassed
