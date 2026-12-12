@@ -413,6 +413,18 @@ const git = (
     return result.stdout.trim();
   });
 
+// `git worktree list` prints forward slashes on Windows, so compare resolved paths, not raw text.
+const listedWorktreePaths = (cwd: string) =>
+  git(cwd, ["worktree", "list", "--porcelain"]).pipe(
+    Effect.map((output) =>
+      output
+        .split(/\r?\n/u)
+        .flatMap((line) =>
+          line.startsWith("worktree ") ? [NodePath.resolve(line.slice("worktree ".length))] : [],
+        ),
+    ),
+  );
+
 const [, gitMajor, gitMinor] =
   /(\d+)\.(\d+)/u.exec(NodeChildProcess.execFileSync("git", ["--version"], { encoding: "utf8" })) ??
   [];
@@ -6946,6 +6958,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             Effect.sync(() =>
               NodeNet.createServer((socket) => {
                 sockets.add(socket);
+                // Cancelling kills the hook; Windows reports that as ECONNRESET rather than a close.
+                socket.on("error", () => {});
                 connected.resolve();
               }),
             ),
@@ -6985,6 +6999,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             newRefName: "t3/cancel",
           };
           const worktrees = git(cwd, ["worktree", "list", "--porcelain"]);
+          const worktreePaths = listedWorktreePaths(cwd);
 
           const cancelled = yield* driver
             .createWorktree(input, {
@@ -6997,11 +7012,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             .pipe(Effect.forkChild);
           yield* Deferred.await(hookStarted);
           yield* Effect.promise(() => connected.promise);
-          assert.include(yield* worktrees, worktreePath);
+          assert.include(yield* worktreePaths, worktreePath);
           yield* Fiber.interrupt(cancelled);
 
           assert.equal(claims, 0);
-          assert.notInclude(yield* worktrees, worktreePath);
+          assert.notInclude(yield* worktreePaths, worktreePath);
           assert.equal(yield* git(cwd, ["branch", "--list", "t3/cancel"]), "");
           assert.isFalse(yield* fs.exists(worktreePath));
 
@@ -7015,7 +7030,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             .pipe(Effect.forkChild);
           yield* Deferred.await(claimed);
           yield* Fiber.interrupt(retry);
-          assert.include(yield* worktrees, worktreePath);
+          assert.include(yield* worktreePaths, worktreePath);
           assert.notInclude(yield* worktrees, "locked");
           assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "t3/cancel");
         }),
@@ -8016,7 +8031,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* driver.removeWorktree({ cwd: worktreePath, path: worktreePath, force: true });
 
         assert.isFalse(NodeFS.existsSync(worktreePath));
-        assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+        assert.notInclude(yield* listedWorktreePaths(cwd), worktreePath);
       }),
     );
 
@@ -8042,7 +8057,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.isTrue(Result.isFailure(result));
         assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
-        assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+        assert.include(yield* listedWorktreePaths(cwd), worktreePath);
       }),
     );
 
