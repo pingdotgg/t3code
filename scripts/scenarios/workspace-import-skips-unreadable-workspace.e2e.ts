@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario creates a sibling folder beside the project.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario creates a sibling folder beside the project.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

@@ -13,6 +13,7 @@ import {
   nextProviderConfigWithFieldValue,
   reconcileRowsDraft,
   seedRowsDraft,
+  toCommandArgumentRows,
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
@@ -93,5 +94,19 @@ describe("reconcileRowsDraft", () => {
     const next = reconcileRowsDraft(draft, ["c"], equal, toRows);
     expect(next.rows.map((row) => row.value)).toEqual(["c"]);
     expect(next.lastPublished).toBeUndefined();
+  });
+});
+
+describe("toCommandArgumentRows", () => {
+  it("keeps row ids across an outside edit unless a duplicate value lost a copy", () => {
+    const rows = toCommandArgumentRows(["--a", "--b", "--x", "--x"]);
+    const ids = rows.map((row) => row.id);
+
+    expect(toCommandArgumentRows(["--b", "--x", "--x"], rows).map((row) => row.id)).toEqual(
+      ids.slice(1),
+    );
+    const afterDuplicateRemoved = toCommandArgumentRows(["--a", "--b", "--x"], rows);
+    expect(afterDuplicateRemoved.map((row) => row.id).slice(0, 2)).toEqual(ids.slice(0, 2));
+    expect(ids).not.toContain(afterDuplicateRemoved[2]!.id);
   });
 });
