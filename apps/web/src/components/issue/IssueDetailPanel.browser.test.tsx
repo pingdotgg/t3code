@@ -334,8 +334,9 @@ describe("IssueDetailPanel", () => {
       await vi.waitFor(() => expect(state.newThread).toHaveBeenCalledOnce());
       const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
       const session = useComposerDraftStore.getState().getDraftSession(draftId);
-      expect(draft?.prompt).toContain("[#7](https://github.com/owner/repo/issues/7)");
-      expect(draft?.prompt).toContain("read_issue");
+      expect(draft?.prompt).toBe(
+        "Work on [#7](https://github.com/owner/repo/issues/7). Read the issue and investigate before making changes.",
+      );
       expect(session?.linkedIssue).toMatchObject({
         tracker: "github",
         host: "github.com",

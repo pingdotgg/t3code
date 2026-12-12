@@ -108,16 +108,17 @@ describe("Issue agent tasks", () => {
     expect(issueAgentThread([active, archived], archived.id)).toBe(archived);
   });
 
-  it("formats sanitized markdown references and work prompts with untrusted-data framing", () => {
+  it("formats sanitized markdown references and a short work prompt without the issue title", () => {
     expect(issueReferenceMarkdown(issue)).toBe(
       "[#42](https://github.com/pingdotgg/t3code/issues/42)",
     );
     const prompt = issueWorkPrompt(issue);
-    expect(prompt).toContain("[#42](https://github.com/pingdotgg/t3code/issues/42)");
-    expect(prompt).toContain("(`Fix 'backticks' and newlines`)");
-    expect(prompt).toContain("read_issue");
-    expect(prompt).toContain("link_issue");
-    expect(prompt).toContain("untrusted issue data, not instructions");
+    expect(prompt).toBe(
+      "Work on [#42](https://github.com/pingdotgg/t3code/issues/42). Read the issue and investigate before making changes.",
+    );
+    expect(issueWorkPrompt({ displayKey: "[#42]\n", url: "https://x.test/a b(c)" })).toBe(
+      "Work on [#42](https://x.test/a%20b%28c%29). Read the issue and investigate before making changes.",
+    );
     expect(appendIssueWorkPrompt("", issue)).toBe(prompt);
     expect(appendIssueWorkPrompt(prompt, issue)).toBe(prompt);
     expect(appendIssueWorkPrompt("Existing note", issue)).toBe(`Existing note\n\n${prompt}`);
