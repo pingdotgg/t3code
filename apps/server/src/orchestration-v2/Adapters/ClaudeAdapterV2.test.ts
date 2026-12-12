@@ -11695,6 +11695,41 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const roster = (tasks: ReadonlyArray<string>, uuid: string) =>
+    claudeSdkFrame({
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: tasks.map((taskId) => ({
+        task_id: taskId,
+        task_type: "local_bash",
+        description: taskId,
+      })),
+      uuid,
+      session_id: WAKE_NATIVE_SESSION,
+    });
+
+  const backgroundWaitCallFrame = (taskIds: ReadonlyArray<string>) =>
+    claudeSdkFrame({
+      type: "assistant",
+      uuid: "00000000-0000-4000-8000-000000000412",
+      session_id: WAKE_NATIVE_SESSION,
+      parent_tool_use_id: null,
+      message: {
+        id: "msg_background_wait_call",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-6",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu-background-wait-call",
+            name: "mcp__t3-code__t3_background_wait",
+            input: { taskIds },
+          },
+        ],
+      },
+    });
+
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
@@ -11703,18 +11738,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       if (awaitBackgroundTasks === undefined) {
         throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
       }
-      const roster = (tasks: ReadonlyArray<string>, uuid: string) =>
-        claudeSdkFrame({
-          type: "system",
-          subtype: "background_tasks_changed",
-          tasks: tasks.map((taskId) => ({
-            task_id: taskId,
-            task_type: "local_bash",
-            description: taskId,
-          })),
-          uuid,
-          session_id: WAKE_NATIVE_SESSION,
-        });
       const nextRoster = Effect.fn("nextRoster")(function* (
         matches: (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) => boolean,
       ) {
@@ -11743,13 +11766,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       yield* nextRoster((tasks) => tasks.length === 2);
 
-      const marked = yield* awaitBackgroundTasks({
+      const marking = yield* awaitBackgroundTasks({
         providerThread: harness.providerThread,
         taskIds: [WAKE_TASK_ID, "already-finished"],
         awaited: true,
         needsUserAction: true,
-      });
-      assert.deepStrictEqual(marked.matched, [WAKE_TASK_ID]);
+      }).pipe(Effect.forkScoped);
+      yield* Queue.offer(
+        harness.sdkMessages,
+        backgroundWaitCallFrame([WAKE_TASK_ID, "already-finished"]),
+      );
+      assert.deepStrictEqual((yield* Fiber.join(marking)).matched, [WAKE_TASK_ID]);
       assert.deepStrictEqual(
         marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
         [
@@ -11836,8 +11863,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerThread: harness.providerThread,
         taskIds: ["never-listed"],
         awaited: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Queue.offer(harness.sdkMessages, backgroundWaitCallFrame(["never-listed"]));
+      assert.deepStrictEqual(yield* Fiber.join(guessed), {
+        matched: [],
+        unmatchedKind: "never_listed",
       });
-      assert.deepStrictEqual(guessed, { matched: [], unmatchedKind: "never_listed" });
       yield* Queue.offer(
         harness.sdkMessages,
         claudeSdkFrame({ ...wakeNotification, uuid: "00000000-0000-4000-8000-000000000306" }),
@@ -11847,11 +11878,68 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerThread: harness.providerThread,
         taskIds: [WAKE_TASK_ID, "never-listed"],
         awaited: true,
-      });
-      assert.deepStrictEqual(late, { matched: [], unmatchedKind: "finished" });
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Queue.offer(
+        harness.sdkMessages,
+        backgroundWaitCallFrame([WAKE_TASK_ID, "never-listed"]),
+      );
+      assert.deepStrictEqual(yield* Fiber.join(late), { matched: [], unmatchedKind: "finished" });
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "registers a wait that arrives before the stream delivers its task",
+      taskIds: [WAKE_TASK_ID],
+      read: [],
+      unread: [roster([WAKE_TASK_ID], "00000000-0000-4000-8000-000000000401")],
+      matched: [WAKE_TASK_ID],
+    },
+    {
+      name: "refuses a task that never started once the stream reads the waiting call",
+      taskIds: ["never-started"],
+      read: [],
+      unread: [backgroundWaitCallFrame(["never-started"])],
+      matched: [],
+    },
+    {
+      name: "holds a partial match until the stream delivers the other task",
+      taskIds: [WAKE_TASK_ID, "second-task"],
+      read: [roster([WAKE_TASK_ID], "00000000-0000-4000-8000-000000000410")],
+      unread: [roster([WAKE_TASK_ID, "second-task"], "00000000-0000-4000-8000-000000000411")],
+      matched: [WAKE_TASK_ID, "second-task"],
+    },
+  ])("$name", ({ taskIds, read, unread, matched }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
+      if (awaitBackgroundTasks === undefined) {
+        throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
+      }
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-await-unread-frames"),
+          text: "Run the tests in the background.",
+          attachments: [],
+        }),
+      );
+      for (const frame of read) yield* harness.offerAndWait(frame);
+      const wait = yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds,
+        awaited: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      for (const frame of unread) yield* Queue.offer(harness.sdkMessages, frame);
+      assert.deepStrictEqual((yield* Fiber.join(wait)).matched, matched);
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
