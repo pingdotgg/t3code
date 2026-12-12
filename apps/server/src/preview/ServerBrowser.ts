@@ -115,7 +115,8 @@ const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
 const SCREENCAST_MOTION_QUALITY = 50;
 const HOST_RECONNECT_DELAY = "1 second";
-const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
+// Covers a desktop with no window open, which opens one hidden before it can draw the tab.
+const DESKTOP_ATTACH_TIMEOUT = "30 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
 const VIEWER_STILL_TIMEOUT_MS = 2_000;
 const VIEWER_OUTPUT_LIMIT = 64;
@@ -1329,6 +1330,7 @@ const make = Effect.gen(function* () {
             // A reloaded desktop mounts a thread's tabs again only once an event for it arrives,
             // and a renderer still reloading misses events, so repeat it until the wait ends.
             if (!(yield* desktopChannel.isAttached(key))) {
+              yield* desktopChannel.want(key);
               yield* manager
                 .announce({ threadId: ThreadId.make(key.threadId), tabId: key.tabId })
                 .pipe(Effect.ignore, Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);

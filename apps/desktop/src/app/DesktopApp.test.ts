@@ -1,7 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -12,8 +14,10 @@ import { ChildProcessSpawner } from "effect/process";
 import * as NetService from "@t3tools/shared/Net";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
@@ -78,6 +82,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
 import * as LoopbackTunnel from "../preview/LoopbackTunnel.ts";
+import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as AppleSpeech from "../speech/AppleSpeech.ts";
 
@@ -93,6 +98,12 @@ interface StubbedDesktop {
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
+  readonly agentTabs?: {
+    readonly wanted: Stream.Stream<DesktopBrowserHost.DesktopBrowserTabKey>;
+    readonly hostedTabs: Stream.Stream<number>;
+    readonly hostAgentTabs: Effect.Effect<void>;
+    readonly agentTabsIdle: Effect.Effect<void>;
+  };
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -182,6 +193,8 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           createMainIfBackendReady: stub
             .record("window")
             .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
+          hostAgentTabs: stub.agentTabs?.hostAgentTabs ?? Effect.void,
+          agentTabsIdle: stub.agentTabs?.agentTabsIdle ?? Effect.void,
         } as unknown as DesktopWindow.DesktopWindow["Service"]),
         Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
           primary: Effect.succeed({
@@ -205,6 +218,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopRendererHistory.DesktopRendererHistory, {
           shutdown: stub.flushRendererHistory ?? Effect.void,
         } as DesktopRendererHistory.DesktopRendererHistory["Service"]),
+        Effect.provideService(DesktopBrowserHost.DesktopBrowserHost, {
+          wanted: stub.agentTabs?.wanted ?? Stream.never,
+          hostedTabs: stub.agentTabs?.hostedTabs ?? Stream.never,
+        } as unknown as DesktopBrowserHost.DesktopBrowserHost["Service"]),
       );
     return yield* runApp.pipe(
       Effect.provide(
@@ -401,4 +418,66 @@ it.effect(
         "startup left the t3 <dir> control socket closed",
       );
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect("opens a window for wanted agent tabs and closes it only after a lasting zero", () =>
+  Effect.gen(function* () {
+    const wanted = yield* Queue.unbounded<DesktopBrowserHost.DesktopBrowserTabKey>();
+    const hostedTabs = yield* Queue.unbounded<number>();
+    const hosted = yield* Queue.unbounded<void>();
+    const pulledCounts = yield* Queue.unbounded<void>();
+    const idled = yield* Ref.make(0);
+    // The debounce times a count from when it pulls it, and starts its timer after the first.
+    const testClock = yield* TestClock.testClockWith(Effect.succeed);
+    const graceTimers = yield* Queue.unbounded<void>();
+    const clock: Clock.Clock = {
+      ...testClock,
+      sleep: (duration) =>
+        Duration.toMillis(duration) === 30_000
+          ? Queue.offer(graceTimers, undefined).pipe(Effect.andThen(testClock.sleep(duration)))
+          : testClock.sleep(duration),
+    };
+    const windowStarted = yield* Deferred.make<void>();
+    const app = yield* runStubbedDesktop({
+      localEnvironmentEnabled: true,
+      environment: {},
+      fileSystem: FileSystem.layerNoop({}),
+      record: () => Effect.void,
+      windowStarted,
+      registerLinuxUrlHandler: Effect.void,
+      agentTabs: {
+        wanted: Stream.fromQueue(wanted),
+        hostedTabs: Stream.fromQueue(hostedTabs).pipe(
+          Stream.tap(() => Queue.offer(pulledCounts, undefined)),
+        ),
+        hostAgentTabs: Queue.offer(hosted, undefined).pipe(Effect.asVoid),
+        agentTabsIdle: Ref.update(idled, (n) => n + 1),
+      },
+    }).pipe(Effect.provideService(Clock.Clock, clock));
+    yield* Deferred.await(windowStarted);
+
+    yield* Queue.offer(wanted, { threadId: "thread", tabId: "tab" });
+    yield* Queue.take(hosted);
+
+    // A webview swap detaches its tab for a moment.
+    yield* Queue.offer(hostedTabs, 0);
+    yield* Queue.take(pulledCounts);
+    yield* Queue.take(graceTimers);
+    yield* testClock.adjust("10 seconds");
+    yield* Queue.offer(hostedTabs, 1);
+    yield* Queue.take(pulledCounts);
+    yield* testClock.adjust("30 seconds");
+    assert.strictEqual(yield* Ref.get(idled), 0, "a transient zero closed the agent tab window");
+
+    yield* Queue.offer(hostedTabs, 0);
+    yield* Queue.take(pulledCounts);
+    yield* Queue.take(graceTimers);
+    yield* testClock.adjust("29 seconds");
+    assert.strictEqual(yield* Ref.get(idled), 0);
+    yield* testClock.adjust("1 second");
+    assert.strictEqual(yield* Ref.get(idled), 1);
+
+    yield* (yield* DesktopShutdown.DesktopShutdown).request;
+    yield* Fiber.join(app);
+  }).pipe(Effect.provide(DesktopShutdown.layer)),
 );

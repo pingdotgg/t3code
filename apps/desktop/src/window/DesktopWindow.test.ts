@@ -145,6 +145,8 @@ function makeFakeBrowserWindow() {
 
   return {
     window: window as unknown as Electron.BrowserWindow,
+    close: window.close,
+    isVisible: window.isVisible,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
     isDestroyed: window.isDestroyed,
@@ -674,6 +676,62 @@ describe("DesktopWindow", () => {
         assert.isTrue(Option.isNone(yield* Ref.get(mainWindow)));
         assert.equal(fake.send.mock.calls.length, 0);
       }).pipe(Effect.provide(layerTest({ window: fake.window, createCount, mainWindow })));
+    }),
+  );
+
+  it.effect("a window opened for agent tabs stays hidden and closes once they are done", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const revealed: Electron.BrowserWindow[] = [];
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        fake.windowListeners.get("ready-to-show")?.();
+        yield* windows.agentTabsIdle;
+        assert.equal(fake.close.mock.calls.length, 0);
+        fake.windowListeners.get("closed")?.();
+        yield* Effect.yieldNow;
+        revealed.length = 0;
+
+        fake.isVisible.mockReturnValue(false);
+        yield* windows.hostAgentTabs;
+        yield* windows.hostAgentTabs;
+        fake.windowListeners.get("ready-to-show")?.();
+        yield* Effect.yieldNow;
+        assert.equal(yield* Ref.get(createCount), 2);
+        assert.deepEqual(revealed, []);
+        yield* windows.agentTabsIdle;
+        assert.equal(fake.close.mock.calls.length, 1);
+        fake.windowListeners.get("closed")?.();
+        yield* Effect.yieldNow;
+
+        // Shown directly (a notification click) rather than through activate.
+        yield* windows.hostAgentTabs;
+        fake.isVisible.mockReturnValue(true);
+        yield* windows.agentTabsIdle;
+        assert.equal(fake.close.mock.calls.length, 1);
+        fake.windowListeners.get("closed")?.();
+        yield* Effect.yieldNow;
+        fake.isVisible.mockReturnValue(false);
+
+        yield* windows.hostAgentTabs;
+        fake.windowListeners.get("ready-to-show")?.();
+        yield* windows.activate;
+        assert.deepEqual(revealed, [fake.window]);
+        yield* windows.agentTabsIdle;
+        assert.equal(fake.close.mock.calls.length, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            createCount,
+            mainWindow,
+            onReveal: (window) => revealed.push(window),
+          }),
+        ),
+      );
     }),
   );
 
