@@ -11863,8 +11863,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerThread: harness.providerThread,
         taskIds: ["never-listed"],
         awaited: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Queue.offer(harness.sdkMessages, backgroundWaitCallFrame(["never-listed"]));
+      assert.deepStrictEqual(yield* Fiber.join(guessed), {
+        matched: [],
+        unmatchedKind: "never_listed",
       });
-      assert.deepStrictEqual(guessed, { matched: [], unmatchedKind: "never_listed" });
       yield* Queue.offer(
         harness.sdkMessages,
         claudeSdkFrame({ ...wakeNotification, uuid: "00000000-0000-4000-8000-000000000306" }),
@@ -11874,8 +11878,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerThread: harness.providerThread,
         taskIds: [WAKE_TASK_ID, "never-listed"],
         awaited: true,
-      });
-      assert.deepStrictEqual(late, { matched: [], unmatchedKind: "finished" });
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Queue.offer(
+        harness.sdkMessages,
+        backgroundWaitCallFrame([WAKE_TASK_ID, "never-listed"]),
+      );
+      assert.deepStrictEqual(yield* Fiber.join(late), { matched: [], unmatchedKind: "finished" });
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
     }).pipe(Effect.provide(layerAdapterTest)),
@@ -11931,17 +11939,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepStrictEqual((yield* Fiber.join(wait)).matched, matched);
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
