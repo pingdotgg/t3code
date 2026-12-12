@@ -85,6 +85,20 @@ describe("applyThreadPullRequestLinkUpdate", () => {
       updated,
     ]);
   });
+
+  it("keys a Cursor Origin branch pull request under its git host like a pasted link", () => {
+    const url = "https://cursor.com/codebase/acme/widgets/pull/42";
+    const branch = legacyThreadPullRequestKey({ repository: "acme/widgets", number: 42, url });
+    expect(branch).toEqual({ host: "origin.cursor.com", repository: "acme/widgets", number: 42 });
+    expect(
+      threadPullRequestKeysEqual(branch, {
+        host: "origin.cursor.com",
+        repository: "acme/widgets",
+        number: 42,
+        url,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("resolveThreadCurrentPullRequest", () => {
