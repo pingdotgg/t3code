@@ -9,8 +9,6 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
 
-import { hasWindowsDriveRoot } from "./hostDrivePath.ts";
-
 export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRootNotExistsError>()(
   "WorkspaceRootNotExistsError",
   {
@@ -179,7 +177,7 @@ const make = Effect.gen(function* () {
   const resolveRelativePathWithinRoot: WorkspacePaths["Service"]["resolveRelativePathWithinRoot"] =
     Effect.fn("WorkspacePaths.resolveRelativePathWithinRoot", { attributes: routineSpan })(
       function* (input) {
-        if (path.isAbsolute(input.relativePath) || hasWindowsDriveRoot(input.relativePath)) {
+        if (path.isAbsolute(input.relativePath)) {
           return yield* new WorkspacePathOutsideRootError({
             workspaceRoot: input.workspaceRoot,
             relativePath: input.relativePath,

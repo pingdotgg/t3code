@@ -528,6 +528,16 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
   }) {
     const path = yield* Path.Path;
     const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+    // Checked on the raw request: resolving normalizes an explicit `./C:/x` to `C:/x`.
+    if (hasWindowsDriveRoot(input.requestedPath)) {
+      return yield* new AssetWorkspacePathValidationError({
+        resource: input.resource,
+        cause: new WorkspacePaths.WorkspacePathOutsideRootError({
+          workspaceRoot: input.workspaceRoot,
+          relativePath: input.requestedPath,
+        }),
+      });
+    }
     const relativePath = path.isAbsolute(input.requestedPath)
       ? path.relative(input.workspaceRoot, input.requestedPath)
       : input.requestedPath;

@@ -1197,6 +1197,28 @@ describe("AssetAccess", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
+    "previews an explicit ./C: workspace page with its assets but not an unmapped drive path",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-drive-preview-" });
+        yield* fs.makeDirectory(`${root}/C:`);
+        yield* fs.writeFileString(`${root}/C:/index.html`, "<link href=style.css>");
+        yield* fs.writeFileString(`${root}/C:/style.css`, "body{}");
+        const preview = (path: string) =>
+          issueAssetUrl({
+            resource: { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path },
+            workspaceRoot: root,
+          }).pipe(Effect.provideService(HostProcess.Environment, { PATH: root }));
+        const error = yield* preview("C:/index.html").pipe(Effect.flip);
+        expect(error._tag).toBe("AssetWorkspacePathValidationError");
+        const result = yield* preview("./C:/index.html");
+        const token = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/")[0]!;
+        expect(yield* resolveAsset(token, "style.css")).toMatchObject({ kind: "file" });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rejects workspace files outside the authorized root", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

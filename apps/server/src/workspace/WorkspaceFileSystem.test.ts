@@ -288,7 +288,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
 
     it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
-      "does not read an unmapped Windows drive path relative to the workspace",
+      "does not read or write an unmapped Windows drive path relative to the workspace",
       () =>
         Effect.gen(function* () {
           const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -299,6 +299,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               .readFile({ cwd, relativePath })
               .pipe(Effect.provideService(HostProcess.Environment, { PATH: cwd }), Effect.flip);
             expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+            const writeError = yield* service
+              .writeFile({ cwd, relativePath, contents: "overwritten" })
+              .pipe(Effect.flip);
+            expect(writeError).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
             const explicit = yield* service.readFile({ cwd, relativePath: `./${relativePath}` });
             expect(explicit.contents).toBe("workspace file");
           }
