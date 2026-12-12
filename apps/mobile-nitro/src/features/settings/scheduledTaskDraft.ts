@@ -341,9 +341,10 @@ export function rebaseScheduledTaskEditorSession(
   task: ScheduledTask,
 ): ScheduledTaskEditorSession {
   const remote = editDraft(task);
-  // A workspace belongs to its project, so a project moved elsewhere takes the workspace along.
+  // A workspace belongs to its project, so a project changed on either side takes it along.
   const destinationGroups: FieldGroups<ScheduledTaskDraft> =
-    remote.projectId === session.base.projectId
+    remote.projectId === session.base.projectId &&
+    session.draft.projectId === session.base.projectId
       ? [DESTINATION_FIELDS, WORKSPACE_FIELDS]
       : [[...DESTINATION_FIELDS, ...WORKSPACE_FIELDS]];
   const fields = rebaseFields(

@@ -182,6 +182,25 @@ describe("scheduledTaskDraft", () => {
     });
   });
 
+  it("keeps a checkout saved elsewhere out of a project chosen here", () => {
+    const rooted = {
+      ...task,
+      threadId: null,
+      threadMode: "new_thread",
+      workspaceStrategy: { type: "root" },
+    } satisfies ScheduledTask;
+    const opened = editorSession(rooted);
+    const rebased = rebaseScheduledTaskEditorSession(
+      { ...opened, draft: changeDraftProject(opened.draft, projectB) },
+      { ...rooted, workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" } },
+    );
+    expect(rebased.draft).toMatchObject({
+      projectId: projectB,
+      workspace: "root",
+      checkoutPath: "",
+    });
+  });
+
   it("takes a webhook limit saved elsewhere while its filters are being edited", () => {
     const webhook = {
       ...task,
