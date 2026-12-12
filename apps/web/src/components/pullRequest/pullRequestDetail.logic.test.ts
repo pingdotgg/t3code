@@ -139,6 +139,18 @@ describe("pull request primary control", () => {
       "enable-auto-merge",
     );
   });
+
+  it("offers auto-merge when an immediate merge is not allowed, whatever the checks say", () => {
+    expect(resolvePullRequestPrimaryControl({ ...open, canMerge: false })).toBe(
+      "enable-auto-merge",
+    );
+    expect(resolvePullRequestPrimaryControl({ ...open, canMerge: false, checksState: null })).toBe(
+      "enable-auto-merge",
+    );
+    expect(
+      resolvePullRequestPrimaryControl({ ...open, canMerge: false, canEnableAutoMerge: false }),
+    ).toBeNull();
+  });
 });
 
 describe("review verdicts", () => {
