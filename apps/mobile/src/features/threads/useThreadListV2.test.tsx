@@ -303,7 +303,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     ),
   );
   const pendingTasks: Parameters<typeof useThreadListV2>[0]["pendingTasks"] = [];
-  const searchMatches = new Map<string, unknown>();
+  const searchMatches = new Map<string, never>();
   const queuedThreadKeys = new Set<string>();
   const now = "2026-01-02T00:00:00.000Z";
 
@@ -518,7 +518,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   ];
 
   const pendingTasks: Parameters<typeof useThreadListV2>[0]["pendingTasks"] = [];
-  const searchMatches = new Map<string, unknown>();
+  const searchMatches = new Map<string, never>();
   const queuedThreadKeys = new Set<string>();
   let latest: ReturnType<typeof useThreadListV2> | undefined;
   function Probe(props: {

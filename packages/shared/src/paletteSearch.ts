@@ -484,6 +484,8 @@ interface SearchFieldsMatch {
   readonly strong: boolean;
   /** Source ranges matched in the first field, for highlighting. */
   readonly primaryRanges: ReadonlyArray<SearchRange>;
+  /** True when every non-filler token matched in the first (title) field. */
+  readonly primaryMatchedAll?: boolean;
 }
 
 function preparedField(weighted: WeightedSearchField): SearchField {
@@ -591,12 +593,18 @@ function matchExactPhrase(
   const words = phrase.split(" ").filter((word) => word.length > 0);
   if (words.length === 0) return null;
   let best = 0;
+  let bestNonContext = false;
   let primaryRange: SearchRange | undefined;
   for (const [position, weighted] of fields.entries()) {
     if (weighted.value.length === 0) continue;
     const range = findWholePhrase(preparedField(weighted), words);
     if (range === null) continue;
-    best = Math.max(best, weighted.weight);
+    if (weighted.weight > best) {
+      best = weighted.weight;
+      bestNonContext = !weighted.context;
+    } else if (weighted.weight === best && !weighted.context) {
+      bestNonContext = true;
+    }
     if (position === 0) primaryRange = range;
   }
   if (best === 0) return null;
@@ -610,8 +618,9 @@ function matchExactPhrase(
   return {
     quality: best + bonus,
     wholeWords: best >= WHOLE_WORD,
-    strong: true,
+    strong: bestNonContext,
     primaryRanges: primaryRange ? [primaryRange] : [],
+    primaryMatchedAll: primaryRange !== undefined,
   };
 }
 
@@ -637,6 +646,7 @@ function matchSearchFields(
   let counted = 0;
   let notWhole = false;
   let strong = true;
+  let primaryMatchedAll = true;
   for (const token of tokens) {
     let best = 0;
     let bestPrimary: TokenMatch | null = null;
@@ -659,6 +669,9 @@ function matchSearchFields(
       return null;
     }
     strong &&= atWordStart;
+    if (!fillerOptional || !FILLER_WORDS.has(token)) {
+      primaryMatchedAll &&= bestPrimary !== null && bestPrimary.score >= 0.7;
+    }
     if (bestPrimary) primaryRanges.push(...(bestPrimary.letters ?? [bestPrimary]));
     total += best;
     counted += 1;
@@ -682,6 +695,7 @@ function matchSearchFields(
     wholeWords: !notWhole,
     strong,
     primaryRanges: mergeRanges(primaryRanges),
+    primaryMatchedAll: primaryRanges.length > 0 && primaryMatchedAll,
   };
 }
 
@@ -834,6 +848,30 @@ const NON_ASCII = /[\u0080-\uffff]/;
 // A message token shorter than this must start a word: "fts" is not in "drafts".
 const MESSAGE_WORD_START_LENGTH = 4;
 const MESSAGE_PREFIX = 0.8;
+// A camelCase or digit-transition segment ("Compiler" in "turbopackRustReactCompiler")
+// still counts as a strong match, just below a standalone word ("the compiler").
+const MESSAGE_SUBWORD = 0.9;
+
+// Only letter-to-letter camelCase joins ("Compiler" in "turbopackRustReactCompiler")
+// count as sub-words; digit boundaries ("pnpm12", SHA prefixes) stay whole words.
+function isStandaloneWordStart(text: string, index: number): boolean {
+  const character = text[index]!;
+  if (!LETTER.test(character) || isCjk(character) || SPACELESS.test(character)) return true;
+  if (index === 0) return true;
+  const previousIndex = skipAccentsBack(text, index - 1);
+  const previous = text[previousIndex] ?? "";
+  return previous === "" || !LETTER.test(previous);
+}
+
+function isStandaloneWordEnd(text: string, end: number): boolean {
+  const lastIndex = skipAccentsBack(text, end - 1);
+  const last = text[lastIndex] ?? "";
+  if (!LETTER.test(last) || isCjk(last) || SPACELESS.test(last)) return true;
+  const after = skipAccents(text, end);
+  if (after >= text.length) return true;
+  const next = text[after]!;
+  return !LETTER.test(next) || isCjk(next) || SPACELESS.test(next);
+}
 
 // The last position at or before `from` that is not a combining accent, keeping
 // index 0 for leading marks as `foldSearchField` does so "Cafe\u0301Tools" splits like "CaféTools".
@@ -994,7 +1032,13 @@ function findMessageToken(
   const endsWordAt = makeWordEndCheck(text);
   for (const { start: index, end } of tokenHits(folded, token)) {
     if (isInteriorHexHit(index, end)) continue;
-    const found = !startsWordAt(text, index) ? MID_WORD : endsWordAt(end) ? 1 : MESSAGE_PREFIX;
+    const found = !startsWordAt(text, index)
+      ? MID_WORD
+      : !endsWordAt(end)
+        ? MESSAGE_PREFIX
+        : isStandaloneWordStart(text, index) && isStandaloneWordEnd(text, end)
+          ? 1
+          : MESSAGE_SUBWORD;
     if (found > quality) {
       quality = found;
       at = [index];
@@ -1076,10 +1120,10 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     // Written together as typed: the snippet starts there.
     const together = findTogether(text, plain, () => (folded ??= foldInPlace(text)));
     if (together !== null) {
-      return { quality: quality + MESSAGE_PHRASE_BONUS, offset: together.start };
+      return { quality: Math.max(quality, 1) + MESSAGE_PHRASE_BONUS, offset: together.start };
     }
     // An exact query matches only written together; a single word must be whole.
-    if (exact && (words.length > 1 || quality < 1)) return null;
+    if (exact && (words.length > 1 || quality < MESSAGE_SUBWORD)) return null;
     // Else the shortest stretch that holds every word: the snippet starts
     // there, so it shows them all, and words close together rank above words
     // far apart ("lakebed perf"). A short filter word far from the rest would
@@ -1316,6 +1360,8 @@ export interface ThreadSearchSubject {
     readonly scope: string;
     readonly url: string;
   }>;
+  /** True when the title was manually renamed or explicitly set at launch rather than model-generated. */
+  readonly titleRenamed?: boolean;
   /** Latest user activity, in epoch ms. */
   readonly activityAt: number | null;
   readonly opens?: ThreadOpenStats | null;
@@ -1511,6 +1557,8 @@ export interface ThreadSearchMatch {
   readonly strong: boolean;
   /** Matched ranges in the title. */
   readonly ranges: ReadonlyArray<SearchRange>;
+  /** True when every non-filler token matched strongly inside the title itself. */
+  readonly titleMatchedAll?: boolean;
   /**
    * Why the thread matched when its title shows no match, for the result row.
    * Built on demand, so only the rows shown pay for it.
@@ -1724,6 +1772,7 @@ export function scoreThreadSearch(
     groupQuality: Math.min(match.quality, WHOLE_NAME - 0.01),
     strong: match.strong,
     ranges: match.primaryRanges,
+    ...("primaryMatchedAll" in match && match.primaryMatchedAll ? { titleMatchedAll: true } : {}),
     ...(explain ? { explain } : {}),
     ...(pick ? { pickedAt: pick.at } : {}),
     ...(pick?.query === pickedQuery(normalizedQuery) ? { pickedExactly: true } : {}),
@@ -1737,23 +1786,130 @@ export function threadRecentUse(thread: ThreadSearchSubject): number {
 }
 
 /**
- * How strongly a thread's messages match among matches of one quality: a
- * thread that keeps using the word outweighs a recent passing mention, as
- * hits count for more than recency or use (21 hits about 5.5, one hit 2).
+ * How strongly a thread's messages match among matches of one quality.
+ * Assistant hit counts are dampened so repetitive agent turns don't drown out focused matches.
  */
-function messageMatchWeight(hits: number): number {
-  return 1 + Math.log2(1 + hits);
+function messageMatchWeight(hits: number, source: "user" | "assistant" | undefined): number {
+  return source === "assistant" ? 1 + 0.35 * Math.log2(1 + hits) : 1 + Math.log2(1 + hits);
 }
 
-const USER_MESSAGE_SOURCE_BOOST = 1.35;
+export const MESSAGE_LENGTH_BASELINE = 250;
 
-/** `withoutTitleMatches` reserves message rows for threads with a better match in their messages. */
+/** Concise, focused messages outrank multi-kilobyte dumps that happen to contain both words. */
+function messageLengthFactor(textLength: number | undefined): number {
+  if (textLength === undefined || textLength <= MESSAGE_LENGTH_BASELINE) return 1;
+  return 1 / (1 + 0.3 * Math.log2(textLength / MESSAGE_LENGTH_BASELINE));
+}
+
+function isStrongMessageMatch(quality: number | undefined): boolean {
+  return (quality ?? 1) >= MESSAGE_PREFIX;
+}
+
+/** 3 = strong user, 2 = strong assistant/legacy, 1 = weak user, 0 = weak assistant. */
+export function messageRoleTier(
+  quality: number | undefined,
+  source: "user" | "assistant" | undefined,
+): number {
+  const strong = isStrongMessageMatch(quality);
+  const isUser = source === "user";
+  return strong ? (isUser ? 3 : 2) : isUser ? 1 : 0;
+}
+
+/**
+ * Whether a title match is authoritative enough to outrank strong user-authored message matches:
+ * a linked PR/issue, an exact palette pick, an exact whole-title match, or a strong match where
+ * every non-filler token matched inside a manually renamed title.
+ */
+export function isAuthoritativeTitleMatch(
+  match: Pick<
+    ThreadSearchMatch,
+    "quality" | "strong" | "linked" | "ranges" | "pickedExactly" | "titleMatchedAll"
+  >,
+  titleRenamed: boolean | undefined,
+): boolean {
+  return (
+    Boolean(match.linked) ||
+    match.pickedExactly === true ||
+    isWholeNameMatch(match.quality) ||
+    (match.strong && titleRenamed === true && (match.titleMatchedAll ?? match.ranges.length > 0))
+  );
+}
+
+/** Whether a message match should be promoted ahead of non-authoritative auto-generated titles. */
+export function isPromotedMessageMatch(match: {
+  readonly source?: "user" | "assistant" | undefined;
+  readonly quality?: number | undefined;
+}): boolean {
+  const quality = match.quality ?? 1;
+  return isMessagePhraseMatch(quality) || (match.source === "user" && quality >= MESSAGE_PREFIX);
+}
+
+interface GradedMessageMatch<T> {
+  readonly match: T;
+  readonly strongTier: number;
+  readonly roleTier: number;
+  readonly phraseTier: number;
+  readonly quality: number;
+  readonly pickedAt: number;
+  readonly score: number;
+}
+
+function gradeMessageMatch<
+  T extends {
+    readonly source?: "user" | "assistant" | undefined;
+    readonly quality?: number | undefined;
+    readonly hits?: number | undefined;
+    readonly textLength?: number | undefined;
+    readonly messageCreatedAt?: string | null | undefined;
+  },
+>(
+  match: T,
+  subject: ThreadSearchSubject,
+  normalizedQuery: string,
+  now: number,
+  picks: boolean,
+): GradedMessageMatch<T> {
+  // Older servers send no quality; their matches count as words.
+  const quality = match.quality ?? 1;
+  const strong = quality >= MESSAGE_PREFIX;
+  return {
+    match,
+    strongTier: strong ? 1 : 0,
+    roleTier: messageRoleTier(quality, match.source),
+    phraseTier: isMessagePhraseMatch(quality) ? 1 : 0,
+    quality,
+    pickedAt: picks ? (activePick(subject, normalizedQuery, now)?.at ?? 0) : 0,
+    score:
+      messageMatchWeight(match.hits ?? 1, match.source) *
+      messageLengthFactor(match.textLength) *
+      threadUsageBoost(subject, now),
+  };
+}
+
+function compareGradedMessageMatches<
+  T extends {
+    readonly messageCreatedAt?: string | null | undefined;
+  },
+>(left: GradedMessageMatch<T>, right: GradedMessageMatch<T>): number {
+  return (
+    right.strongTier - left.strongTier ||
+    right.pickedAt - left.pickedAt ||
+    right.roleTier - left.roleTier ||
+    right.phraseTier - left.phraseTier ||
+    right.quality - left.quality ||
+    right.score - left.score ||
+    (right.match.messageCreatedAt ?? "").localeCompare(left.match.messageCreatedAt ?? "")
+  );
+}
+
+/** `withoutTitleMatches` reserves message rows for threads with a stronger match in their messages. */
 export function rankMessageMatches<
   T extends {
-    readonly source?: "user" | "assistant";
-    readonly quality?: number;
-    readonly hits?: number;
-    readonly messageCreatedAt?: string | null;
+    readonly source?: "user" | "assistant" | undefined;
+    readonly quality?: number | undefined;
+    readonly hits?: number | undefined;
+    readonly textLength?: number | undefined;
+    readonly messageCreatedAt?: string | null | undefined;
   },
 >(
   matches: ReadonlyArray<T>,
@@ -1762,39 +1918,204 @@ export function rankMessageMatches<
   now: number,
   options?: { readonly picks?: boolean; readonly withoutTitleMatches?: boolean },
 ): T[] {
+  const picks = options?.picks !== false;
   return matches
     .flatMap((match) => {
       const subject = subjectOf(match);
       if (!subject) return [];
-      // Older servers send no quality; their matches count as words.
-      const quality = match.quality ?? 1;
-      const matchTier = isMessagePhraseMatch(quality) ? 2 : quality >= MESSAGE_PREFIX ? 1 : 0;
+      const graded = gradeMessageMatch(match, subject, normalizedQuery, now, picks);
       if (options?.withoutTitleMatches) {
-        const titleMatch = scoreThreadSearch(normalizedQuery, subject, now, { picks: false });
-        if (titleMatch !== null && (matchTier < 2 || isWholeNameMatch(titleMatch.quality)))
+        const titleMatch = scoreThreadSearch(normalizedQuery, subject, now, { picks });
+        if (
+          titleMatch !== null &&
+          (isAuthoritativeTitleMatch(titleMatch, subject.titleRenamed) ||
+            !isPromotedMessageMatch(match))
+        ) {
           return [];
+        }
       }
-      const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
-      return [
-        {
-          match,
-          quality,
-          matchTier,
-          pickedAt:
-            options?.picks === false ? 0 : (activePick(subject, normalizedQuery, now)?.at ?? 0),
-          score: messageMatchWeight(match.hits ?? 1) * threadUsageBoost(subject, now) * sourceBoost,
-        },
-      ];
+      return [graded];
     })
-    .sort(
-      (left, right) =>
-        right.matchTier - left.matchTier ||
-        right.pickedAt - left.pickedAt ||
-        right.quality - left.quality ||
-        right.score - left.score ||
-        (right.match.messageCreatedAt ?? "").localeCompare(left.match.messageCreatedAt ?? ""),
-    )
+    .sort(compareGradedMessageMatches)
     .map(({ match }) => match);
+}
+
+export interface UnifiedMessageMatch {
+  readonly source?: "user" | "assistant" | undefined;
+  readonly quality?: number | undefined;
+  readonly hits?: number | undefined;
+  readonly textLength?: number | undefined;
+  readonly messageCreatedAt?: string | null | undefined;
+  /** Optional caller-preserved rank index (e.g. locked client `nextShownOrder`). */
+  readonly orderIndex?: number | undefined;
+}
+
+export interface UnifiedThreadSearchEntry<T, M extends UnifiedMessageMatch = UnifiedMessageMatch> {
+  readonly item: T;
+  readonly titleMatch: ThreadSearchMatch | null;
+  readonly messageMatch: M | null;
+  /** True when the row ranked for (or also holds) a message match worth displaying as a snippet. */
+  readonly showSnippet: boolean;
+}
+
+function compareRankedMatch<
+  M extends {
+    readonly score: number;
+    readonly quality: number;
+    readonly pickedAt?: number;
+    readonly pickedExactly?: boolean;
+    readonly wholeWords?: boolean;
+    readonly use?: number;
+    readonly linked?: boolean;
+  },
+>(left: M, right: M): number {
+  const wordMatch = (match: M) => Math.min(matchClass(match.quality), 2);
+  const exactPickAt = (match: M) => (match.pickedExactly ? (match.pickedAt ?? 0) : 0);
+  const wholeWord = (match: M) => Number(match.wholeWords ?? match.quality >= WHOLE_WORD);
+  return (
+    Number(right.linked ?? false) - Number(left.linked ?? false) ||
+    wordMatch(right) - wordMatch(left) ||
+    exactPickAt(right) - exactPickAt(left) ||
+    matchClass(right.quality) - matchClass(left.quality) ||
+    (right.pickedAt ?? 0) - (left.pickedAt ?? 0) ||
+    wholeWord(right) - wholeWord(left) ||
+    right.score - left.score ||
+    (right.use ?? 0) - (left.use ?? 0)
+  );
+}
+
+/**
+ * Ranks thread title/metadata and message matches together so user-authored prompts
+ * beat auto-generated/typo titles while authoritative titles (linked, picked, exact, renamed) lead.
+ */
+export function rankUnifiedThreadMatches<T, M extends UnifiedMessageMatch>(
+  items: ReadonlyArray<T>,
+  subjectOf: (item: T) => ThreadSearchSubject,
+  messageMatchOf: (item: T) => M | undefined,
+  normalizedQuery: string,
+  now: number,
+  options?: {
+    readonly picks?: boolean;
+    readonly titleLimit?: number;
+    readonly preserveMessageOrder?: boolean;
+  },
+): ReadonlyArray<UnifiedThreadSearchEntry<T, M>> {
+  if (normalizedQuery.length === 0) return [];
+  const picks = options?.picks !== false;
+  const subjects = new Map<T, ThreadSearchSubject>();
+  const getSubject = (item: T) => {
+    let subject = subjects.get(item);
+    if (subject === undefined) {
+      subject = subjectOf(item);
+      subjects.set(item, subject);
+    }
+    return subject;
+  };
+  const rankedTitles = rankSearchItems(items, (item, scoreOptions) =>
+    scoreThreadSearch(normalizedQuery, getSubject(item), now, {
+      ...scoreOptions,
+      picks,
+    }),
+  );
+  const titleMatchByItem = new Map<T, ThreadSearchMatch>(
+    rankedTitles.map(({ item, match }) => [item, match] as const),
+  );
+  const candidates = new Set<T>(titleMatchByItem.keys());
+  for (const item of items) {
+    if (messageMatchOf(item) !== undefined) candidates.add(item);
+  }
+  const gradedEntries = [...candidates].map((item) => {
+    const subject = getSubject(item);
+    const titleMatch = titleMatchByItem.get(item) ?? null;
+    const messageMatch = messageMatchOf(item) ?? null;
+    const gradedMessage =
+      messageMatch === null
+        ? null
+        : gradeMessageMatch(messageMatch, subject, normalizedQuery, now, picks);
+    const strongUserMessage = gradedMessage !== null && gradedMessage.roleTier === 3;
+    const strongAgentMessage = gradedMessage !== null && gradedMessage.roleTier === 2;
+    const authoritativeTitle =
+      titleMatch !== null && isAuthoritativeTitleMatch(titleMatch, subject.titleRenamed);
+    const strongTitle = titleMatch !== null && titleMatch.strong;
+
+    const tier = authoritativeTitle
+      ? 6
+      : strongTitle && strongUserMessage
+        ? 5
+        : strongUserMessage
+          ? 4
+          : strongTitle
+            ? 3
+            : strongAgentMessage
+              ? 2
+              : 1;
+
+    const showSnippet =
+      messageMatch !== null &&
+      (titleMatch === null ||
+        tier === 5 ||
+        tier === 4 ||
+        tier === 2 ||
+        gradedMessage?.roleTier === 1);
+
+    return {
+      item,
+      titleMatch,
+      messageMatch,
+      gradedMessage,
+      tier,
+      showSnippet,
+    };
+  });
+
+  const compareMessage = (
+    left: (typeof gradedEntries)[number],
+    right: (typeof gradedEntries)[number],
+  ) => {
+    if (
+      options?.preserveMessageOrder &&
+      left.messageMatch?.orderIndex !== undefined &&
+      right.messageMatch?.orderIndex !== undefined
+    ) {
+      return left.messageMatch.orderIndex - right.messageMatch.orderIndex;
+    }
+    return compareGradedMessageMatches(left.gradedMessage!, right.gradedMessage!);
+  };
+
+  gradedEntries.sort((left, right) => {
+    if (right.tier !== left.tier) return right.tier - left.tier;
+    if (left.tier === 6 || left.tier === 3) {
+      return compareRankedMatch(left.titleMatch!, right.titleMatch!);
+    }
+    if (left.tier === 5) {
+      return compareMessage(left, right) || compareRankedMatch(left.titleMatch!, right.titleMatch!);
+    }
+    if (left.tier === 4 || left.tier === 2) {
+      return compareMessage(left, right);
+    }
+    // Tier 1: weak user message > weak title (typo/mid-word/context) > weak assistant message.
+    const subTier = (entry: (typeof gradedEntries)[number]) =>
+      entry.gradedMessage?.roleTier === 1 ? 2 : entry.titleMatch !== null ? 1 : 0;
+    const subDiff = subTier(right) - subTier(left);
+    if (subDiff !== 0) return subDiff;
+    if (left.titleMatch !== null && right.titleMatch !== null && subTier(left) === 1) {
+      return compareRankedMatch(left.titleMatch, right.titleMatch);
+    }
+    return compareMessage(left, right);
+  });
+
+  // Cap pure title-only rows after unified ranking so renamed titles and dual matches are never dropped.
+  const titleLimit = options?.titleLimit;
+  let titleOnlyCount = 0;
+  const output: Array<UnifiedThreadSearchEntry<T, M>> = [];
+  for (const { item, titleMatch, messageMatch, showSnippet } of gradedEntries) {
+    if (messageMatch === null && titleLimit !== undefined) {
+      if (titleOnlyCount >= titleLimit) continue;
+      titleOnlyCount += 1;
+    }
+    output.push({ item, titleMatch, messageMatch, showSnippet });
+  }
+  return output;
 }
 
 /** Palette limits shared by web and mobile. */
@@ -1856,25 +2177,7 @@ export function rankSearchGroups<
   return ranked
     .flatMap(({ group, ranked: items }, order) => {
       if (items.length === 0) return [];
-      // Use cannot lift a project-only match above a title match or cross match classes.
-      // Picks reorder word matches, keeping typos and mid-word hits below them.
-      // A longer-query pick must not pass a whole-name match for the current query.
-      const wordMatch = (match: M) => Math.min(matchClass(match.quality), 2);
-      const exactPickAt = (match: M) => (match.pickedExactly ? (match.pickedAt ?? 0) : 0);
-      // Use reorders whole words or prefixes among themselves, never a prefix above a whole word.
-      const wholeWord = (match: M) => Number(match.wholeWords ?? match.quality >= WHOLE_WORD);
-      // A thread linked to the item the query names beats titles and picks of that name.
-      const sorted = [...items].sort(
-        (left, right) =>
-          Number(right.match.linked ?? false) - Number(left.match.linked ?? false) ||
-          wordMatch(right.match) - wordMatch(left.match) ||
-          exactPickAt(right.match) - exactPickAt(left.match) ||
-          matchClass(right.match.quality) - matchClass(left.match.quality) ||
-          (right.match.pickedAt ?? 0) - (left.match.pickedAt ?? 0) ||
-          wholeWord(right.match) - wholeWord(left.match) ||
-          right.match.score - left.match.score ||
-          (right.match.use ?? 0) - (left.match.use ?? 0),
-      );
+      const sorted = [...items].sort((left, right) => compareRankedMatch(left.match, right.match));
       const best = Math.max(
         ...items.map(({ match }) => matchClass(match.groupQuality ?? match.quality)),
       );

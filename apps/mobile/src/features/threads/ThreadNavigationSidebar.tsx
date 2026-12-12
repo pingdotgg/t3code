@@ -374,6 +374,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
+    searchMatchesCurrent: threadSearch.query === props.searchQuery.trim(),
     projectTitleByKey: searchProjectTitleByKey,
     ...(searchEnvironmentLabelById === undefined
       ? {}

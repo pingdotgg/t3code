@@ -300,6 +300,7 @@ export type ThreadSearchShell = Pick<
       | "projectId"
       | "settledOverride"
       | "pinnedAt"
+      | "titleRenamed"
       | "pullRequests"
       | "linkedPullRequest"
       | "branchPullRequest"
@@ -374,6 +375,7 @@ function buildThreadSearchSubject(
   return {
     id: thread.id,
     title: thread.title,
+    ...(thread.titleRenamed === true ? { titleRenamed: true } : {}),
     branch: thread.branch,
     projectTitle: projectTitle ?? null,
     environmentLabel: environmentLabel ?? null,

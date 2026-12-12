@@ -769,7 +769,11 @@ function CommandPaletteContent() {
         }
         const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
         const detail = match
-          ? match.snippet
+          ? `${
+              match.source === "user"
+                ? m(msg({ context: "label before a search snippet the user wrote" })`You:`)
+                : m(msg({ context: "label before a search snippet the agent wrote" })`Agent:`)
+            } ${match.snippet}`
           : item.matchHint
             ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${item.matchHint.text}`
             : (item.detail ?? null);

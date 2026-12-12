@@ -1,7 +1,9 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   foldSearchQuery,
+  isAuthoritativeTitleMatch,
   isMessagePhraseMatch,
+  isPromotedMessageMatch,
   isWholeNameMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
@@ -473,6 +475,7 @@ export type BuildThreadActionItemsThread = Pick<
       | "handoff"
       | "settledOverride"
       | "pinnedAt"
+      | "titleRenamed"
     >
   > & {
     updatedAt: string;
@@ -574,6 +577,8 @@ function rankPaletteItem(
   readonly explain?: () => SearchMatchHint | undefined;
   readonly pickedAt?: number;
   readonly pickedExactly?: boolean;
+  readonly linked?: boolean;
+  readonly titleMatchedAll?: boolean;
 } | null {
   const match = scorePaletteItem(item, normalizedQuery, now, options);
   // A row listed last in its group (a keybinding setting, the open thread)
@@ -697,14 +702,18 @@ export function filterCommandPaletteGroups(
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const messageItems = searchesEverything ? (input.threadMessageItems ?? []) : [];
   const currentQuery = searchQuery.trim();
-  const phraseItems = messageItems.filter(
+  const promotedItems = messageItems.filter(
     (item) =>
+      !item.secondary &&
       item.threadContentMatch?.query === currentQuery &&
-      isMessagePhraseMatch(item.threadContentMatch.quality),
+      isPromotedMessageMatch(item.threadContentMatch),
   );
-  const phraseValues = new Set(phraseItems.map((item) => item.value));
+  const promotedValues = new Set(promotedItems.map((item) => item.value));
   const wholeNames: CommandPaletteGroup[] = [];
-  const groups: CommandPaletteGroup[] = [];
+  const groupsBeforePromoted: CommandPaletteGroup[] = [];
+  const groupsAfterPromoted: CommandPaletteGroup[] = [];
+  const isBeforePromotedGroup = (value: string) =>
+    value !== "threads-search" && value !== "projects-search" && value !== "settings-search";
   for (const { group, ranked: entries } of ranked) {
     // Secondary items stay below the rest; the sort is stable, so score order holds.
     const limit =
@@ -720,31 +729,93 @@ export function filterCommandPaletteGroups(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (exactItems.length + items.length >= limit) break;
-      const wholeName = !item.secondary && phraseValues.size > 0 && isWholeNameMatch(match.quality);
-      if (!wholeName && phraseValues.has(item.value)) continue;
+      const authoritative =
+        !item.secondary &&
+        promotedValues.size > 0 &&
+        (group.value === "threads-search" && item.kind === "action"
+          ? isAuthoritativeTitleMatch(match, item.threadSearch?.titleRenamed)
+          : isWholeNameMatch(match.quality));
+      if (!authoritative && promotedValues.has(item.value)) continue;
       const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
       const result = matchHint ? { ...item, matchHint } : item;
-      (wholeName ? exactItems : items).push(result);
+      (authoritative ? exactItems : items).push(result);
     }
     if (exactItems.length > 0) {
       wholeNames.push({ ...group, value: `${group.value}-exact`, items: exactItems });
     }
-    if (items.length > 0) groups.push({ ...group, items });
+    if (items.length > 0) {
+      const target = isBeforePromotedGroup(group.value)
+        ? groupsBeforePromoted
+        : groupsAfterPromoted;
+      target.push({ ...group, items });
+    }
   }
 
-  if (messageItems.length === 0) return groups;
+  const allGroups = [...groupsBeforePromoted, ...groupsAfterPromoted];
+  if (messageItems.length === 0) return [...wholeNames, ...allGroups];
   const listed = new Set(
-    [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
+    [...wholeNames, ...allGroups].flatMap((group) => group.items.map((item) => item.value)),
   );
-  const phrases = phraseItems.filter((item) => !listed.has(item.value));
+  // Preserve `rankMessageMatches` order inside promoted items so user matches never fall behind assistant phrases.
+  const promoted = promotedItems.filter((item) => !listed.has(item.value));
   const otherMessages = messageItems.filter(
-    (item) => !listed.has(item.value) && !phraseValues.has(item.value),
+    (item) => !listed.has(item.value) && !promotedValues.has(item.value),
   );
   const label = resolve(msg("In messages"));
+  if (groupsBeforePromoted.length === 0) {
+    // Avoid back-to-back "In messages" headers when no non-promoted thread/project/setting group sits between them.
+    if (groupsAfterPromoted.length === 0) {
+      const combined = [...promoted, ...otherMessages];
+      return [
+        ...wholeNames,
+        ...(combined.length > 0 ? [{ value: "threads-messages", label, items: combined }] : []),
+      ];
+    }
+    return [
+      ...wholeNames,
+      ...(promoted.length > 0
+        ? [{ value: "threads-message-phrases", label, items: promoted }]
+        : []),
+      ...groupsAfterPromoted,
+      ...(otherMessages.length > 0
+        ? [{ value: "threads-messages", label, items: otherMessages }]
+        : []),
+    ];
+  }
+  const leadingPhrases: Array<CommandPaletteActionItem> = [];
+  let phraseCutoff = 0;
+  while (
+    phraseCutoff < promoted.length &&
+    promoted[phraseCutoff]!.threadContentMatch?.source !== "assistant" &&
+    isMessagePhraseMatch(promoted[phraseCutoff]!.threadContentMatch?.quality)
+  ) {
+    leadingPhrases.push(promoted[phraseCutoff]!);
+    phraseCutoff += 1;
+  }
+  const promotedAfterCommands = promoted.slice(phraseCutoff);
+  if (groupsAfterPromoted.length === 0) {
+    const trailingMessages = [...promotedAfterCommands, ...otherMessages];
+    return [
+      ...wholeNames,
+      ...(leadingPhrases.length > 0
+        ? [{ value: "threads-message-phrases", label, items: leadingPhrases }]
+        : []),
+      ...groupsBeforePromoted,
+      ...(trailingMessages.length > 0
+        ? [{ value: "threads-messages", label, items: trailingMessages }]
+        : []),
+    ];
+  }
   return [
     ...wholeNames,
-    ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
-    ...groups,
+    ...(leadingPhrases.length > 0
+      ? [{ value: "threads-message-phrases", label, items: leadingPhrases }]
+      : []),
+    ...groupsBeforePromoted,
+    ...(promotedAfterCommands.length > 0
+      ? [{ value: "threads-user-messages", label, items: promotedAfterCommands }]
+      : []),
+    ...groupsAfterPromoted,
     ...(otherMessages.length > 0
       ? [{ value: "threads-messages", label, items: otherMessages }]
       : []),

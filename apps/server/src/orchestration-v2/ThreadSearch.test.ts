@@ -80,6 +80,7 @@ const thread = (
     readonly departed?: boolean;
     readonly createdBy?: "user" | "agent" | "system";
     readonly title?: string;
+    readonly titleRenamed?: boolean;
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
@@ -97,6 +98,7 @@ const thread = (
     id: threadId,
     projectId,
     title: overrides.title ?? threadId,
+    ...(overrides.titleRenamed === true ? { titleRenamed: true } : {}),
     providerInstanceId,
     modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
     runtimeMode: "full-access",
@@ -192,31 +194,34 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const sql = yield* SqlClient.SqlClient;
       for (const match of ['"needle"', null]) {
         for (const beforeRowid of [undefined, 500]) {
-          const plan = yield* sql<{
-            readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
-          assert.isFalse(
-            plan.some((row) => row.detail.includes("TEMP B-TREE")),
-            plan.map((row) => row.detail).join("\n"),
-          );
-          if (match !== null) {
-            assert.lengthOf(
-              plan.filter((row) =>
-                row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
+          for (const role of [undefined, "user" as const]) {
+            const plan = yield* sql<{
+              readonly detail: string;
+            }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(role === undefined ? {} : { role }), ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+            assert.isFalse(
+              plan.some((row) => row.detail.includes("TEMP B-TREE")),
+              plan.map((row) => row.detail).join("\n"),
+            );
+            if (match !== null) {
+              assert.lengthOf(
+                plan.filter((row) =>
+                  row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
+                ),
+                1,
+                plan.map((row) => row.detail).join("\n"),
+              );
+            }
+            // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
+            assert.isTrue(
+              plan.some(
+                (row) =>
+                  row.detail.includes(
+                    "orchestration_v2_projection_turn_items_message_ordinal_idx",
+                  ) && row.detail.includes("<expr>=?"),
               ),
-              1,
               plan.map((row) => row.detail).join("\n"),
             );
           }
-          // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
-          assert.isTrue(
-            plan.some(
-              (row) =>
-                row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
-                row.detail.includes("<expr>=?"),
-            ),
-            plan.map((row) => row.detail).join("\n"),
-          );
         }
       }
     }),
@@ -889,6 +894,7 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       yield* createProject(project);
       yield* createProject(otherProject);
       const wordStart = ThreadId.make("thread:word-start");
+      const renamed = ThreadId.make("thread:renamed");
       const midWord = ThreadId.make("thread:mid-word");
       const messageOnly = ThreadId.make("thread:message-only");
       const elsewhere = ThreadId.make("thread:elsewhere");
@@ -896,6 +902,7 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
         [
           thread(midWord, project, { title: "Fix oauth redirect" }),
           thread(wordStart, project, { title: "Clean up auth tokens" }),
+          thread(renamed, project, { title: "Auth Roadmap", titleRenamed: true }),
           thread(messageOnly, project, { title: "Unrelated" }),
           message(messageOnly, "message-only", "user", "the auth flow broke again"),
           thread(elsewhere, otherProject, { title: "Auth everywhere" }),
@@ -916,21 +923,22 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
         projections.apply,
         { discard: true },
       );
-      const result = yield* search.searchThreads({ query: "auth", projectId: project, limit: 3 });
+      const result = yield* search.searchThreads({ query: "auth", projectId: project, limit: 4 });
       assert.deepEqual(
         result.matches.map((match) => [match.threadId, match.source]),
         [
+          [renamed, "title"],
+          [messageOnly, "user"],
           [wordStart, "title"],
           [midWord, "title"],
-          [messageOnly, "user"],
         ],
       );
-      // With one slot, an exact title keeps it.
+      // With one slot, a manually renamed title keeps it ahead of prompts and generated titles.
       assert.deepEqual(
         (yield* search.searchThreads({ query: "auth", projectId: project, limit: 1 })).matches.map(
           (match) => match.threadId,
         ),
-        [wordStart],
+        [renamed],
       );
       // Exact matching finds nothing, so one typo is forgiven.
       assert.deepEqual(

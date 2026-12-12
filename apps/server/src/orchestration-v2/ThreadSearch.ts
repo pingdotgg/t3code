@@ -26,11 +26,14 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
+  MESSAGE_LENGTH_BASELINE,
   PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
+  messageRoleTier,
   rankMessageMatches,
   rankSearchItems,
+  rankUnifiedThreadMatches,
   messageMatcher,
   scoreThreadSearch,
   type ThreadSearchSubject,
@@ -100,8 +103,13 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  /** Optional role filter used by the user-starvation backfill pass. */
+  role: Schema.optionalKey(OrchestrationThreadSearchSource),
+  /** Optional upper rowid bound for the user-starvation backfill pass. */
+  beforeRowid: Schema.optionalKey(Schema.Number),
 });
 const SearchRow = Schema.Struct({
+  rowid: Schema.Number,
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -128,6 +136,9 @@ const SNIPPET_LENGTH = 240;
 // The newest hits read per query. A common word stops here instead of reading
 // every message, so time stays flat as history grows.
 const MESSAGE_HIT_LIMIT = 2000;
+// When verbose assistant messages fill MESSAGE_HIT_LIMIT, read up to this many
+// older user-authored hits inside the same candidate window so user prompts aren't starved.
+const USER_BACKFILL_HIT_LIMIT = 500;
 // How many of the newest index hits the filters may pass over to fill that
 // limit: a rare short word or hidden threads would otherwise read every hit.
 const MESSAGE_CANDIDATE_LIMIT = 10_000;
@@ -199,7 +210,10 @@ function accentInsensitiveGlob(token: string): string {
 function buildMessageSearch(
   query: string,
   hasIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+): Omit<
+  typeof SearchRequest.Type,
+  "projectIds" | "excludedThreadIds" | "role" | "beforeRowid"
+> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   // Two-character CJK words are too short for trigrams.
@@ -374,6 +388,8 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    role,
+    beforeRowid,
   }: typeof SearchRequest.Encoded,
 ) => sql`
     WITH eligible AS MATERIALIZED (
@@ -391,6 +407,7 @@ export const messageHitsQuery = (
       match === null
         ? sql`
           SELECT
+            messages.rowid AS rowid,
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -404,9 +421,11 @@ export const messageHitsQuery = (
             AND messages.rowid > (
               SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
             ) - ${MESSAGE_SCAN_LIMIT}
+            ${beforeRowid === undefined ? sql`` : sql`AND messages.rowid < ${beforeRowid}`}
         `
         : sql`
           SELECT
+            messages.rowid AS rowid,
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -424,9 +443,15 @@ export const messageHitsQuery = (
               ORDER BY orchestration_v2_message_search.rowid DESC
               LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
             ), 0)
+            ${
+              beforeRowid === undefined
+                ? sql``
+                : sql`AND orchestration_v2_message_search.rowid < ${beforeRowid}`
+            }
             AND ${nonPlaceholderMessageCondition(sql)}
         `
     }
+      ${role === undefined ? sql`` : sql`AND messages.role = ${role}`}
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
       AND messages.message_id NOT LIKE 'async-answer:%'
@@ -705,9 +730,9 @@ export const make = Effect.gen(function* () {
       readonly picks?: boolean;
     },
   ) {
-    // One message per thread: the best word match, then what the user wrote,
-    // since that is what they remember asking, then the newest by when it was
-    // written. Row order is not age: imported histories arrive in one batch.
+    // One message per thread: prefer a strong user-authored match over assistant
+    // matches (since users search by what they recall typing), then higher match
+    // quality, then newest. Row order is not age: imported histories arrive in one batch.
     type Hit = {
       readonly row: typeof SearchRow.Type;
       /** The message as it reads, links as their text. */
@@ -717,9 +742,12 @@ export const make = Effect.gen(function* () {
     };
     const newer = (left: Hit, right: Hit) =>
       (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "");
+    const hitRoleTier = (hit: Hit) => messageRoleTier(hit.quality, hit.row.source);
     const compareHits = (left: Hit, right: Hit) =>
+      hitRoleTier(right) - hitRoleTier(left) ||
       right.quality - left.quality ||
-      Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
+      Math.min(left.text.length, MESSAGE_LENGTH_BASELINE + 1) -
+        Math.min(right.text.length, MESSAGE_LENGTH_BASELINE + 1) ||
       newer(left, right);
     const limit = input.limit ?? 50;
     const rows = yield* read(
@@ -729,17 +757,31 @@ export const make = Effect.gen(function* () {
         `;
         const messageSearch = buildMessageSearch(input.query, index.length > 0);
         if (messageSearch === null) return [];
-        return yield* searchRows({
+        const excludedThreadIds = [...(input.excludedThreadIds ?? [])];
+        const primary = yield* searchRows({
           ...messageSearch,
           projectIds: input.projectIds,
-          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+          excludedThreadIds,
         });
+        // If verbose assistant replies filled hitLimit, read older user prompts within
+        // the same candidate window so common words cannot starve user-authored recall.
+        if (primary.length < messageSearch.hitLimit) return primary;
+        const oldestRowid = primary.at(-1)?.rowid;
+        if (oldestRowid === undefined) return primary;
+        const olderUserRows = yield* searchRows({
+          ...messageSearch,
+          hitLimit: USER_BACKFILL_HIT_LIMIT,
+          projectIds: input.projectIds,
+          excludedThreadIds,
+          role: "user",
+          beforeRowid: oldestRowid,
+        });
+        return olderUserRows.length === 0 ? primary : [...primary, ...olderUserRows];
       }),
     );
     const best = new Map<ThreadId, Hit>();
-    // Matching messages per thread at its best quality: a thread that keeps
-    // using the word ranks above a passing mention, and weaker hits ("Trust"
-    // for "rust") never add to a whole word's count.
+    // Matching messages per thread within its winning role and quality tier:
+    // assistant chatter never inflates a user prompt's count or overrides it.
     const hitCounts = new Map<ThreadId, number>();
     const hitCount = (threadId: ThreadId) => hitCounts.get(threadId) ?? 1;
     const matchMessage = messageMatcher(input.query);
@@ -751,12 +793,19 @@ export const make = Effect.gen(function* () {
       if (match === null) continue;
       const hit = { row, text, quality: match.quality, offset: match.offset };
       const current = best.get(row.threadId);
-      if (current === undefined || hit.quality > current.quality) {
+      if (current === undefined) {
+        best.set(row.threadId, hit);
         hitCounts.set(row.threadId, 1);
-      } else if (hit.quality === current.quality) {
-        hitCounts.set(row.threadId, hitCount(row.threadId) + 1);
+        continue;
       }
-      if (current === undefined || compareHits(hit, current) < 0) best.set(row.threadId, hit);
+      const tierDiff = hitRoleTier(hit) - hitRoleTier(current);
+      if (tierDiff > 0 || (tierDiff === 0 && hit.quality > current.quality)) {
+        best.set(row.threadId, hit);
+        hitCounts.set(row.threadId, 1);
+      } else if (tierDiff === 0 && hit.quality === current.quality) {
+        hitCounts.set(row.threadId, hitCount(row.threadId) + 1);
+        if (compareHits(hit, current) < 0) best.set(row.threadId, hit);
+      }
     }
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
@@ -789,6 +838,7 @@ export const make = Effect.gen(function* () {
         ...hit,
         source: hit.row.source,
         hits: hitCount(hit.row.threadId),
+        textLength: hit.text.length,
         messageCreatedAt: hit.row.messageCreatedAt,
       })),
       (hit) => subjectById.get(hit.row.threadId),
@@ -799,6 +849,7 @@ export const make = Effect.gen(function* () {
     return {
       matches: ranked.slice(0, limit).map(({ row, text, quality, offset }) => ({
         hits: hitCount(row.threadId),
+        textLength: text.length,
         threadId: row.threadId,
         messageId: row.messageId,
         projectId: row.projectId,
@@ -861,67 +912,108 @@ export const make = Effect.gen(function* () {
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
     const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
-    const titleById = new Map(candidates.map((row) => [row.thread.id, row.thread.title] as const));
-    const titleRanked = yield* rankTitles({
-      candidates,
-      idOf: (row) => row.thread.id,
-      subjectOf: (row, latest) => {
-        const opens = row.thread.opens ?? null;
-        return {
-          id: row.thread.id,
-          title: row.thread.title,
-          branch: row.thread.branch,
-          projectTitle: row.projectTitle,
-          pullRequests: threadSearchPullRequests(row.thread),
-          ...(row.thread.issues ? { issues: row.thread.issues } : {}),
-          // Like the clients: what the user last wrote, else when the thread began.
-          activityAt: Date.parse(
-            latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
-          ),
-          opens,
-          untouchedAutomated: isUntouchedAutomated(
-            row.thread.createdBy,
-            latest.latestUserMessageAt,
-            latest.hasAnyUserRoleMessage,
-            opens,
-          ),
-          settled: row.thread.settledOverride === "settled",
-          pinned: row.thread.pinnedAt != null,
-        };
+    const { matches: rawMessageMatches } = yield* searchMessages({
+      query: input.query,
+      limit: Math.max(limit, 50),
+      projectIds: input.projectId === undefined ? null : [input.projectId],
+      picks: false,
+    });
+    const messageMatchByThreadId = new Map(
+      rawMessageMatches.map((match) => [match.threadId, match] as const),
+    );
+    const buildSubject = (
+      row: (typeof candidates)[number],
+      latest: {
+        readonly latestUserMessageAt: string | null;
+        readonly hasAnyUserRoleMessage: number;
       },
+    ): ThreadSearchSubject => {
+      const opens = row.thread.opens ?? null;
+      return {
+        id: row.thread.id,
+        title: row.thread.title,
+        ...(row.thread.titleRenamed === true ? { titleRenamed: true } : {}),
+        branch: row.thread.branch,
+        projectTitle: row.projectTitle,
+        pullRequests: threadSearchPullRequests(row.thread),
+        ...(row.thread.issues ? { issues: row.thread.issues } : {}),
+        // Like the clients: what the user last wrote, else when the thread began.
+        activityAt: Date.parse(
+          latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
+        ),
+        opens,
+        untouchedAutomated: isUntouchedAutomated(
+          row.thread.createdBy,
+          latest.latestUserMessageAt,
+          latest.hasAnyUserRoleMessage,
+          opens,
+        ),
+        settled: row.thread.settledOverride === "settled",
+        pinned: row.thread.pinnedAt != null,
+      };
+    };
+    // Filter first so latestUserMessageAt only scans matched threads, not all history.
+    const initial = rankUnifiedThreadMatches(
+      candidates,
+      (row) => buildSubject(row, emptyLatest),
+      (row) => messageMatchByThreadId.get(row.thread.id),
       normalizedQuery,
       now,
-      // An agent's search has no use for the user's palette picks.
-      picks: false,
-    });
-    const titleHits: ThreadSearchHit[] = titleRanked.slice(0, limit).map(({ item }) => ({
-      threadId: item.thread.id,
-      projectId: item.thread.projectId,
-      title: item.thread.title,
-      source: "title",
-    }));
-    // The message slots are for threads the titles miss: a weaker title match
-    // found again by its messages would push out a better one.
-    const shown = new Set(titleRanked.map(({ item }) => item.thread.id));
-    const { matches } = yield* searchMessages({
-      query: input.query,
-      limit: 50,
-      projectIds: input.projectId === undefined ? null : [input.projectId],
-      excludedThreadIds: shown,
-      picks: false,
-    });
-    const messageHits = matches
-      .filter((match) => titleById.has(match.threadId))
-      .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
-        ...match,
-        title: titleById.get(match.threadId)!,
-      }));
-    // Titles come first, but a fifth of the slots stay for message matches,
-    // as the palette keeps its "In messages" section.
-    const messageSlots = Math.min(messageHits.length, Math.floor(limit / 5));
-    return {
-      matches: [...titleHits.slice(0, limit - messageSlots), ...messageHits].slice(0, limit),
+      { picks: false },
+    );
+    let unified = initial;
+    if (initial.length > 1) {
+      const latestRows = yield* read(
+        latestUserMessagesByThread({ threadIds: initial.map(({ item }) => item.thread.id) }),
+      );
+      const latestById = new Map(latestRows.map((row) => [row.threadId, row] as const));
+      unified = rankUnifiedThreadMatches(
+        initial.map(({ item }) => item),
+        (row) => buildSubject(row, latestById.get(row.thread.id) ?? emptyLatest),
+        (row) => messageMatchByThreadId.get(row.thread.id),
+        normalizedQuery,
+        now,
+        { picks: false },
+      );
+    }
+    // Reserve up to a fifth of slots for message matches so projects with many
+    // title matches never hide message-only threads (including assistant-only hits).
+    const toHit = ({
+      item,
+      messageMatch,
+      showSnippet,
+    }: (typeof unified)[number]): ThreadSearchHit => {
+      if (showSnippet && messageMatch !== null) {
+        return {
+          threadId: item.thread.id,
+          projectId: item.thread.projectId,
+          title: item.thread.title,
+          source: messageMatch.source,
+          snippet: messageMatch.snippet,
+          messageCreatedAt: messageMatch.messageCreatedAt,
+        };
+      }
+      return {
+        threadId: item.thread.id,
+        projectId: item.thread.projectId,
+        title: item.thread.title,
+        source: "title",
+      };
     };
+    const topSlice = unified.slice(0, limit);
+    const messageReserve = Math.floor(limit / 5);
+    const messageInTop = topSlice.filter((entry) => entry.messageMatch !== null).length;
+    if (messageReserve > 0 && messageInTop < messageReserve) {
+      const overflowMessages = unified
+        .slice(limit)
+        .filter((entry) => entry.messageMatch !== null)
+        .slice(0, messageReserve - messageInTop);
+      if (overflowMessages.length > 0) {
+        const kept = topSlice.slice(0, limit - overflowMessages.length);
+        return { matches: [...kept, ...overflowMessages].map(toHit) };
+      }
+    }
+    return { matches: topSlice.map(toHit) };
   });
 
   const searchOlderSettled: ThreadSearch["Service"]["searchOlderSettled"] = Effect.fn(

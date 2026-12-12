@@ -1,5 +1,11 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  rankSearchItems,
+  rankUnifiedThreadMatches,
+  scoreThreadSearch,
+  type UnifiedMessageMatch,
+} from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
@@ -432,6 +438,78 @@ export interface ThreadListSearchOptions<T> {
   readonly projectTitleOf?: (thread: T) => string | null | undefined;
   readonly environmentLabelOf?: (thread: T) => string | null | undefined;
   readonly titleLimit?: number;
+}
+
+export interface UnifiedThreadListSearchOptions<T> extends ThreadListSearchOptions<T> {
+  /** Ranked server message matches by match key, used to interleave user prompts ahead of low-signal auto-generated titles. */
+  readonly contentMatchesByKey?: ReadonlyMap<string, UnifiedMessageMatch>;
+}
+
+/**
+ * Unified thread list search combining title/metadata matches and message matches
+ * through the shared relevancy tiers, while preserving locked message order within tiers.
+ */
+export function searchThreadListUnified<
+  T extends ThreadSearchShell & {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+  },
+>(
+  threads: readonly T[],
+  query: string,
+  contentMatchKeys: ReadonlySet<string> = EMPTY_KEYS,
+  // @effect-diagnostics-next-line globalDate:off -- Search recency uses wall-clock time outside an Effect runtime.
+  now = Date.now(),
+  searchOptions?: UnifiedThreadListSearchOptions<T>,
+): {
+  readonly results: T[];
+  readonly snippetKeys: ReadonlySet<string>;
+} {
+  const normalizedQuery = foldSearchQuery(query);
+  if (normalizedQuery.length === 0) return { results: [], snippetKeys: EMPTY_KEYS };
+  const orderIndexByKey = new Map<string, number>();
+  let orderIndex = 0;
+  for (const key of contentMatchKeys) {
+    orderIndexByKey.set(key, orderIndex++);
+  }
+  const contentMatchesByKey = searchOptions?.contentMatchesByKey;
+  const entries = rankUnifiedThreadMatches(
+    threads,
+    (thread) =>
+      threadSearchSubject(
+        thread,
+        searchOptions?.projectTitleOf?.(thread) ?? null,
+        searchOptions?.environmentLabelOf?.(thread),
+      ),
+    (thread) => {
+      const key = threadSearchMatchKey({
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+      });
+      const idx = orderIndexByKey.get(key);
+      if (idx === undefined) return undefined;
+      const match = contentMatchesByKey?.get(key);
+      return match ? { ...match, orderIndex: idx } : { orderIndex: idx };
+    },
+    normalizedQuery,
+    now,
+    {
+      picks: false,
+      ...(searchOptions?.titleLimit === undefined ? {} : { titleLimit: searchOptions.titleLimit }),
+      preserveMessageOrder: true,
+    },
+  );
+  const snippetKeys = new Set<string>();
+  const results: T[] = [];
+  for (const entry of entries) {
+    results.push(entry.item);
+    if (entry.showSnippet) {
+      snippetKeys.add(
+        threadSearchMatchKey({ environmentId: entry.item.environmentId, threadId: entry.item.id }),
+      );
+    }
+  }
+  return { results, snippetKeys };
 }
 
 /**

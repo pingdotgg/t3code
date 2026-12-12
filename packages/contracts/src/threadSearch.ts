@@ -41,6 +41,8 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   quality: Schema.optionalKey(Schema.Finite),
   /** How many of the thread's newest messages match. Older servers omit it. */
   hits: Schema.optionalKey(Schema.Int),
+  /** Length of the matched message's readable text, for conciseness ranking. Older servers omit it. */
+  textLength: Schema.optionalKey(Schema.Int),
   /** The message the snippet is from. Older servers omit it. */
   messageId: Schema.optionalKey(MessageId),
 });

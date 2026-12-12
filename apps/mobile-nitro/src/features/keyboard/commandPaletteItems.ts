@@ -1,7 +1,9 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   foldSearchQuery,
+  isAuthoritativeTitleMatch,
   isMessagePhraseMatch,
+  isPromotedMessageMatch,
   isWholeNameMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
@@ -45,7 +47,13 @@ export function filterCommandPaletteItems(
   query: string,
   messageMatchKeys: ReadonlyArray<string>,
   now = Date.now(),
-  currentMessageMatches?: ReadonlyMap<string, { readonly quality?: number | undefined }>,
+  currentMessageMatches?: ReadonlyMap<
+    string,
+    {
+      readonly source?: "user" | "assistant" | undefined;
+      readonly quality?: number | undefined;
+    }
+  >,
 ): CommandPaletteResult[] {
   const actionsOnly = query.startsWith(">");
   const normalizedQuery = foldSearchQuery(actionsOnly ? query.slice(1) : query);
@@ -58,7 +66,12 @@ export function filterCommandPaletteItems(
     (
       item,
       options,
-    ): (SearchTermsMatch & { explain?: () => SearchMatchHint | undefined }) | null => {
+    ):
+      | (SearchTermsMatch & {
+          readonly linked?: boolean;
+          readonly explain?: () => SearchMatchHint | undefined;
+        })
+      | null => {
       const match = item.threadSearch
         ? scoreThreadSearch(normalizedQuery, item.threadSearch, now, options)
         : scoreSearchTerms(normalizedQuery, [item.title, ...item.searchTerms], options);
@@ -66,15 +79,32 @@ export function filterCommandPaletteItems(
     },
   );
   const threadsMatch = groups.some(({ group }) => group === "thread");
-  const phraseKeys = new Set(
+  const secondaryKeys = new Set(items.filter((item) => item.secondary).map((item) => item.key));
+  const promotedKeys = new Set(
     currentMessageMatches
-      ? messageMatchKeys.filter((key) =>
-          isMessagePhraseMatch(currentMessageMatches.get(key)?.quality),
-        )
+      ? messageMatchKeys.filter((key) => {
+          if (secondaryKeys.has(key)) return false;
+          const match = currentMessageMatches.get(key);
+          return match !== undefined && isPromotedMessageMatch(match);
+        })
+      : [],
+  );
+  const leadingPhraseKeys = new Set(
+    currentMessageMatches
+      ? messageMatchKeys.filter((key) => {
+          if (secondaryKeys.has(key)) return false;
+          const match = currentMessageMatches.get(key);
+          return (
+            match !== undefined &&
+            match.source !== "assistant" &&
+            isMessagePhraseMatch(match.quality)
+          );
+        })
       : [],
   );
   const wholeNames: CommandPaletteResult[] = [];
-  const ranked: CommandPaletteResult[] = [];
+  const rankedCommands: CommandPaletteResult[] = [];
+  const rankedAfterPromoted: CommandPaletteResult[] = [];
   for (const { group, ranked: entries } of groups) {
     const limit =
       group === "thread"
@@ -87,29 +117,55 @@ export function filterCommandPaletteItems(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (remaining === 0) break;
-      const wholeName = !item.secondary && phraseKeys.size > 0 && isWholeNameMatch(match.quality);
-      if (!wholeName && phraseKeys.has(item.key)) continue;
+      const authoritative =
+        !item.secondary &&
+        promotedKeys.size > 0 &&
+        (group === "thread"
+          ? isAuthoritativeTitleMatch(match, item.threadSearch?.titleRenamed)
+          : isWholeNameMatch(match.quality));
+      if (!authoritative && promotedKeys.has(item.key)) continue;
       const matchHint = match.explain?.();
       const result = { ...item, titleRanges: match.ranges, ...(matchHint ? { matchHint } : {}) };
-      (wholeName ? wholeNames : ranked).push(result);
+      if (authoritative) {
+        wholeNames.push(result);
+      } else if (group === "action") {
+        rankedCommands.push(result);
+      } else {
+        rankedAfterPromoted.push(result);
+      }
       remaining -= 1;
     }
   }
-  if (actionsOnly || messageMatchKeys.length === 0) return ranked;
+  const ranked = [...rankedCommands, ...rankedAfterPromoted];
+  if (actionsOnly || messageMatchKeys.length === 0) return [...wholeNames, ...ranked];
 
   const listed = new Set([...wholeNames, ...ranked].map((item) => item.key));
   const threadByKey = new Map(
     items.filter((item) => item.kind === "thread").map((item) => [item.key, item]),
   );
-  const phrases: CommandPaletteResult[] = [];
+  const promoted: CommandPaletteResult[] = [];
   const fromMessages: CommandPaletteResult[] = [];
   for (const key of messageMatchKeys) {
     const item = threadByKey.get(key);
     if (item && !listed.has(key)) {
-      (phraseKeys.has(key) ? phrases : fromMessages).push({ ...item, fromMessages: true });
+      (promotedKeys.has(key) ? promoted : fromMessages).push({ ...item, fromMessages: true });
     }
   }
-  return [...wholeNames, ...phrases, ...ranked, ...fromMessages];
+  if (rankedCommands.length === 0) {
+    return [...wholeNames, ...promoted, ...rankedAfterPromoted, ...fromMessages];
+  }
+  let phraseCutoff = 0;
+  while (phraseCutoff < promoted.length && leadingPhraseKeys.has(promoted[phraseCutoff]!.key)) {
+    phraseCutoff += 1;
+  }
+  return [
+    ...wholeNames,
+    ...promoted.slice(0, phraseCutoff),
+    ...rankedCommands,
+    ...promoted.slice(phraseCutoff),
+    ...rankedAfterPromoted,
+    ...fromMessages,
+  ];
 }
 
 export function nextPaletteIndex(index: number, direction: -1 | 1, count: number): number {

@@ -10,7 +10,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { searchThreadList } from "./threadList.ts";
+import { searchThreadList, searchThreadListUnified } from "./threadList.ts";
 
 import {
   createThreadSearchResultsAtomFamily,
@@ -194,6 +194,45 @@ describe("searchThreadList", () => {
     });
     expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-1"]);
     expect(result.contentMatches.map((thread) => thread.id)).toEqual(["thread-4", "thread-2"]);
+  });
+
+  it("ranks user-authored message hits ahead of typo/auto titles in searchThreadListUnified", () => {
+    const listThreads = [
+      searchThread("auto-typo", "Optimize Next.js Cold Compile Time", "2026-10-22T00:00:00.000Z"),
+      searchThread("user-msg", "Next.js Build Regression", "2026-10-15T00:00:00.000Z"),
+    ];
+    const userKey = threadSearchMatchKey({
+      environmentId: envA,
+      threadId: ThreadId.make("user-msg"),
+    });
+    const unified = searchThreadListUnified(
+      listThreads,
+      "compiler optimize",
+      new Set([userKey]),
+      now,
+      {
+        contentMatchesByKey: new Map([[userKey, { source: "user", quality: 1.1, hits: 1 }]]),
+      },
+    );
+    expect(unified.results.map((t) => t.id)).toEqual(["user-msg", "auto-typo"]);
+    expect([...unified.snippetKeys]).toEqual([userKey]);
+
+    const withRenamed = searchThreadListUnified(
+      [
+        ...listThreads,
+        {
+          ...searchThread("renamed", "Compiler Optimize Plan", "2026-10-10T00:00:00.000Z"),
+          titleRenamed: true,
+        },
+      ],
+      "compiler optimize",
+      new Set([userKey]),
+      now,
+      {
+        contentMatchesByKey: new Map([[userKey, { source: "user", quality: 1.1, hits: 1 }]]),
+      },
+    );
+    expect(withRenamed.results.map((t) => t.id)).toEqual(["renamed", "user-msg"]);
   });
 });
 

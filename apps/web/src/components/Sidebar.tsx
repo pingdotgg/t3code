@@ -45,6 +45,7 @@ import {
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
   searchThreadList,
+  searchThreadListUnified,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -1479,23 +1480,73 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     { locked: searchHighlightKey !== null || threadSearch.isSettled },
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
-  const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchThreadList(searchCandidates, threadSearchQuery, new Set(messageOrder.keys), undefined, {
-      projectTitleOf: searchProjectTitleOf,
-      ...(searchEnvironmentLabelOf === undefined
-        ? {}
-        : { environmentLabelOf: searchEnvironmentLabelOf }),
-      // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
-      titleLimit: 50,
-    });
-  const threadSearchResults = [...threadTitleResults, ...threadContentResults];
-  // Only rows listed for their messages show one, and open find on it.
+  const currentSearchQuery = threadSearchQuery.trim();
+  const isCurrentMessageQuery = threadSearch.query === currentSearchQuery;
+  const searchListOptions = {
+    projectTitleOf: searchProjectTitleOf,
+    ...(searchEnvironmentLabelOf === undefined
+      ? {}
+      : { environmentLabelOf: searchEnvironmentLabelOf }),
+    // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
+    titleLimit: 50,
+  };
+  const { results: rawSearchResults, snippetKeys: threadSearchSnippetKeys } = isCurrentMessageQuery
+    ? searchThreadListUnified(
+        searchCandidates,
+        threadSearchQuery,
+        new Set(messageOrder.keys),
+        undefined,
+        {
+          ...searchListOptions,
+          contentMatchesByKey: serverMatchByKey,
+        },
+      )
+    : (() => {
+        // Keep stale matches from the previous query trailing until the new query's hits arrive.
+        const { titleMatches, contentMatches } = searchThreadList(
+          searchCandidates,
+          threadSearchQuery,
+          new Set(messageOrder.keys),
+          undefined,
+          searchListOptions,
+        );
+        return {
+          results: [...titleMatches, ...contentMatches],
+          snippetKeys: new Set(
+            contentMatches.map((thread) =>
+              threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+            ),
+          ),
+        };
+      })();
+  // Lock the rendered unified order once settled or interacted with so late environment
+  // responses append below already-shown rows instead of shifting the Enter target.
+  const [shownResultOrder, setShownResultOrder] = useState<ShownOrder | null>(null);
+  const rawResultByKey = new Map(
+    rawSearchResults.map((thread) => [
+      threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      thread,
+    ]),
+  );
+  const resultOrder = nextShownOrder(
+    shownResultOrder,
+    currentSearchQuery,
+    [...rawResultByKey.keys()],
+    Number.POSITIVE_INFINITY,
+    { locked: searchHighlightKey !== null || (isCurrentMessageQuery && threadSearch.isSettled) },
+  );
+  if (resultOrder !== shownResultOrder) setShownResultOrder(resultOrder);
+  const threadSearchResults = resultOrder.keys.flatMap((key) => {
+    const thread = rawResultByKey.get(key);
+    return thread ? [thread] : [];
+  });
   const threadSearchMatchByKey = new Map(
-    threadContentResults.flatMap((thread) => {
+    threadSearchResults.flatMap((thread) => {
       const key = threadSearchMatchKey({
         environmentId: thread.environmentId,
         threadId: thread.id,
       });
+      if (!threadSearchSnippetKeys.has(key)) return [];
       const match = serverMatchByKey.get(key);
       return match ? [[key, match] as const] : [];
     }),

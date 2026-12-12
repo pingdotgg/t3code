@@ -22,7 +22,7 @@ import {
   filterSearchableThreads,
   threadSearchMatchKey,
 } from "@t3tools/client-runtime/state/thread-search";
-import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import { foldSearchQuery, type UnifiedMessageMatch } from "@t3tools/shared/paletteSearch";
 import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   buildProjectFolderSections,
@@ -34,6 +34,7 @@ import {
   projectFolderListItemsAreEqual,
   resolveThreadListSection,
   searchThreadList,
+  searchThreadListUnified,
   spliceProjectFolderListItems,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -673,6 +674,7 @@ export function buildThreadListV2Items(input: {
   readonly delegatedUnderParent?: ReadonlySet<string>;
   readonly searchQuery: string;
   readonly matchedThreadKeys?: ReadonlySet<string>;
+  readonly matchedMessages?: ReadonlyMap<string, UnifiedMessageMatch>;
   readonly projectTitleByKey?: ReadonlyMap<string, string>;
   readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
@@ -730,35 +732,59 @@ export function buildThreadListV2Items(input: {
     // Searching lists every match by rank across shelves, as the palette and
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
-    const { titleMatches, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
-      input.searchQuery,
-      input.matchedThreadKeys,
-      Date.parse(now),
-      {
-        ...(input.projectTitleByKey === undefined
-          ? {}
-          : {
-              projectTitleOf: (thread) =>
-                input.projectTitleByKey?.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-            }),
-        ...(input.environmentLabelById === undefined
-          ? {}
-          : {
-              environmentLabelOf: (thread) =>
-                input.environmentLabelById?.get(thread.environmentId) ?? null,
-            }),
-      },
-    );
-    const contentOnlyThreadKeys = new Set(
-      contentMatches.map((thread) =>
-        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
-    );
+    const searchOptions = {
+      ...(input.projectTitleByKey === undefined
+        ? {}
+        : {
+            projectTitleOf: (thread: EnvironmentThreadShell) =>
+              input.projectTitleByKey?.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+          }),
+      ...(input.environmentLabelById === undefined
+        ? {}
+        : {
+            environmentLabelOf: (thread: EnvironmentThreadShell) =>
+              input.environmentLabelById?.get(thread.environmentId) ?? null,
+          }),
+    };
+    const searchable = filterSearchableThreads(partition.searchableThreads);
+    const { results, contentOnlyThreadKeys } =
+      input.matchedMessages !== undefined
+        ? (() => {
+            const unified = searchThreadListUnified(
+              searchable,
+              input.searchQuery,
+              input.matchedThreadKeys ?? new Set(input.matchedMessages.keys()),
+              Date.parse(now),
+              {
+                ...searchOptions,
+                contentMatchesByKey: input.matchedMessages,
+              },
+            );
+            return { results: unified.results, contentOnlyThreadKeys: unified.snippetKeys };
+          })()
+        : (() => {
+            const { titleMatches, contentMatches } = searchThreadList(
+              searchable,
+              input.searchQuery,
+              input.matchedThreadKeys,
+              Date.parse(now),
+              searchOptions,
+            );
+            return {
+              results: [...titleMatches, ...contentMatches],
+              contentOnlyThreadKeys: new Set(
+                contentMatches.map((thread) =>
+                  threadSearchMatchKey({
+                    environmentId: thread.environmentId,
+                    threadId: thread.id,
+                  }),
+                ),
+              ),
+            };
+          })();
     const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
     const snoozedThreads = new Set(partition.snoozedThreads);
     const pinnedThreads = new Set(partition.pinnedThreads);
-    const results = [...titleMatches, ...contentMatches];
     return {
       items: results.map((thread, index) => ({
         thread,

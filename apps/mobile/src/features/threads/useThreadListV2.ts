@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import type { UnifiedMessageMatch } from "@t3tools/shared/paletteSearch";
 import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
@@ -171,7 +172,9 @@ export function useThreadListV2(input: {
   readonly projectRefs: LayoutInput["projectRefs"];
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
-  readonly searchMatches: ReadonlyMap<string, unknown>;
+  readonly searchMatches: ReadonlyMap<string, UnifiedMessageMatch>;
+  /** True when `searchMatches` belongs to the current `searchQuery` (not a stale debounced query). */
+  readonly searchMatchesCurrent?: boolean;
   readonly projectTitleByKey?: LayoutInput["projectTitleByKey"];
   readonly environmentLabelById?: LayoutInput["environmentLabelById"];
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -308,6 +311,7 @@ export function useThreadListV2(input: {
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),
+        ...(input.searchMatchesCurrent === false ? {} : { matchedMessages: input.searchMatches }),
         ...(input.projectTitleByKey === undefined
           ? {}
           : { projectTitleByKey: input.projectTitleByKey }),
@@ -347,6 +351,7 @@ export function useThreadListV2(input: {
       input.projectRefs,
       input.searchQuery,
       input.searchMatches,
+      input.searchMatchesCurrent,
       input.projectTitleByKey,
       input.environmentLabelById,
       input.settlementEnvironmentIds,

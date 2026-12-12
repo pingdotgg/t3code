@@ -7,6 +7,7 @@ import {
   rankMessageMatches,
   rankSearchGroups,
   rankSearchItems,
+  rankUnifiedThreadMatches,
   recordThreadOpen,
   messageMatcher,
   scoreSearchTerms,
@@ -640,14 +641,78 @@ describe("rankMessageMatches", () => {
       ["agent-chatty", thread("Codebase tour", { activityAt: NOW - DAY })],
     ]);
     const matches = [
-      { key: "agent-chatty", source: "assistant" as const, quality: 1, hits: 2 },
-      { key: "user-asked", source: "user" as const, quality: 1, hits: 1 },
+      {
+        key: "agent-chatty",
+        source: "assistant" as const,
+        quality: 1.1,
+        hits: 6,
+        textLength: 4000,
+      },
+      { key: "user-asked", source: "user" as const, quality: 1, hits: 1, textLength: 80 },
     ];
     expect(
       rankMessageMatches(matches, (match) => subjects.get(match.key), "search", NOW).map(
         (match) => match.key,
       ),
     ).toEqual(["user-asked", "agent-chatty"]);
+  });
+
+  it("ranks renamed titles above user prompts, above auto titles, above assistant hits and typos", () => {
+    const items = [
+      {
+        id: "typo-title",
+        subject: thread("Optimize Next.js Cold Compile Time", { activityAt: NOW - DAY }),
+      },
+      {
+        id: "auto-title",
+        subject: thread("Optimize React Compiler", { activityAt: NOW - DAY }),
+      },
+      {
+        id: "renamed-title",
+        subject: {
+          ...thread("Compiler Optimize Notes", { activityAt: NOW - 5 * DAY }),
+          titleRenamed: true,
+        },
+      },
+      {
+        id: "user-prompt",
+        subject: thread("Next.js Build Regression", { activityAt: NOW - 4 * DAY }),
+        message: { source: "user" as const, quality: 1.1, hits: 1, textLength: 90 },
+      },
+      {
+        id: "agent-dump",
+        subject: thread("Upgrade Drizzle", { activityAt: NOW }),
+        message: { source: "assistant" as const, quality: 1.0, hits: 5, textLength: 5000 },
+      },
+    ];
+    const ranked = rankUnifiedThreadMatches(
+      items,
+      (item) => item.subject,
+      (item) => item.message,
+      "compiler optimize",
+      NOW,
+      { picks: false },
+    );
+    expect(ranked.map((entry) => [entry.item.id, entry.showSnippet])).toEqual([
+      ["renamed-title", false],
+      ["user-prompt", true],
+      ["auto-title", false],
+      ["agent-dump", true],
+    ]);
+    // Without strong titles, typo fallback still matches but ranks below strong messages.
+    const typoFallback = rankUnifiedThreadMatches(
+      items.filter((item) => item.id !== "renamed-title" && item.id !== "auto-title"),
+      (item) => item.subject,
+      (item) => item.message,
+      "compiler optimize",
+      NOW,
+      { picks: false },
+    );
+    expect(typoFallback.map((entry) => [entry.item.id, entry.showSnippet])).toEqual([
+      ["user-prompt", true],
+      ["agent-dump", true],
+      ["typo-title", false],
+    ]);
   });
 });
 
@@ -747,7 +812,7 @@ describe("scoreMessageMatch", () => {
     const text = `Saved the drafts. ${"More notes. ".repeat(40)}Then enableFTS and Enable FTS.`;
     const fts = scoreMessageMatch(text, "fts");
     expect(fts?.quality).toBe(1);
-    expect(text.slice(fts?.offset)).toMatch(/^FTS and/);
+    expect(text.slice(fts?.offset)).toBe("FTS.");
     expect(scoreMessageMatch("saved two drafts", "fts")).toBeNull();
     expect(scoreMessageMatch("मुझे किताब चाहिए", "ताब")).toBeNull();
     expect(scoreMessageMatch("⚠️Fix login", "fix")).toEqual({ quality: 1, offset: 2 });
@@ -758,9 +823,13 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("We trust the build", "rust")).toEqual({ quality: 0.3, offset: 4 });
     expect(scoreMessageMatch("Rust and trust", "rust")).toEqual({ quality: 1, offset: 0 });
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });
-    expect(scoreMessageMatch("Open Cafe\u0301Tools", "tools")).toEqual({ quality: 1, offset: 10 });
+    expect(scoreMessageMatch("Open Cafe\u0301Tools", "tools")).toEqual({
+      quality: 0.9,
+      offset: 10,
+    });
     expect(findSearchTokenRanges("Cafe\u0301Tools", "tools")).toEqual([{ start: 5, end: 10 }]);
     for (const [text, query, expected] of [
+      ["enableFTS", "fts", { quality: 0.9, offset: 6 }],
       ["model mode mode", "mode", { quality: 1, offset: 6 }],
       ["xmode model models", "mode", { quality: 0.8, offset: 6 }],
       ["model models", "mode", { quality: 0.8, offset: 0 }],
