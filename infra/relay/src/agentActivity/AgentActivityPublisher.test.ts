@@ -416,8 +416,10 @@ describe("AgentActivityPublisher", () => {
         }),
         Layer.succeed(DeliveryAttempts.DeliveryAttempts, {
           pruneExpired: Effect.succeed(0),
-          claimSourceJob: () => Effect.succeed("claimed" as const),
+          claimSourceJob: ({ sourceJobId }) =>
+            Effect.succeed({ sourceJobId, claimedAt: "claimed" }),
           completeSourceJob: () => Effect.void,
+          releaseSourceJob: () => Effect.void,
         }),
         RelayConfiguration.layer({
           relayIssuer: "https://relay.example.test",

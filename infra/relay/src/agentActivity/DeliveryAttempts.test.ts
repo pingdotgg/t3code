@@ -2,6 +2,7 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayDb from "../db.ts";
 import * as DeliveryAttempts from "./DeliveryAttempts.ts";
@@ -57,7 +58,7 @@ describe("DeliveryAttempts", () => {
     );
   });
 
-  it.effect("reclaims source jobs after the claim lease expires", () => {
+  it.effect("reclaims in-flight source jobs once the 30-second claim lease expires", () => {
     const updatedValues: Array<Record<string, unknown>> = [];
     const fakeDb = {
       insert: () => ({
@@ -73,7 +74,7 @@ describe("DeliveryAttempts", () => {
             limit: () =>
               Effect.succeed([
                 {
-                  createdAt: "1969-12-31T23:00:00.000Z",
+                  createdAt: "1970-01-01T00:00:00.000Z",
                   apnsStatus: null,
                   apnsReason: null,
                   apnsId: null,
@@ -97,7 +98,21 @@ describe("DeliveryAttempts", () => {
 
     return Effect.gen(function* () {
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
-      const claimed = yield* attempts.claimSourceJob({
+      yield* TestClock.adjust("29 seconds");
+      const stillInFlight = yield* attempts.claimSourceJob({
+        userId: "user-1",
+        environmentId: null,
+        threadId: null,
+        deviceId: "device-1",
+        kind: "live_activity_update",
+        sourceJobId: "job-1",
+        token: "apns-token",
+      });
+      expect(stillInFlight).toBe("in_flight");
+      expect(updatedValues).toHaveLength(0);
+
+      yield* TestClock.adjust("1 second");
+      const reclaimed = yield* attempts.claimSourceJob({
         userId: "user-1",
         environmentId: null,
         threadId: null,
@@ -107,8 +122,8 @@ describe("DeliveryAttempts", () => {
         token: "apns-token",
       });
 
-      expect(claimed).toBe("claimed");
-      expect(updatedValues[0]?.createdAt).toEqual(expect.any(String));
+      expect(reclaimed).toEqual({ sourceJobId: "job-1", claimedAt: "1970-01-01T00:00:30.000Z" });
+      expect(updatedValues[0]?.createdAt).toBe("1970-01-01T00:00:30.000Z");
     }).pipe(
       Effect.provide(
         DeliveryAttempts.layer.pipe(

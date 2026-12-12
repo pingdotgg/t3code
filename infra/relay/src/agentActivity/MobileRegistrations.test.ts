@@ -131,8 +131,9 @@ function makeDeliveryAttempts(
   overrides: Partial<DeliveryAttempts.DeliveryAttempts["Service"]> = {},
 ): DeliveryAttempts.DeliveryAttempts["Service"] {
   return {
-    claimSourceJob: () => Effect.succeed("claimed"),
+    claimSourceJob: ({ sourceJobId }) => Effect.succeed({ sourceJobId, claimedAt: "claimed" }),
     completeSourceJob: () => Effect.void,
+    releaseSourceJob: () => Effect.void,
     pruneExpired: Effect.succeed(0),
     ...overrides,
   };
