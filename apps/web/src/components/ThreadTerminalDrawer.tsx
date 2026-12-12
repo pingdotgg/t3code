@@ -17,9 +17,8 @@ import {
   type TerminalSessionState,
 } from "@t3tools/client-runtime/state/terminal";
 import {
-  Plus,
   ChevronDown,
-  ChevronRight,
+  Plus,
   SquareSplitHorizontal,
   SquareSplitVertical,
   TerminalSquare,
@@ -54,9 +53,8 @@ import {
 } from "react";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Button } from "~/components/ui/button";
-import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "~/components/ui/collapsible";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
@@ -64,13 +62,17 @@ import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
+  type TerminalFindMatch,
 } from "~/terminal/ghostty/surface";
+import { formatThreadFindCount } from "./chat/threadFind";
+import { FindBar } from "./FindBar";
 import { type GhosttyColor, type GhosttyTheme } from "~/terminal/ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "../terminal-links";
 import {
   isDiffToggleShortcut,
   isTerminalClearShortcut,
+  isTerminalFindShortcut,
   isTerminalNewShortcut,
   isTerminalCycleShortcut,
   isTerminalSplitShortcut,
@@ -86,12 +88,13 @@ import {
   type ThreadTerminalGroup,
 } from "../types";
 import { readLocalApi } from "~/localApi";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "~/lib/terminalCloseConfirm";
 import { useClientSettings } from "../hooks/useSettings";
 import { getFileMetadataQueryAtom } from "../hooks/useFileMetadata";
 import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
-import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import { attachedTerminalSessionAtom } from "../state/terminalSessions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
@@ -154,7 +157,9 @@ function chatColumnOf(drawer: HTMLElement | null): HTMLElement | null {
 }
 
 function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "composerHeight"> {
-  const viewportHeight = typeof window === "undefined" ? 0 : window.innerHeight;
+  // The drawer's own window: a thread pop-out has its own height.
+  const view = column?.ownerDocument.defaultView ?? (typeof window === "undefined" ? null : window);
+  const viewportHeight = view?.innerHeight ?? 0;
   if (!column) return { viewportHeight };
   return {
     viewportHeight,
@@ -557,36 +562,51 @@ function TerminalSessionViewport({
   );
   const canOpenHostEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const [hoveredLink, setHoveredLink] = useState<{ text: string; fallback?: string } | null>(null);
+  // The hovered candidate's readings, longest first.
+  const [hoveredLink, setHoveredLink] = useState<ReadonlyArray<string> | null>(null);
+  const gt = useGT();
+  const [find, setFind] = useState<{
+    readonly open: boolean;
+    readonly focusId: number;
+    readonly query: string;
+    readonly matches: readonly TerminalFindMatch[];
+    readonly active: number;
+  }>({ open: false, focusId: 0, query: "", matches: [], active: -1 });
+  const openFind = useEffectEvent(() =>
+    setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 })),
+  );
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
   const readHostname = useEffectEvent(() => hostname);
-  const hoveredMetadataQuery = (text: string | undefined) =>
-    text !== undefined && canOpenHostEditor && canReadFilesystem
+  const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
+    canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
           environmentId,
           resolveTerminalLinkTarget(text, cwd, hostname),
           cwd,
           metadataThreadRef,
         )
-      : null;
-  const linkMetadataQuery = hoveredMetadataQuery(hoveredLink?.text);
-  const fallbackMetadataQuery = hoveredMetadataQuery(hoveredLink?.fallback);
+      : null,
+  );
   const canActivateTerminalLink = useEffectEvent((text: string) => {
     if (isTerminalUrl(text)) return true;
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
-    const exists = (query: typeof linkMetadataQuery) => {
+    const exists = (query: (typeof linkMetadataQueries)[number] | undefined) => {
       const metadata = query ? AsyncResult.getOrElse(appAtomRegistry.get(query), () => null) : null;
       return metadata?.kind === "file" || metadata?.kind === "directory";
     };
-    if (text === hoveredLink?.text) return exists(linkMetadataQuery);
-    // The shorter reading stands in only once the whole candidate is known to be no file.
+    const index = hoveredLink?.indexOf(text) ?? -1;
+    // A shorter reading stands in only once every longer one is known to be no file.
     return (
-      text === hoveredLink?.fallback &&
-      (!linkMetadataQuery || AsyncResult.isSuccess(appAtomRegistry.get(linkMetadataQuery))) &&
-      !exists(linkMetadataQuery) &&
-      exists(fallbackMetadataQuery)
+      index !== -1 &&
+      linkMetadataQueries
+        .slice(0, index)
+        .every(
+          (query) =>
+            (!query || AsyncResult.isSuccess(appAtomRegistry.get(query))) && !exists(query),
+        ) &&
+      exists(linkMetadataQueries[index])
     );
   });
   const validateTerminalLink = useEffectEvent(async (text: string) => {
@@ -729,14 +749,14 @@ function TerminalSessionViewport({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the imperative terminal's hovered link after filesystem metadata or editor permissions change
   useEffect(() => {
     const refresh = () => terminalRef.current?.refreshLinkActivation();
-    const unsubscribes = [linkMetadataQuery, fallbackMetadataQuery].flatMap((query) =>
+    const unsubscribes = linkMetadataQueries.flatMap((query) =>
       query ? [appAtomRegistry.subscribe(query, refresh, { immediate: true })] : [],
     );
     if (unsubscribes.length === 0) refresh();
     return () => {
       for (const unsubscribe of unsubscribes) unsubscribe();
     };
-  }, [linkMetadataQuery, fallbackMetadataQuery]);
+  }, [linkMetadataQueries]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes visibility into the terminal surface before paint and consumes focus requests made while hidden
   useLayoutEffect(() => {
@@ -780,12 +800,8 @@ function TerminalSessionViewport({
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
         linkFolder: cwd,
-        onLinkHover: (text, fallback) =>
-          setHoveredLink(
-            text !== null && !isTerminalUrl(text)
-              ? { text, ...(fallback === undefined ? {} : { fallback }) }
-              : null,
-          ),
+        onLinkHover: (text, ...fallbacks) =>
+          setHoveredLink(text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : null),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
         onContextMenu: (event) => {
           if (terminalRef.current) void showTerminalContextMenu(event);
@@ -856,7 +872,7 @@ function TerminalSessionViewport({
       if (
         hasTerminalWriteAccess() &&
         visibleRef.current &&
-        mount.contains(document.activeElement)
+        mount.contains(mount.ownerDocument.activeElement)
       ) {
         terminal.focus();
       }
@@ -1146,6 +1162,12 @@ function TerminalSessionViewport({
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
           return false;
         }
+        if (isTerminalFindShortcut(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openFind();
+          return false;
+        }
         if (
           isTerminalToggleShortcut(event, currentKeybindings, options) ||
           isTerminalSplitShortcut(event, currentKeybindings, options) ||
@@ -1298,7 +1320,7 @@ function TerminalSessionViewport({
 
     return () => {
       cancelled = true;
-      const hadFocus = mount.contains(document.activeElement);
+      const hadFocus = mount.contains(mount.ownerDocument.activeElement);
       teardown?.();
       if (hasTerminalWriteAccess() && hadFocus && mount.isConnected) {
         mount.focus({ preventScroll: true });
@@ -1333,12 +1355,67 @@ function TerminalSessionViewport({
       containerRef.current = null;
     };
   };
+  const changeFindQuery = (query: string) => {
+    const terminal = terminalRef.current;
+    const matches = terminal?.findMatches(query) ?? [];
+    // The newest match first, nearest the prompt.
+    const active = matches.length - 1;
+    if (active >= 0) terminal?.revealMatch(matches[active]!, query);
+    else if (find.active >= 0) terminal?.clearSelection();
+    setFind((current) => ({ ...current, query, matches, active }));
+  };
+  const stepFind = (forward: boolean) => {
+    const terminal = terminalRef.current;
+    if (!terminal || find.query.length === 0) return;
+    // Output since the last step can add or move matches, so search again from the current one.
+    const current = find.matches[find.active];
+    const matches = terminal.findMatches(find.query);
+    const at = current
+      ? matches.findIndex(
+          (match) =>
+            match.row > current.row || (match.row === current.row && match.index >= current.index),
+        )
+      : -1;
+    const after = at === -1 ? matches.length : at;
+    const exact =
+      at !== -1 && matches[at]!.row === current?.row && matches[at]!.index === current.index;
+    const next = forward ? (exact ? after + 1 : after) : after - 1;
+    const active = matches.length === 0 ? -1 : (next + matches.length) % matches.length;
+    if (active >= 0) terminal.revealMatch(matches[active]!, find.query);
+    setFind((state) => ({ ...state, matches, active }));
+  };
+  const closeFind = () => {
+    const terminal = terminalRef.current;
+    // A selected match would turn the next Ctrl+C into a copy.
+    if (find.active >= 0) terminal?.clearSelection();
+    setFind((current) => ({ ...current, open: false, query: "", matches: [], active: -1 }));
+    terminal?.focus();
+  };
+  const findTotal = find.matches.length;
+
   return (
-    <div
-      ref={attachContainer}
-      tabIndex={-1}
-      className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
-    />
+    <div className="relative h-full w-full">
+      <div
+        ref={attachContainer}
+        tabIndex={-1}
+        className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
+      />
+      {find.open ? (
+        <FindBar
+          label={gt`Find in terminal`}
+          query={find.query}
+          countLabel={find.query ? formatThreadFindCount(find.active, findTotal) : ""}
+          noResults={find.query.length > 0 && findTotal === 0}
+          navigationDisabled={findTotal === 0}
+          focusRequestId={find.focusId}
+          onQueryChange={changeFindQuery}
+          onStep={stepFind}
+          onClose={closeFind}
+          // Over the drawer's split, new and close buttons, which share this corner.
+          className="top-2 right-2"
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -1511,7 +1588,6 @@ function TerminalSidebarGroup({
   canOperateTerminal,
   onActiveTerminalChange,
   onCloseTerminal,
-  onCloseGroup,
 }: {
   terminalGroup: ThreadTerminalGroup;
   activeTerminalId: string;
@@ -1519,111 +1595,103 @@ function TerminalSidebarGroup({
   closeShortcutLabel: string | undefined;
   canOperateTerminal: boolean;
   onActiveTerminalChange: (terminalId: string) => void;
-  onCloseTerminal: (terminalId: string) => void;
-  onCloseGroup: (terminalIds: readonly string[]) => void;
+  onCloseTerminal: (...ids: string[]) => void;
 }) {
   const gt = useGT();
   const isGroupActive = terminalGroup.terminalIds.includes(activeTerminalId);
-  const terminalCount = terminalGroup.terminalIds.length;
-  const isSplitGroup = terminalCount > 1;
   const [expanded, setExpanded] = useState(true);
-  const [previousActiveTerminal, setPreviousActiveTerminal] = useState(activeTerminalId);
-  if (previousActiveTerminal !== activeTerminalId) {
-    setPreviousActiveTerminal(activeTerminalId);
+  const [previousActive, setPreviousActive] = useState(activeTerminalId);
+  if (previousActive !== activeTerminalId) {
+    setPreviousActive(activeTerminalId);
     if (isGroupActive) setExpanded(true);
   }
-  const groupLabel =
-    terminalGroup.splitDirection === "vertical"
+  const terminalCount = terminalGroup.terminalIds.length;
+  const isSplitGroup = terminalCount > 1;
+  const groupLabel = !isSplitGroup
+    ? gt({ context: "terminal group with one terminal" })`Single`
+    : terminalGroup.splitDirection === "vertical"
       ? gt({ context: "terminals split vertically" })`Stacked`
       : gt({ context: "terminals split horizontally" })`Side by side`;
+  const rowStyle =
+    isSplitGroup && (expanded ? "mt-1 ms-2 border-s border-border/70 ps-2" : "hidden");
   const GroupIcon =
     terminalGroup.splitDirection === "vertical" ? SquareSplitVertical : SquareSplitHorizontal;
 
   return (
-    <Collapsible open={!isSplitGroup || expanded} onOpenChange={setExpanded} className="mb-1">
+    <div className="pb-0.5">
       {isSplitGroup && (
-        <div
-          className={cn(
-            "flex h-6 items-center gap-0.5 rounded px-1 text-2xs",
-            isGroupActive ? "bg-accent/50 text-foreground" : "text-muted-foreground",
-          )}
-        >
-          <CollapsibleTrigger
-            render={
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              />
-            }
+        <div className="flex items-center gap-0.5 pe-0.5">
+          <button
+            type="button"
+            className={`flex h-6 min-w-0 flex-1 cursor-pointer items-center gap-0.5 rounded px-0.5 text-2xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+              isGroupActive
+                ? "bg-accent/50 text-foreground"
+                : "text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+            }`}
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
           >
-            <ChevronRight aria-hidden className={cn("size-3 shrink-0", expanded && "rotate-90")} />
-            <GroupIcon aria-hidden className="size-3 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{groupLabel}</span>
+            <ChevronDown className={cn("size-3", !expanded && "-rotate-90 rtl:rotate-90")} />
+            <GroupIcon className="size-3 shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-left">{groupLabel}</span>
             <span className="text-muted-foreground/70 text-3xs tabular-nums">{terminalCount}</span>
-          </CollapsibleTrigger>
-          {canOperateTerminal ? (
+          </button>
+          {canOperateTerminal && (
             <PanelTabCloseButton
               label={gt`Close terminal group`}
               tooltip={gt`Close terminal group`}
-              onClick={() => onCloseGroup(terminalGroup.terminalIds)}
+              onClick={() => onCloseTerminal(...terminalGroup.terminalIds)}
             >
               <X aria-hidden className="size-3" />
             </PanelTabCloseButton>
-          ) : null}
+          )}
         </div>
       )}
 
-      <CollapsibleContent animate={false}>
-        <div
-          className={cn(
-            "flex flex-col gap-0.5",
-            isSplitGroup && "mt-1 ml-2 border-l border-border/70 pl-2",
-          )}
-        >
-          {terminalGroup.terminalIds.map((terminalId) => {
-            const isActive = terminalId === activeTerminalId;
-            const terminalLabel = terminalLabelById.get(terminalId) ?? gt`Terminal`;
-            const closeTerminalLabel =
-              isActive && closeShortcutLabel
-                ? gt`Close ${{ terminal: terminalLabel }} (${{ shortcut: closeShortcutLabel }})`
-                : gt`Close ${{ terminal: terminalLabel }}`;
-            return (
-              <div
-                key={terminalId}
-                onClick={(event) => {
-                  if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
-                }}
-                className={cn(
-                  "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
-                  isActive
-                    ? "bg-accent text-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                )}
-              >
-                {canOperateTerminal ? (
-                  <PanelTabCloseButton
-                    label={closeTerminalLabel}
-                    onClick={() => onCloseTerminal(terminalId)}
-                    tooltip={closeTerminalLabel}
-                  >
-                    <TerminalSquare className="size-3 shrink-0" />
-                  </PanelTabCloseButton>
-                ) : (
-                  <TerminalSquare className="size-3 shrink-0" />
-                )}
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 self-stretch pr-2 text-left"
-                  onClick={() => onActiveTerminalChange(terminalId)}
+      <div role="group" aria-label={groupLabel} className={cn("flex flex-col gap-0.5", rowStyle)}>
+        {terminalGroup.terminalIds.map((terminalId) => {
+          const isActive = terminalId === activeTerminalId;
+          const terminalLabel = terminalLabelById.get(terminalId) ?? gt`Terminal`;
+          const closeTerminalLabel =
+            isActive && closeShortcutLabel
+              ? gt`Close ${{ terminal: terminalLabel }} (${{ shortcut: closeShortcutLabel }})`
+              : gt`Close ${{ terminal: terminalLabel }}`;
+          return (
+            <div
+              key={terminalId}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
+              }}
+              className={cn(
+                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
+                isActive
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              {canOperateTerminal ? (
+                <PanelTabCloseButton
+                  label={closeTerminalLabel}
+                  onClick={() => onCloseTerminal(terminalId)}
+                  tooltip={closeTerminalLabel}
                 >
-                  <span className="truncate">{terminalLabel}</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+                  <TerminalSquare className="size-3 shrink-0" />
+                </PanelTabCloseButton>
+              ) : (
+                <TerminalSquare className="size-3 shrink-0" />
+              )}
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 self-stretch pr-2 text-left"
+                onClick={() => onActiveTerminalChange(terminalId)}
+              >
+                <span className="truncate">{terminalLabel}</span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -1656,6 +1724,7 @@ export default function ThreadTerminalDrawer({
   terminalLabelsById,
   terminalLaunchLocationsById,
 }: ThreadTerminalDrawerProps) {
+  const view = useOwnerWindow();
   const gt = useGT();
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
@@ -1838,21 +1907,16 @@ export default function ThreadTerminalDrawer({
     if (!canOperateTerminal) return;
     onNewTerminal();
   };
-  const confirmCloseTerminals = (terminalIds: readonly string[]) => {
+  const confirmCloseTerminal = useStableCallback((...ids: string[]) => {
     if (!canOperateTerminal) return;
-    const targets = [...new Set(terminalIds)];
-    const [first, ...rest] = targets.map(
-      (id) => terminalLabelById.get(id) ?? getTerminalLabel(id, m),
-    );
+    const [first, ...rest] = ids.map((id) => terminalLabelById.get(id) ?? getTerminalLabel(id, m));
     if (first === undefined) return;
-    void confirmTerminalClose([first, ...rest]).then((confirmed) => {
+    void confirmTerminalClose([first, ...rest], view).then((confirmed) => {
       if (confirmed && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
-        for (const terminalId of targets) onCloseTerminal(terminalId, threadRef);
+        for (const id of ids) onCloseTerminal(id, threadRef);
       }
     });
-  };
-  const confirmCloseTerminal = (terminalId: string) => confirmCloseTerminals([terminalId]);
-  const confirmCloseTerminalGroup = useStableCallback(confirmCloseTerminals);
+  });
 
   const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -1939,12 +2003,12 @@ export default function ThreadTerminalDrawer({
           updateDrawerLayout(column, "column"),
         )
       : undefined;
-    window.addEventListener("resize", onWindowResize);
+    view.addEventListener("resize", onWindowResize);
     return () => {
       stopObserving?.();
-      window.removeEventListener("resize", onWindowResize);
+      view.removeEventListener("resize", onWindowResize);
     };
-  }, [isPanel, visible]);
+  }, [isPanel, visible, view]);
 
   const resizeHandle = isPanel ? null : (
     <div
@@ -2125,11 +2189,11 @@ export default function ThreadTerminalDrawer({
                   <Menu>
                     <MenuTrigger
                       disabled={!canOperateTerminal}
-                      aria-label={gt`Terminal actions`}
+                      aria-label={gt`Actions for ${{ title: gt`Terminal` }}`}
                       render={
                         <button
                           type="button"
-                          className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 outline-none hover:bg-accent/70 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-64"
+                          className="inline-flex h-full cursor-pointer items-center border-s border-border/70 px-1 text-foreground/90 hover:bg-accent/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-64"
                         />
                       }
                     >
@@ -2138,12 +2202,12 @@ export default function ThreadTerminalDrawer({
                     <MenuPopup align="end" side="top">
                       <MenuItem
                         disabled={visibleTerminalIds.length < 2}
-                        onClick={() => confirmCloseTerminals(visibleTerminalIds)}
+                        onClick={() => confirmCloseTerminal(...visibleTerminalIds)}
                       >
-                        <T>Close terminal group</T>
+                        {gt`Close terminal group`}
                       </MenuItem>
-                      <MenuItem onClick={() => confirmCloseTerminals(normalizedTerminalIds)}>
-                        <T>Close all</T>
+                      <MenuItem onClick={() => confirmCloseTerminal(...normalizedTerminalIds)}>
+                        {gt`Close all`}
                       </MenuItem>
                     </MenuPopup>
                   </Menu>
@@ -2161,7 +2225,6 @@ export default function ThreadTerminalDrawer({
                     canOperateTerminal={canOperateTerminal}
                     onActiveTerminalChange={onActiveTerminalChange}
                     onCloseTerminal={confirmCloseTerminal}
-                    onCloseGroup={confirmCloseTerminalGroup}
                   />
                 ))}
               </div>

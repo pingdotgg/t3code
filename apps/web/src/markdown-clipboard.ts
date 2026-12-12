@@ -1,6 +1,8 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
 import { parseUrl } from "@t3tools/shared/url";
 
+import { markdownMathRanges } from "./markdown/wordsHast";
+
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
 export const MARKDOWN_CHROME_SELECTOR = SKIPPED_CLASS_NAMES.map(
@@ -124,6 +126,7 @@ function tableSeparatorFor(headerCells: Array<Element | undefined>): string {
   const markers = headerCells.map((cell) => {
     const align =
       (cell as HTMLElement | undefined)?.style?.textAlign ?? cell?.getAttribute("align") ?? "";
+    if (align === "left") return ":---";
     if (align === "center") return ":---:";
     if (align === "right") return "---:";
     return "---";
@@ -218,7 +221,9 @@ function serializeQuoteBody(quote: Element, inTableCell: boolean): string {
     if (child.nodeType === Node.ELEMENT_NODE && (child as Element).hasAttribute(ALERT_LABEL)) {
       continue;
     }
-    content += serializeNode(child, inTableCell);
+    const next = serializeNode(child, inTableCell);
+    if (next && content && !content.endsWith("\n") && startsLine(child)) content += "\n\n";
+    content += next;
   }
   if (!inTableCell) content = escapeBlockStarts(content);
   return outsideCode(content, (prose) => prose.replace(/\n{3,}/g, "\n\n")).trim();
@@ -257,8 +262,9 @@ function serializeDetails(details: Element): string {
 // `\[…\]` would read as display math.
 const INLINE_MARKDOWN =
   /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
+const PROSE_MARKERS = new RegExp(`${INLINE_MARKDOWN.source}|\\$`, "g");
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
-const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
 const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
@@ -270,12 +276,17 @@ function driveStartOf(word: string): number {
 
 /** Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close. */
 function escapeProse(text: string): string {
+  const formulas = markdownMathRanges(text);
+  const inFormula = (index: number) =>
+    formulas.some(({ start, end }) => index >= start && index < end);
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     const driveStart = driveStartOf(word);
     let bypassDrive = false;
     let prefix = "";
     let prefixCursor = 0;
-    const escaped = word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
+    const escaped = word.replace(PROSE_MARKERS, (match: string, offset: number) => {
+      // Only dollars that pair into a formula need escaping; a lone `$` stays bare.
+      if (match === "$" && !inFormula(wordOffset + offset)) return match;
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
@@ -454,12 +465,20 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
   return inTableCell ? text.replaceAll("|", "\\|") : text;
 }
 
+// Blocks whose Markdown must start on its own line. Compact raw HTML such as
+// `<li>a<ul>` puts one right after text, with no line break between them.
+const LINE_START_TAGS = new Set(["BLOCKQUOTE", "HR", "OL", "P", "PRE", "TABLE", "UL"]);
+const startsLine = (node: Node) =>
+  node.nodeType === Node.ELEMENT_NODE &&
+  (LINE_START_TAGS.has(node.nodeName) || /^H[1-6]$/.test(node.nodeName));
+
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
   for (const child of node.childNodes) {
     const next = serializeNode(child, inTableCell);
+    if (next && out && !out.endsWith("\n") && startsLine(child)) out += "\n\n";
     // Text ending in an unescaped `!` would turn a following link into an image.
-    if (next.startsWith("[") && out.endsWith("!")) {
+    if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
       let backslashes = 0;
       while (out[out.length - 2 - backslashes] === "\\") backslashes += 1;
       if (backslashes % 2 === 0) out = out.slice(0, -1) + "\\!";

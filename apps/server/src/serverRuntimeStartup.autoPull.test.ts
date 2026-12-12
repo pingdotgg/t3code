@@ -16,6 +16,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -106,6 +107,7 @@ it.effect("parks automatic pull until activation without delaying command readin
         autoBootstrapProjectFromCwd: false,
       }),
       Layer.mock(Keybindings.Keybindings)({ start: Effect.void }),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
         pendingThreadCount: Effect.succeed(0),
         reconcileShells: Effect.succeed(importSummary),

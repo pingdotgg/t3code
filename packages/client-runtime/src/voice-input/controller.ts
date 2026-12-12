@@ -25,6 +25,12 @@ function isMicrophonePermissionError(error: unknown): boolean {
   );
 }
 
+function isMicrophoneNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && "name" in error && error.name === "NotFoundError"
+  );
+}
+
 export type VoiceInputPhase =
   | "idle"
   | "preparing"
@@ -36,6 +42,7 @@ export type VoiceInputPhase =
 /** Which known failure `error` describes, so clients label it without reading the text. */
 export type VoiceInputErrorCode =
   | "microphone-blocked"
+  | "microphone-missing"
   | "draft-unavailable"
   | "already-recording"
   | "unavailable"
@@ -90,6 +97,7 @@ export interface VoiceRecorder {
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
@@ -393,6 +401,7 @@ export class VoiceInputController {
 
       const permission = await this.dependencies.requestPermission();
       if (!this.isCurrent(operationToken)) return;
+      if (this.dependencies.canStart?.() === false) return this.cancel();
       if (!permission.granted) {
         this.setError(
           this.text(msg("Microphone access is required for voice input.")),
@@ -418,6 +427,7 @@ export class VoiceInputController {
       if (!this.isCurrent(operationToken)) return;
       await this.dependencies.recorder.prepareToRecordAsync(abortController.signal);
       if (!this.isCurrent(operationToken)) return;
+      if (this.dependencies.canStart?.() === false) return this.cancel();
       this.recordingUri = this.dependencies.recorder.uri;
       this.rememberRecordingUri(this.recordingUri);
 
@@ -450,17 +460,20 @@ export class VoiceInputController {
       this.dependencies.recorder.record();
       this.setState({ phase: "recording", error: null, errorAction: null });
     } catch (error) {
-      if (this.isCurrent(operationToken))
-        this.setError(
-          isMicrophonePermissionError(error)
-            ? this.text(MICROPHONE_PERMISSION_ERROR)
-            : this.text(msg("Could not start voice recording.")),
-          "retry",
-          isMicrophonePermissionError(error) ? "microphone-blocked" : "start-failed",
-        );
+      if (!this.isCurrent(operationToken)) return;
+      if (isMicrophonePermissionError(error))
+        this.setError(this.text(MICROPHONE_PERMISSION_ERROR), "retry", "microphone-blocked");
+      else if (isMicrophoneNotFoundError(error))
+        this.setError(this.text(msg("No microphone found.")), "settings", "microphone-missing");
+      else
+        this.setError(this.text(msg("Could not start voice recording.")), "retry", "start-failed");
     } finally {
       if (sessionToken && this.sessionToken === sessionToken) {
-        if (this.isCurrent(operationToken) && this.state.phase === "error") {
+        // Idle here is a failed start cancelled from inside `onStateChange`.
+        if (
+          this.isCurrent(operationToken) &&
+          (this.state.phase === "error" || this.state.phase === "idle")
+        ) {
           await this.releaseResources();
         } else if (!this.isCurrent(operationToken) && !this.finishing) {
           await this.releaseResources();
@@ -722,6 +735,7 @@ export class VoiceInputController {
   }
 
   private async releaseResources(): Promise<void> {
+    if (this.sessionToken) this.sessionToken.abandoned = true;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);
@@ -798,6 +812,9 @@ export class VoiceInputController {
   }
 
   private setState(state: VoiceInputState): void {
+    if ((state.phase === "idle" || state.phase === "error") && this.sessionToken) {
+      this.sessionToken.abandoned = true;
+    }
     this.state = state;
     this.dependencies.onStateChange(state);
   }

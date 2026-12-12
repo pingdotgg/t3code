@@ -28,6 +28,16 @@ function backtracksSafely(pattern: string) {
   );
 }
 
+// ripgrep reads patterns by code point, as JavaScript's `u` flag does: `.` and classes keep an
+// emoji whole and `\p{…}` works. Patterns only valid without it, like `\-`, still highlight.
+function compilePattern(pattern: string, flags: string) {
+  try {
+    return new RegExp(pattern, `${flags}u`);
+  } catch {
+    return new RegExp(pattern, flags);
+  }
+}
+
 // Provider patterns are ripgrep regexes; JavaScript reads most of them the same way. Every
 // matched line is known to match, so when the case-sensitive form misses one the search
 // was case-insensitive. A pattern JavaScript can't parse just goes unhighlighted.
@@ -37,8 +47,8 @@ function patternMatcher(
 ): RegExp | undefined {
   if (!pattern?.trim() || !backtracksSafely(pattern)) return undefined;
   try {
-    const caseSensitive = new RegExp(pattern, "g");
-    const ignoreCase = new RegExp(pattern, "gi");
+    const caseSensitive = compilePattern(pattern, "g");
+    const ignoreCase = compilePattern(pattern, "gi");
     const ignoredCase = lines.some(
       (text) =>
         matchRanges(text, caseSensitive).length === 0 && matchRanges(text, ignoreCase).length > 0,

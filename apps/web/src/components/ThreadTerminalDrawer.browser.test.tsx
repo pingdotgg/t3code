@@ -16,6 +16,7 @@ import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
+import { confirmDialogsFor } from "../confirmDialog";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import type { ThreadTerminalGroup } from "../types";
@@ -26,7 +27,6 @@ import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
 const fixture = vi.hoisted(() => ({
   canOperate: true,
-  confirm: null as ((message: string) => Promise<boolean>) | null,
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
@@ -193,6 +193,7 @@ vi.mock("../state/terminalSessions", async () => {
       version: 0,
     });
   };
+  // oxlint-disable-next-line typescript/no-useless-default-assignment -- the fixture's declared sessionEvent signature makes pid optional, so the implementation keeps the same default
   fixture.sessionEvent = (thread, type, pid = 123, options = {}) => {
     const key = JSON.stringify([thread.environmentId, thread.threadId]);
     const atom = session(thread.environmentId, thread.threadId);
@@ -326,9 +327,7 @@ vi.mock("../state/projects", async () => {
 });
 vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {} }));
 vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
-vi.mock("~/localApi", () => ({
-  readLocalApi: () => (fixture.confirm ? { dialogs: { confirm: fixture.confirm } } : null),
-}));
+vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
 vi.mock("../hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
   return {
@@ -377,7 +376,6 @@ function Drawer(props: {
 
 function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.canOperate = true;
-  fixture.confirm = null;
   fixture.resetSessions();
   const original: ScopedThreadRef = {
     environmentId: EnvironmentId.make(`environment-a-${expect.getState().currentTestName}`),
@@ -415,9 +413,8 @@ it.each(["confirm", "cancel", "permission revoked"])(
   "closes only the requested group after a pending confirmation: %s",
   async (outcome) => {
     const { original, other } = setup("starting");
-    const decision = Promise.withResolvers<boolean>();
-    const confirm = vi.fn((_message: string) => decision.promise);
-    fixture.confirm = confirm;
+    const dialogs = confirmDialogsFor(window);
+    using _host = { [Symbol.dispose]: dialogs.subscribe(() => {}) };
     const onCloseTerminal = vi.fn();
     const groups = [
       { id: "group-1", terminalIds: ["term-1", "term-2"] },
@@ -431,12 +428,18 @@ it.each(["confirm", "cancel", "permission revoked"])(
         .querySelector<HTMLButtonElement>('[aria-label="Close terminal group"]')!
         .click();
     });
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0]?.[0]).toContain('"Terminal 1", "Terminal 2"');
+    const shown = dialogs.read();
+    expect(shown).toMatchObject({
+      status: "confirming",
+      variant: "destructive",
+      message: expect.stringContaining('"Terminal 1", "Terminal 2"'),
+    });
     expect(onCloseTerminal).not.toHaveBeenCalled();
     await screen.rerender(<Drawer threadRef={other} onCloseTerminal={onCloseTerminal} />);
     if (outcome === "permission revoked") fixture.canOperate = false;
-    await act(async () => decision.resolve(outcome !== "cancel"));
+    await act(async () => dialogs.respond(shown, outcome !== "cancel"));
+    dialogs.completeClose(dialogs.read());
+    expect(dialogs.read().status).toBe("idle");
     expect(onCloseTerminal.mock.calls).toEqual(
       outcome === "confirm"
         ? [
@@ -531,8 +534,8 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
   });
   const canActivate = (text: string) => fixture.surfaceOptions.at(-1)!.canActivateLink!(text);
   const validate = (text: string) => fixture.surfaceOptions.at(-1)!.validateLink!(text);
-  const hover = (text: string | null, fallback?: string) =>
-    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, fallback));
+  const hover = (text: string | null, ...fallbacks: string[]) =>
+    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, ...fallbacks));
 
   expect(canActivate("https://example.com")).toBe(true);
   for (const branch of ["t3/fix-html-image-details", "t3/fix-html-…mage-details"]) {

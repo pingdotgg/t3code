@@ -3,6 +3,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import { setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
+import { VoiceStatusRow } from "./VoiceModelSection";
 import { CatalogPicker } from "./CatalogPicker";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
@@ -73,17 +74,32 @@ export function CloudVoiceChoice({
         }
         selected={active !== null}
         disabled={!usable}
-        separated
         onPress={() => onOpenChange(true)}
       />
       {open && (
-        <CloudChoices
+        <CloudVoiceSheet
           environment={environment}
           active={active}
           onClose={() => onOpenChange(false)}
         />
       )}
     </>
+  );
+}
+
+/** The status line for a cloud destination: which provider transcribes, and through what. */
+export function CloudVoiceStatus({ environment, active }: Props & { active: CloudDestination }) {
+  const gt = useGT();
+  const usable = useAtomValue(cloudVoiceConnectionAtom(environment.environmentId)) !== null;
+  return (
+    <VoiceStatusRow
+      label={`${CLOUD_SPEECH_LABELS[active.provider]}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`}
+      description={
+        usable
+          ? gt`Audio is sent through ${{ environment: environment.label }} using its API key.`
+          : gt`Not connected`
+      }
+    />
   );
 }
 
@@ -130,7 +146,8 @@ function Separated({ children }: { children: ReactNode }) {
   return <View className="border-t border-border-subtle">{children}</View>;
 }
 
-function CloudChoices({ environment, active, onClose }: Props & { onClose: () => void }) {
+/** The provider sheet: pick a provider, add or replace its key, and choose an OpenRouter model. */
+export function CloudVoiceSheet({ environment, active, onClose }: Props & { onClose: () => void }) {
   const gt = useGT();
   const messages = useMessages();
   const id = environment.environmentId;
