@@ -16,6 +16,7 @@ import {
   IssueTrackerError,
   type IssueInvolvementFilter,
   type IssueTrackerApi,
+  type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as GitLabCli from "./GitLabCli.ts";
@@ -233,13 +234,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ...(input.body === undefined ? {} : { stdin: encodeBody(input.body) }),
           ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
         })
-        .pipe(
-          Effect.map((result) => result.stdout.trim()),
-          Effect.mapError(fail(input.operation)),
-        );
+        .pipe(Effect.mapError(fail(input.operation)));
 
     const read = <A>(input: {
-      readonly maxOutputBytes?: number;
       readonly cwd: string;
       readonly host: string;
       readonly operation: string;
@@ -250,8 +247,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly decode: (raw: string) => Result.Result<A, unknown>;
     }): Effect.Effect<A, IssueTrackerError> =>
       api(input).pipe(
-        Effect.flatMap((raw) => {
-          const decoded = input.decode(raw);
+        Effect.flatMap(({ stdout }) => {
+          const decoded = input.decode(stdout.trim());
           return Result.isSuccess(decoded)
             ? Effect.succeed(decoded.success)
             : Effect.fail(unreadable(input.operation, decoded.failure));
@@ -499,19 +496,35 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         const iids = new Set(input.keys.filter((key) => Number.isSafeInteger(parseNumber(key))));
         // Without iids[] this endpoint would list unrelated issues.
         if (iids.size === 0) return [];
-        const page = yield* read({
-          cwd: input.cwd,
-          host: input.host,
-          operation: "getIssueSummaries",
-          path: `projects/${projectPath(input.scope)}/issues?${query([
-            ["scope", "all"],
-            ["per_page", String(iids.size)],
-            ...Array.from(iids, (iid) => ["iids[]", iid] as const),
-          ])}`,
-          maxOutputBytes: ISSUE_SUMMARIES_MAX_BYTES,
-          decode: decodeIssueListJson,
-        });
-        return page.items.filter((issue) => iids.has(issue.key));
+        const pending = [[...iids]];
+        const items: TrackerIssueSummary[] = [];
+        while (pending.length > 0) {
+          const batch = pending.pop()!;
+          const result = yield* api({
+            cwd: input.cwd,
+            host: input.host,
+            operation: "getIssueSummaries",
+            path: `projects/${projectPath(input.scope)}/issues?${query([
+              ["scope", "all"],
+              ["per_page", String(batch.length)],
+              ...batch.map((iid) => ["iids[]", iid] as const),
+            ])}`,
+            maxOutputBytes: ISSUE_SUMMARIES_MAX_BYTES,
+          });
+          if (result.stdoutTruncated) {
+            // Retry only the oversized batch, one half at a time. An oversized
+            // individual issue stays unknown without losing its neighbours.
+            if (batch.length > 1) {
+              const mid = Math.floor(batch.length / 2);
+              pending.push(batch.slice(mid), batch.slice(0, mid));
+            }
+            continue;
+          }
+          const page = decodeIssueListJson(result.stdout);
+          if (Result.isFailure(page)) return yield* unreadable("getIssueSummaries", page.failure);
+          items.push(...page.success.items.filter((issue) => batch.includes(issue.key)));
+        }
+        return items;
       }),
 
       getIssue: (input) =>
