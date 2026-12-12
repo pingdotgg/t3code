@@ -8,7 +8,7 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import {
-  isLocalLoopbackHost,
+  isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
   normalizeHostname,
@@ -187,16 +187,14 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
 }
 
 /**
- * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
- * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
+ * Whether the client is on this machine or reaches it directly over LAN or Tailscale, with no
+ * tunnel between. Cloudflare marks every request it carries; without that mark a tunnel looks
+ * like loopback.
  */
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
   if (request.headers["cf-ray"] !== undefined) return false;
   const address = resolveClientIpAddress(request);
-  return (
-    address !== undefined &&
-    (isLocalLoopbackHost(address) || isTailnetHost(address) || isSharedAddressSpaceHost(address))
-  );
+  return address !== undefined && isPrivateNetworkHost(address);
 }
 
 /**
