@@ -51,7 +51,7 @@ import {
   SquareMenu,
   ListTree,
 } from "lucide";
-import { msg, part, plural, type M as Messages } from "gt-i18n";
+import { msg, part, plural, select, type M as Messages } from "gt-i18n";
 import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -100,6 +100,7 @@ import { isElectron } from "../lib/desktop.ts";
 import { AddHandoff } from "./composer/reviewComments.ts";
 import { PullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import {
+  DraftCheckoutPullRequest,
   DraftSession,
   draftComposerKey,
   draftSessionStore,
@@ -177,6 +178,11 @@ import {
   StartCloneToMachine,
 } from "./newThread/AddProjectToMachineDialog.ts";
 import { Composer } from "./Composer.ts";
+import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import * as SourceControlApi from "../services/SourceControlApi.ts";
+import { changeRequestTerm } from "./pullRequest/presentation.ts";
+import { SourceControlIconImage } from "./settings/AgentsSourceControlIcons.ts";
 import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
 import {
   rightPanelOpenIn,
@@ -421,6 +427,11 @@ export const NewThreadModel = Schema.Struct({
   addToMachine: Schema.NullOr(Schema.Struct({ targetEnvironmentId: Schema.NullOr(EnvironmentId) })),
   /** The right panel's pending ask: focus, once the user opens it. */
   panelRequest: Schema.NullOr(PanelRequest),
+  /** apps/web's "Checkout pull request" dialog, opened from the branch picker; `seq` remounts it. */
+  pullRequestDialog: Schema.NullOr(
+    Schema.Struct({ reference: Schema.NullOr(Schema.String), seq: Schema.Number }),
+  ),
+  checkoutPullRequest: Schema.NullOr(DraftCheckoutPullRequest),
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
@@ -526,6 +537,13 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   FailedCreateRef: { message: Schema.String },
   ReceivedFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
   PressedComposerCommand: { command: Schema.String },
+  PressedCheckoutPullRequest: { reference: Schema.String },
+  ClosedPullRequestDialog: {},
+  PreparedPullRequestThread: {
+    branch: Schema.String,
+    worktreePath: Schema.NullOr(Schema.String),
+    pullRequestUrl: Schema.String,
+  },
 });
 export type NewThreadMessage = typeof NewThreadMessage.Type;
 
@@ -575,6 +593,35 @@ export class LaunchThreads extends Command.Service<LaunchThreads>()("t3/NewThrea
               }),
           }),
         );
+    }),
+  );
+}
+
+/** apps/web's linkCheckoutPullRequest: a failed link leaves the thread as it is. */
+export class LinkCheckoutPullRequest extends Command.Service<LinkCheckoutPullRequest>()(
+  "t3/NewThreadLinkCheckoutPullRequest",
+  {
+    args: { environmentId: EnvironmentId, threadId: ThreadId, url: Schema.String },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(SourceControlApi.SourceControlApi, (api) => ({ environmentId, threadId, url }) => {
+      const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+      return link === undefined
+        ? Effect.succeed(Component.noop)
+        : api
+            .linkPullRequestToThread({
+              environmentId,
+              threadId,
+              host: link.host,
+              repository: link.repository,
+              number: link.number,
+              url,
+            })
+            .pipe(
+              Effect.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }),
+            );
     }),
   );
 }
@@ -923,6 +970,9 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
 const TerminalDrawer = Component.lazy("TerminalDrawer", () =>
   import("./TerminalDrawer.ts").then((module) => module.TerminalDrawer),
 );
+const PullRequestThreadDialog = Component.lazy("PullRequestThreadDialog", () =>
+  import("./newThread/PullRequestThreadDialog.ts").then((module) => module.PullRequestThreadDialog),
+);
 const DiffView = Component.lazy("DiffView", () =>
   import("./DiffView.ts").then((module) => module.DiffView),
 );
@@ -1222,6 +1272,7 @@ const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
   worktreeRepositories: null,
   repositoryFilter: "",
   envMode: model.envMode === "previous" ? ("local" as const) : model.envMode,
+  checkoutPullRequest: null,
 });
 
 const sessionOf = (model: NewThreadModel): DraftSession => ({
@@ -1241,6 +1292,7 @@ const sessionOf = (model: NewThreadModel): DraftSession => ({
   environmentSelection: model.environmentSelection,
   loadBalancedEnvironmentId: model.loadBalancedEnvironmentId,
   ...(model.draftThreadId === null ? {} : { threadId: model.draftThreadId }),
+  ...(model.checkoutPullRequest === null ? {} : { checkoutPullRequest: model.checkoutPullRequest }),
 });
 
 /**
@@ -2067,6 +2119,13 @@ export const NewThreadViewNoDeps = Html.component({
       dropPrevious: true,
     },
     clientSettings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    // apps/web's canWriteSourceControl, which the branch picker's "Checkout pull request" needs.
+    sourceControlWrite: {
+      query: GetSourceControlWriteAccess,
+      args: ({ model }) =>
+        model.picker === "branch" ? { environmentIds: [model.selectedEnvironmentId] } : undefined,
+      restore: false,
+    },
     // apps/web's useAddProjectTargets reads each machine's source-control write permission.
     cloneAccess: {
       query: GetSourceControlWriteAccess,
@@ -2172,6 +2231,8 @@ export const NewThreadViewNoDeps = Html.component({
       heldSend: null,
       addToMachine: null,
       panelRequest: null,
+      pullRequestDialog: null,
+      checkoutPullRequest: session.checkoutPullRequest ?? null,
     });
     if (draftId === null && $.props.draftRouting === true) {
       return step.run(MintDraft.make({ session }));
@@ -2628,7 +2689,14 @@ export const NewThreadViewNoDeps = Html.component({
     },
     SucceededLaunchThread: ($, { threadId, background }) => {
       const thread = { environmentId: $.model.selectedEnvironmentId, threadId };
-      const started = $.emit(NewThreadEvents.StartedThread({ thread }));
+      const checkout = $.model.checkoutPullRequest;
+      const emitted = $.evolve({ checkoutPullRequest: null }).emit(
+        NewThreadEvents.StartedThread({ thread }),
+      );
+      const started =
+        checkout !== null && checkout.branch === $.model.selectedBranch
+          ? emitted.run(LinkCheckoutPullRequest.make({ ...thread, url: checkout.url }))
+          : emitted;
       const draftId = $.model.draftId;
       // The launched draft is done; its pickers carry over only to a background send's next draft.
       const cleared = draftId === null ? started : started.run(draftSessionStore(draftId).clear());
@@ -2855,6 +2923,27 @@ export const NewThreadViewNoDeps = Html.component({
             selectedBranch: name,
           }),
     FailedCreateRef: ($, { message }) => $.evolve({ error: message }),
+    PressedCheckoutPullRequest: ($, { reference }) =>
+      $.evolve({
+        picker: "none",
+        branchQuery: "",
+        pullRequestDialog: { reference, seq: ($.model.pullRequestDialog?.seq ?? 0) + 1 },
+      }),
+    ClosedPullRequestDialog: ($) => $.evolve({ pullRequestDialog: null }),
+    // apps/web's handlePreparedPullRequestThread: the draft starts on the checked-out branch, in
+    // its worktree when it has one, and carries the pull request until its first send links it.
+    PreparedPullRequestThread: ($, { branch, worktreePath, pullRequestUrl }) =>
+      $.model.pullRequestDialog === null
+        ? $
+        : $.evolve({
+            pullRequestDialog: null,
+            envMode: "local",
+            selectedBranch: branch,
+            worktreePath,
+            environmentSelection: "manual",
+            checkoutPullRequest: { url: pullRequestUrl, branch },
+            error: null,
+          }),
     ReceivedFavicons: ($, { favicons }) => $.evolve({ favicons }),
     // The composer's chords for the draft's strip, as apps/web's composerShortcutCommands.
     PressedComposerCommand: ($, { command }) => {
@@ -3203,6 +3292,16 @@ export const NewThreadViewNoDeps = Html.component({
       newRefName.length > 0 &&
       !model.refs.some((ref) => ref.name === newRefName);
     const selectedRef = model.refs.find((ref) => ref.name === branch);
+    const sourceControlProvider = checkoutStatusOf(h.queries)?.sourceControlProvider ?? null;
+    // apps/web's checkoutPullRequestItemValue: a pull request reference typed into the search.
+    const pullRequestReference =
+      h.queries.sourceControlWrite !== undefined &&
+      (Option.getOrNull(AsyncResult.value(h.queries.sourceControlWrite))?.includes(
+        model.selectedEnvironmentId,
+      ) ??
+        false)
+        ? parsePullRequestReference(branchQuery)
+        : null;
     const pickerEvents = (picker: typeof model.picker) => ({
       onOpen: () => NewThreadMessage.RequestedOpenPicker({ picker }),
       onClose: () => NewThreadMessage.RequestedClosePicker(),
@@ -4095,7 +4194,46 @@ export const NewThreadViewNoDeps = Html.component({
               h.div
                 .class("scrollbar-gutter-stable flex max-h-56 flex-col overflow-y-auto p-1")
                 .children(
-                  branchMatches.length === 0 && !offersNewRef
+                  pullRequestReference !== null &&
+                    Button(h, {
+                      variant: "ghost",
+                      size: "sm",
+                      align: "start",
+                      weight: "normal",
+                      onPress: NewThreadMessage.PressedCheckoutPullRequest({
+                        reference: pullRequestReference,
+                      }),
+                    })
+                      .key("checkout-pull-request")
+                      .class("my-1 h-auto w-full py-1")
+                      .children(
+                        h.span
+                          .class("inline-flex size-3.5 shrink-0 items-center justify-center")
+                          .children(
+                            SourceControlIconImage(h, {
+                              kind: sourceControlClients.get(sourceControlProvider?.kind).kind,
+                              isProvider: true,
+                            }),
+                          ),
+                        h.span.class("flex min-w-0 flex-col items-start").children(
+                          h.span.class("truncate font-medium").children(
+                            m(
+                              msg`Checkout ${select(
+                                { term: changeRequestTerm(sourceControlProvider?.kind) },
+                                {
+                                  mr: "merge request",
+                                  cr: "change request",
+                                  other: "pull request",
+                                },
+                              )}`,
+                            ),
+                          ),
+                          h.span
+                            .class("truncate text-xs text-muted-foreground")
+                            .children(pullRequestReference),
+                        ),
+                      ),
+                  branchMatches.length === 0 && !offersNewRef && pullRequestReference === null
                     ? h.div
                         .class("px-2 py-1.5 text-xs text-muted-foreground")
                         .children(m(msg("No refs found.")))
@@ -4835,6 +4973,29 @@ export const NewThreadViewNoDeps = Html.component({
           onApprove: NewThreadMessage.PressedApproveWorktreeLayout(),
           onCancel: NewThreadMessage.PressedCancelWorktreeLayout(),
         }),
+        model.pullRequestDialog !== null &&
+          project !== undefined &&
+          PullRequestThreadDialog(h, {
+            key: `pull-request-checkout:${model.pullRequestDialog.seq}`,
+            props: {
+              environmentId: model.selectedEnvironmentId,
+              threadId: model.draftThreadId,
+              cwd: project.workspaceRoot,
+              initialReference: model.pullRequestDialog.reference,
+              sourceControlProvider: checkoutStatusOf(h.queries)?.sourceControlProvider ?? null,
+              canOperate:
+                model.operateGranted?.environmentId === model.selectedEnvironmentId &&
+                model.operateGranted.granted,
+            },
+            onEmit: (event) =>
+              event._tag === "Prepared"
+                ? NewThreadMessage.PreparedPullRequestThread({
+                    branch: event.branch,
+                    worktreePath: event.worktreePath,
+                    pullRequestUrl: event.pullRequestUrl,
+                  })
+                : NewThreadMessage.ClosedPullRequestDialog(),
+          }),
         model.addToMachine !== null &&
           project !== undefined &&
           AddProjectToMachineDialog(h, {
@@ -4953,6 +5114,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       RefreshWorktreeRepositories.layer,
       MintDraftThread.layer,
       CreateRef.layer,
+      LinkCheckoutPullRequest.layer,
     ).pipe(Layer.provideMerge(EnvironmentServices.environmentLayer(environmentId))),
 }).pipe(
   // Pinning reaches each project's own machine, so it runs on the root's services.

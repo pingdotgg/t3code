@@ -16,6 +16,13 @@ export const InteractionMode = Schema.Literals(["default", "plan"]);
 export const EnvironmentSelection = Schema.Literals(["auto", "manual"]);
 
 /** What a draft session keeps across navigation and reload. */
+/** apps/web's DraftCheckoutPullRequest: the pull request the draft's branch was checked out for. */
+export const DraftCheckoutPullRequest = Schema.Struct({
+  url: Schema.String,
+  branch: Schema.String,
+});
+export type DraftCheckoutPullRequest = typeof DraftCheckoutPullRequest.Type;
+
 export const DraftSession = Schema.Struct({
   environmentId: EnvironmentId,
   /** apps/web's group draft: the group the thread joins when sent. */
@@ -50,6 +57,8 @@ export const DraftSession = Schema.Struct({
    * terminal and right panel are kept under it, and carry over to the thread it becomes.
    */
   threadId: Schema.optional(ThreadId),
+  /** Linked to the thread its first send makes, while the draft is still on that branch. */
+  checkoutPullRequest: Schema.optionalKey(DraftCheckoutPullRequest),
 });
 export type DraftSession = typeof DraftSession.Type;
 

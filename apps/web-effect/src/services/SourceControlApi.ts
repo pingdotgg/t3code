@@ -63,6 +63,8 @@ import {
   type GitPreparePullRequestThreadInput,
   type GitRunStackedActionInput,
   type GitPreparePullRequestThreadResult,
+  type GitPullRequestRefInput,
+  type GitResolvePullRequestResult,
   type PullRequestReviewGuideResult,
   type PullRequestStack,
   type ScopedProjectRef,
@@ -133,6 +135,7 @@ const OPERATION_LABELS = {
   reviewGuidesEnabled: "Settings failed",
   generatePullRequestReviewGuide: "Writing the guide failed",
   preparePullRequestCheckout: "Checkout failed",
+  resolvePullRequest: "Resolving the pull request failed",
   runStackedAction: "Git action failed",
   linkPullRequestToThread: "Linking the pull request failed",
 } as const;
@@ -369,6 +372,8 @@ export class SourceControlApi extends Context.Service<
     /** The project's server setting that turns review guides on; apps/web hides the Guide tab without it. */
     readonly reviewGuidesEnabled: Op<ScopedProjectRef, boolean>;
     readonly generatePullRequestReviewGuide: Scoped<PullRequestRef, PullRequestReviewGuideResult>;
+    /** What a pasted pull request reference names in this checkout, as apps/web's checkout dialog reads it. */
+    readonly resolvePullRequest: Scoped<GitPullRequestRefInput, GitResolvePullRequestResult>;
     /** Checks a pull request out into a worktree (or the repository) for a thread to work in. */
     readonly preparePullRequestCheckout: Scoped<
       GitPreparePullRequestThreadInput,
@@ -661,6 +666,9 @@ const make = Effect.gen(function* () {
     ),
     generatePullRequestReviewGuide: run("generatePullRequestReviewGuide", (c, i: PullRequestRef) =>
       c[WS_METHODS.pullRequestsGenerateReviewGuide](i),
+    ),
+    resolvePullRequest: run("resolvePullRequest", (c, i: GitPullRequestRefInput) =>
+      c[WS_METHODS.gitResolvePullRequest](i),
     ),
     preparePullRequestCheckout: run(
       "preparePullRequestCheckout",

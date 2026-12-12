@@ -65,7 +65,10 @@ function artworkSvg(icon: SourceControlIcon): string {
 }
 
 /** A host or VCS mark at apps/web's `size-4.5 text-foreground/80`, or null when it has none. */
-export const SourceControlIconImage = <M>(h: Html.H<M>, item: AgentsSourceControlItem) => {
+export const SourceControlIconImage = <M>(
+  h: Html.H<M>,
+  item: Pick<AgentsSourceControlItem, "kind" | "isProvider"> & Partial<AgentsSourceControlItem>,
+) => {
   const svg = !item.isProvider
     ? item.kind === "git"
       ? GIT_SVG

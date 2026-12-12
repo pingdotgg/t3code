@@ -664,6 +664,7 @@ const make = Effect.gen(function* () {
     pullRequestReviewGuide: byEnvironment((api) => api.pullRequestReviewGuide),
     reviewGuidesEnabled: byEnvironment((api) => api.reviewGuidesEnabled),
     generatePullRequestReviewGuide: byEnvironment((api) => api.generatePullRequestReviewGuide),
+    resolvePullRequest: byEnvironment((api) => api.resolvePullRequest),
     preparePullRequestCheckout: byEnvironment((api) => api.preparePullRequestCheckout),
     runStackedAction: byEnvironment((api) => api.runStackedAction),
     linkPullRequestToThread: byEnvironment((api) => api.linkPullRequestToThread),

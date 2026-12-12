@@ -13,7 +13,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Component } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { type Steps, Story } from "effect/ui/testing";
 import { vi } from "vite-plus/test";
@@ -39,6 +39,7 @@ import {
   draftModelFallback,
   EnsureScratch,
   LaunchThreads,
+  LinkCheckoutPullRequest,
   MintDraftThread,
   NewThreadEvents,
   NewThreadMessage,
@@ -906,6 +907,56 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect(
+    "a pull request checked out from the branch picker starts the draft in its worktree and links to the thread it becomes, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const url = "https://github.com/t3tools/t3code/pull/142";
+        const s = yield* worktreeStory();
+        s.loaded("status", onMain)
+          .send(appRefs)
+          .send(NewThreadMessage.PressedCheckoutPullRequest({ reference: url }));
+        assert.deepStrictEqual(s.model.pullRequestDialog, { reference: url, seq: 1 });
+        s.send(
+          NewThreadMessage.PreparedPullRequestThread({
+            branch: "feat/effect-ui",
+            worktreePath: "/worktrees/pr-142",
+            pullRequestUrl: url,
+          }),
+        );
+        assert.isNull(s.model.pullRequestDialog);
+        assert.deepStrictEqual(s.model.checkoutPullRequest, { url, branch: "feat/effect-ui" });
+        s.send(submitted).expectExact(LaunchThreads);
+        assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
+          type: "existing_worktree",
+          worktreePath: "/worktrees/pr-142",
+          branch: "feat/effect-ui",
+        });
+        s.resolve(
+          LaunchThreads,
+          NewThreadMessage.SucceededLaunchThread({
+            threadId: ThreadId.make("thread-pr"),
+            background: false,
+          }),
+        );
+        const link = s.current.pending.find(
+          ({ command }) => command.name === "t3/NewThreadLinkCheckoutPullRequest",
+        );
+        assert.deepStrictEqual(link?.command.args, {
+          environmentId: memoryEnvironmentId,
+          threadId: ThreadId.make("thread-pr"),
+          url,
+        });
+        s.emitted(
+          NewThreadEvents.StartedThread({
+            thread: { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-pr") },
+          }),
+        )
+          .resolve(LinkCheckoutPullRequest, Component.noop)
+          .resolve(Router.Push, "navigated");
+      }),
+  );
+
   const pendingStatusStory = Effect.gen(function* () {
     const s = yield* Story.make(NewThreadViewNoDeps, {
       ...props,
@@ -931,6 +982,7 @@ describe("NewThreadView", () => {
       assert.isFalse(listsRefs(s));
       s.send(NewThreadMessage.RequestedOpenPicker({ picker: "branch" }));
       assert.isTrue(listsRefs(s));
+      s.loaded("sourceControlWrite", [memoryEnvironmentId]);
       s.send(NewThreadMessage.RequestedClosePicker());
       assert.isFalse(listsRefs(s));
     }),

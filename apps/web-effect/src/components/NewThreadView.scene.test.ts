@@ -10,7 +10,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { View } from "effect/ui";
-import { HtmlScene } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 
 import { I18n } from "../i18n/I18n.ts";
 import { DraftId } from "../routes.ts";
@@ -90,5 +90,56 @@ it.effect("a draft's terminal drawer runs on the draft's machine and thread, as 
     for (const node of nodes) {
       if (node._tag === "Element" && node.mount !== undefined) s.expectMount(node.mount);
     }
+  }),
+);
+
+it.effect("a pull request typed into the branch search offers to check it out, as apps/web", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(NewThreadViewNoDeps, {
+      projects: [
+        {
+          id: ProjectId.make("app"),
+          environmentId: memoryEnvironmentId,
+          title: "app",
+          workspaceRoot: "/workspace/app",
+          defaultProvider: ProviderInstanceId.make("codex"),
+          defaultModel: "gpt-5",
+        },
+      ],
+      primaryEnvironmentId: memoryEnvironmentId,
+      modelOptions: [],
+    });
+    s.shared(I18n, { locale: "en" })
+      .shared(SidebarClock, "2026-11-26T06:00:00.000Z")
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .shared(TerminalStore, emptyStore("terminal"))
+      .shared(ProjectFileCopies, null)
+      .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+      .loaded("config", ServerConfigFixtures.serverConfig({}))
+      .loaded("catalog", {
+        providers: [],
+        freshContextSupported: true,
+        fileAttachmentMaxBytes: 1,
+        multipleModelsSupported: false,
+        environmentId: memoryEnvironmentId,
+        serverVersion: null,
+      })
+      .loaded("repositories", { choices: [], tracksGitRepositories: false })
+      .keepPending("status");
+    // The page's measuring mounts run in the browser; this scene only checks what it renders.
+    const acknowledgeMounts = () => {
+      for (const node of nodesOf(s.view)) {
+        if (node._tag === "Element" && node.mount !== undefined) s.expectMount(node.mount);
+      }
+    };
+    acknowledgeMounts();
+    s.given((model) => ({ ...model, picker: "branch" as const }))
+      .keepPending("status")
+      .loaded("sourceControlWrite", [memoryEnvironmentId]);
+    acknowledgeMounts();
+    s.type(HtmlLocator.label("Search refs..."), "#42")
+      .expect(HtmlLocator.role("button", { name: /Checkout pull request/ }))
+      .toHaveText("Checkout pull request42");
+    acknowledgeMounts();
   }),
 );

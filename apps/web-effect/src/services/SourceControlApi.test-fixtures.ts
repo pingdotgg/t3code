@@ -1188,6 +1188,17 @@ export const makeMemory = (environmentId: EnvironmentId) =>
               })),
             ),
           ),
+        resolvePullRequest: (input) =>
+          Effect.succeed({
+            pullRequest: {
+              number: 142,
+              title: "feat(web-effect): port T3 Code web app to @effect/ui",
+              url: input.reference,
+              baseBranch: "main",
+              headBranch: "feat/effect-ui",
+              state: "open",
+            },
+          }),
         preparePullRequestCheckout: (input) =>
           Effect.succeed({
             pullRequest: {
