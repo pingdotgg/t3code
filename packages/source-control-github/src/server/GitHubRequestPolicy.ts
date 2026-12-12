@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -336,6 +337,7 @@ export const make = Effect.gen(function* () {
 
   const appCredential: GitHubRequestPolicy["Service"]["appCredential"] = Effect.fn(
     "GitHubRest.appCredential",
+    { attributes: routineSpan },
   )(function* (host) {
     const authority = GitHubCredentials.normalizeGitHubHost(host);
     const token = yield* appSignIn.token(authority);
@@ -347,7 +349,10 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const choose = Effect.fn("GitHubRest.credential")(function* (host: string, personal: boolean) {
+  const choose = Effect.fn("GitHubRest.credential", { attributes: routineSpan })(function* (
+    host: string,
+    personal: boolean,
+  ) {
     const pinned = yield* PinnedGitHubCredential;
     if (pinned !== null) {
       if (GitHubCredentials.normalizeGitHubHost(pinned.host) !== host) {
