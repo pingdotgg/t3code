@@ -150,6 +150,7 @@ interface CheckFields {
   readonly state?: string | null | undefined;
   readonly description?: string | null | undefined;
   readonly detailsUrl?: string | null | undefined;
+  readonly permalink?: string | null | undefined;
   readonly targetUrl?: string | null | undefined;
   /** Empty for app-owned runs; absent for commit statuses. */
   readonly workflowName?: string | null | undefined;
@@ -666,6 +667,22 @@ function isNamelessCheck(raw: CheckFields): boolean {
   return trimmed(raw.name) === null && trimmed(raw.context) === null;
 }
 
+function checkDetailsUrl(check: CheckFields): string | null {
+  const detailsUrl = trimmed(check.detailsUrl);
+  const permalink = trimmed(check.permalink);
+  if (detailsUrl === null) return permalink ?? trimmed(check.targetUrl);
+  if (permalink === null) return detailsUrl;
+
+  // Some GitHub Apps use the repository homepage as their details URL.
+  const details = URL.parse(detailsUrl);
+  const run = URL.parse(permalink);
+  if (details === null || run === null || details.origin !== run.origin) return detailsUrl;
+  const path = details.pathname.replace(/\/$/u, "").toLowerCase();
+  return /^\/[^/]+\/[^/]+$/u.test(path) && run.pathname.toLowerCase().startsWith(`${path}/`)
+    ? permalink
+    : detailsUrl;
+}
+
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
 
 /**
@@ -708,7 +725,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           name,
           status,
           description: trimmed(check.description),
-          url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
+          url: checkDetailsUrl(check),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
         },
         workflowName: trimmed(check.workflowName),

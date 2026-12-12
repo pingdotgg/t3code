@@ -323,6 +323,7 @@ describe("pull request detail decoding", () => {
           startedAt: null,
           completedAt: null,
           detailsUrl: null,
+          permalink: "https://github.com/acme/web/runs/123",
           checkSuite: { workflowRun: null },
           ...fields,
         };
