@@ -153,7 +153,7 @@ vi.mock("../lib/composerImages", async (importOriginal) => ({
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
 vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
 vi.mock("./session", () => ({ environmentSession: {} }));
@@ -305,6 +305,8 @@ function modelReconciliationHarness(
     catalogValueAtom,
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => snapshotAtom,
+    shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
+    threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
     hiddenThreadTagsAtom: () => Atom.make(null),
     threadGroupsEnabledAtom: () => Atom.make(true),
   });
@@ -1454,6 +1456,36 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+  });
+
+  it("keeps a new worktree's base when a new-task draft switches machine", () => {
+    const from = {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const to = {
+      environmentId: EnvironmentId.make("environment-2"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const key = createNewTaskDraft(from);
+    updateComposerDraftSettings(key, {
+      workspaceSelection: {
+        mode: "worktree",
+        branch: "origin/release/next",
+        worktreePath: null,
+        startFromOrigin: true,
+        repositories: ["/old-machine/repo"],
+      },
+    });
+
+    retargetNewTaskDraft(key, to, { keepWorktreeBase: true });
+
+    expect(getComposerDraftSnapshot(key).workspaceSelection).toEqual({
+      mode: "worktree",
+      branch: "origin/release/next",
+      worktreePath: null,
+      startFromOrigin: true,
+    });
   });
 
   it("flush waits for pending hydration instead of clobbering disk", async () => {

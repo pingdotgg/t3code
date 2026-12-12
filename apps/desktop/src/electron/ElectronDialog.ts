@@ -100,9 +100,24 @@ export class ElectronDialog extends Context.Service<
       options: Electron.MessageBoxOptions,
       owner?: Electron.BrowserWindow,
     ) => Effect.Effect<Electron.MessageBoxReturnValue, ElectronDialogShowMessageBoxError>;
+    /** Blocks the main process until answered; only for an answer an Electron event needs before it returns. */
+    readonly showMessageBoxSync: (
+      options: Electron.MessageBoxSyncOptions,
+      owner?: Electron.BrowserWindow,
+    ) => Effect.Effect<number, ElectronDialogShowMessageBoxError>;
     readonly showErrorBox: (title: string, content: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/electron/ElectronDialog") {}
+
+const showMessageBoxError = (options: Electron.MessageBoxSyncOptions, cause: unknown) =>
+  new ElectronDialogShowMessageBoxError({
+    type: options.type ?? null,
+    titleLength: options.title?.length ?? null,
+    messageLength: options.message.length,
+    detailLength: options.detail?.length ?? null,
+    buttonCount: options.buttons?.length ?? 0,
+    cause,
+  });
 
 /** @public */
 export const make = ElectronDialog.of({
@@ -172,15 +187,16 @@ export const make = ElectronDialog.of({
         owner === undefined
           ? Electron.dialog.showMessageBox(options)
           : Electron.dialog.showMessageBox(owner, options),
-      catch: (cause) =>
-        new ElectronDialogShowMessageBoxError({
-          type: options.type ?? null,
-          titleLength: options.title?.length ?? null,
-          messageLength: options.message.length,
-          detailLength: options.detail?.length ?? null,
-          buttonCount: options.buttons?.length ?? 0,
-          cause,
-        }),
+      catch: (cause) => showMessageBoxError(options, cause),
+    });
+  }),
+  showMessageBoxSync: Effect.fn("ElectronDialog.showMessageBoxSync")(function (options, owner) {
+    return Effect.try({
+      try: () =>
+        owner === undefined
+          ? Electron.dialog.showMessageBoxSync(options)
+          : Electron.dialog.showMessageBoxSync(owner, options),
+      catch: (cause) => showMessageBoxError(options, cause),
     });
   }),
   showErrorBox: Effect.fn("ElectronDialog.showErrorBox")(function (title, content) {
