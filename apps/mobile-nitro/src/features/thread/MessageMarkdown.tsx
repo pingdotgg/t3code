@@ -282,6 +282,9 @@ function openMessageLink(
     case "thread":
       openThreadLink(navigation, threadRef, target.link);
       return;
+    case "workflowRun":
+      navigation.push("WorkflowRun", { ...target.run, title: m(msg("Workflow")) });
+      return;
     case "loopback":
       // Safari would open the phone's own localhost, so these open through the environment's tunnel.
       if (openInspectorPreview !== null) {
