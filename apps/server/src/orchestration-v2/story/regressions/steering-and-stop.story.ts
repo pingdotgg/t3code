@@ -145,6 +145,33 @@ describe("Regressions: Steering & Stop Safety", () => {
   );
 
   it.effect(
+    "[#54519] a restart whose prompt the provider dropped hands the unread steer to the next restart",
+    () => {
+      const t1 = Thread.ref("restart-dropped-keeps-steer");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "update one")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "update one" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+
+        Story.when(Thread.restart(t1, "replacement")),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, "update one\n\nreplacement"),
+
+        Story.when(Thread.restart(t1, "second")),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+        Story.turnStarts(t1, "update one\n\nsecond"),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.runs(t1, ["completed"]),
+      );
+    },
+  );
+
+  it.effect(
     "[PR #16926] queues a plain send behind a stopped queue and releases the hold without dropping items",
     () => {
       const t1 = Thread.ref("plain-send-releases-stopped-queue");

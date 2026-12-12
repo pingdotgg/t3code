@@ -3012,35 +3012,50 @@ export const layer: Layer.Layer<
           ],
         });
       });
-      // Only an accepted start read the carried steers; a refused one leaves them pending for requeue.
-      const markCarriedSteersRead = Effect.gen(function* () {
-        if (unreadSteers.length === 0) return;
-        const readAt = yield* DateTime.now;
-        yield* eventSink.write({
-          events: yield* Effect.forEach(unreadSteers, (item) =>
-            Effect.map(
-              idAllocator.allocate.event({ threadId: projection.thread.id }),
-              (id): OrchestrationV2DomainEvent => ({
-                id,
-                type: "turn-item.updated",
-                threadId: projection.thread.id,
-                runId: run.id,
-                ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-                providerInstanceId: run.providerInstanceId,
-                occurredAt: readAt,
-                payload: { ...item, status: "completed", completedAt: readAt, updatedAt: readAt },
-              }),
-            ),
-          ),
-        });
-      }).pipe(
-        Effect.catchCause(() =>
-          Effect.logWarning("Failed to record restart-carried steers as read", { runId: run.id }),
-        ),
-      );
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
+      // Only an accepted prompt read the carried steers: a refused start leaves them pending, and a
+      // prompt the provider drops on its terminal puts them back, so the run's end requeues them.
+      let carriedSteersRead = false;
+      const writeCarriedSteers = Effect.fn("ProviderTurnStartService.writeCarriedSteers")(
+        function* (read: boolean) {
+          const at = yield* DateTime.now;
+          yield* eventSink.write({
+            events: yield* Effect.forEach(unreadSteers, (item) =>
+              Effect.map(
+                idAllocator.allocate.event({ threadId: projection.thread.id }),
+                (id): OrchestrationV2DomainEvent => ({
+                  id,
+                  type: "turn-item.updated",
+                  threadId: projection.thread.id,
+                  runId: run.id,
+                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: at,
+                  payload: read
+                    ? { ...item, status: "completed", completedAt: at, updatedAt: at }
+                    : { ...item, updatedAt: at },
+                }),
+              ),
+            ),
+          });
+          carriedSteersRead = read;
+        },
+        (effect, read) =>
+          effect.pipe(
+            Effect.catchCause(() =>
+              Effect.logWarning("Failed to record restart-carried steers", { runId: run.id, read }),
+            ),
+          ),
+      );
+      const markCarriedSteersRead = inlineDeliveryLock.withPermits(1)(
+        Effect.suspend(() =>
+          unreadSteers.length === 0 || promptDroppedOnTerminal
+            ? Effect.void
+            : writeCarriedSteers(true),
+        ),
+      );
       // A turn recovered in a fresh native session delivers to that session instead.
       let deliveryTarget = {
         providerThread: runningProviderThread,
@@ -3363,8 +3378,9 @@ export const layer: Layer.Layer<
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
         loadDroppedInlineHandoffs: () =>
           inlineDeliveryLock.withPermits(1)(
-            Effect.sync(() => {
+            Effect.gen(function* () {
               promptDroppedOnTerminal = true;
+              if (carriedSteersRead) yield* writeCarriedSteers(false);
               return inlineDeliveredHandoffs;
             }),
           ),
