@@ -3154,6 +3154,7 @@
   "c067130b3f0daf9d": [["title"], " vergessen"],
   "7fd64dbb5d3ef423": "Cloud-Anbieter",
   "bd9f90b23eb90dc2": "Eigenen API-Schlüssel verwenden",
+  "3d73d849ff490318": "Diktierfunktion aktivieren",
   "f524249a7d244eac": "Transkribieren auf",
   "d794ec1b0592d85a": "Dieses Gerät",
   "b9ae8ebd3b9b0fa2": "Audio bleibt auf diesem Gerät und wird hier transkribiert.",
@@ -3619,7 +3620,10 @@
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Frühere Schritte werden nicht angezeigt.",
   "31534e5a9b2104e4": "Noch kein Transkript.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Läuft eigenständig"],
+  "80495e728ff94d05": [
+    ["statusLabel"],
+    ". Er läuft eigenständig und kann keine Nachrichten empfangen."
+  ],
   "5de8bd442d1af980": "Arbeit",
   "43d4ed1d0f0b2b36": "Übergeordnetes Element öffnen",
   "79439ef13d052933": "Warteschlange pausiert",
@@ -3662,7 +3666,6 @@
     " Der Text endet mit:"
   ],
   "1da0581ed9634ac7": "Diese Verbindung kann nicht auf Genehmigungsanfragen antworten.",
-  "c7fbdfe4a3bb4ac9": "Benutzereingabe erforderlich",
   "a42873ec14e92426": [
     [
       "count",
@@ -3673,7 +3676,7 @@
       }
     ]
   ],
-  "dbee4a379a014b98": "Fülle die ausstehenden Antworten aus",
+  "65ad422d24f5314e": "Wähle alle zutreffenden Optionen aus",
   "ae12c2b2be63ee1b": "Oder gib eine eigene Antwort ein",
   "3e6dabf84db3ba18": "Antworten senden",
   "fab1b6c87b210073": "Ohne Antwort schließen",
@@ -4000,6 +4003,30 @@
   "4a026afae5f2ff86": "Gerade gibt es nichts zurückzusetzen.",
   "31f9b9adac633168": "Kein Reset-Guthaben mehr.",
   "24b652dda26e8062": "Dieses Guthaben wurde bereits eingelöst.",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Sitzung"],
+        "other": [["formatted"], " Sitzungen"]
+      }
+    ]
+  ],
+  "b8edb943bfbbf168": [["share"], " der Kosten"],
+  "c7450e8d6a3fcc4a": [["share"], " der Token"],
+  "d818fe0e2e529c56": "API-Schätzung",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " Token"],
+        "other": [["tokens"], " Tokens"]
+      }
+    ]
+  ],
+  "95937b8d260b6a03": [["timeLeft"], " % des Zeitfensters übrig"],
   "5994784ab1680709": "Wird verwendet…",
   "490557ab1227b83b": "Ein Reset-Guthaben verwenden?",
   "29178d667d6088bb": "Guthaben verwenden",
@@ -4039,22 +4066,8 @@
   "85cec19205032d9a": "Nutzung",
   "2a9c310dfe03acff": "Geteilte ChatGPT-Nutzung",
   "3ef8f53ea80006dd": [["accounts"], ". Öffne ChatGPT mit dem Konto, das du verbunden hast."],
-  "7b93ae1a94cbf801": "Rohe Token-Kosten",
   "1970dd579f8318a4": "Verarbeitete Tokens",
-  "5adf08393a398d50": "* bei Abrechnung zum vollen API-Preis",
-  "f76787a89714a83e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Über ", ["sessions"], " Sitzung"],
-        "other": ["Über ", ["sessions"], " Sitzungen"]
-      }
-    ]
-  ],
   "4564e9e5b4079c9a": "Keine Aktivität in diesem Zeitraum.",
-  "fc558c93bfb05661": [["share"], " der Kosten · ", ["tokens"], " Tokens"],
-  "537e46319d96bb6d": [["share"], " der Tokens · ", ["cost"]],
   "09babaefe414c995": [["tokens"], " pro aktiver Stunde"],
   "e21525aaf4d46f6c": [["tokens"], " pro aktivem Tag"],
   "3871b65032981a52": "Cache-Ersparnis",
@@ -4081,8 +4094,6 @@
   "ad023fae4ab1cca4": "Schnell",
   "7bb15878b4ca3ccb": "Ultraschnell",
   "6c9aa89730dc32f3": "Nach Modell",
-  "fa9f7f538b97854d": [["share"], " der Tokens · keine bekannten Preise"],
-  "c6cd87704b0dea55": ["keine bekannten Tarife · ", ["tokens"], " Tokens"],
   "2f3938b87c64406c": "Ohne Preis",
   "960c41b8acd78b7a": "wird jetzt zurückgesetzt",
   "f7824e97228dad3e": "Wird gleich zurückgesetzt",
@@ -12630,35 +12641,7 @@
     ]
   ],
   "14e81fc5c0d311d9": "Benutzereingabe einklappen",
-  "4a498d0b15b91d52": "Benutzereingabe erforderlich",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " Frage"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " Fragen"
-        ]
-      },
-      "t": "p"
-    }
-  },
-  "a5ab121035166e53": "Fülle die ausstehenden Antworten aus",
+  "d6b5637818cf8693": "Wähle alle zutreffenden Optionen aus",
   "545e67cafc32dc6b": "Diese Verbindung kann keine Antworten absenden.",
   "24072b0c95f5549b": [
     {
@@ -12674,13 +12657,6 @@
     "-Subagent, ",
     ["statusLabel"],
     ". Er läuft eigenständig und kann keine Nachrichten empfangen."
-  ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Läuft eigenständig"
   ],
   "3c7d6219554ab7dc": "Zu viele Anhänge.",
   "7a107d22578ec4fd": ["Referenz für ", ["label"], " in ", ["source"]],
@@ -13064,7 +13040,6 @@
   "a94f4f487f873c7c": "Entwurf",
   "79e1c2414afe8ab5": "Wird bei Verbindung gesendet",
   "b0ee53f27b5d15c8": ["Neuer Thread auf ", ["branch"]],
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Vom Anbieter verwalteter Agent",
   "dcdf040dcbb09692": "Vorbereitung des Arbeitsbereichs wiederholen",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
@@ -13247,21 +13222,6 @@
   ],
   "d0fa717d49d42313": "Konto-E-Mail ausblenden",
   "9028c87074e02483": "Konto-E-Mail anzeigen",
-  "15e5138588b1ae1d": [
-    "noch",
-    " ",
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        " %"
-      ]
-    }
-  ],
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -13320,20 +13280,6 @@
   "68fe54fc4a6d82fb": "Verarbeitete Tokens pro Stunde",
   "49d64133cd934a93": "Kosten pro Tag",
   "0c581a229e4b9f18": "Verarbeitete Tokens pro Tag",
-  "a9f93d88f46da966": [
-    ["share"],
-    " der Kosten · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "Token",
-        "other": "Tokens"
-      }
-    ]
-  ],
   "0bc681fd24f62161": [
     [
       "n",
@@ -13341,19 +13287,6 @@
       {
         "one": [["tokens"], " Token in den Cache geschrieben"],
         "other": [["tokens"], " Tokens in den Cache geschrieben"]
-      }
-    ]
-  ],
-  "cf2ff8847f78cd79": [
-    "keine bekannten Preise · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "Token",
-        "other": "Tokens"
       }
     ]
   ],
@@ -14081,21 +14014,6 @@
   "20102b1884591f73": "Noch keine Agenten",
   "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
   "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "verbraucht"
-  ],
   "e888395725d21116": [
     {
       "i": 1,
@@ -14170,7 +14088,6 @@
   "d3763974939986f2": "prozent",
   "0f31682a17c49180": [["used"], " % verbraucht"],
   "c7f781342da64658": ["Gleichmäßiges Tempo: jetzt ", ["elapsed"], " % verbraucht"],
-  "7a394a97cf7b831e": "verbraucht",
   "e38451cf750023a4": [
     "Gleichmäßiges Tempo: ",
     {
@@ -14180,8 +14097,24 @@
     " % sollten jetzt verbraucht sein"
   ],
   "675ace56292fd9f2": "Nach Projekt filtern",
+  "291741e84bb0c0fd": "Bildanhänge skalieren",
+  "602d54948e55dfc7": "Angehängte Bilder an der längsten Seite auf höchstens 2000px skalieren. Deaktivieren, um die Originalgröße bis 10 MB beizubehalten; manche Anbieter lehnen sehr große Bilder in langen Threads ab.",
+  "4daec1de835dc173": "anhänge",
+  "5af6e43fb2e80520": "bildanhänge skalieren",
+  "5875fe560386f2e8": "bildskalierung",
+  "dc0b6c3b3e9d9c2c": "verkleinern",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "volle auflösung",
+  "d54b1c23533a3a4c": "originalgröße",
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
+      }
+    ]
   ],
   "ed38905fcb789a13": [
     "Deine Sitzung auf ",
@@ -14197,6 +14130,14 @@
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
   "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "652e3e4292197762": "Nur wenn ein Thread dich braucht",
+  "c484a6192b725afd": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
+  "733b1f24386eec96": "Benachrichtigungen konnten nicht aktualisiert werden",
+  "4c4d9a8e710982ea": [
+    "Deine Auswahl ist gespeichert, aber dieses Gerät konnte ",
+    ["product"],
+    " nicht erreichen. Sie wird beim nächsten Öffnen der App übernommen."
+  ],
   "c582e63ceef6b938": "Gate-Skript (optional)",
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
@@ -14220,5 +14161,6 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
-  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?"
+  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
+  "eaf3beb8101eccd9": "Nichts ausgewählt"
 }
