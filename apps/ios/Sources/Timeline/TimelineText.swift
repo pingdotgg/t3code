@@ -36,7 +36,7 @@ struct TimelineMetrics: Equatable {
     func attachmentHeight(_ file: JSON) -> CGFloat {
         let image = file["type"].string == "image" || file["mimeType"].string?.hasPrefix("image/") == true
             || file["_tag"].string == "tool-output-image" || file["resource"]["_tag"].string == "tool-output-image"
-        return previews && image ? max(actionHeight, min(224, width * 0.62)) : actionHeight
+        return previews && (image || AttachmentPreview.isMovie(file)) ? max(actionHeight, min(224, width * 0.62)) : actionHeight
     }
 }
 

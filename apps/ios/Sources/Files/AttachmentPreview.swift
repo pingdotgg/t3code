@@ -3,6 +3,22 @@ import QuickLook
 import UniformTypeIdentifiers
 
 enum AttachmentPreview {
+    static func isMovie(_ ext: String) -> Bool {
+        switch ext.lowercased() {
+        case "mp4", "mov", "m4v": true
+        default: false
+        }
+    }
+
+    static func isMovie(_ attachment: JSON) -> Bool {
+        switch attachment["mimeType"].string?.split(separator: ";").first?.lowercased() {
+        case "video/mp4", "video/quicktime", "video/x-m4v": true
+        case nil, "application/octet-stream", "binary/octet-stream", "application/unknown":
+            isMovie(((attachment["name"].string ?? attachment["fileName"].string ?? "") as NSString).pathExtension)
+        default: false
+        }
+    }
+
     @MainActor private static let caches = NSMapTable<RPCClient, NSCache<NSData, UIImage>>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
     )
@@ -52,7 +68,7 @@ enum AttachmentPreview {
 
     @MainActor static func thumbnail(_ attachment: JSON, rpc: RPCClient) async -> UIImage? {
         guard !Task.isCancelled, let resource = resource(attachment) else { return nil }
-        return await cachedThumbnail(resource, rpc: rpc)
+        return await cachedThumbnail(resource, rpc: rpc, movie: isMovie(attachment))
     }
 
     @MainActor static func workspaceThumbnail(_ url: URL, files: WorkspaceFiles) async -> UIImage? {
@@ -61,7 +77,7 @@ enum AttachmentPreview {
         let root = files.cwd.hasSuffix("/") ? files.cwd : files.cwd + "/"
         let relative = path.hasPrefix(root) ? String(path.dropFirst(root.count)) : path
         guard !WorkspaceFiles.isAbsolute(relative), !relative.split(separator: "/").contains("..") else { return nil }
-        return await cachedThumbnail(files.resource(path: relative), rpc: files.rpc)
+        return await cachedThumbnail(files.resource(path: relative), rpc: files.rpc, movie: isMovie((relative as NSString).pathExtension))
     }
 
     private static func cacheKey(_ resource: JSON) -> NSData? {
@@ -75,7 +91,7 @@ enum AttachmentPreview {
         return caches.object(forKey: rpc)?.object(forKey: key)
     }
 
-    @MainActor private static func cachedThumbnail(_ resource: JSON, rpc: RPCClient) async -> UIImage? {
+    @MainActor private static func cachedThumbnail(_ resource: JSON, rpc: RPCClient, movie: Bool) async -> UIImage? {
         guard let key = cacheKey(resource) else { return nil }
         let cache: NSCache<NSData, UIImage>
         if let existing = caches.object(forKey: rpc) {
@@ -86,9 +102,16 @@ enum AttachmentPreview {
             caches.setObject(cache, forKey: rpc)
         }
         if let image = cache.object(forKey: key) { return image }
-        guard let file = try? await download(resource, name: "image", mime: nil, rpc: rpc),
-            let image = try? await AttachmentImageDecoder.shared.thumbnail(file)
-        else { return nil }
+        let image: UIImage
+        do {
+            let url = try await assetURL(resource, rpc: rpc)
+            if movie {
+                image = try await LocalAsset.poster(url)
+            } else {
+                let file = try await LocalAsset.download(url, name: "image", mime: nil)
+                image = try await AttachmentImageDecoder.shared.thumbnail(file)
+            }
+        } catch { return nil }
         cache.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
         return image
     }
@@ -136,11 +159,15 @@ enum AttachmentPreview {
         viewer.open(from: source, machine: machine, rpc: rpc)
     }
 
-    static func download(_ resource: JSON, name: String, mime: String?, rpc: RPCClient,
-                         checkSize: Bool = false) async throws -> LocalAsset {
+    private static func assetURL(_ resource: JSON, rpc: RPCClient) async throws -> URL {
         let asset = try await rpc.callWithOrigin("assets.createUrl", ["resource": resource])
         try Task.checkCancellation()
-        let url = try asset.signedURL(under: "/api/assets/")
+        return try asset.signedURL(under: "/api/assets/")
+    }
+
+    static func download(_ resource: JSON, name: String, mime: String?, rpc: RPCClient,
+                         checkSize: Bool = false) async throws -> LocalAsset {
+        let url = try await assetURL(resource, rpc: rpc)
         if checkSize {
             // Workspace files have no size in the listing. Ask the same signed route before fetching the body.
             var request = URLRequest(url: url)
@@ -297,6 +324,36 @@ final class LocalAsset: Sendable {
         return try LocalAsset(name: name, mime: mime ?? response.mimeType) { try FileManager.default.moveItem(at: temporary, to: $0) }
     }
 
+    var media: AVURLAsset {
+        AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+    }
+
+    // A fast-start movie usually has a frame near the beginning. Never fetch the rest for a thumbnail.
+    @concurrent static func poster(_ url: URL) async throws -> UIImage {
+        let limit = 512 * 1024
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("bytes=0-\(limit - 1)", forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let (bytes, response) = try await URLSession.signedAssets.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 206, http.url == url,
+              http.expectedContentLength <= limit else { throw URLError(.badServerResponse) }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        guard data.dropFirst(4).starts(with: "ftyp".utf8) else { throw URLError(.cannotDecodeContentData) }
+        let file = try LocalAsset(name: "clip.mp4", mime: nil) { try data.write(to: $0) }
+        defer { withExtendedLifetime(file) {} }
+        let generator = AVAssetImageGenerator(asset: file.media)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 768, height: 768)
+        let frame = try await generator.image(at: .zero)
+        return UIImage(cgImage: frame.image)
+    }
+
     @concurrent func readText() async -> String? {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
             size <= 8 * 1024 * 1024,
@@ -405,9 +462,10 @@ private final class AttachmentTextReader: OutputReaderController {
 
 final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private let download: @Sendable () async throws -> LocalAsset
-    private let textDocument: Bool
+    private let fitsColumn: Bool
     fileprivate var downloadForSharing: (@Sendable () async throws -> LocalAsset)?
     private var asset: LocalAsset?
+    private weak var player: AVPlayerViewController?
     private var machine: String?
     private var request: Task<Void, Never>?
     private var entry: ArchiveEntry?
@@ -420,7 +478,7 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     init(name: String, mime: String? = nil, download: @escaping @Sendable () async throws -> LocalAsset) {
         self.download = download
         let ext = (LocalAsset.filename(name, mime: mime) as NSString).pathExtension.lowercased()
-        textDocument = LocalAsset.TableFormat(name: name, mime: mime) != nil
+        fitsColumn = AttachmentPreview.isMovie(ext) || LocalAsset.TableFormat(name: name, mime: mime) != nil
             || LocalAsset.prefersText(UTType(filenameExtension: ext)) || LocalAsset.typeScriptExtensions.contains(ext)
         super.init(nibName: nil, bundle: nil)
         title = name
@@ -431,11 +489,17 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
 
     deinit { request?.cancel() }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // AVKit takes over presentation when the user expands the video.
+        if presentedViewController == nil { player?.player?.pause() }
+    }
+
     func open(from source: UIViewController, machine: String?, rpc: RPCClient? = nil, archive: ComposerAttachment? = nil) {
         self.machine = machine
         let tools = source.navigationController as? ThreadTools
         let chat = source as? ChatController ?? tools?.activeSource
-        let document = archive != nil || downloadForSharing != nil || textDocument || rpc == nil
+        let document = archive != nil || downloadForSharing != nil || fitsColumn || rpc == nil
         if let machine, let title { navigationItem.setTitle(title, machine: machine) }
         if let chat, rpc == nil || rpc === chat.rpc {
             insert = chat.composer.archiveInsertion()
@@ -539,7 +603,8 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                     ["xhtml", "svg", "m3u", "m3u8"].contains(file.url.pathExtension.lowercased()))
                 if !sourceOnly, file.type?.conforms(to: .audiovisualContent) == true {
                     let player = AVPlayerViewController()
-                    player.player = AVPlayer(url: file.url)
+                    player.player = AVPlayer(playerItem: AVPlayerItem(asset: file.media))
+                    self.player = player
                     embed(player)
                     return
                 }

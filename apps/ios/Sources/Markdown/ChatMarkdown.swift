@@ -223,7 +223,8 @@ private final class MarkdownRenderer {
         }
         content.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: content.length))
         if previews, text.runs.count == 1, let image = text.runs.first?.imageURL.flatMap(Self.destination),
-           image.scheme == "t3-file", ["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"].contains(image.pathExtension.lowercased()) {
+           image.scheme == "t3-file", AttachmentPreview.isMovie(image.pathExtension)
+            || ["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"].contains(image.pathExtension.lowercased()) {
             dependsOnWidth = true
             let space = NSMutableParagraphStyle()
             space.minimumLineHeight = min(224, width * 0.62)

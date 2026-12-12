@@ -77,9 +77,12 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         }
         for accessory in accessories.keys where controls[accessory] == nil {
             if let url = accessory.image, let thumbnail {
-                let button = UIButton(type: .system)
-                button.accessibilityLabel = (WorkspaceLink(url).path as NSString).lastPathComponent
-                button.setImage(UIImage(systemName: "photo"), for: .normal)
+                let path = WorkspaceLink(url).path as NSString
+                let movie = AttachmentPreview.isMovie(path.pathExtension)
+                let button = AttachmentButton(type: .system)
+                button.accessibilityLabel = path.lastPathComponent
+                if movie { button.accessibilityHint = String(localized: "Play preview") }
+                button.setImage(UIImage(systemName: movie ? "play.circle" : "photo"), for: .normal)
                 button.tintColor = .secondaryLabel
                 button.backgroundColor = .appPanel
                 button.layer.cornerRadius = 10
@@ -87,12 +90,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 button.addAction(UIAction { _ in open?(url) }, for: .touchUpInside)
                 let task = Task { [weak button] in
                     guard let image = await thumbnail(url), !Task.isCancelled, let button else { return }
-                    button.setImage(nil, for: .normal)
-                    let preview = UIImageView(image: image)
-                    preview.frame = button.bounds
-                    preview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                    preview.contentMode = .scaleAspectFit
-                    button.addSubview(preview)
+                    button.show(image, movie: movie)
                 }
                 controls[accessory] = Controls(button: button, task: task)
             } else {

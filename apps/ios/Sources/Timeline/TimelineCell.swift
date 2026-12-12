@@ -1,16 +1,24 @@
 import AVFoundation
 import UIKit
 
-private final class AttachmentButton: UIButton {
+final class AttachmentButton: UIButton {
     private var preview: UIImageView?
 
-    func show(_ image: UIImage) {
+    func show(_ image: UIImage, movie: Bool) {
         configuration = .plain()
         let view = UIImageView(image: image)
         view.clipsToBounds = true
         view.layer.cornerRadius = 12
         view.layer.cornerCurve = .continuous
         addSubview(view)
+        if movie {
+            let symbol = UIImage.SymbolConfiguration(pointSize: 38, weight: .medium)
+                .applying(UIImage.SymbolConfiguration(paletteColors: [.white, .black.withAlphaComponent(0.75)]))
+            let play = UIImageView(image: UIImage(systemName: "play.circle.fill", withConfiguration: symbol))
+            play.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            play.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+            view.addSubview(play)
+        }
         preview = view
         setNeedsLayout()
     }
@@ -479,10 +487,14 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         downloads.removeAll()
         files.forEach { $0.removeFromSuperview() }
         files = attachments.map { file in
+            let movie = AttachmentPreview.isMovie(file)
             var config = UIButton.Configuration.plain()
             config.title = file["name"].string ?? String(localized: "Attachment")
-            let symbol = file["mimeType"].string == "text/html" ? "doc.richtext" : "doc"
-            config.image = UIImage(systemName: file["type"].string == "image" ? "photo" : symbol)
+            let symbol: String
+            if movie { symbol = "play.rectangle" }
+            else if file["type"].string == "image" { symbol = "photo" }
+            else { symbol = file["mimeType"].string == "text/html" ? "doc.richtext" : "doc" }
+            config.image = UIImage(systemName: symbol)
             config.imagePadding = 8
             config.contentInsets = .zero
             config.titleLineBreakMode = .byTruncatingMiddle
@@ -490,10 +502,11 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             button.addAction(UIAction { [weak self] _ in self?.openAttachment?(file, attachments) }, for: .touchUpInside)
             button.contentHorizontalAlignment = .leading
             button.accessibilityLabel = config.title
+            if movie { button.accessibilityHint = String(localized: "Play preview") }
             if metrics.attachmentHeight(file) > metrics.actionHeight, let thumbnail {
                 downloads.append(Task { [weak button] in
                     guard let image = await thumbnail(file), !Task.isCancelled, let button else { return }
-                    button.show(image)
+                    button.show(image, movie: movie)
                 })
             }
             contentView.addSubview(button)
