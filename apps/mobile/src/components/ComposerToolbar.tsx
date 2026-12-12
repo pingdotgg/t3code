@@ -308,8 +308,9 @@ export function ComposerActionButton(props: {
   // to the opaque hex that the opacity wrapper rendered, so Tabler strokes cannot overlap.
   let androidDisabledIconTint: string | undefined;
   if (Platform.OS === "android" && disabledIcon) {
+    // GlassBackdrop paints the composer fallback at full alpha on Android; flatten to hex.
     const composerSurface = flattenThemeColor(
-      theme["--color-composer-surface"],
+      themeColorWithAlpha(theme["--color-composer-surface"], 1),
       theme["--color-screen"],
     );
     const surface =
