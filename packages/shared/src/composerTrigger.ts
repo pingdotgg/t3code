@@ -85,15 +85,16 @@ export function isPathWord(
   return /[/\\]/.test(text.slice(wordStart + 1, wordEnd));
 }
 
-const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?`;
+// News style writes millions, billions and trillions as `$40mn`, `£1.2bn` and `$3tn`.
+const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
 const CURRENCY_AMOUNT_QUERY = new RegExp(
-  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?[+%]?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?)]*$`,
+  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[A-Za-z]*|%)?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?)*~"'«“‘‹’”»›…]*$`,
   "u",
 );
 
 /**
  * `$5`, `€9.99` and `$10k` are money, not skills, as are prices as prose writes them
- * (`$5-10`, `$1,000+`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
+ * (`$5-10`, `$1,000+`, `$5+tax`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
  * one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't flash.
  */
 function isCurrencyAmountQuery(query: string): boolean {
@@ -101,8 +102,8 @@ function isCurrencyAmountQuery(query: string): boolean {
 }
 
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
-export function isLineReferenceQuery(query: string): boolean {
-  return /[^:]:\d+(?:-\d+)?[^\w./\\]*$/u.test(query);
+function isLineReferenceQuery(query: string): boolean {
+  return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
 }
 
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
@@ -138,6 +139,26 @@ export function detectComposerSkillTrigger(token: string, tokenStart: number, cu
   };
 }
 
+// File chips also start right after full-width punctuation, as in `请看，@src`, so a later
+// `，@` begins the next mention while full-width marks inside a file name stay in the query.
+const PATH_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
+  "u",
+);
+
+export function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
+  const match = PATH_TRIGGER_PATTERN.exec(token);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  if (isLineReferenceQuery(query)) return null;
+  return {
+    kind: "path" as const,
+    query,
+    rangeStart: tokenStart + match.index,
+    rangeEnd: cursor,
+  };
+}
+
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,
@@ -165,16 +186,15 @@ export function detectComposerTrigger(
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  if (!token.startsWith("@") || isLineReferenceQuery(token.slice(1))) {
-    return null;
-  }
+  return detectComposerPathTrigger(token, tokenStart, cursor);
+}
 
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+/** Sending trims the message, so a trigger after only whitespace still starts it. */
+export function isTriggerAtPromptStart(
+  text: string,
+  trigger: Pick<ComposerTrigger, "rangeStart">,
+): boolean {
+  return text.slice(0, trigger.rangeStart).trim() === "";
 }
 
 export function replaceTextRange(

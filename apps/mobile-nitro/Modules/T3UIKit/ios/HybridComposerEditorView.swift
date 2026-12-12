@@ -16,6 +16,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
   var placeholder = "" { didSet { view.setPlaceholder(placeholder) } }
+  var placeholderHint = "" { didSet { view.setPlaceholderHint(placeholderHint) } }
   var textColor = "" { didSet { view.setTextColor(cssColor(textColor)) } }
   var placeholderColor = "" { didSet { view.setPlaceholderColor(cssColor(placeholderColor)) } }
   var fontSize: Double = 17 { didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) } }
@@ -482,6 +483,9 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   // mid-edit; that swap can leave typed text laid out but never drawn.
   let textView = ComposerTextView(usingTextLayoutManager: false)
   private let placeholderLabel = UILabel()
+  private var placeholder = ""
+  private var placeholderHint = ""
+  private var placeholderColor: UIColor = .placeholderText
   /// The source text JS last heard about, or set.
   private var value = ""
   private var tokens: [ChipToken] = []
@@ -554,8 +558,45 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   // MARK: Props
 
   func setPlaceholder(_ placeholder: String) {
-    placeholderLabel.text = placeholder
-    textView.accessibilityLabel = placeholder
+    self.placeholder = placeholder
+    applyPlaceholder()
+  }
+
+  func setPlaceholderHint(_ placeholderHint: String) {
+    self.placeholderHint = placeholderHint
+    applyPlaceholder()
+  }
+
+  // A hinted placeholder is an offer the user can take, so it wraps to show whole, and an empty
+  // draft reports its size. A plain one stays on one line.
+  private func applyPlaceholder() {
+    if placeholderHint.isEmpty {
+      placeholderLabel.numberOfLines = 1
+      placeholderLabel.text = placeholder
+      placeholderLabel.textColor = placeholderColor
+      textView.accessibilityLabel = placeholder
+    } else {
+      var attributes = baseAttributes()
+      attributes[.foregroundColor] = placeholderColor
+      let text = NSMutableAttributedString(string: placeholder, attributes: attributes)
+      text.append(NSAttributedString(string: "\u{2002}", attributes: attributes))
+      let pill = NSMutableAttributedString(
+        attributedString: composerHintPill(
+          placeholderHint, font: placeholderLabel.font, color: placeholderColor))
+      pill.addAttributes(attributes, range: NSRange(location: 0, length: pill.length))
+      text.append(pill)
+      placeholderLabel.numberOfLines = 4
+      placeholderLabel.lineBreakMode = .byTruncatingTail
+      placeholderLabel.attributedText = text
+      textView.accessibilityLabel = placeholder + ", " + placeholderHint
+    }
+    setNeedsLayout()
+  }
+
+  private func fittedPlaceholderSize() -> CGSize {
+    let inset = textView.textContainerInset
+    return placeholderLabel.sizeThatFits(
+      CGSize(width: max(0, bounds.width - inset.left - inset.right), height: .greatestFiniteMagnitude))
   }
 
   func setTextColor(_ color: UIColor?) {
@@ -565,7 +606,8 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   }
 
   func setPlaceholderColor(_ color: UIColor?) {
-    placeholderLabel.textColor = color ?? .placeholderText
+    placeholderColor = color ?? .placeholderText
+    applyPlaceholder()
   }
 
   func setTypography(size: Double, lineHeight: Double) {
@@ -768,7 +810,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     placeholderLabel.font = font
     if textView.markedTextRange == nil { textView.typingAttributes = baseAttributes() }
     lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
-    setNeedsLayout()
+    applyPlaceholder()
   }
 
   private func renderedTokens() -> [ChipToken] {
@@ -1012,9 +1054,10 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       }
     }
     let inset = textView.textContainerInset
+    let lineHeight = max(lineHeight, placeholderLabel.font.lineHeight)
     placeholderLabel.frame = CGRect(
       x: inset.left, y: inset.top, width: max(0, bounds.width - inset.left - inset.right),
-      height: max(lineHeight, placeholderLabel.font.lineHeight))
+      height: placeholderHint.isEmpty ? lineHeight : max(lineHeight, fittedPlaceholderSize().height))
     emitContentSizeIfNeeded()
   }
 
@@ -1030,14 +1073,22 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private func emitContentSizeIfNeeded() {
     guard bounds.width > 0 else { return }
     let inset = textView.textContainerInset
-    // Fit independently of the current frame: with scrolling off, its height can clip lines.
-    let fitted =
-      textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
-      - inset.top - inset.bottom
-    let height = max(lineHeight, ceil(fitted))
-    let width =
-      height <= lineHeight + 0.5
-      ? ceil(textView.layoutManager.usedRect(for: textView.textContainer).width) : 0
+    let height: CGFloat
+    let width: CGFloat
+    if value.isEmpty && !placeholderHint.isEmpty {
+      let fitted = fittedPlaceholderSize()
+      height = max(lineHeight, ceil(fitted.height))
+      width = height <= lineHeight + 0.5 ? ceil(fitted.width) : 0
+    } else {
+      // Fit independently of the current frame: with scrolling off, its height can clip lines.
+      let fitted =
+        textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+        - inset.top - inset.bottom
+      height = max(lineHeight, ceil(fitted))
+      width =
+        height <= lineHeight + 0.5
+        ? ceil(textView.layoutManager.usedRect(for: textView.textContainer).width) : 0
+    }
     // x carries the editor's own width.
     let next = CGRect(x: bounds.width, y: 0, width: width, height: height)
     guard abs(next.width - lastContentSize.width) > 0.5
@@ -1048,4 +1099,24 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     onContentSizeChange?.callAndForget(
       Double(next.width), Double(next.height), Double(bounds.width))
   }
+}
+
+/// An outlined pill around `text`, like web's keyboard hint, as one unbreakable attachment.
+private func composerHintPill(_ text: String, font: UIFont, color: UIColor) -> NSAttributedString {
+  let label = NSAttributedString(
+    string: text, attributes: [.font: font.withSize(round(font.pointSize * 0.8)), .foregroundColor: color])
+  let textSize = label.size()
+  let padding = CGSize(width: 7, height: 1)
+  let size = CGSize(
+    width: ceil(textSize.width) + 2 * padding.width, height: ceil(textSize.height) + 2 * padding.height)
+  let image = UIGraphicsImageRenderer(size: size).image { _ in
+    let outline = UIBezierPath(
+      roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerRadius: size.height / 2)
+    color.withAlphaComponent(0.4).setStroke()
+    outline.stroke()
+    label.draw(at: CGPoint(x: padding.width, y: padding.height))
+  }
+  let attachment = NSTextAttachment(image: image)
+  attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+  return NSAttributedString(attachment: attachment)
 }

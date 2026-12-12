@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Accessibility timeouts run outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- Accessibility timeouts run outside Effect fibers.
 
 import {
   SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,

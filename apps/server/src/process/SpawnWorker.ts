@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - worker threads and Node streams implement the platform spawner boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- worker threads and Node streams implement the platform spawner boundary.
 import * as NodeEvents from "node:events";
 import type * as NodeChildProcess from "node:child_process";
 import * as NodeStream from "node:stream";

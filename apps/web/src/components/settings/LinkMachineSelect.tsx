@@ -1,14 +1,20 @@
 import {
   ANOTHER_ADDRESS,
   type LinkableMachine,
+  type LinkPairing,
   linkDestination,
+  linkPairingNotice,
 } from "@t3tools/client-runtime/link-request";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+import { CloudOffIcon } from "lucide-react";
 import { useId } from "react";
 
+import { environmentCatalog } from "~/connection/catalog";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 const T3_CONNECT_NAME = "T3 Connect";
@@ -31,6 +37,67 @@ export function LinkAddressWarning({ address }: { readonly address: string }) {
         <span className="block break-all">{linkDestination(address)}</span>
       </AlertDescription>
     </Alert>
+  );
+}
+
+/**
+ * Shown in place of the pairing code field while this app cannot create the code on a saved
+ * machine yet. Reconnect uses the same actions as the machine's own connection controls.
+ */
+export function LinkPairingWait({
+  machine,
+  pairing,
+  disabled,
+  onUseCode,
+}: {
+  readonly machine: LinkableMachine;
+  readonly pairing: Extract<LinkPairing, { kind: "checking" | "unavailable" }>;
+  readonly disabled: boolean;
+  /** Left out where a code could not be used yet, such as before an address is known. */
+  readonly onUseCode?: () => void;
+}) {
+  const messages = useMessages();
+  const retryNow = useAtomCommand(environmentCatalog.retryNow);
+  const setEnabled = useAtomCommand(environmentCatalog.setEnabled);
+  const notice = linkPairingNotice(pairing, machine, messages);
+  const disabledTarget = pairing.kind === "unavailable" && pairing.reason === "disabled";
+  const reconnect = () =>
+    // A retry does nothing while the environment is switched off.
+    machine.saved?.enabled === false
+      ? setEnabled({ environmentId: machine.environmentId, enabled: true })
+      : retryNow(machine.environmentId);
+  return (
+    <div className="space-y-1.5">
+      <Alert variant={pairing.kind === "unavailable" ? "warning" : "default"} role="status">
+        {pairing.kind === "unavailable" ? <CloudOffIcon aria-hidden /> : null}
+        <AlertTitle>{notice.title}</AlertTitle>
+        {notice.detail === null ? null : <AlertDescription>{notice.detail}</AlertDescription>}
+        {notice.reconnect ? (
+          <AlertAction>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => void reconnect()}
+            >
+              {disabledTarget ? <T>Turn on</T> : <T>Reconnect</T>}
+            </Button>
+          </AlertAction>
+        ) : null}
+      </Alert>
+      {onUseCode === undefined ? null : (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          disabled={disabled}
+          onClick={onUseCode}
+        >
+          <T>Use a pairing code instead</T>
+        </Button>
+      )}
+    </div>
   );
 }
 

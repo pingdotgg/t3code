@@ -70,7 +70,6 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { msg } from "gt-i18n";
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -83,9 +82,11 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import {
   createListDataSource,
   List,
+  type ListDataSource,
   type ListDataSourceConfig,
   type ListItem,
   type ListRenderers,
+  type ViewRef,
   View,
 } from "nitro-ui-renderer";
 
@@ -122,6 +123,7 @@ import {
   steadyNavigationThreadShellsAtom,
   staleThreadRowEnvironmentIdsAtom,
   syncingThreadsEnvironmentIdsAtom,
+  useSidebarRowThreadKey,
   useThreadListOnScreen,
 } from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
@@ -149,11 +151,13 @@ import {
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
 import { PendingTaskRow } from "./PendingTaskRow.tsx";
+import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
   ListEmptyCard,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
+  SHELF_MIN_HEIGHT,
   ShelfHeader,
   ShowMoreRow,
 } from "./ThreadListParts.tsx";
@@ -163,6 +167,7 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
+  ENVIRONMENT_MACHINE_SYMBOLS,
   sameProjects,
   ThreadListRow,
   threadRowsEqual,
@@ -182,6 +187,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // Card and slim rows are different view trees; separate cell types let UIKit reuse a cell that
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
+  shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   thread: ThreadRowData;
   threadFolder: ThreadRowData;
@@ -230,7 +236,8 @@ const SHELF_PREFERENCE = {
   settled: "threadListSettledShelfExpanded",
 } as const;
 
-const renderers: ListRenderers<Rows> = {
+const chatRenderers: ListRenderers<Rows> = {
+  shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadFolder: ({ item }) => <ThreadListRow {...item.data} />,
@@ -269,10 +276,78 @@ const renderers: ListRenderers<Rows> = {
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
 
+// Keep every thread in its own native cell so inserts above the viewport preserve the
+// visible thread. Only lists that could fit need to measure their remaining space.
+function measureChatRows(
+  rows: ListDataSource<Rows>,
+  viewport: number,
+  setGap: (height: number) => void,
+) {
+  const views = new Map<string, ViewRef>();
+  let frame: number | undefined;
+  function measure() {
+    frame = undefined;
+    let remaining = viewport;
+    for (let i = 0; i < rows.itemCount; i++) {
+      const item = rows.getItem(i);
+      if (item.type === "shelfGap") continue;
+      const height = views.get(item.key)?.getFrame().height;
+      if (!height) {
+        remaining = 0;
+        break;
+      }
+      remaining -= height;
+    }
+    setGap(Math.max(0, Math.floor(remaining)));
+  }
+  function schedule() {
+    frame ??= requestAnimationFrame(measure);
+  }
+  function measured<K extends keyof Rows>(type: K) {
+    return ({ item, index }: { item: ListItem<Rows, K>; index: number }) => (
+      <View
+        ref={(view) => {
+          if (view === null) {
+            views.delete(item.key);
+          } else {
+            views.set(item.key, view);
+            schedule();
+          }
+        }}
+      >
+        {chatRenderers[type]({ item, index })}
+      </View>
+    );
+  }
+  const renderers: ListRenderers<Rows> = {
+    ...chatRenderers,
+    chips: measured("chips"),
+    thread: measured("thread"),
+    threadFolder: measured("threadFolder"),
+    threadSlim: measured("threadSlim"),
+    pending: measured("pending"),
+    projectFolder: measured("projectFolder"),
+    projectFolderMore: measured("projectFolderMore"),
+    shelf: measured("shelf"),
+    showMore: measured("showMore"),
+  };
+  function subscribe() {
+    const unsubscribe = rows.subscribe(schedule);
+    schedule();
+    return () => {
+      unsubscribe();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+    };
+  }
+  return { renderers, subscribe };
+}
+
 const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowData }) =>
   threadRowsEqual(left.data, right.data);
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
+  shelfGap: () => true,
   chips: (left, right) => left.key === right.key,
   thread: sameThreadRow,
   threadFolder: sameThreadRow,
@@ -436,7 +511,7 @@ function ChatsStartupTrace() {
   const focused = useIsFocused();
   const threadShellSync = useAtomValue(threadShellSyncAtom);
   // This sibling's effect runs after ChatsContent submits its rows.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focused) return;
     for (const { environmentId, registration } of threadShellSync.live) {
       markEnvironmentShellSubmitted(environmentId, registration);
@@ -450,19 +525,21 @@ function ChatsContent() {
   const focused = useIsFocused();
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right", "top", "bottom");
+  const { height, width } = useScreenSize();
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
-  const selectedThreadKey =
+  const openSplitThreadKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "Thread" &&
     typeof selectedSplitDetail.params.environmentId === "string" &&
     typeof selectedSplitDetail.params.threadId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
+  const selectedThreadKey = useSidebarRowThreadKey(openSplitThreadKey);
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
   const searching = searchQuery !== "";
@@ -584,6 +661,7 @@ function ChatsContent() {
       },
     };
   }, [changeQuery, m, recalledQuery, searchHistory]);
+  const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
       filterGroup(
@@ -593,6 +671,10 @@ function ChatsContent() {
           ...filterEnvironments.map((environment) => ({
             value: environment.environmentId,
             label: environment.environmentLabel,
+            systemImage:
+              ENVIRONMENT_MACHINE_SYMBOLS[
+                machineByEnvironmentId.get(environment.environmentId) ?? "server"
+              ],
           })),
         ],
         environmentFilter,
@@ -609,7 +691,15 @@ function ChatsContent() {
       ),
     ];
     return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
-  }, [environmentFilter, filterEnvironments, m, projectFilter, projectOptions, saveFilters]);
+  }, [
+    environmentFilter,
+    filterEnvironments,
+    m,
+    machineByEnvironmentId,
+    projectFilter,
+    projectOptions,
+    saveFilters,
+  ]);
   const listChips = useMemo(
     (): ReadonlyArray<FilterGroup | ChipButton> =>
       recalledQuery === null
@@ -1142,6 +1232,19 @@ function ChatsContent() {
     noticeClearance,
     Platform.OS === "android" ? insets.bottom + 88 : 16,
   );
+  const listHeight =
+    height - listBottomPadding - (Platform.OS === "ios" ? insets.top + insets.bottom : 0);
+  const [shelfGap, setShelfGap] = useState(0);
+  const canFit =
+    items.length * SHELF_MIN_HEIGHT < listHeight &&
+    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+  const spacing = useMemo(
+    () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
+    [canFit, rows, listHeight, width],
+  );
+  useLayoutEffect(() => spacing?.subscribe(), [spacing]);
+  const gap = spacing === null ? 0 : shelfGap;
+  const renderers = spacing?.renderers ?? chatRenderers;
   const chatsList = useMemo(
     () => (
       <List
@@ -1157,7 +1260,7 @@ function ChatsContent() {
         layout={{ flex: 1 }}
       />
     ),
-    [rows, insets.left, insets.right, listBottomPadding],
+    [rows, renderers, insets.left, insets.right, listBottomPadding],
   );
 
   const hasAnyThreads =
@@ -1178,10 +1281,11 @@ function ChatsContent() {
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;
-  const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
 
-  // Chats stays mounted under a thread. Submit rows only when Chats is visible.
-  useEffect(() => {
+  // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
+  // hands rows known at mount to the list in the commit that mounts it; the list applies them in
+  // a microtask, so they draw in the same frame instead of a scheduler turn later.
+  useLayoutEffect(() => {
     if (!focused || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
     // A recalled search has no other visible sign, so its chip shows on Android too.
@@ -1300,7 +1404,13 @@ function ChatsContent() {
         data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled, sidebarPane: inSidebar },
       });
     }
-    const next = [...chips, ...listRows];
+    const next: ListItem<Rows>[] = [...chips, ...listRows];
+    if (gap > 0) {
+      const firstShelf = next.findIndex((row) => row.type === "shelf");
+      if (firstShelf >= 0) {
+        next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
+      }
+    }
     // Retained row versions still incur a native snapshot apply when the source publishes.
     const changed =
       rows.itemCount !== next.length ||
@@ -1328,6 +1438,7 @@ function ChatsContent() {
     environmentCount,
     rowChipsKey,
     rowChips,
+    gap,
     recalledQuery,
     items,
     contextFor,

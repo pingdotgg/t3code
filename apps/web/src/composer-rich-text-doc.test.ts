@@ -188,6 +188,17 @@ describe("literal editor answers", () => {
 });
 
 describe("composer rich text document model", () => {
+  it("rebuilds every skill chip when one sits inside italic or strikethrough", () => {
+    for (const value of [
+      "Plain $review ok, italic *$review is new*, strike $review end",
+      "Plain $review ok, italic $review is new, strike ~~$review~~ end",
+    ]) {
+      const map = roundTrip(value);
+      expect(map.value).toBe(value);
+      expect(map.runs.filter((run) => run.nodeName === "composer-skill")).toHaveLength(3);
+    }
+  });
+
   it.each(["€"])("canonicalizes %s skill aliases while preserving amounts", (prefix) => {
     const value = `Use ${prefix}my-skill for ${prefix}20 please`;
     const expected = `Use $my-skill for ${prefix}20 please`;
@@ -394,6 +405,15 @@ describe("composer rich text document model", () => {
     "```ts\ncode without a closing fence",
     "```ts\n**not bold** and @README.md stay literal\n```",
   ])("round-trips the fenced block %s", (value) => {
+    expect(roundTrip(value).value).toBe(value);
+  });
+
+  it("builds math fences as code blocks", () => {
+    const value = "before\n```math\nx + y\n```\n\n~~~math\na + b\n~~~";
+    const content = buildDocJson(value, () => ({ label: "", description: null })).content;
+    expect(content.filter((node) => node.type === "codeBlock").map((node) => node.content)).toEqual(
+      [[{ type: "text", text: "x + y" }], [{ type: "text", text: "a + b" }]],
+    );
     expect(roundTrip(value).value).toBe(value);
   });
 

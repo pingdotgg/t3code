@@ -497,6 +497,11 @@ export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | n
   return ELIDED_PATH_SEGMENT_PATTERN.test(position.path) ? null : position;
 }
 
+// Models sometimes emit a zero-width character before an absolute path. Only a single `/` or a
+// drive root may follow, so `//host` shares and every other destination keep their spelling.
+const STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX =
+  /^[\u200B-\u200D\u2060\uFEFF]+(?=\/(?![\\/])|[A-Za-z]:[\\/])/;
+
 export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   const normalized = normalizeMarkdownLinkDestination(href);
   if (normalized.length === 0 || normalized.startsWith("#") || normalized.startsWith("//")) {
@@ -510,7 +515,12 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
     ? parseFileUrlHref(normalized)
     : null;
   const source = fileUrl ?? splitMarkdownLinkSearchAndHash(normalized);
-  const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(trimAscii(source.path)));
+  const path = stripSlashPrefixedWindowsDrive(
+    safeDecodeURIComponent(trimAscii(source.path)).replace(
+      STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX,
+      "",
+    ),
+  );
   const hash = safeDecodeURIComponent(trimAscii(source.hash));
   if (path.length === 0 || hasExternalScheme(path)) return null;
 
@@ -1171,11 +1181,18 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
     const cut = scriptPunctuationAfterAscii(match[2]!);
     const source = cut > 0 ? match[2]!.slice(0, cut) : match[2]!;
     // A file name may hold a dash (`a.md—b.md`), so only a candidate that is not a file
-    // ends where prose runs a dash into the next word (`/src/a.ts—the handler`).
+    // ends where prose runs a dash into the next word (`/src/a.ts—the handler`), at the
+    // last dash that leaves a file (`/tmp/draft—final.md—the latest`). Only the last few
+    // dashes and the first one are tried so a long run of dashes stays linear.
     const nameStart = source.lastIndexOf("/") + 1;
-    const dash = source.slice(nameStart).search(/[\u2013\u2014]/u);
-    const path =
-      bareFilePath(source) ?? (dash < 0 ? null : bareFilePath(source.slice(0, nameStart + dash)));
+    let path = bareFilePath(source);
+    if (path === null) {
+      const dashes = [...source.slice(nameStart).matchAll(/[\u2013\u2014]/gu)];
+      const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
+      for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
+        path = bareFilePath(source.slice(0, nameStart + tries[i]!.index));
+      }
+    }
     if (path) paths.push({ index: match.index + match[1]!.length, path });
   }
   return paths;

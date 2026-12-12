@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Fixed instants keep the day and year boundary assertions deterministic.
+// oxlint-disable effecttsgo/global-date -- Fixed instants keep the day and year boundary assertions deterministic.
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createMessageTimeFormatter, formatMessageTimestamp } from "./messageTimestamp.ts";
