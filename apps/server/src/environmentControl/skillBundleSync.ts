@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - bundles are refreshed at the same Promise-based boundary provisioning reads them from.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- bundles are refreshed at the same Promise-based boundary provisioning reads them from.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

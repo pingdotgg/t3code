@@ -1,6 +1,6 @@
-// @effect-diagnostics globalFetch:off - this injected Promise driver owns SDK and controller HTTP I/O.
-// @effect-diagnostics nodeBuiltinImport:off - this Promise driver polls and compares SDK state outside Effect.
-// @effect-diagnostics globalDate:off - the readiness deadline is wall-clock polling around that boundary.
+// oxlint-disable effecttsgo/global-fetch -- this injected Promise driver owns SDK and controller HTTP I/O.
+// oxlint-disable effecttsgo/node-builtin-import -- this Promise driver polls and compares SDK state outside Effect.
+// oxlint-disable effecttsgo/global-date -- the readiness deadline is wall-clock polling around that boundary.
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { ALL_TRAFFIC, Sandbox, SandboxNotFoundError } from "e2b";

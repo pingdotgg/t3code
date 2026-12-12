@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test runs the guest Python on a real directory tree.
+// oxlint-disable effecttsgo/node-builtin-import -- the test runs the guest Python on a real directory tree.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

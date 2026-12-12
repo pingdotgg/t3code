@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - these fixtures drive disposable Python, Git and HTTP processes.
+// oxlint-disable effecttsgo/node-builtin-import -- these fixtures drive disposable Python, Git and HTTP processes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

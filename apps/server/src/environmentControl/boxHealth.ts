@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - a probe reads E2B's samples from a wall-clock window, Promise-side.
+// oxlint-disable effecttsgo/global-date -- a probe reads E2B's samples from a wall-clock window, Promise-side.
 /**
  * Whether a cloud box may keep its memory when it pauses. E2B captures memory on pause, and boxes
  * paused with envd not answering could not be resumed. So a pause first requires envd to answer and

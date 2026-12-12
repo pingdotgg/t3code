@@ -31,7 +31,6 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
-const modelSelection = { instanceId, model: "test-model" };
 
 const runSelection = {
   instanceId,

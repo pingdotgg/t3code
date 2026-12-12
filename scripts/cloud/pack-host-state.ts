@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a packer and CLI for deploy scripts, outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a packer and CLI for deploy scripts, outside Effect.
 /**
  * Computes the state a provisioning host needs on disk: its `environment-control` config, a slim
  * `settings.json`, each travelling account's credential files, shell-environment copies, and skill

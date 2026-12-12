@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - shared with a fast-path CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- shared with a fast-path CLI.
 /**
  * What `t3 fork-exec` and the fork-exec socket say to each other (see ForkExec.ts). Kept free of
  * server imports so the CLI stays quick to start.

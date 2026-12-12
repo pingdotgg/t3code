@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a small private file read once at startup.
+// oxlint-disable effecttsgo/node-builtin-import -- a small private file read once at startup.
 /**
  * `<stateDir>/worktree-forks.json`: a self-hosted server's own Modal or E2B backend for fork-exec and
  * t3_fork_run. It holds a Modal token or an E2B key, so it lives beside settings.json rather than

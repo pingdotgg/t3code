@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - samples are timestamped against the wall clock the probe reads.
+// oxlint-disable effecttsgo/global-date -- samples are timestamped against the wall clock the probe reads.
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { readBoxHealth } from "./boxHealth.ts";

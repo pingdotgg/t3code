@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the policy resolves real paths on this host.
+// oxlint-disable effecttsgo/node-builtin-import -- the policy resolves real paths on this host.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

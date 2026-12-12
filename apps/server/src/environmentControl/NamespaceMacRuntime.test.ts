@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - a local stand-in for Namespace runs the guest scripts as subprocesses.
-// @effect-diagnostics globalDate:off - the stand-in gives Macs deadlines on the frozen Date the runtime reads.
+// oxlint-disable effecttsgo/node-builtin-import -- a local stand-in for Namespace runs the guest scripts as subprocesses.
+// oxlint-disable effecttsgo/global-date -- the stand-in gives Macs deadlines on the frozen Date the runtime reads.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

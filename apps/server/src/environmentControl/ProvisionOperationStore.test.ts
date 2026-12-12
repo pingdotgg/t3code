@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - independent Node processes exercise the SQLite ownership boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- independent Node processes exercise the SQLite ownership boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import { expect, it } from "@effect/vitest";
@@ -112,10 +112,10 @@ it.effect("two server processes cannot both claim the same allocation effect", (
           for (const { child } of children) if (child.exitCode === null) child.kill();
         }),
     );
-    yield* Effect.promise(() => Promise.all(contenders.map((entry) => entry.loaded)));
+    yield* Effect.forEach(contenders, (entry) => Effect.promise(() => entry.loaded));
     for (const { child } of contenders) child.stdin.write("go\n");
-    const results = yield* Effect.promise(() =>
-      Promise.all(contenders.map((entry) => entry.completed)),
+    const results = yield* Effect.forEach(contenders, (entry) =>
+      Effect.promise(() => entry.completed),
     );
     for (const result of results) expect(result.code, result.error).toBe(0);
     // The runtime's logger shares stdout, so read only the contenders' own lines.

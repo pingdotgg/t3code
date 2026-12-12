@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes this host's files and keeps a small index beside the base records.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes this host's files and keeps a small index beside the base records.
 /**
  * Archives a copy takes from this host, kept as the platform's directory images by the sha256 of
  * what they hold, so jobs that send the same content cost one upload. A torn archive is never

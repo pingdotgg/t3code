@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - portable credentials are resolved at the provisioning boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- portable credentials are resolved at the provisioning boundary.
 import * as NodePath from "node:path";
 import {
   ClaudeSettings,
@@ -33,6 +33,7 @@ import { cursorGuestLoginDestination } from "./credentialDestinations.ts";
 
 export class ProvisionRefused extends Schema.TaggedError<ProvisionRefused>()("ProvisionRefused", {
   reason: Schema.Literals(["unconfigured", "credentials", "unsupported"]),
+  cause: Schema.optional(Schema.Defect()),
   message: Schema.String,
 }) {}
 
@@ -202,8 +203,9 @@ export const resolveProvisioningProviderProfile = Effect.fn("resolveProvisioning
     const fs = yield* FileSystem.FileSystem;
     const exists = yield* fs.exists(source).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ProvisionRefused({
+            cause,
             reason: "credentials",
             message: "The selected account credentials could not be read.",
           }),

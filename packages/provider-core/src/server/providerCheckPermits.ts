@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - sizes the pool from the host's CPU count.
 import * as NodeOS from "node:os";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

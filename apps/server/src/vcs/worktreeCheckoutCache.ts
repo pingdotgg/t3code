@@ -516,16 +516,16 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       (_, index) => stats[index]?.kind !== "directory" && stats[index]?.mtimeSeconds === newest,
     );
     if (recent.length === 0) return stats;
-    yield* Effect.tryPromise({
-      try: () =>
-        Promise.all(
-          recent.map((entryPath) =>
-            NodeFSP.lutimes(`${root}/${entryPath}`, newest - 1, newest - 1),
-          ),
-        ),
-      catch: (cause) =>
-        new WorktreeCheckoutCacheError({ detail: `could not backdate cached files: ${cause}` }),
-    });
+    yield* Effect.forEach(
+      recent,
+      (entryPath) =>
+        Effect.tryPromise({
+          try: () => NodeFSP.lutimes(`${root}/${entryPath}`, newest - 1, newest - 1),
+          catch: (cause) =>
+            new WorktreeCheckoutCacheError({ detail: `could not backdate cached files: ${cause}` }),
+        }),
+      { concurrency: 8, discard: true },
+    );
     // Changing the mtime changed the ctime, which the index records too.
     return yield* statEntries(root, paths);
   });

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalDate:off - the host calls its boxes over private HTTP, Promise-side.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-date -- the host calls its boxes over private HTTP, Promise-side.
 /**
  * Moving a cloud machine onto another account of the provider one of its chats runs on, from the
  * host that provisioned it. The box keeps its conversation, files and processes; only the chat's

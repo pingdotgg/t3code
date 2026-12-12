@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - this test exercises real local HTTP and private state files.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- this test exercises real local HTTP and private state files.
 import * as NodeHttp from "node:http";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalFetch:off globalDate:off - the budget bounds a Promise-side backup, and GitHub is asked over plain HTTP.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch, effecttsgo/global-date -- the budget bounds a Promise-side backup, and GitHub is asked over plain HTTP.
 /**
  * Backs a cloud box up so its chat can be restored on a fresh box: unsaved git work goes to
  * `t3-backup/` branches (or a git bundle), and the chat's provider sessions, bundle and restore

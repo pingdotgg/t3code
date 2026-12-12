@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - worker threads and Node's watch API implement the platform watch boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- worker threads and Node's watch API implement the platform watch boundary.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";

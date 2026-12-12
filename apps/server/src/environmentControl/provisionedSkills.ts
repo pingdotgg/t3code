@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - bundles are read at the same Promise-based boundary provisioning copies them from.
+// oxlint-disable effecttsgo/node-builtin-import -- bundles are read at the same Promise-based boundary provisioning copies them from.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { ServerProvisionedSkill, ServerProvisionedSkills } from "@t3tools/contracts";

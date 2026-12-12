@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - real git repositories and a real sh play host and copy.
+// oxlint-disable effecttsgo/node-builtin-import -- real git repositories and a real sh play host and copy.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

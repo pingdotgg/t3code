@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - fire ids are derived with a stable hash.
+// oxlint-disable effecttsgo/node-builtin-import -- fire ids are derived with a stable hash.
 import * as NodeCrypto from "node:crypto";
 
 import {

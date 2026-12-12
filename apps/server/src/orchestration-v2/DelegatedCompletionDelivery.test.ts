@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -47,12 +48,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 
 const layerPlatformTest = Layer.merge(
-  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
   Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
     resolveLink: () => Effect.die("unused title link"),
   }),
@@ -188,12 +187,6 @@ const layerTest = Layer.mergeAll(
   Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
-);
-
-// ProviderContinuationService consumes the orchestrator's continuation queue, as in production.
-const layerContinuationWorkerTest = ProviderContinuationService.layer.pipe(
-  Layer.provide(Layer.merge(ProviderContinuationRequests.layer, IdAllocator.layer)),
-  Layer.provideMerge(layerTest),
 );
 
 const seedParentWithTerminalTask = (input: {
@@ -513,7 +506,7 @@ const seedRestartCancelledChild = (input: {
     return { taskId, childThreadId, childRunId };
   });
 
-it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
+it.layer(layerTest)("interrupted completion wakes", (it) => {
   it.effect.each(["the turn ends", "the server restarts"] as const)(
     "starts waiting automated messages as one turn and settles them when %s",
     (outcome) =>
@@ -755,172 +748,6 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
 it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
   "subagent follow-ups",
   (it) => {
-    // The child's follow-up run sends `t3_thread_send` to its own thread before it ends.
-    const startSelfQueuedFollowup = (name: string) =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const now = yield* DateTime.now;
-        const parentThreadId = ThreadId.make(`thread:${name}-parent`);
-        const projectId = ProjectId.make(`project:${name}`);
-        const parentRunId = RunId.make(`run:${name}-parent`);
-        const rootNodeId = NodeId.make(`node:${name}-parent`);
-        yield* seedParentWithTerminalTask({
-          threadId: parentThreadId,
-          projectId,
-          runId: parentRunId,
-          rootNodeId,
-          taskId: NodeId.make(`node:${name}-seed`),
-          deliveryState: "acknowledged",
-          now,
-        });
-        const child = yield* seedRestartCancelledChild({
-          parentThreadId,
-          projectId,
-          parentRunId,
-          rootNodeId,
-          name: `${name}-child`,
-          completionWake: "always",
-          continuationPending: false,
-          runStatus: "completed",
-          now,
-        });
-        yield* orchestrator.recoverDelegatedTasks;
-        let firstWake = yield* requests.take;
-        while (firstWake.threadId !== parentThreadId) firstWake = yield* requests.take;
-        yield* orchestrator.dispatch({
-          type: "delegated_task.completion-delivery.acknowledge",
-          commandId: CommandId.make(`command:${name}-ack`),
-          parentThreadId,
-          taskId: child.taskId,
-          observedByRunId: parentRunId,
-        });
-        const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.find(
-          (run) => run.id === parentRunId,
-        )!;
-        yield* eventSink.write({
-          commandId: reconcileCommandId(`${name}-parent-finished`),
-          events: [
-            {
-              id: EventId.make(`event:${name}-parent-finished`),
-              type: "run.updated",
-              threadId: parentThreadId,
-              runId: parentRunId,
-              occurredAt: now,
-              payload: { ...parentRun, status: "completed", completedAt: now },
-            },
-          ],
-        });
-        const followupMessageId = MessageId.make(`message:${name}`);
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make(`command:${name}`),
-          threadId: child.childThreadId,
-          senderThreadId: parentThreadId,
-          messageId: followupMessageId,
-          text: "Check the same work again.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        const queuedRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
-          (row) => row.userMessageId === followupMessageId,
-        )!;
-        const followupTaskId = queuedRun.delegatedTaskId;
-        assert.isDefined(followupTaskId);
-        const followupRun = { ...queuedRun, status: "running" as const, startedAt: now };
-        yield* eventSink.write({
-          commandId: reconcileCommandId(`${name}-running`),
-          events: [
-            {
-              id: EventId.make(`event:${name}-running`),
-              type: "run.updated",
-              threadId: child.childThreadId,
-              runId: followupRun.id,
-              occurredAt: now,
-              payload: followupRun,
-            },
-          ],
-        });
-        const selfQueuedMessageId = MessageId.make(`message:${name}-self-send`);
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make(`command:${name}-self-send`),
-          threadId: child.childThreadId,
-          senderThreadId: child.childThreadId,
-          messageId: selfQueuedMessageId,
-          text: "Finish the work after this turn.",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-        });
-        const selfQueuedRun = (yield* orchestrator.getThreadProjection(
-          child.childThreadId,
-        )).runs.find((row) => row.userMessageId === selfQueuedMessageId)!;
-        assert.equal(selfQueuedRun.status, "queued");
-        const finishRun = (step: string, run: OrchestrationV2Run, text: string) =>
-          eventSink.write({
-            commandId: reconcileCommandId(`${name}-${step}`),
-            events: [
-              {
-                id: EventId.make(`event:${name}-${step}:result`),
-                type: "message.updated",
-                threadId: child.childThreadId,
-                runId: run.id,
-                occurredAt: now,
-                payload: {
-                  id: MessageId.make(`message:${name}-${step}:result`),
-                  threadId: child.childThreadId,
-                  runId: run.id,
-                  nodeId: null,
-                  role: "assistant",
-                  text,
-                  attachments: [],
-                  streaming: false,
-                  createdBy: "agent",
-                  creationSource: "server",
-                  createdAt: now,
-                  updatedAt: now,
-                },
-              },
-              {
-                id: EventId.make(`event:${name}-${step}:finished`),
-                type: "run.updated",
-                threadId: child.childThreadId,
-                runId: run.id,
-                occurredAt: now,
-                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
-              },
-            ],
-          });
-        const removeSelfQueuedRun = orchestrator.dispatch({
-          type: "queued-run.cancel",
-          commandId: CommandId.make(`command:${name}-remove-self-send`),
-          threadId: child.childThreadId,
-          runId: selfQueuedRun.id,
-        });
-        const readFollowup = Effect.gen(function* () {
-          yield* orchestrator.recoverDelegatedTasks;
-          return (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
-            (task) => task.id === followupTaskId,
-          )!;
-        });
-        return {
-          parentThreadId,
-          parentRunId,
-          childThreadId: child.childThreadId,
-          firstWake,
-          followupRun,
-          selfQueuedRun,
-          finishRun,
-          removeSelfQueuedRun,
-          readFollowup,
-        };
-      });
-
     // A delegated child waits on a Monitor, and each Monitor update wakes it for a turn.
     const startMonitorFollowup = (name: string) =>
       Effect.gen(function* () {
@@ -1814,16 +1641,5 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.equal(followupA?.result, "FINAL REPORT: BUILD-DONE");
       }),
     );
-
-    const outcomes = [
-      "completed",
-      "failed",
-      "interrupted",
-      "restarted",
-      "stopped",
-      "overlapping",
-      "after-cancel",
-      "cancelled",
-    ] as const;
   },
 );

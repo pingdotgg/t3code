@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - this test drives a real local HTTP boundary.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- this test drives a real local HTTP boundary.
 import * as NodeHttp from "node:http";
 import { describe, expect, it } from "vite-plus/test";
 import { NamespaceProxyManager } from "./namespaceProxy.ts";

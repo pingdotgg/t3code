@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no free-space or machine-size query.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no free-space or machine-size query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

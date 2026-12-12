@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - chat records live in the manager's private state directory.
+// oxlint-disable effecttsgo/node-builtin-import -- chat records live in the manager's private state directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { stableStringify } from "@t3tools/shared/relaySigning";

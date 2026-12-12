@@ -77,7 +77,7 @@ export function cloudWakeNotice(
         ? resolve(msg("The cloud provider"))
         : PROVIDER_BY_MACHINE[machine];
     const failure = cloudMachine?.providerFailure;
-    // @effect-diagnostics-next-line globalDate:off - the host's ISO time, said in local time.
+    // oxlint-disable-next-line effecttsgo/global-date -- the host's ISO time, said in local time.
     const lastTried = failure && new Date(failure.at);
     const time = lastTried?.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     const retrying = time

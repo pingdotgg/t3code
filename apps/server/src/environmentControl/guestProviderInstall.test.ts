@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - these tests run the install command in a disposable home.
+// oxlint-disable effecttsgo/node-builtin-import -- these tests run the install command in a disposable home.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

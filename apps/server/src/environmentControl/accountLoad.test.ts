@@ -260,8 +260,7 @@ it.effect("spreads back-to-back launches over the accounts with the most usage l
       return [chat, ...passengers];
     });
 
-    const launches = [];
-    for (const index of [1, 2, 3, 4, 5]) launches.push(yield* launch(index));
+    const launches = yield* Effect.forEach([1, 2, 3, 4, 5], (index) => launch(index));
     expect(launches).toEqual([
       ["claude_xdrandom3316", "codex_personal"],
       ["claude_shanghai11167", "codex_ac3"],

@@ -54,7 +54,7 @@ const makeLayerTest = <E>(
     layerTestDatabase,
     layerTestStores,
     layerTestEventSink,
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
     ThreadCommandExecutor.layer,
     layerGit,
     ProviderEventIngestor.layer.pipe(
@@ -63,7 +63,7 @@ const makeLayerTest = <E>(
           instances,
           layerTestStores,
           ingestorEventSink,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           ThreadCommandExecutor.layer,
           layerGit,
         ),

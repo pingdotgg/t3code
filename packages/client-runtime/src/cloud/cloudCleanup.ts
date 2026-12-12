@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - cleanup times are ISO timestamps compared with the caller's clock.
+// oxlint-disable effecttsgo/global-date -- cleanup times are ISO timestamps compared with the caller's clock.
 import type { ProvisionedCleanup } from "@t3tools/contracts";
 import { mFallback, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";

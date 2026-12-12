@@ -616,9 +616,7 @@ export const make = Effect.fn("NamespaceDeviceHost.make")(function* (
         Effect.forkIn(scope),
       );
       return connection;
-    }).pipe(
-      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, Exit.void))),
-    );
+    }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
   });
 
   /** The Mac's connection, made once however many callers ask at the same time. */

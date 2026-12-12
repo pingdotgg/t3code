@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a real HTTP and WebSocket server stands in for a Namespace Mac's device hub.
+// oxlint-disable effecttsgo/node-builtin-import -- a real HTTP and WebSocket server stands in for a Namespace Mac's device hub.
 import * as NodeHttp from "node:http";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

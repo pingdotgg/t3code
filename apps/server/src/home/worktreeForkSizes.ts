@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a small file of measured sizes, kept across restarts.
-// @effect-diagnostics globalDate:off - saves are spaced by wall-clock time.
+// oxlint-disable effecttsgo/node-builtin-import -- a small file of measured sizes, kept across restarts.
 /**
  * Sizes copies on a platform that bills each copy's whole size. Agents rarely repeat a command, so
  * memory starts at the least, which nearly every measured run fit, or what the command needed

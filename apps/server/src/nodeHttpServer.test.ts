@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the layer under test serves a Node http.Server.
+// oxlint-disable effecttsgo/node-builtin-import -- the layer under test serves a Node http.Server.
 import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

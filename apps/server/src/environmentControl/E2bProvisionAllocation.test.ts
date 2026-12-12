@@ -1,6 +1,5 @@
-// @effect-diagnostics globalDate:off - the HTTP provider fixture stamps deadlines from the frozen Date.
-// @effect-diagnostics globalDateInEffect:off - actual SDK timeouts are checked against the provider's Date deadlines.
-// @effect-diagnostics nodeBuiltinImport:off - the actual SDK talks to an isolated HTTP provider fixture.
+// oxlint-disable effecttsgo/global-date -- the HTTP provider fixture stamps deadlines from the frozen Date.
+// oxlint-disable effecttsgo/node-builtin-import -- the actual SDK talks to an isolated HTTP provider fixture.
 import * as NodeHttp from "node:http";
 import { expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";

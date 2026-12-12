@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - stored hour buckets are re-bucketed by ISO instant.
+// oxlint-disable effecttsgo/global-date -- stored hour buckets are re-bucketed by ISO instant.
 /**
  * Usage a host keeps for machines it does not scan itself: each cloud box's hourly UTC history,
  * pulled by the host, or pushed by a machine no client connects to. Stored per source and per hour,

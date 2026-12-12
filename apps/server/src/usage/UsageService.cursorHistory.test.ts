@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the suite makes a temporary home
+// oxlint-disable effecttsgo/node-builtin-import -- the suite makes a temporary home
 // outside the service's Effect FileSystem.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

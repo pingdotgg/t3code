@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the configuration is a real file in a temp state dir.
+// oxlint-disable effecttsgo/node-builtin-import -- the configuration is a real file in a temp state dir.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

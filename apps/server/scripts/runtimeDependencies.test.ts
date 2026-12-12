@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test reads the repo's real lockfile.
+// oxlint-disable effecttsgo/node-builtin-import -- the test reads the repo's real lockfile.
 import * as NodeFS from "node:fs";
 
 import { assert, it } from "@effect/vitest";

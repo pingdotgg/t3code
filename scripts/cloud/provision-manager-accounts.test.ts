@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - login fixtures live in a temporary home.
+// oxlint-disable effecttsgo/node-builtin-import -- login fixtures live in a temporary home.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

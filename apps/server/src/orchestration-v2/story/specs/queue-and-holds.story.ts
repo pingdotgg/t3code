@@ -216,37 +216,37 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect(
-    "rejects moving a queued message ahead of a wake notification and starts wakes behind a failure",
-    () => {
-      const story = Story.make({ name: "queue-wake-ordering" });
-      const t1 = Thread.ref("wake-ordering");
-      return story(
-        Story.runningTurn(t1, "active"),
-        Story.when(
-          Thread.queue(t1, "provider-wake", {
-            createdBy: "agent",
-            creationSource: "provider",
-            notification: {
-              source: { kind: "background_task" },
-              outcome: "updated",
-              summary: "Background activity updated",
-            },
-          }),
-          Thread.queue(t1, "queued-user"),
-        ),
-        // Wake notifications stay ahead of user-queued messages.
-        Story.when(Thread.reorderQueued(t1, 1, 0)),
-        Story.rejected("OrchestratorDispatchError", /cannot be reordered ahead/),
+  it.effect("rejects moving a wake notification directly and starts it after a failure", () => {
+    const story = Story.make({ name: "queue-wake-ordering" });
+    const t1 = Thread.ref("wake-ordering");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "provider-wake", {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "updated",
+            summary: "Background activity updated",
+          },
+        }),
+        Thread.queue(t1, "queued-user"),
+      ),
+      // A user can move their own message around a wake, but cannot move the wake itself.
+      Story.when(Thread.reorderQueued(t1, 0, 1)),
+      Story.rejected(
+        "OrchestratorDispatchError",
+        /Automatic completion deliveries cannot be reordered/,
+      ),
 
-        // When the active run fails, the provider wake still starts while the user's message is held.
-        Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
-        Story.turnStarts(t1, "provider-wake"),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["failed", "completed", "queued:held"]),
-      );
-    },
-  );
+      // When the active run fails, the provider wake still starts while the user's message is held.
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.turnStarts(t1, "provider-wake"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed", "queued:held"]),
+    );
+  });
 
   it.effect("edits, re-targets provider/model, and removes queued runs", () => {
     const story = Story.make({

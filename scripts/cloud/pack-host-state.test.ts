@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - packs real files and unpacks the real tarball.
+// oxlint-disable effecttsgo/node-builtin-import -- packs real files and unpacks the real tarball.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the blob key is a synchronous SHA-256 digest.
 import * as NodeCrypto from "node:crypto";
 
 import { NonNegativeInt, type OrchestrationV2TurnItem } from "@t3tools/contracts";

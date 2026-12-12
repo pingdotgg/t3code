@@ -1606,10 +1606,12 @@ export const layer: Layer.Layer<
         let candidate = cutTurn;
         candidate !== undefined &&
         session.nativeTurnKept !== undefined &&
-        !(yield* session
-          .nativeTurnKept({ providerThread, nativeTurnId: candidate.nativeTurnId })
-          // As when the turn ends: an unknown answer resends the request rather than losing it.
-          .pipe(Effect.orElseSucceed(() => false)));
+        !(yield* (
+          session
+            .nativeTurnKept({ providerThread, nativeTurnId: candidate.nativeTurnId })
+            // As when the turn ends: an unknown answer resends the request rather than losing it.
+            .pipe(Effect.orElseSucceed(() => false))
+        ));
         candidate = unsettledStoppedProviderTurn(
           { runs: projection.runs, providerTurns },
           candidate.run,
@@ -1707,7 +1709,7 @@ export const layer: Layer.Layer<
           discard: session.discardPreparedCompaction,
           sessionThreshold: yield* (
             session.compactionThreshold?.(preparedCompaction.sourceNativeThreadId) ??
-              Effect.undefined
+            Effect.undefined
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"

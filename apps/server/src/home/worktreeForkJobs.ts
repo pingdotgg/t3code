@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - small records beside this host's state, written in place.
+// oxlint-disable effecttsgo/node-builtin-import -- small records beside this host's state, written in place.
 /**
  * What a restarted server needs to adopt a worktree fork whose command was already running. A server
  * is usually killed rather than shut down, so each record is written whole before its command's

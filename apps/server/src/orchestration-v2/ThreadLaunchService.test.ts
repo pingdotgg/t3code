@@ -305,8 +305,6 @@ function makeHarness(options: HarnessOptions = {}) {
       Layer.mergeAll(
         layerOrchestrator,
         layerExternalServices,
-        // The replay harness also outputs a stand-in ThreadManagementService; the real one wins.
-        layerOrchestrator,
         layerLaunchThreads,
         layerReceipts,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),

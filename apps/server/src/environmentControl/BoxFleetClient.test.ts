@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a raw HTTP and WebSocket server stands in for a box.
+// oxlint-disable effecttsgo/node-builtin-import -- a raw HTTP and WebSocket server stands in for a box.
 import { expect, it } from "@effect/vitest";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Deferred from "effect/Deferred";

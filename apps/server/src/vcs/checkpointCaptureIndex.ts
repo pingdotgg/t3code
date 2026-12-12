@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- effect's FileSystem has no statfs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- effect's FileSystem has no statfs.
 import * as NodeFS from "node:fs";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

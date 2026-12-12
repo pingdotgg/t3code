@@ -210,7 +210,7 @@ const boxRuntime = (
     Layer.provideMerge(settingsLayer),
     Layer.provide(
       Layer.mergeAll(
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         McpProviderSessions.layer,
         NodeServices.layer,
         NodeCrypto.layer,
@@ -409,7 +409,11 @@ it.layer(NodeServices.layer)("ProviderAccountSwitch", (it) => {
             assert.isFalse(yield* fs.exists(staleLogin));
           }).pipe(Effect.provide(boxRuntime(opened, cwd)));
         }),
-      ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ).pipe(
+        Effect.provide(
+          Layer.merge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)), NodeServices.layer),
+        ),
+      ),
   );
 
   it.effect(
@@ -499,7 +503,11 @@ it.layer(NodeServices.layer)("ProviderAccountSwitch", (it) => {
             );
           }).pipe(Effect.provide(boxRuntime(opened, cwd, rebuild)));
         }),
-      ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ).pipe(
+        Effect.provide(
+          Layer.merge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)), NodeServices.layer),
+        ),
+      ),
   );
 
   it.effect(
@@ -605,7 +613,11 @@ it.layer(NodeServices.layer)("ProviderAccountSwitch", (it) => {
             );
           }).pipe(Effect.provide(boxRuntime(opened, cwd)));
         }),
-      ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ).pipe(
+        Effect.provide(
+          Layer.merge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)), NodeServices.layer),
+        ),
+      ),
   );
 
   it.effect(
@@ -771,7 +783,11 @@ it.layer(NodeServices.layer)("ProviderAccountSwitch", (it) => {
             );
           }).pipe(Effect.provide(boxRuntime(opened, cwd)));
         }),
-      ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ).pipe(
+        Effect.provide(
+          Layer.merge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)), NodeServices.layer),
+        ),
+      ),
   );
 
   it.effect("rebuilds the instance when a file login changes only its name", () =>
@@ -809,7 +825,11 @@ it.layer(NodeServices.layer)("ProviderAccountSwitch", (it) => {
           assert.notStrictEqual(yield* instances.getInstance(claudeInstanceId), previous);
         }).pipe(Effect.provide(boxRuntime(opened, cwd)));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(
+      Effect.provide(
+        Layer.merge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)), NodeServices.layer),
+      ),
+    ),
   );
 
   it.effect("writes a Codex login into the instance's home, beside its sessions", () =>
@@ -861,7 +881,11 @@ it.layer(NodeServices.layer)("ProviderAccountSwitch", (it) => {
           assert.deepEqual(instance?.config, { homePath: codexHome, shadowHomePath: "" });
         }).pipe(Effect.provide(boxRuntime(opened, cwd)));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(
+      Effect.provide(
+        Layer.merge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)), NodeServices.layer),
+      ),
+    ),
   );
 
   it.effect("refuses a credential variable that is not its driver's login", () =>
@@ -898,6 +922,10 @@ it.layer(NodeServices.layer)("ProviderAccountSwitch", (it) => {
           );
         }).pipe(Effect.provide(boxRuntime(opened, cwd)));
       }),
-    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ).pipe(
+      Effect.provide(
+        Layer.merge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)), NodeServices.layer),
+      ),
+    ),
   );
 });

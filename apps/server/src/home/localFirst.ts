@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - pressure is read from /proc, os and sysctl.
+// oxlint-disable effecttsgo/node-builtin-import -- pressure is read from /proc, os and sysctl.
 /**
  * Local-first admission: whether a bun shim or `light` job runs on this host instead of in a copy.
  * A job stays local while pressure is under every ceiling and the per-minute budget has room. Linux

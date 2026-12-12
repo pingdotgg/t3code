@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off cryptoRandomUUID:off - names snapshot uploads and runtime staging paths on the Mac.
+// oxlint-disable effecttsgo/node-builtin-import -- names snapshot uploads and runtime staging paths on the Mac.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import { createClient, createRegionTransport } from "@namespacelabs/sdk/api";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalDateInEffect:off - lease tests use fixed timestamps.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect -- lease tests use fixed timestamps.
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -333,21 +333,16 @@ it.effect("drops disposed leases and their chats once retention passes, and noth
 
     expect(yield* Effect.promise(() => registry.pruneDisposed(now))).toBe(1);
 
-    const left = yield* Effect.promise(async () => ({
-      leases: await Promise.all(
-        [
-          "old-disposed",
-          "fresh-disposed",
-          "old-active",
-          "old-removed",
-          "old-missing",
-          "imported",
-        ].map(
-          async (leaseId) => [leaseId, (await registry.findById(leaseId))?.state ?? null] as const,
-        ),
+    const left = {
+      leases: yield* Effect.forEach(
+        ["old-disposed", "fresh-disposed", "old-active", "old-removed", "old-missing", "imported"],
+        (leaseId) =>
+          Effect.promise(
+            async () => [leaseId, (await registry.findById(leaseId))?.state ?? null] as const,
+          ),
       ),
-      chats: [...(await chats.heldThreads()).keys()].toSorted(),
-    }));
+      chats: [...(yield* Effect.promise(() => chats.heldThreads())).keys()].toSorted(),
+    };
     expect(left.leases).toEqual([
       ["old-disposed", null],
       ["fresh-disposed", "disposed"],

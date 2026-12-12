@@ -1,3 +1,9 @@
+import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { type PullRequestDetail, SourceControlProviderKind } from "@t3tools/contracts";
+import * as EnvironmentControl from "../environmentControl/EnvironmentControl.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { FetchHttpClient } from "effect/http";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -337,6 +343,58 @@ const layerGitWorkflowTest = Layer.merge(
   layerNoTaskFolders,
 );
 
+const watchedPullRequestDetail = (input: {
+  readonly projectId: ProjectId;
+  readonly number: number;
+  readonly at: string;
+}): PullRequestDetail => ({
+  provider: SourceControlProviderKind.make("github"),
+  capabilities: {
+    diff: true,
+    comment: true,
+    actions: [],
+    mergeMethods: [],
+    search: false,
+    checksAlwaysReport: true,
+    review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+    reviewers: { request: false, listCandidates: false },
+  },
+  viewerPermissions: {
+    actions: [],
+    comment: true,
+    resolve: true,
+    verdicts: [],
+    requestReviewers: false,
+  },
+  projectId: input.projectId,
+  projectTitle: "Watch wake",
+  workspaceRoot: "/workspace/watch",
+  repository: "pingdotgg/t3code",
+  number: input.number,
+  title: "Watched pull request",
+  body: "",
+  url: `https://github.com/pingdotgg/t3code/pull/${input.number}`,
+  author: { login: "agent-user", name: null, avatarUrl: null },
+  state: "open",
+  isDraft: false,
+  mergeability: "mergeable",
+  additions: 1,
+  deletions: 0,
+  changedFiles: 1,
+  headBranch: "feature",
+  headSha: "abc1234def",
+  baseBranch: "main",
+  createdAt: input.at,
+  updatedAt: input.at,
+  mergedAt: null,
+  closedAt: null,
+  reviewers: [],
+  labels: [],
+  checks: [{ name: "lint", status: "failure", description: null, url: null }],
+  mergeCapabilities: { merge: true, squash: true, rebase: true },
+  viewer: "agent-user",
+});
+
 const seedProject = (input: {
   readonly projectId: ProjectId;
   readonly title: string;
@@ -485,7 +543,14 @@ const bootedSimulatorHost = DeviceHost.DeviceHost.of({
   stopAgent: Effect.void,
   stop: Effect.void,
 });
+const unusedHomeFolders = {
+  homeFolder: () => Effect.die("unused homeFolder"),
+  isInHomeFolder: () => Effect.succeed(false),
+  ensureHomeProject: () => Effect.die("unused ensureHomeProject"),
+  groupHomeFolders: Effect.succeed({}),
+};
 const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+  ...unusedHomeFolders,
   scratchRoot: Effect.succeedNone,
   settledScratchRoot: Effect.succeedNone,
   ensureScratchProject: Effect.die("unused ensureScratchProject"),
@@ -520,6 +585,10 @@ const layerScheduledTasksForCleanup = RuntimeLayer.layerScheduledTask.pipe(
   Layer.provide(
     Layer.mergeAll(
       ManagedPolicy.layerTest(),
+      layerServerEnvironmentTest,
+      Layer.mock(EnvironmentControl.EnvironmentControl)({ provisionProviders: Effect.succeed([]) }),
+      Layer.mock(HostResources.HostResources)({}),
+      Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
       ServerSecretStore.layer,
       SecretResolver.layer,
       Scheduler.layer,
@@ -3525,72 +3594,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  // A thread watching a pull request, with a wake queued behind a running turn.
-  const queuedWatchWake = (prefix: string) =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = ThreadId.make(`${prefix}-auto-settle`);
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make(`${prefix}-create`),
-        threadId,
-        projectId: ProjectId.make(`${prefix}-project`),
-        title: "Queued watch wake",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: process.cwd(),
-      });
-      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request.watch",
-        commandId: CommandId.make(`${prefix}-start`),
-        threadId,
-        ...key,
-        watching: true,
-        link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
-      });
-      const started = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
-      assert.isDefined(started);
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make(`${prefix}-active`),
-        threadId,
-        messageId: MessageId.make(`${prefix}-active`),
-        text: "Merge it",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-      });
-      const wakeMessageId = MessageId.make(prefix);
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request-watch.sync",
-        commandId: CommandId.make(`${prefix}-sync`),
-        threadId,
-        ...key,
-        startedAt: started.startedAt,
-        watch: { ...started, headSha: "merged", wakes: 1 },
-        wake: {
-          messageId: wakeMessageId,
-          text: "Update",
-          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "#7 merged" },
-        },
-      });
-      const before = yield* orchestrator.getThreadProjection(threadId);
-      const activeRun = before.runs.find((run) => run.status === "starting");
-      const wakeRun = before.runs.find((run) => run.userMessageId === wakeMessageId);
-      assert.isDefined(activeRun);
-      assert.isDefined(wakeRun);
-      assert.equal(wakeRun.status, "queued");
-      assert.notEqual(wakeRun.queueHeld, true);
-      return { threadId, activeRun, wakeRun };
-    });
-
   // regression: #21155 watching a pull request again repeated news the thread already got
   it.effect("a watch that ends on the comment limit keeps what its last pass saw", () =>
     Effect.gen(function* () {
@@ -3714,60 +3717,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
     }),
   );
-
-  const createWatchedThread = Effect.fnUntraced(function* (name: string, reopened = false) {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const threadId = ThreadId.make(`pr-wake-${name}`);
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      createdBy: "user",
-      creationSource: "web",
-      commandId: CommandId.make(`${threadId}-create`),
-      threadId,
-      projectId: ProjectId.make(`${threadId}-project`),
-      title: "Watch wake",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: process.cwd(),
-    });
-    const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
-    yield* orchestrator.dispatch({
-      type: "thread.pull-request.watch",
-      commandId: CommandId.make(`${threadId}-watch`),
-      threadId,
-      ...key,
-      watching: true,
-      link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
-    });
-    let watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
-    assert.isDefined(watch);
-    const snapshotSyncedAt = reopened
-      ? DateTime.formatIso(yield* DateTime.now)
-      : "2026-10-02T12:00:00.000Z";
-    if (reopened) {
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request-watch.sync",
-        commandId: CommandId.make(`${threadId}-end-watch`),
-        threadId,
-        ...key,
-        startedAt: watch.startedAt,
-        watch: null,
-      });
-      yield* TestClock.adjust("1 millis");
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request.watch",
-        commandId: CommandId.make(`${threadId}-rewatch`),
-        threadId,
-        ...key,
-        watching: true,
-      });
-      watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
-      assert.isDefined(watch);
-    }
-    return { threadId, key, watch, snapshotSyncedAt };
-  });
 
   it.effect.each([
     ["completed", "shell", false],
@@ -5496,6 +5445,7 @@ const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
     Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+      ...unusedHomeFolders,
       scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
       settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
       ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
@@ -6217,6 +6167,8 @@ const layerLimitSwitchTest = (accounts: ReturnType<typeof limitSwitchAccounts>) 
     EffectOutbox.layer,
     ThreadCommandExecutor.layer,
   ).pipe(
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(layerProjectServiceTest),
     Layer.provide(McpSessionRegistryTestkit.layer),
     Layer.provide(McpProviderSessions.layer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -6230,8 +6182,6 @@ const layerLimitSwitchTest = (accounts: ReturnType<typeof limitSwitchAccounts>) 
       }),
     ),
     Layer.provide(layerTestProviderInstanceRegistry),
-    Layer.provide(layerGitWorkflowTest),
-    Layer.provide(layerProjectServiceTest),
     Layer.provide(layerPlatformTest),
   );
 

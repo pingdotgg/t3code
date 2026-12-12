@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - the piped stdio is real unix sockets, the kind the launcher helper hands the server.
 import * as NodeEvents from "node:events";
 import * as NodeNet from "node:net";
 

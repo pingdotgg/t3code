@@ -545,11 +545,10 @@ const program = Effect.gen(function* () {
               until: (current) => current === "active",
               schedule: Schedule.spaced("1 second").pipe(Schedule.upTo({ duration: "3 minutes" })),
             }),
-            Effect.flatMap((current) =>
-              Clock.currentTimeMillis.pipe(
-                Effect.map((now) => ({ current, seconds: seconds(reportedAt, now) })),
-              ),
-            ),
+            Effect.zipWith(Clock.currentTimeMillis, (current, now) => ({
+              current,
+              seconds: seconds(reportedAt, now),
+            })),
           ),
         { concurrency: "unbounded" },
       );

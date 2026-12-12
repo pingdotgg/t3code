@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off - the manager calls a remote T3 server over private HTTP.
+// oxlint-disable effecttsgo/global-fetch -- the manager calls a remote T3 server over private HTTP.
 import {
   CommandId,
   defaultInstanceIdForDriver,

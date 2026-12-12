@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - this fixture exercises the SDK's real HTTP serialization.
+// oxlint-disable effecttsgo/node-builtin-import -- this fixture exercises the SDK's real HTTP serialization.
 import * as NodeHttp from "node:http";
 import { ProvisionOperation, provisionSandboxId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

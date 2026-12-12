@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import { MessageId, type OrchestrationV2ThreadProjection, RunId } from "@t3tools/contracts";
 
-import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";
+import { normalizeAnswerKeys } from "../../normalizeAnswerKeys.ts";
+import { queueEntry } from "./handlers.ts";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
   const runId = RunId.make("run-1");

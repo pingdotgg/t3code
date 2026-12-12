@@ -4,7 +4,7 @@
  * resume onto a new Mac, an out-of-band destroy and dispose, then checks nothing is left behind.
  * Usage: node apps/server/scripts/mac-chat-e2e.ts --origin <url> --pairing-token-file <file> --manager-state <dir> --manager-log <file> --repo <owner/name> --report <file>
  */
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off cryptoRandomUUID:off globalConsole:off globalTimers:off - an operator lever that drives a live manager and Namespace, reporting as it goes.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-console, effecttsgo/global-timers -- an operator lever that drives a live manager and Namespace, reporting as it goes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

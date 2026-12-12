@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the guard exists for a real Node stream.
+// oxlint-disable effecttsgo/node-builtin-import -- the guard exists for a real Node stream.
 import * as NodeStream from "node:stream";
 
 import { describe, expect, it } from "vite-plus/test";

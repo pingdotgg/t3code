@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the command runs in a real local shell.
+// oxlint-disable effecttsgo/node-builtin-import -- the command runs in a real local shell.
 import * as NodeChildProcess from "node:child_process";
 
 import { expect, it } from "@effect/vitest";

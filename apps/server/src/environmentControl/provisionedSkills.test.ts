@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - this test writes a private control config and skill bundles.
+// oxlint-disable effecttsgo/node-builtin-import -- this test writes a private control config and skill bundles.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

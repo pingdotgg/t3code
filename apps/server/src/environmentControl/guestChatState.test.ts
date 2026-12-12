@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - these tests drive disposable Python, Git, SQLite and HTTP processes.
+// oxlint-disable effecttsgo/node-builtin-import -- these tests drive disposable Python, Git, SQLite and HTTP processes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -137,10 +137,18 @@ const setup = (
               contextTransfers: [],
               runtimeRequests: [
                 { id: approvalId, kind: "command", status: "pending" },
-                { id: questionId, kind: "user_input", status: "pending" },
+                {
+                  id: questionId,
+                  kind: "user_input",
+                  status: "pending",
+                  responseCapability: { type: "live" },
+                  providerTurnId: null,
+                },
                 { id: toolCallId, kind: "dynamic_tool_call", status: "pending" },
               ],
-              turnItems: [],
+              turnItems: [
+                { type: "user_input_request", requestId: questionId, questions: [{ id: "0" }] },
+              ],
             } as never),
           sendToThread: () =>
             Effect.succeed({
@@ -249,7 +257,7 @@ it.effect("leaves models the user hid out of the capabilities Home reads", () =>
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("approves a pending request with a decision", () => {
+it.effect("answers questions and approves pending requests as the Home agent", () => {
   const { layer, dispatched } = setup();
   return Effect.gen(function* () {
     const fleet = yield* FleetService.FleetService;
@@ -265,8 +273,30 @@ it.effect("approves a pending request with a decision", () => {
         input: { threadId, requestId: approvalId, decision: "accept" },
       },
     });
+    yield* fleet.execute({
+      actor,
+      request: {
+        op: "requests.respond",
+        input: { threadId, requestId: questionId, answers: { '"0"': "Yes" } },
+      },
+    });
     expect(dispatched).toMatchObject([
-      { type: "runtime-request.respond", threadId, requestId: approvalId, decision: "accept" },
+      {
+        type: "runtime-request.respond",
+        threadId,
+        requestId: approvalId,
+        decision: "accept",
+        createdBy: "agent",
+        creationSource: "mcp",
+      },
+      {
+        type: "runtime-request.respond",
+        threadId,
+        requestId: questionId,
+        answers: { "0": "Yes" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      },
     ]);
   }).pipe(Effect.provide(layer));
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDateInEffect:off - lease fixtures use fixed timestamps.
+// oxlint-disable effecttsgo/global-date-in-effect -- lease fixtures use fixed timestamps.
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,

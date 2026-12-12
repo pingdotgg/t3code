@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - downloads land in real files, as Modal's do.
+// oxlint-disable effecttsgo/node-builtin-import -- downloads land in real files, as Modal's do.
 /**
  * An in-memory stand-in for the sandbox platform port WorktreeForks uses. Sandboxes are ids with tags;
  * execs answer from scripted rules, so tests can hold a step open or fail it. A launched command

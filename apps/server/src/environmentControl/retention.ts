@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - provider SDK boundaries use the wall clock for relative timeouts.
+// oxlint-disable effecttsgo/global-date -- provider SDK boundaries use the wall clock for relative timeouts.
 import * as Schema from "effect/Schema";
 
 /** E2B accepts relative whole seconds; leave room for transport before checking its actual deadline. */

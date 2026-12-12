@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - shipments, logs and outputs are files on this host.
+// oxlint-disable effecttsgo/node-builtin-import -- shipments, logs and outputs are files on this host.
 /**
  * WorktreeForks - runs agents' heavy commands in throwaway Modal copies of their worktree, on a
  * self-hosted server with its own Modal token in worktree-forks.json. A failure before the command's

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the probe must be one raw libuv threadpool request.
+// oxlint-disable effecttsgo/node-builtin-import -- the probe must be one raw libuv threadpool request.
 import * as NodeFS from "node:fs";
 
 import * as Clock from "effect/Clock";

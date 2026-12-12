@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalConsoleInEffect:off globalDate:off globalDateInEffect:off globalErrorInEffectFailure:off globalTimers:off - an operator CLI that drives git, tar and the local filesystem directly and reports to the terminal.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-console-in-effect, effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/global-error-in-effect-failure, effecttsgo/global-timers -- an operator CLI that drives git, tar and the local filesystem directly and reports to the terminal.
 /**
  * Moves a chat between this Mac and a cloud box with its agent's memory: the checkout exactly as it
  * is on disk and the agent's native Claude session, so it continues the same conversation.

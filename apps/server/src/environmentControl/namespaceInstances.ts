@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - spawnNsc owns the nsc subprocess, its private stdin and token file.
+// oxlint-disable effecttsgo/node-builtin-import -- spawnNsc owns the nsc subprocess, its private stdin and token file.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -280,8 +280,8 @@ const shellQuote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 
 const isGone = (wire: WireInstance) =>
   wire.destroyedAt !== undefined ||
-  wire.status === InstanceMetadata_Status.DESTROYED ||
-  wire.status === InstanceMetadata_Status.DESTROYING;
+  wire.status === Number(InstanceMetadata_Status.DESTROYED) ||
+  wire.status === Number(InstanceMetadata_Status.DESTROYING);
 
 function toIncarnation(wire: WireInstance): MacIncarnation {
   if (!wire.deadline) throw new Error(`Namespace instance ${wire.instanceId} has no deadline`);

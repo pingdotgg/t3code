@@ -1,5 +1,6 @@
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -1360,7 +1361,8 @@ function makeLocalCommandHarness(input: {
               return [];
             }),
         }),
-        IdAllocator.layer,
+        BackgroundCompactionService.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
           allocate: () => Effect.succeed(run.ordinal * 100 - 1),
         }),
@@ -1569,9 +1571,6 @@ effectIt.effect("recreates a kept branch's worktree when local branch names pass
     expect(yield* git(worktreePath, ["rev-parse", "HEAD"])).toBe(threadTip);
   }).pipe(Effect.scoped, Effect.provide(layerRealGit)),
 );
-const removed = { status: "cancelled", checkpoint: null };
-// A queued message whose prompt now belongs to the run at `ordinal`.
-const steeredInto = (ordinal: number) => ({ ...removed, steeredInto: `run-${ordinal}` });
 
 effectIt.effect("does not terminalize a provider-session open interruption", () =>
   Effect.gen(function* () {

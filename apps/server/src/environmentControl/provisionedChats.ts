@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - read times are ISO timestamps at the server boundary.
+// oxlint-disable effecttsgo/global-date -- read times are ISO timestamps at the server boundary.
 /**
  * The host's last read of each cloud box's chat: the lease owner's thread and its project, taken
  * from the box's own shell. A client lists the chat from it without reaching the box, so a paused

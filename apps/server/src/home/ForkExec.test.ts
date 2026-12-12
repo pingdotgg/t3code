@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a real Unix socket client exercises the server.
+// oxlint-disable effecttsgo/node-builtin-import -- a real Unix socket client exercises the server.
 import { noPeerLinksLayer } from "./HomeTestkit.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -190,7 +190,7 @@ it.effect("runs a command from a box process as a one-job fork for the box's own
     expect(
       NodeChildProcess.execFileSync(
         "/bin/sh",
-        ["-c", `${job!.command.replace("bun run check:types", 'printf %s "$NODE_OPTIONS"')}`],
+        ["-c", job!.command.replace("bun run check:types", 'printf %s "$NODE_OPTIONS"')],
         { env: {} },
       ).toString(),
     ).toBe("--max-old-space-size=8192 'x'");

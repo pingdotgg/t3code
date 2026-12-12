@@ -607,7 +607,7 @@ export const make = Effect.gen(function* () {
                         "github.retry_at": paused.retryAt,
                       }),
                 ),
-                Effect.flatMap((lease) =>
+                Effect.zipWith(
                   // One deadline covers the headers and the body: a host that answers headers and
                   // then stalls must not hold a shared slot for undici's own five-minute body timeout.
                   send(
@@ -627,8 +627,8 @@ export const make = Effect.gen(function* () {
                           }),
                         ),
                     }),
-                    Effect.map((answer) => ({ lease, answer })),
                   ),
+                  (lease, answer) => ({ lease, answer }),
                 ),
               ),
             );

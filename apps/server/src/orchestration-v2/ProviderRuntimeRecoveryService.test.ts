@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -63,7 +64,7 @@ it.effect("keeps a turn start dispatched while startup recovery is still running
           getRuntimeRecoveryProjection: () => dispatchDuringRecovery.pipe(Effect.as(projection)),
         }),
         Layer.mock(EventSink.EventSinkV2)({}),
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
       ),
     ),
@@ -138,7 +139,7 @@ it.effect(
               } as never);
             },
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
             runRecoveryOnce: Effect.succeed(false),
           }),
@@ -413,7 +414,7 @@ it.effect.each([
             return Effect.succeed([]);
           },
         }),
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
           runRecoveryOnce: Effect.succeed(false),
         }),

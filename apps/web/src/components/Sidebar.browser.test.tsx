@@ -602,7 +602,9 @@ describe("sidebar settle sweep", () => {
       new Map([
         [
           activeProject.environmentId,
-          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+          {
+            environment: { capabilities: { threadSettlement: true } },
+          } as unknown as EnvironmentServerConfig,
         ],
       ]),
     );
@@ -1336,9 +1338,25 @@ describe("sidebar automations shelf", () => {
       settledAt: "2026-01-01T00:00:00.000Z",
     });
     const routeRef = { environmentId: activeProject.environmentId, threadId: ordinary.id };
+    for (const key of ["t3code:sidebar:automations-expanded", "t3code:sidebar:settled-expanded"]) {
+      const previous = localStorage.getItem(key);
+      stack.defer(() =>
+        previous === null ? localStorage.removeItem(key) : localStorage.setItem(key, previous),
+      );
+      localStorage.removeItem(key);
+    }
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            environment: { capabilities: { threadSettlement: true } },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
     stack.defer(() => {
-      localStorage.removeItem("t3code:sidebar:automations-expanded");
-      localStorage.removeItem("t3code:sidebar:settled-expanded");
+      vi.mocked(useServerConfigs).mockReset();
     });
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Btrfs and cp run without a ChildProcessSpawner, which worktree removal's callers do not provide.
+// oxlint-disable effecttsgo/node-builtin-import -- Btrfs and cp run without a ChildProcessSpawner, which worktree removal's callers do not provide.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 

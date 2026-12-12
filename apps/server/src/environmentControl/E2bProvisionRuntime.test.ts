@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - uploads are exercised against a real local HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- uploads are exercised against a real local HTTP server.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

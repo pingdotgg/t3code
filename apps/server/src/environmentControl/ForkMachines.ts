@@ -1,6 +1,6 @@
-// @effect-diagnostics globalTimers:off - the E2B adapter waits between retries inside Promise SDK calls.
-// @effect-diagnostics globalFetch:off - E2B's disk capture is an API call its SDK does not expose yet.
-// @effect-diagnostics nodeBuiltinImport:off - a Modal copy's outputs pass through a scratch file on the host.
+// oxlint-disable effecttsgo/global-timers -- the E2B adapter waits between retries inside Promise SDK calls.
+// oxlint-disable effecttsgo/global-fetch -- E2B's disk capture is an API call its SDK does not expose yet.
+// oxlint-disable effecttsgo/node-builtin-import -- a Modal copy's outputs pass through a scratch file on the host.
 /**
  * ForkMachines - the cloud provider side of t3_fork_run: copies of a chat's machine.
  * WorkerForks decides what runs where; this port does each step on the provider. `layer` copies a

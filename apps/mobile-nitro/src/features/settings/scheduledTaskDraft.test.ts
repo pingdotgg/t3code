@@ -77,6 +77,7 @@ describe("scheduledTaskDraft", () => {
       projectId: projectA,
       threadId: thread1,
       threadMode: "continue",
+      target: "local",
       workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
       modelSelection: selection,
       runtimeMode: "full-access",

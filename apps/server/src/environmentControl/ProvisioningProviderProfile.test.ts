@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - account fixtures use isolated temporary homes.
+// oxlint-disable effecttsgo/node-builtin-import -- account fixtures use isolated temporary homes.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

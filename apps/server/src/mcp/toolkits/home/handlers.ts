@@ -65,6 +65,7 @@ export const layer = McpToolAccess.toLayer(HomeToolkit, {
         const invoke = yield* decodeInvoke(input).pipe(
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- the decode error includes the caller's private tool arguments
               new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message: "This is not a Home call this version can run.",

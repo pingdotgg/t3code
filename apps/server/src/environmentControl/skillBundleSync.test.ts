@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - this test builds real tarballs and skill bundles in a temporary directory.
+// oxlint-disable effecttsgo/node-builtin-import -- this test builds real tarballs and skill bundles in a temporary directory.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

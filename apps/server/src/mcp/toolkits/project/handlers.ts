@@ -241,6 +241,7 @@ const watchLaunched = (homeThreadId: ThreadId, environmentId: EnvironmentId, thr
         HomeService.addWatch(current, { environmentId, threadId, reason: "launched" }),
       ),
     ),
+    Effect.tapError((cause) => Effect.logWarning("Home could not save the launch watch", cause)),
     Effect.mapError(
       () =>
         new OrchestratorMcpFailure({

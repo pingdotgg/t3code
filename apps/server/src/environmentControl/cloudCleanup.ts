@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - cleanup times are ISO timestamps at the server boundary.
+// oxlint-disable effecttsgo/global-date -- cleanup times are ISO timestamps at the server boundary.
 /**
  * When a paused cloud machine is removed, and the sweep that removes it. Only a Namespace Devbox
  * costs money while paused, so only a lease with a `namespaceResource` is ever planned.

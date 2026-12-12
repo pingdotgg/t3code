@@ -142,6 +142,7 @@ const decodeBearerCache = Schema.decodeUnknownEffect(BearerCache);
 const encodeBearerCache = Schema.encodeEffect(BearerCache);
 
 class SmokeFailure extends Schema.TaggedError<SmokeFailure>()("SmokeFailure", {
+  cause: Schema.optional(Schema.Defect()),
   message: Schema.String,
 }) {}
 /** Not a SmokeFailure: a timeout nobody recorded must still fail the run as `harness`. */
@@ -382,7 +383,8 @@ const smoke = Effect.fn("smokeCloudChat")(function* (options: Options) {
       Effect.flatMap((output) =>
         decode(output).pipe(
           Effect.mapError(
-            () => new SmokeFailure({ message: `gh api ${endpoint}: ${output.slice(0, 300)}` }),
+            (cause) =>
+              new SmokeFailure({ cause, message: `gh api ${endpoint}: ${output.slice(0, 300)}` }),
           ),
         ),
       ),
