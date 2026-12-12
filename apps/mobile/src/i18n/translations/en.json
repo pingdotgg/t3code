@@ -13902,6 +13902,7 @@
     },
     "% used by now"
   ],
+  "b149fb469599d6d0": "Clear selection",
   "675ace56292fd9f2": "Filter by project",
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]

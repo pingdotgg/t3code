@@ -32,7 +32,7 @@ import { pendingReviewCommentsAtom, relocateReviewComments } from "../../state/r
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
@@ -512,25 +512,38 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             {selectionTitle}
           </Text>
           {rangeTarget ? (
-            <Button
-              label={m(msg({ context: "verb, submit button" })`Comment`)}
-              icon="text.bubble"
-              tone="primary"
-              compact
-              onPress={openComment}
-            />
+            <View>
+              <Button
+                label={m(msg({ context: "verb, submit button" })`Comment`)}
+                icon="text.bubble"
+                tone="primary"
+                compact
+                onPress={openComment}
+              />
+              <MenuOverlay
+                items={[]}
+                onSelect={NOOP_SELECT}
+                onPress={openComment}
+                accessibilityTitle={m(msg({ context: "verb, submit button" })`Comment`)}
+              />
+            </View>
           ) : null}
-          <Pressable
-            onPress={clearSelection}
-            layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
-          >
+          <View layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
             <Icon name="xmark" size={15} color={theme.secondary} />
-          </Pressable>
+            <MenuOverlay
+              items={[]}
+              onSelect={NOOP_SELECT}
+              onPress={clearSelection}
+              accessibilityTitle={m(msg("Clear selection"))}
+            />
+          </View>
         </View>
       )}
     </View>
   );
 }
+
+const NOOP_SELECT = () => {};
 
 function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(set);

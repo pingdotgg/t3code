@@ -13971,6 +13971,7 @@
     },
     " % använt vid det här laget"
   ],
+  "b149fb469599d6d0": "Rensa markering",
   "675ace56292fd9f2": "Filtrera efter projekt",
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]

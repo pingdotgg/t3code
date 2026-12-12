@@ -14170,6 +14170,7 @@
     },
     " % utilisé à ce stade"
   ],
+  "b149fb469599d6d0": "Effacer la sélection",
   "675ace56292fd9f2": "Filtrer par projet",
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]

@@ -14163,6 +14163,7 @@
     },
     " % sollten jetzt verbraucht sein"
   ],
+  "b149fb469599d6d0": "Auswahl aufheben",
   "675ace56292fd9f2": "Nach Projekt filtern",
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
