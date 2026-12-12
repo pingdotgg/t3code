@@ -716,7 +716,8 @@ export class GhosttyTerminalCore {
 
   encodePaste(data: string): string {
     this.ensureActive();
-    const input = encoder.encode(data);
+    // Collapse CRLF to LF: Ghostty turns LF into CR unbracketed and passes CRLF through bracketed.
+    const input = encoder.encode(data.replaceAll("\r\n", "\n"));
     if (input.length === 0) return "";
     const inputPointer = this.runtime.alloc(input.length);
     this.runtime.bytes(inputPointer, input.length).set(input);
