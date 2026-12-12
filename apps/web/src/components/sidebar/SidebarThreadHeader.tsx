@@ -12,6 +12,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { textDirection } from "~/textDirection";
 
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
@@ -64,6 +65,7 @@ export function SidebarThreadHeader({
           ref={searchInputRef}
           nativeInput
           type="search"
+          dir={textDirection(searchQuery) ?? "auto"}
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
           onKeyDown={onSearchKeyDown}
