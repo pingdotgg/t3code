@@ -21,6 +21,7 @@ import {
   type CloudSpeechModelId,
   type CloudSpeechProvider,
   type EnvironmentId,
+  type SpeechCustomWords,
   type SettingsSecretValue,
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
@@ -207,6 +208,7 @@ export function runSpeech<A, E>(
 function makeEnvironmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
+  readSharedWords: () => SpeechCustomWords,
   cloud?: CloudVoiceDestination,
 ) {
   const provider = cloud?.provider;
@@ -243,28 +245,21 @@ function makeEnvironmentTranscriber(
         : "auto";
     },
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
-    upload: async (pcm, signal) =>
-      (
+    upload: async (pcm, signal) => {
+      const options = {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechCustomWords: readSharedWords(),
+      };
+      return (
         await runSpeech(
           provider
-            ? transcribeCloudPcm(
-                prepared,
-                provider,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-                model,
-              )
-            : transcribeEnvironmentPcm(
-                prepared,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-              ),
+            ? transcribeCloudPcm(prepared, provider, pcm, options, canSend, model)
+            : transcribeEnvironmentPcm(prepared, pcm, options, canSend),
           signal,
           canSend,
         )
-      ).text,
+      ).text;
+    },
   });
 }
 
@@ -284,6 +279,9 @@ export const voiceRouteAtom = Atom.make((get) => {
       makeEnvironmentTranscriber(
         connection,
         () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+        () =>
+          registry.get(environmentPresentations.presentationAtom(grant.destination.environmentId))
+            ?.serverConfig?.settings.speechProjectCustomWords ?? [],
         cloud,
       ),
   };

@@ -1,10 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
+const sharedDictionary = vi.hoisted(() => [{ term: "Northstar", aliases: ["purple giraffe"] }]);
 const mocks = vi.hoisted(() => ({
   read: vi.fn<() => Promise<string | null>>(async () => null),
   write: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock("../../state/presentation", () => ({
           environment: {
             capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
           },
+          settings: { speechProjectCustomWords: sharedDictionary },
         },
       });
     }),
@@ -227,6 +230,51 @@ it("keeps local as the default and never reuses consent for an offline or resele
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
     unmount();
+    appAtomRegistry.reset();
+  }
+});
+
+it("sends the environment's shared dictionary with environment and cloud dictation", async () => {
+  const unmount = appAtomRegistry.mount(voiceRouteAtom);
+  const options = { signal: new AbortController().signal };
+  const uploadedWords = () => {
+    const body = mocks.fetch.mock.lastCall![1]!.body as Uint8Array;
+    return decodeSpeechPcmRequest(new Uint8Array(body)).options.speechCustomWords;
+  };
+  try {
+    const host = EnvironmentId.make("my-server");
+    chooseVoiceDestination(host);
+    mocks.fetch
+      .mockResolvedValueOnce(
+        Response.json({
+          supported: true,
+          state: "ready",
+          modelId: "fixture",
+          model: "Fixture",
+          size: 1,
+          supportsStreaming: false,
+          supportsTranslation: false,
+          acceleration: "cpu",
+          modelUnloadTimeout: "never",
+          gpuDevices: [],
+          benchmarkTier: "cpu",
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ text: "Northstar" }));
+    const local = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    await local.transcribe("file:///voice.m4a", options);
+    expect(uploadedWords()).toEqual(sharedDictionary);
+
+    chooseVoiceDestination(host, "openai");
+    mocks.fetch
+      .mockResolvedValueOnce(Response.json({ openai: true, xai: true }))
+      .mockResolvedValueOnce(Response.json({ text: "Northstar" }));
+    const cloud = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    await cloud.transcribe("file:///voice.m4a", options);
+    expect(uploadedWords()).toEqual(sharedDictionary);
+  } finally {
+    unmount();
+    mocks.fetch.mockReset();
     appAtomRegistry.reset();
   }
 });
