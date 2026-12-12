@@ -175,10 +175,13 @@ export function appendReviewCommentToDraft(input: {
   readonly draft: UpgradedLegacyContext;
   readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
 }): boolean {
-  const threadKey = scopedThreadKey(input.environmentId, input.threadId);
+  const draftKey = activeComposerDraftKey({
+    environmentId: input.environmentId,
+    id: input.threadId,
+  });
   if (
     !insertComposerDraftContext(
-      threadKey,
+      draftKey,
       reidentifyComposerContext(input.draft.text, input.draft.records, uuidv4),
     )
   ) {
@@ -189,7 +192,7 @@ export function appendReviewCommentToDraft(input: {
     return false;
   }
   if (input.attachments && input.attachments.length > 0) {
-    const rejectedCount = appendComposerDraftAttachments(threadKey, input.attachments, {
+    const rejectedCount = appendComposerDraftAttachments(draftKey, input.attachments, {
       appendReference: true,
     });
     if (rejectedCount > 0) {
