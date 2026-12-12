@@ -1,6 +1,7 @@
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
+  type McpStartupFailure,
   type ProviderThreadId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -68,8 +69,7 @@ export function McpSignInAction({
         <>
           <McpSessionSignIn
             environmentId={environmentId}
-            threadId={threadId}
-            providerThreadId={providerThreadId}
+            target={{ threadId, providerThreadId }}
             server={server}
           />
           {canDismiss && settings != null && ownServer ? (
@@ -115,46 +115,50 @@ export function McpSignInAction({
 
 export function McpSessionSignIn({
   environmentId,
-  threadId,
-  providerThreadId,
+  target,
   server,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly providerThreadId: ProviderThreadId;
+  readonly target: McpStartupFailure["signIn"];
   readonly server: string;
 }) {
   const gt = useGT();
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
-  const input = { threadId, providerThreadId, server };
-  const { begin, dialog } = useMcpSignInDialog({
-    server,
-    start: async () => {
-      const result = await start({ environmentId, input });
-      return result._tag === "Failure"
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
-        : { ok: true, value: result.value.authorizationUrl };
-    },
-    complete: async (callbackUrl) => {
-      const result = await complete({ environmentId, input: { ...input, callbackUrl } });
-      return result._tag === "Failure"
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
-        : { ok: true, value: result.value };
-    },
-  });
+  const input = target && { ...target, server };
+  const { begin, dialog } = useMcpSignInDialog(
+    input
+      ? {
+          server,
+          start: async () => {
+            const result = await start({ environmentId, input });
+            return result._tag === "Failure"
+              ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
+              : { ok: true, value: result.value.authorizationUrl };
+          },
+          complete: async (callbackUrl) => {
+            const result = await complete({ environmentId, input: { ...input, callbackUrl } });
+            return result._tag === "Failure"
+              ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
+              : { ok: true, value: result.value };
+          },
+        }
+      : null,
+  );
   return (
     <>
-      <InlineButton
-        aria-label={gt`Sign in to ${{ server }}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          void begin();
-        }}
-        onKeyDown={stopRowToggle}
-      >
-        <T>Sign in</T>
-      </InlineButton>
+      {target ? (
+        <InlineButton
+          aria-label={gt`Sign in to ${{ server }}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            void begin();
+          }}
+          onKeyDown={stopRowToggle}
+        >
+          <T>Sign in</T>
+        </InlineButton>
+      ) : null}
       {dialog}
     </>
   );

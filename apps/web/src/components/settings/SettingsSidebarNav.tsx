@@ -39,7 +39,7 @@ import {
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, part, plural } from "gt-react";
 
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -461,10 +461,13 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
                   {mcpIssues.map(({ environmentId, label, failures }) => {
                     const count = new Set(failures.map((failure) => failure.name)).size;
-                    const message =
-                      count === 1
-                        ? gt`1 MCP server needs attention`
-                        : gt`${{ count }} MCP servers need attention`;
+                    const message = gt`${plural(
+                      { count },
+                      {
+                        one: part`${{ count }} MCP server needs attention`,
+                        other: part`${{ count }} MCP servers need attention`,
+                      },
+                    )}`;
                     return (
                       <SidebarMenu key={environmentId}>
                         <SidebarMenuItem>
