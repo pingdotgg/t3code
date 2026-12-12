@@ -1,0 +1,309 @@
+import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import {
+  antigravityWindowGroup,
+  displayLimitWindows,
+  type LimitAccount,
+  type LimitPool,
+  type LimitPoolMember,
+  type LimitPoolWindow,
+  paceOf,
+  paceRemainingPercent,
+  remainingPercent,
+  resetMillis,
+} from "./usageLimits.ts";
+
+const isScoped = (window: ServerProviderUsageWindow) =>
+  window.id.startsWith("seven_day_") ||
+  window.modelIds !== undefined ||
+  window.providerIds !== undefined;
+
+function isGeneral(account: LimitAccount, window: ServerProviderUsageWindow) {
+  if (account.driver === "claudeAgent") {
+    return window.id === "five_hour" || window.id === "seven_day";
+  }
+  if (account.driver === "codex" && window.id === "individual") {
+    return !account.limits.windows.some((w) => w.id === "primary" || w.id === "secondary");
+  }
+  return !isScoped(window);
+}
+
+function expired(window: ServerProviderUsageWindow, cutoff: number) {
+  const at = resetMillis(window);
+  return at !== null && at <= cutoff;
+}
+
+function access(account: LimitAccount, expected: ReadonlySet<string> | undefined, now: number) {
+  const cutoff = Math.max(now, Date.parse(account.limits.checkedAt));
+  const general = account.limits.windows.filter((w) => isGeneral(account, w));
+  const checks = general.length ? general : account.limits.windows;
+  const empty = checks.filter((w) => w.usedPercent >= 100 && !expired(w, cutoff));
+  const stale = checks.some((w) => expired(w, cutoff));
+  const incomplete =
+    expected !== undefined &&
+    !general.some((w) => w.kind === "monthly") &&
+    ((expected.has("session") && !general.some((w) => w.kind === "session")) ||
+      (expected.has("weekly") && !general.some((w) => w.kind === "weekly")));
+
+  // Some providers report independent model families. An empty family only affects its own models.
+  const independent =
+    account.driver === "antigravity" ||
+    account.driver === "cursor" ||
+    (account.driver === "opencode" && !general.length);
+  const family = (w: ServerProviderUsageWindow) =>
+    account.driver === "antigravity" ? antigravityWindowGroup(w).key : w.id;
+  const partial =
+    independent &&
+    empty.length > 0 &&
+    !(account.driver === "cursor" && empty.some((w) => w.id === "totalPercentUsed")) &&
+    checks.some((w) => !empty.some((e) => family(e) === family(w)));
+  const status = stale
+    ? "stale"
+    : partial
+      ? "partial"
+      : empty.length
+        ? "blocked"
+        : incomplete || (!general.length && !independent)
+          ? "unknown"
+          : "ready";
+  const blockedUntil = empty.length ? Math.max(...empty.map((w) => resetMillis(w) ?? Infinity)) : 0;
+  const readyAt =
+    stale || incomplete || status === "unknown" ? Infinity : partial ? 0 : blockedUntil;
+  return { cutoff, status, empty, readyAt, incomplete } as const;
+}
+
+function limitCell(member: LimitPoolMember, row: ReturnType<typeof access>, now: number) {
+  const { reported: window, account, weight } = member;
+  const at = resetMillis(window);
+  const stale = expired(window, row.cutoff);
+  const scoped = account.driver === "claudeAgent" && isScoped(window);
+  const blockers = row.empty.filter((empty) => {
+    if (scoped) return true;
+    if (window.kind !== "session" || empty.kind !== "weekly") return false;
+    if (account.driver === "antigravity") {
+      return antigravityWindowGroup(empty).key === antigravityWindowGroup(window).key;
+    }
+    return account.driver === "codex" || account.driver === "claudeAgent";
+  });
+  const unlock = blockers.length ? Math.max(...blockers.map((w) => resetMillis(w) ?? Infinity)) : 0;
+  const locked = !stale && unlock > 0 && window.usedPercent < 100;
+  const late =
+    at !== null &&
+    window.windowDurationMins !== undefined &&
+    at - now > window.windowDurationMins * 60_000;
+  const timeLeft = stale || late ? null : paceRemainingPercent(window, now);
+  const remaining = remainingPercent(window);
+  const low = window.usedPercent >= 90 && window.usedPercent < 100;
+  const overPace =
+    row.readyAt === 0 &&
+    !locked &&
+    timeLeft !== null &&
+    remaining > 0 &&
+    paceOf(window, now) === "ahead";
+  return {
+    window,
+    weight,
+    at,
+    stale,
+    late,
+    timeLeft,
+    remaining,
+    locked,
+    unlock,
+    low,
+    overPace,
+    uncertain:
+      (scoped || window.kind === "session") &&
+      (row.incomplete || row.status === "stale" || row.status === "unknown"),
+  };
+}
+
+export type LedgerCell = ReturnType<typeof limitCell>;
+
+interface Change {
+  readonly at: number;
+  readonly account: LimitAccount;
+  readonly unlocked: boolean;
+  readonly locked: boolean;
+  readonly before: number;
+  readonly after: number;
+  readonly gain: number;
+  readonly refilled: number;
+}
+
+// The two clocks can fire in either order. A refill under a lock changes the balance
+// but contributes nothing to the pool until access returns.
+function changes(account: LimitAccount, cell: LedgerCell): Change[] {
+  if (cell.stale) return [];
+  const { window, weight, at, unlock } = cell;
+  const fill = at !== null && window.usedPercent > 0 ? at : Infinity;
+  const result: Change[] = [];
+  if (Number.isFinite(fill)) {
+    result.push({
+      at: fill,
+      account,
+      unlocked: unlock === fill,
+      locked: unlock > fill,
+      before: cell.remaining,
+      after: 100,
+      gain: weight * (unlock > fill ? 0 : unlock === fill ? 100 : window.usedPercent),
+      refilled: weight * window.usedPercent,
+    });
+  }
+  if (unlock > 0 && Number.isFinite(unlock) && unlock !== fill) {
+    const left = fill < unlock ? 100 : 100 - window.usedPercent;
+    if (left > 0)
+      result.push({
+        at: unlock,
+        account,
+        unlocked: true,
+        locked: false,
+        before: Math.round(left),
+        after: Math.round(left),
+        gain: weight * left,
+        refilled: 0,
+      });
+  }
+  return result;
+}
+
+function ledgerRow(
+  account: LimitAccount,
+  index: number,
+  windows: readonly LimitPoolWindow[],
+  expected: ReadonlySet<string> | undefined,
+  now: number,
+) {
+  const availability = access(account, expected, now);
+  const cells = windows.map((w) => {
+    const member = w.columns[index];
+    return member?.window ? limitCell(member, availability, now) : null;
+  });
+  const remaining = cells.flatMap((cell) =>
+    cell && isGeneral(account, cell.window) ? [cell.remaining] : [],
+  );
+  return {
+    account,
+    cells,
+    ...availability,
+    ready: availability.readyAt === 0,
+    low: cells.some((cell) => cell && !cell.stale && cell.remaining <= 10),
+    headroom: Math.min(...remaining, 100),
+  };
+}
+
+export type LedgerRow = ReturnType<typeof ledgerRow>;
+
+export function filterLedgerRows(rows: readonly LedgerRow[], query: string, lowOnly: boolean) {
+  const search = query.trim().toLowerCase();
+  return rows.filter(({ account, low }) => {
+    if (lowOnly && !low) return false;
+    if (!search) return true;
+    return [
+      account.displayName,
+      account.email,
+      account.plan,
+      account.sourceLabel,
+      ...(account.readings ?? account.environments).map((env) => env.label),
+    ].some((word) => word?.toLowerCase().includes(search));
+  });
+}
+
+function ledgerColumn(window: LimitPoolWindow, index: number, rows: readonly LedgerRow[]) {
+  const queue: Change[] = [];
+  const scoped = isScoped(window.members[0]!.reported);
+  const readyTimes: number[] = [];
+  let current = 0;
+  let locked = 0;
+  let blocked = 0;
+  let capacity = 0;
+  let balance = 0;
+  for (const row of rows) {
+    const cell = row.cells[index];
+    if (!scoped) readyTimes.push(row.readyAt);
+    if (!cell || cell.stale) continue;
+    queue.push(...changes(row.account, cell));
+    if (cell.uncertain) continue;
+    current++;
+    if (scoped) {
+      const restored = cell.window.usedPercent >= 100 ? (cell.at ?? Infinity) : 0;
+      readyTimes.push(Math.max(row.readyAt, restored));
+    }
+    capacity += cell.weight;
+    const raw = (100 - cell.window.usedPercent) * cell.weight;
+    balance += raw;
+    if (cell.locked) locked += raw;
+    if (cell.locked || cell.window.usedPercent >= 100) blocked++;
+  }
+  const total = scoped ? window.members.length : rows.length;
+  const complete = current === total && current > 0;
+  const weighted = window.members.some((m) => m.weight !== window.members[0]?.weight);
+  const percent = (n: number) => (capacity ? Math.round(n / capacity) : null);
+  const spent = (left: number) => (capacity ? 100 - Math.round(left / capacity) : null);
+  const available = balance - locked;
+  let futureLeft = available;
+  let futureBalance = balance;
+  const steps = [];
+  const sorted = queue.sort((a, b) => a.at - b.at);
+  readyTimes.sort((a, b) => a - b);
+  let ready = 0;
+  for (let i = 0; i < sorted.length;) {
+    const at = sorted[i]!.at;
+    const start = i;
+    const before = percent(futureLeft);
+    while (sorted[i]?.at === at) {
+      futureLeft += sorted[i]!.gain;
+      futureBalance += sorted[i]!.refilled;
+      i++;
+    }
+    while (ready < readyTimes.length && readyTimes[ready]! <= at) ready++;
+    steps.push({
+      at,
+      changes: sorted.slice(start, i),
+      ready,
+      before: complete ? before : null,
+      after: complete ? percent(futureLeft) : null,
+      used: complete ? spent(futureBalance) : null,
+    });
+  }
+  return {
+    window,
+    index,
+    weighted,
+    current,
+    complete,
+    steps,
+    scoped,
+    blocked,
+    capacity,
+    equivalent: Math.round(available / (weighted ? 1 : window.members[0]!.weight)) / 100,
+    ready: readyTimes.filter((at) => at === 0).length,
+    total,
+    remaining: percent(available),
+    used: spent(balance),
+    locked: percent(locked),
+  };
+}
+
+export type LedgerColumn = ReturnType<typeof ledgerColumn>;
+
+export function usageLimitLedger(pool: LimitPool, now: number) {
+  const windows = displayLimitWindows(pool);
+  // Compare like plans only. A monthly-only plan need not have a session or weekly limit.
+  const byPlan = new Map<string | undefined, Set<string>>();
+  if (pool.driver === "codex" || pool.driver === "claudeAgent") {
+    for (const account of pool.accounts) {
+      const kinds = byPlan.get(account.plan) ?? new Set<string>();
+      for (const w of account.limits.windows) if (isGeneral(account, w)) kinds.add(w.kind);
+      byPlan.set(account.plan, kinds);
+    }
+  }
+  const rows = pool.accounts.map((account, index) =>
+    ledgerRow(account, index, windows, byPlan.get(account.plan), now),
+  );
+  const columns = windows.map((window, index) => ledgerColumn(window, index, rows));
+  const next = columns
+    .filter((column) => column.steps.length)
+    .sort((a, b) => a.steps[0]!.at - b.steps[0]!.at)[0];
+  rows.sort((a, b) => a.readyAt - b.readyAt);
+  return { rows, columns, next, ready: rows.filter((row) => row.ready).length };
+}

@@ -85,7 +85,8 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
-import { UsageLimitsSection } from "./UsageLimits";
+import { LimitDisplayControls } from "./UsageLimitLedger";
+import { UsageLimitsSection } from "./UsageLimitsPooled";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -208,6 +209,7 @@ export function UsagePage() {
   }));
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
+  const [limitDisplay, setLimitDisplay] = useState({ emails: false, clock: false });
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
@@ -267,6 +269,7 @@ export function UsagePage() {
   };
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
+    else if (limitDisplay.emails) setLimitDisplay({ ...limitDisplay, emails: false });
     updatePreferences({ metric: nextMetric });
   };
   const refreshLimits = (automatic = false) =>
@@ -392,13 +395,26 @@ export function UsagePage() {
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-      <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
-        <WorkspaceBreadcrumbItem>
+      {showingLimits && (
+        <h1 className="text-sm font-medium @xl/usage-header:hidden">
+          <T>Usage</T>
+        </h1>
+      )}
+      <WorkspaceBreadcrumb
+        ariaLabel={gt`Usage breadcrumb`}
+        className={cn(
+          "min-w-0",
+          showingLimits && "@max-xl/usage-header:col-span-2 @max-xl/usage-header:row-start-2",
+        )}
+      >
+        <WorkspaceBreadcrumbItem className={cn(showingLimits && "@max-xl/usage-header:hidden")}>
           <h1>
             <T>Usage</T>
           </h1>
         </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
+        <WorkspaceBreadcrumbSeparator
+          className={cn(showingLimits && "@max-xl/usage-header:hidden")}
+        />
         <WorkspaceBreadcrumbItem className="min-w-10 shrink">
           <UsageEnvironmentFilter
             environments={environments}
@@ -427,6 +443,9 @@ export function UsagePage() {
         </span>
       ) : null}
       <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
+        {showingLimits && (
+          <LimitDisplayControls display={limitDisplay} onChange={setLimitDisplay} />
+        )}
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
         {showingLimits ? null : (
@@ -473,6 +492,9 @@ export function UsagePage() {
         </Button>
       </div>
       <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
+        {showingLimits && (
+          <LimitDisplayControls compact display={limitDisplay} onChange={setLimitDisplay} />
+        )}
         {showingLimits ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger
@@ -541,7 +563,10 @@ export function UsagePage() {
         </header>
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
-          <WorkspacePageContainer width="wide">
+          <WorkspacePageContainer
+            width="wide"
+            className={showingLimits ? "max-w-none pt-5 pb-6 sm:px-5" : undefined}
+          >
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : selectedEnvironments.length === 0 ? (
@@ -556,6 +581,7 @@ export function UsagePage() {
               </p>
             ) : showingLimits ? (
               <UsageLimitsSection
+                display={limitDisplay}
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}

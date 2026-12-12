@@ -307,6 +307,13 @@ function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnaps
   return endpoint && !local ? endpoint : `${environmentId}:${source.id}`;
 }
 
+export interface LimitReading {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly checkedAt: string;
+  readonly windows: readonly ServerProviderUsageWindow[];
+}
+
 export interface LimitAccount {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
@@ -319,6 +326,8 @@ export interface LimitAccount {
     readonly label: string;
   }>;
   readonly sourceLabel: string | null;
+  /** Other machines can report the same allowance. Only the newest reading contributes to limits. */
+  readonly readings?: readonly LimitReading[];
   readonly redeem: {
     readonly environmentId: EnvironmentId;
     readonly input: ProviderConsumeResetCreditInput;
@@ -357,10 +366,25 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
+  const readings = new Map<string, Map<EnvironmentId, LimitReading>>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
-  const merge = (key: string, next: LimitAccount) => {
+  const merge = (key: string, next: LimitAccount, environmentId: EnvironmentId) => {
+    if (presentations.size > 1) {
+      const machines = readings.get(key) ?? new Map<EnvironmentId, LimitReading>();
+      const last = machines.get(environmentId);
+      const { checkedAt, windows } = next.limits;
+      if (!last || Date.parse(checkedAt) > Date.parse(last.checkedAt)) {
+        machines.set(environmentId, {
+          environmentId,
+          label: presentations.get(environmentId)!.entry.target.label,
+          checkedAt,
+          windows,
+        });
+      }
+      readings.set(key, machines);
+    }
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -433,18 +457,22 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(nativeRowKey(resolveKey, environmentId, provider), {
-        key: `${environmentId}:${provider.instanceId}`,
-        driver: provider.driver,
-        displayName: provider.displayName?.trim() || null,
-        email: provider.auth.email,
-        plan: provider.auth.label,
-        accentColor: provider.accentColor,
-        environments: [{ environmentId, label }],
-        sourceLabel: null,
-        redeem: { environmentId, input: { instanceId: provider.instanceId } },
-        limits: provider.usageLimits,
-      });
+      merge(
+        nativeRowKey(resolveKey, environmentId, provider),
+        {
+          key: `${environmentId}:${provider.instanceId}`,
+          driver: provider.driver,
+          displayName: provider.displayName?.trim() || null,
+          email: provider.auth.email,
+          plan: provider.auth.label,
+          accentColor: provider.accentColor,
+          environments: [{ environmentId, label }],
+          sourceLabel: null,
+          redeem: { environmentId, input: { instanceId: provider.instanceId } },
+          limits: provider.usageLimits,
+        },
+        environmentId,
+      );
     }
   }
   const labelEnvironment = presentations.size > 1;
@@ -459,29 +487,47 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-        merge(hubRowKey(resolveKey, environmentId, source, account), {
-          key,
-          driver: account.driver,
-          displayName: account.email ? null : hubAccountName(account),
-          email: account.email,
-          plan: account.plan,
-          accentColor: undefined,
-          environments: [],
-          sourceLabel,
-          redeem: account.usageLimits.resetCredits?.nextCreditId
-            ? {
-                environmentId,
-                input: {
-                  sourceId: source.id,
-                  accountId: account.id,
-                  creditId: account.usageLimits.resetCredits.nextCreditId,
-                },
-              }
-            : null,
-          limits: account.usageLimits,
-        });
+        merge(
+          hubRowKey(resolveKey, environmentId, source, account),
+          {
+            key,
+            driver: account.driver,
+            displayName: account.email ? null : hubAccountName(account),
+            email: account.email,
+            plan: account.plan,
+            accentColor: undefined,
+            environments: [],
+            sourceLabel,
+            redeem: account.usageLimits.resetCredits?.nextCreditId
+              ? {
+                  environmentId,
+                  input: {
+                    sourceId: source.id,
+                    accountId: account.id,
+                    creditId: account.usageLimits.resetCredits.nextCreditId,
+                  },
+                }
+              : null,
+            limits: account.usageLimits,
+          },
+          environmentId,
+        );
       }
     }
+  }
+  for (const [key, machines] of readings) {
+    if (machines.size < 2) continue;
+    const account = accounts.get(key)!;
+    accounts.set(key, {
+      ...account,
+      // The merge keeps its first reading on a tie, even if a hub later updates another machine.
+      readings: [...machines.values()].sort(
+        (a, b) =>
+          Date.parse(b.checkedAt) - Date.parse(a.checkedAt) ||
+          Number(b.windows === account.limits.windows) -
+            Number(a.windows === account.limits.windows),
+      ),
+    });
   }
   return [...accounts.values()];
 }
@@ -523,6 +569,8 @@ export function unshownFailedHubAccounts(
 
 export interface LimitPoolMember {
   readonly account: LimitAccount;
+  readonly reported: ServerProviderUsageWindow;
+  readonly weight: number;
   readonly window: ServerProviderUsageWindow;
   readonly refillPercent: number;
 }
@@ -589,7 +637,7 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   other: 3,
 };
 
-function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
+export function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
   readonly rank: number;
   readonly key: string;
 } {
@@ -726,7 +774,8 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
               : account.driver === "codex" && window.kind === "weekly"),
         )
       : undefined;
-  if (!spentWeekly) return { account, window: reported, refillPercent: reported.usedPercent };
+  if (!spentWeekly)
+    return { account, reported, window: reported, refillPercent: reported.usedPercent };
 
   const weeklyReset = resetMillis(spentWeekly);
   const sessionReset = resetMillis(reported);
@@ -753,6 +802,7 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
   }
   return {
     account,
+    reported,
     // Suppression is not session spending, so it has no session pace clock.
     window: { ...reported, usedPercent: 100, resetsAt, windowDurationMins: undefined },
     refillPercent,
@@ -772,7 +822,7 @@ function compensatedSum(values: readonly number[]): number {
 }
 
 function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
-  const byKey = new Map<string, LimitPoolMember[]>();
+  const byKey = new Map<string, ReturnType<typeof poolMember>[]>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
       const member = poolMember(account, reported, now);
@@ -786,28 +836,28 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       else byKey.set(key, [member]);
     }
   }
-  const pools = [...byKey].map(([key, members]): LimitPoolWindow => {
-    const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
-    const first = members[0]!.window;
-    const id = members[0]!.account.driver === "codex" ? key : first.id;
+  const pools = [...byKey].map(([key, entries]): LimitPoolWindow => {
+    const first = entries[0]!.window;
+    const id = entries[0]!.account.driver === "codex" ? key : first.id;
     // One unknown plan makes the pool incomparable by plan, so every member then counts once.
-    const capacities = members.map((m) => planCapacity(m.account, first.kind));
-    const weights = capacities.every((capacity) => capacity !== undefined)
-      ? capacities
-      : members.map(() => 1);
-    const weightOf = new Map(members.map((m, index) => [m, weights[index]!]));
-    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    const capacities = entries.map((m) => planCapacity(m.account, first.kind));
+    const weighted = capacities.every((capacity) => capacity !== undefined);
+    const members = entries.map((entry, index) => ({
+      ...entry,
+      weight: weighted ? capacities[index]! : 1,
+    }));
+    const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
+    const totalWeight = members.reduce((sum, m) => sum + m.weight, 0);
     // Sum in value order so reset order cannot change the rounded result.
     const usedPercent =
-      compensatedSum(
-        members.map((m) => m.window.usedPercent * weightOf.get(m)!).sort((a, b) => a - b),
-      ) / totalWeight;
+      compensatedSum(members.map((m) => m.window.usedPercent * m.weight).sort((a, b) => a - b)) /
+      totalWeight;
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
     const timed = members.flatMap((m) => {
       const share = elapsedShare(m.window, now);
       return share === null
         ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
+        : [{ used: m.window.usedPercent, elapsed: share, weight: m.weight }];
     });
     const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
     const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
@@ -824,9 +874,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
               {
                 member,
                 at,
-                restoresPercent: Math.round(
-                  (member.refillPercent * weightOf.get(member)!) / totalWeight,
-                ),
+                restoresPercent: Math.round((member.refillPercent * member.weight) / totalWeight),
               },
             ];
       })
@@ -869,7 +917,7 @@ export function usageLimitDisplayPercent(remaining: number, showUsed: boolean): 
   return showUsed ? 100 - remaining : remaining;
 }
 
-function resetMillis(window: ServerProviderUsageWindow): number | null {
+export function resetMillis(window: ServerProviderUsageWindow): number | null {
   if (window.resetsAt === undefined) return null;
   const at = Date.parse(window.resetsAt);
   return Number.isFinite(at) ? at : null;
