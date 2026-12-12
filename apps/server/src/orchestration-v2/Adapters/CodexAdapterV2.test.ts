@@ -68,6 +68,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ThreadViewers from "../ThreadViewers.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
@@ -5644,6 +5645,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           const threadId = ThreadId.make("thread:capacity-retry");
+          yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
           yield* orchestrator.dispatch({
             type: "thread.create",
             commandId: CommandId.make("create-capacity-retry"),
@@ -7795,6 +7797,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const threadId = ThreadId.make("thread:background-stop-untracked");
+        yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("create-background-stop-untracked"),

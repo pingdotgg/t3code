@@ -606,7 +606,7 @@ it.effect.each([false])(
           .pipe(Effect.forkScoped({ startImmediately: true })),
       );
       yield* Deferred.await(pulled);
-      yield* TestClock.adjust(starved ? "30 seconds" : 0);
+      yield* TestClock.adjust(starved ? "30 seconds" : "500 millis");
       yield* Deferred.succeed(writer.release, undefined);
       yield* Fiber.join(leading);
       const outputs = yield* Queue.takeN(recorder.output, 3);
@@ -649,5 +649,105 @@ it.effect.each(["failure", "stop"] as const)(
         yield* coordinator.barrier(Effect.succeed("still available")),
         "still available",
       );
+    }),
+);
+
+it.effect("holds unviewed streams to coalesce updates while viewed streams flush immediately", () =>
+  Effect.gen(function* () {
+    const viewed = new Set(["viewed"]);
+    const recorder = yield* recordBatches(Effect.void, (threadId) => viewed.has(threadId));
+    const queues = {
+      viewed: yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+      a: yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+      b: yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+    };
+    const consumers = yield* Effect.forEach(
+      [
+        { key: "viewed" as const, delegated: false },
+        { key: "a" as const, delegated: false },
+        { key: "b" as const, delegated: true },
+      ],
+      ({ key, delegated }) =>
+        recorder
+          .consume(
+            Stream.fromQueue(queues[key]),
+            recorder.process,
+            Effect.succeed(false),
+            Effect.succeed(true),
+            { threadId: key, delegated },
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true })),
+    );
+
+    yield* Queue.offer(queues.a, snapshot("item-a", "a:1", "a"));
+    yield* Queue.offer(queues.b, snapshot("item-b", "b:1", "b"));
+    yield* TestClock.adjust("200 millis");
+    yield* Queue.offer(queues.a, snapshot("item-a", "a:2", "a"));
+    yield* Queue.offer(queues.a, snapshot("item-a", "a:3", "a"));
+    yield* Queue.offer(queues.b, snapshot("item-b", "b:2", "b"));
+    yield* TestClock.adjust("100 millis");
+    assert.equal(yield* Queue.size(recorder.output), 0);
+
+    // Viewed stream commits immediately without pulling in still-held unviewed streams.
+    yield* Queue.offer(queues.viewed, snapshot("item-v", "v:1", "viewed"));
+    assert.deepEqual(yield* Queue.take(recorder.output), [snapshot("item-v", "v:1", "viewed")]);
+    assert.equal(yield* Queue.size(recorder.output), 0);
+
+    // Once the 500 ms window from the earliest unviewed snapshot expires, both flush together coalesced.
+    yield* TestClock.adjust("200 millis");
+    assert.deepEqual(yield* Queue.take(recorder.output), [
+      snapshot("item-a", "a:3", "a"),
+      snapshot("item-b", "b:2", "b"),
+    ]);
+
+    yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
+  }),
+);
+
+it.effect.each(["view", "control", "snapshot", "barrier", "limit"] as const)(
+  "flushes held unviewed snapshots before the window expires on %s",
+  (trigger) =>
+    Effect.gen(function* () {
+      const viewed = new Set<string>();
+      const recorder = yield* recordBatches(Effect.void, (threadId) => viewed.has(threadId));
+      const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const consumer = yield* recorder
+        .consume(
+          Stream.fromQueue(input),
+          recorder.process,
+          Effect.succeed(false),
+          // A snapshot that does not batch blocks its stream until processed, so it ends the hold.
+          (raw) =>
+            Effect.succeed(!(raw.type === "message.updated" && raw.message.text === "unbatched")),
+          { threadId: "bg", delegated: true },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+
+      yield* Queue.offer(input, snapshot("item", "v1", "bg"));
+      yield* TestClock.adjust("50 millis");
+      assert.equal(yield* Queue.size(recorder.output), 0);
+
+      if (trigger === "view") {
+        viewed.add("bg");
+        recorder.notifyViewed();
+        assert.deepEqual(yield* Queue.take(recorder.output), [snapshot("item", "v1", "bg")]);
+      } else if (trigger === "control") {
+        yield* Queue.offer(input, control);
+        assert.deepEqual(yield* Queue.take(recorder.output), [snapshot("item", "v1", "bg")]);
+        assert.deepEqual(yield* Queue.take(recorder.output), [control]);
+      } else if (trigger === "snapshot") {
+        yield* Queue.offer(input, snapshot("item", "unbatched", "bg"));
+        assert.deepEqual((yield* Queue.take(recorder.output))[0], snapshot("item", "v1", "bg"));
+      } else if (trigger === "barrier") {
+        yield* recorder.barrier(Effect.void, ["bg"]);
+        assert.deepEqual(yield* Queue.take(recorder.output), [snapshot("item", "v1", "bg")]);
+      } else {
+        for (let i = 2; i <= 64; i++) {
+          yield* Queue.offer(input, snapshot("item", `v${i}`, "bg"));
+        }
+        assert.deepEqual(yield* Queue.take(recorder.output), [snapshot("item", "v64", "bg")]);
+      }
+
+      yield* Fiber.interrupt(consumer);
     }),
 );

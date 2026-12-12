@@ -18,6 +18,8 @@ const MAX_BYTES = 1024 * 1024;
 const MAX_HOLD_NANOS = 100_000_000n;
 // A stream waiting this long ranks like a main thread, so subagents cannot starve.
 const STARVATION_MILLIS = 30_000;
+// Unviewed streams hold snapshots briefly so superseded updates coalesce into one transaction.
+const UNVIEWED_BATCH_WINDOW_MILLIS = 500;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
 const MAX_QUEUED = 4 * MAX_EVENTS;
 const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -80,7 +82,10 @@ interface StreamState {
   readonly jobs: Array<Job>;
   unsettled: number;
   servedAt: number;
-  /** A control, failure or EOF of this stream waits for its queued snapshots. */
+  /**
+   * Something that does not batch (a control, a snapshot that does not batch, a failure or EOF)
+   * waits for this stream's queued snapshots, so they flush at once.
+   */
   finishing: boolean;
 }
 interface Job {
@@ -107,7 +112,7 @@ interface Unit {
 }
 interface Batch {
   readonly units: ReadonlyArray<Unit>;
-  readonly reason: "ready" | "limit";
+  readonly reason: "ready" | "limit" | "window";
   readonly dequeued: number;
 }
 
@@ -157,8 +162,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   isolate: (
     work: Effect.Effect<void, CommitBatchError>,
   ) => Effect.Effect<void, CommitBatchError> = (work) => work,
-  /** Whether a client has the thread open; its streams rank first. */
-  isViewed: (threadId: string) => boolean = () => false,
+  /**
+   * Whether a client has the thread open; its streams rank first and flush without waiting.
+   * Omitted, no stream waits.
+   */
+  isViewed?: (threadId: string) => boolean,
 ) {
   const wake = yield* Queue.sliding<void>(1);
   const backlog = yield* Semaphore.make(MAX_QUEUED);
@@ -263,7 +271,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     const tier =
       stream.priority === undefined
         ? 1
-        : isViewed(stream.priority.threadId)
+        : isViewed?.(stream.priority.threadId) === true
           ? 0
           : stream.priority.delegated
             ? 2
@@ -271,13 +279,46 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     const starved = now - stream.jobs[0]!.queuedAt >= STARVATION_MILLIS;
     return [starved ? Math.min(tier, 1) : tier, stream.finishing ? 0 : 1, stream.servedAt];
   };
+  // Streams a client is not watching hold their snapshots so later ones replace them. A native
+  // subagent writes its own thread from its parent's stream, so every queued thread counts.
+  const holds = (stream: StreamState, awaited: ReadonlySet<StreamState>) =>
+    isViewed !== undefined &&
+    stream.priority !== undefined &&
+    !stream.finishing &&
+    !awaited.has(stream) &&
+    !isViewed(stream.priority.threadId) &&
+    !stream.jobs.some((job) => isViewed(job.threadId));
   // Viewed streams first, then main threads, then subagents; within a tier, streams finishing a
-  // control first, then the stream served longest ago.
-  const nextBatch = (now: number): Batch | undefined => {
-    const ready = Array.from(streams, (stream) =>
-      stream.jobs.length === 0 ? [] : [{ stream, rank: rank(stream, now) }],
-    )
-      .flat()
+  // control first, then the stream served longest ago. Held streams join once the oldest held
+  // snapshot is UNVIEWED_BATCH_WINDOW_MILLIS old or they fill a batch; until then this returns
+  // when to look again.
+  const nextBatch = (now: number): Batch | number | undefined => {
+    const awaited = new Set<StreamState>();
+    for (const jobs of waitingWrites)
+      for (const job of jobs) if (job.queued) awaited.add(job.stream);
+    const ready: Array<StreamState> = [];
+    const held: Array<StreamState> = [];
+    let heldSince = Number.POSITIVE_INFINITY;
+    let heldJobs = 0;
+    let heldBytes = 0;
+    for (const stream of streams) {
+      if (stream.jobs.length === 0) continue;
+      if (!holds(stream, awaited)) {
+        ready.push(stream);
+        continue;
+      }
+      held.push(stream);
+      heldSince = Math.min(heldSince, stream.jobs[0]!.queuedAt);
+      heldJobs += stream.jobs.length;
+      for (const job of stream.jobs) heldBytes += job.bytes;
+    }
+    const full = heldJobs >= MAX_EVENTS || heldBytes >= MAX_BYTES;
+    const expired = now - heldSince >= UNVIEWED_BATCH_WINDOW_MILLIS;
+    if (full || expired) ready.push(...held);
+    else if (ready.length === 0)
+      return held.length === 0 ? undefined : heldSince + UNVIEWED_BATCH_WINDOW_MILLIS;
+    const ranked = ready
+      .map((stream) => ({ stream, rank: rank(stream, now) }))
       .sort((left, right) => {
         for (let index = 0; index < left.rank.length; index++) {
           const order = left.rank[index]! - right.rank[index]!;
@@ -285,12 +326,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         }
         return 0;
       });
-    if (ready.length === 0) return undefined;
     const units: Array<Unit> = [];
     let bytes = 0;
     let dequeued = 0;
-    let reason: Batch["reason"] = "ready";
-    for (const { stream } of ready) {
+    let reason: Batch["reason"] = full ? "limit" : held.length > 0 && expired ? "window" : "ready";
+    for (const { stream } of ranked) {
       let take = 0;
       while (take < stream.jobs.length && take < MAX_EVENTS - units.length) {
         const next = stream.jobs[take]!.bytes;
@@ -385,8 +425,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   if (enabled) {
     yield* Effect.forever(
       Effect.gen(function* () {
-        const batch = nextBatch(yield* Clock.currentTimeMillis);
+        const now = yield* Clock.currentTimeMillis;
+        const batch = nextBatch(now);
         if (batch === undefined) return yield* Queue.take(wake);
+        if (typeof batch === "number")
+          return yield* Queue.take(wake).pipe(Effect.timeoutOption(batch - now));
         yield* backlog.release(batch.dequeued);
         let units = batch.units;
         while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
@@ -410,6 +453,8 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     );
     return yield* Effect.uninterruptibleMask((restore) => {
       waitingWrites.add(jobs);
+      // Held streams this write waits on flush now.
+      if (jobs.size > 0) Queue.offerUnsafe(wake, undefined);
       return restore(
         Effect.gen(function* () {
           for (const job of jobs) yield* job.settled;
@@ -480,7 +525,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               false,
             );
           } else {
-            if (stream.unsettled > 0) stream.finishing = true;
+            if (stream.unsettled > 0) {
+              stream.finishing = true;
+              Queue.offerUnsafe(wake, undefined);
+            }
             if (signal._tag === "End") reply = Effect.succeed(true);
             else if (signal._tag === "Failure") reply = Effect.failCause(signal.cause);
             else {
@@ -520,5 +568,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       ),
     );
   });
-  return { barrier, consume };
+  /** Flushes held snapshots of a thread a client just opened. */
+  const notifyViewed = (): void => {
+    Queue.offerUnsafe(wake, undefined);
+  };
+  return { barrier, consume, notifyViewed };
 });

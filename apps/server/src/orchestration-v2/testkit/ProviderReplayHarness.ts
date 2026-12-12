@@ -48,6 +48,7 @@ import * as ProviderTurnStartServiceTestkit from "../ProviderTurnStartService.te
 import * as RuntimeLayer from "../runtimeLayer.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
+import * as ThreadViewers from "../ThreadViewers.ts";
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import {
   runOrchestratorV2Scenario,
@@ -265,7 +266,8 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2
   | CommandOutputRecorder.CommandOutputRecorder
-  | ProviderSessionManager.ProviderSessionManagerV2,
+  | ProviderSessionManager.ProviderSessionManagerV2
+  | ThreadViewers.ThreadViewers,
   Error | MigrationError | PlatformError.PlatformError | SqlError
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(
@@ -379,6 +381,7 @@ export function layerWithRegistry<Error>(
     // The same memoized instances the orchestrator and run execution service use.
     PreviewAgentActivity.layer,
     ThreadCommandExecutor.layer,
+    ThreadViewers.layer,
     WorktreeSetupTracker.layer,
   ).pipe(
     Layer.provideMerge(layerLeaves),
