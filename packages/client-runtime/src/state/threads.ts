@@ -12,6 +12,7 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadId as ThreadIdType,
 } from "@t3tools/contracts";
+import { normalizeHttpBaseUrl } from "@t3tools/shared/advertisedEndpoint";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -46,6 +47,7 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -1485,6 +1487,29 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
+  // The supervisor publishes only the session whose config it verified, even on route fallback.
+  const awaitPromotion = (session: RpcSession) =>
+    Option.getOrNull(SubscriptionRef.getUnsafe(supervisor.session)) === session
+      ? Effect.void
+      : SubscriptionRef.changes(supervisor.session).pipe(
+          Stream.filter((current) => Option.getOrNull(current) === session),
+          Stream.runHead,
+          Effect.asVoid,
+        );
+  // Never send a thread id early to a new origin, a different socket host or an unchecked route.
+  const replayOrigin = () => {
+    const prepared = Option.getOrUndefined(SubscriptionRef.getUnsafe(supervisor.prepared));
+    if (
+      prepared?.descriptor?.environmentId !== environmentId ||
+      !prepared.socketUrl.startsWith("wss:")
+    ) {
+      return undefined;
+    }
+    const origin = normalizeHttpBaseUrl(prepared.socketUrl);
+    return origin === normalizeHttpBaseUrl(prepared.httpBaseUrl) ? origin : undefined;
+  };
+  let subscribedOrigin: string | undefined;
+
   yield* markSynchronizing;
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
@@ -1511,7 +1536,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
 
-        const config = yield* Effect.option(session.initialConfig);
+        const origin = replayOrigin();
+        const canPipeline =
+          origin !== undefined &&
+          origin === subscribedOrigin &&
+          supervisor.openingSession !== undefined &&
+          Option.getOrNull(SubscriptionRef.getUnsafe(supervisor.openingSession)) === session &&
+          Option.isSome(current.data) &&
+          !(yield* Ref.get(forceSnapshot));
+        if (!canPipeline) {
+          yield* awaitPromotion(session);
+          subscribedOrigin = origin;
+        }
+        const config = canPipeline ? Option.none() : yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing;
         yield* Ref.set(resumingLive, false);
@@ -1622,6 +1659,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         );
       }),
       {
+        includeOpeningSession: true,
+        beforeDelivery: awaitPromotion,
         // A socket-only open that fails retries over HTTP, which tells a
         // missing thread apart from a failure, before showing an error.
         onDefect: Effect.fn("EnvironmentThreadState.onDefect")(function* (cause) {

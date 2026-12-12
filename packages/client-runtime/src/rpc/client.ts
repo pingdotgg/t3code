@@ -560,7 +560,10 @@ export function subscribeDynamicWithSession<TTag extends EnvironmentSubscription
 export function subscribeDynamicWithInput<TTag extends EnvironmentSubscriptionRpcTag>(
   tag: TTag,
   makeInput: (session: RpcSession) => Effect.Effect<EnvironmentRpcInput<TTag>>,
-  options?: SubscriptionOptions<TTag>,
+  options?: SubscriptionOptions<TTag> & {
+    /** Hold the first chunk or failure inside switchMap so session replacement cancels the wait. */
+    readonly beforeDelivery?: (session: RpcSession) => Effect.Effect<void>;
+  },
 ): Stream.Stream<
   readonly [input: EnvironmentRpcInput<TTag>, value: EnvironmentRpcStreamValue<TTag>],
   EnvironmentRpcStreamFailure<TTag>,
@@ -569,7 +572,17 @@ export function subscribeDynamicWithInput<TTag extends EnvironmentSubscriptionRp
   return subscribeDynamicMapped(
     tag,
     makeInput,
-    (_session, input, stream) => stream.pipe(Stream.map((value) => [input, value] as const)),
+    (session, input, stream) => {
+      const ready = options?.beforeDelivery?.(session);
+      const verified =
+        ready === undefined
+          ? stream
+          : stream.pipe(
+              Stream.onFirst(() => ready),
+              Stream.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : ready)),
+            );
+      return verified.pipe(Stream.map((value) => [input, value] as const));
+    },
     options,
   );
 }
