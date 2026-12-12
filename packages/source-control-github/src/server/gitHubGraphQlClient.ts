@@ -289,12 +289,14 @@ const layerProtocol = GraphQLProtocol.layerHttp({
 
 export const layer = Layer.merge(GitHubGraphQlAuth.layer, layerProtocol);
 
-/** Isolate credentials/rate-limit scopes; transport URLs already separate hosts. */
+/** Isolate credentials and quota permissions; transport URLs already separate hosts. */
 export const batchKey = (context: Context.Context<GitHubGraphQlTarget>) =>
   JSON.stringify([
     Context.getOrElse(context, GitHubRequestPolicy.PinnedGitHubCredential, () => null)
       ?.credentialFingerprint ?? null,
     Context.getOrElse(context, SourceControlRateLimit.CredentialScope, () => ""),
+    Context.getUnsafe(context, GitHubGraphQlTarget).allowReserve ??
+      Context.get(context, SourceControlRateLimit.Interactive),
   ]);
 
 const fromClientError = (

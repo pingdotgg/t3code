@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientResponse, type HttpClientRequest } from "effect/http";
@@ -226,6 +227,50 @@ describe("GitHubGraphQlAuth", () => {
         retryAt: NOW + 60_000,
       });
       expect(invalidations()).toBe(1);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps an interactive lookup out of a paused background batch", () => {
+    const reset = Math.floor(NOW / 1000) + 600;
+    const { layer, requests } = harness(() =>
+      json(
+        { data: { _0_repository: { pullRequest: stats } } },
+        {
+          headers: {
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-limit": "5000",
+            "x-ratelimit-remaining": "100",
+            "x-ratelimit-reset": String(reset),
+          },
+        },
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* readStats("github.com");
+      const client = yield* GraphQLClient.make(
+        PullRequestBatchesGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+      ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+      const resolver = GraphQLResolver.aliased(client.PullRequestStats, {
+        batchKey: GitHubGraphQlClient.batchKey,
+      });
+      const lookup = (number: number, interactive: boolean) =>
+        GraphQLResolver.request({ owner: "acme", name: "web", number }, resolver).pipe(
+          Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
+            host: "github.com",
+            operation: "stats",
+          }),
+          Effect.provideService(SourceControlRateLimit.Interactive, interactive),
+          Effect.result,
+        );
+      const [background, interactive] = yield* Effect.all([lookup(8, false), lookup(9, true)], {
+        concurrency: "unbounded",
+      });
+      expect(Result.isFailure(background) && background.failure._tag).toBe(
+        "SourceControlRateLimitPausedError",
+      );
+      expect(interactive).toEqual(Result.succeed({ repository: { pullRequest: stats } }));
+      expect(requests).toHaveLength(2);
     }).pipe(Effect.provide(layer));
   });
 
