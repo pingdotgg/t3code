@@ -644,13 +644,13 @@ export function deriveUsageLimitNoticeRows(
         item.runId === null ||
         item.providerTurnId === null ||
         item.parentItemId !== null ||
-        item.nodeId !== rootNodeByRunId.get(item.runId) ||
         !failedTurns.has(`${item.runId}\0${item.providerTurnId}`)
       ) {
         continue;
       }
       if (
         item.type === "system_notice" &&
+        item.nodeId === rootNodeByRunId.get(item.runId) &&
         item.nativeItemRef?.driver === "claudeAgent" &&
         item.nativeItemRef.nativeId?.startsWith(`usage-limit:${item.providerTurnId}:`) === true
       ) {

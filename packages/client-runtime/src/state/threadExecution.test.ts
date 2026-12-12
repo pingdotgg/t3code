@@ -507,6 +507,7 @@ describe("deriveUsageLimitNoticeRows", () => {
     };
     const claudeEcho: OrchestrationV2TurnItem = {
       ...base,
+      nodeId: NodeId.make(`claude-echo-node-${idSuffix}`),
       id: TurnItemId.make(`claude-echo-${idSuffix}`),
       nativeItemRef: {
         driver: ProviderDriverKind.make("claudeAgent"),
