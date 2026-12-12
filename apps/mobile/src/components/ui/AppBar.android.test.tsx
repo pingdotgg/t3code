@@ -13,7 +13,18 @@ vi.mock("../../lib/useUiTranslation", async () => {
 });
 
 vi.mock("react-native", () => ({
-  View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
+  View: (props: { readonly children?: ReactNode; readonly style?: Record<string, unknown> }) => (
+    <div
+      data-padding-start={
+        props.style?.paddingStart !== undefined ? String(props.style.paddingStart) : undefined
+      }
+      data-padding-end={
+        props.style?.paddingEnd !== undefined ? String(props.style.paddingEnd) : undefined
+      }
+    >
+      {props.children}
+    </div>
+  ),
   Keyboard: { dismiss: () => {} },
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
 }));
@@ -136,4 +147,39 @@ it("keeps Back in split view when Bot is pushed over a Thread", () => {
   );
 
   expect(mocks.lastOnBack).toBe(onBackToList);
+});
+
+it("keeps menus accessible in non-inline search and pads bare search field sides to 16dp", () => {
+  useIsFocusedMock.mockReturnValue(true);
+  const nonInline = render(
+    <AppBar
+      title="Files"
+      menus={[{ title: "Options", icon: "ellipsis", items: [] }]}
+      search={{
+        active: true,
+        value: "",
+        placeholder: "Search files",
+        onChangeText: () => {},
+      }}
+    />,
+  );
+  const nonInlineBar = nonInline.firstElementChild as HTMLElement | null;
+  expect(nonInline.querySelector("button")?.textContent).toBe("Options");
+  expect(nonInlineBar?.getAttribute("data-padding-start")).toBe("4");
+  expect(nonInlineBar?.getAttribute("data-padding-end")).toBe("4");
+
+  const bareInline = render(
+    <AppBar
+      title="Archived threads"
+      search={{
+        mode: "inline",
+        value: "",
+        placeholder: "Search",
+        onChangeText: () => {},
+      }}
+    />,
+  );
+  const bareInlineBar = bareInline.firstElementChild as HTMLElement | null;
+  expect(bareInlineBar?.getAttribute("data-padding-start")).toBe("16");
+  expect(bareInlineBar?.getAttribute("data-padding-end")).toBe("16");
 });

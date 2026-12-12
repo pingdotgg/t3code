@@ -266,14 +266,23 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       </>
     );
   }
+  const hasLeadingSearchControl = Boolean(!inline || props.onClose || props.onBack);
+  const hasTrailingSearchControl = Boolean(
+    search.trailing || props.menus?.length || (inline && confirmButton),
+  );
   return (
     <>
       {options}
       {searching ? (
         <View
           className="bg-header"
-          // Match Material TopAppBar's 4dp icon inset so buttons stay where the bar drew them.
-          style={{ paddingTop, paddingBottom, paddingHorizontal: 4 }}
+          // Match Material TopAppBar's 4dp icon inset on sides with an action button; pad bare field sides to 16dp.
+          style={{
+            paddingTop,
+            paddingBottom,
+            paddingStart: hasLeadingSearchControl ? 4 : 16,
+            paddingEnd: hasTrailingSearchControl ? 4 : 16,
+          }}
         >
           <View className="flex-row items-center gap-1" style={{ height }}>
             {inline ? (
@@ -299,9 +308,9 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             )}
             {searchField}
             {search.trailing}
-            {inline
-              ? props.menus?.map((menu) => <AndroidHeaderMenuButton key={menu.title} menu={menu} />)
-              : null}
+            {props.menus?.map((menu) => (
+              <AndroidHeaderMenuButton key={menu.title} menu={menu} />
+            ))}
             {inline ? confirmButton : null}
           </View>
         </View>

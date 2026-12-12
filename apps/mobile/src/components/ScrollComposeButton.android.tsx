@@ -6,11 +6,12 @@ import {
   fillMaxWidth,
   height,
   onSizeChanged,
+  semantics,
   size,
 } from "@expo/ui/jetpack-compose/modifiers";
 
 import { useState } from "react";
-import { I18nManager, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+import { I18nManager, View, type StyleProp, type ViewStyle } from "react-native";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { resolveScaledTextRole } from "../lib/appearancePreferences";
@@ -32,20 +33,26 @@ export function ScrollComposeButton(props: {
   const nativeSize = Math.max(56, fabSize);
   const scale = fabSize / nativeSize;
   const nativeIconSize = Math.round(iconSize / scale);
-  const [buttonWidth, setButtonWidth] = useState(nativeSize);
+  const [hostWidth, setHostWidth] = useState<number | null>(null);
   const rememberWidth = ({ width }: { width: number }) => {
-    setButtonWidth((previous) => Math.max(previous, width));
+    setHostWidth((previous) => (previous === null ? width : Math.max(previous, width)));
   };
+  const constrainedWidth =
+    !props.expanded || (hostWidth !== null && hostWidth > nativeSize) ? hostWidth : null;
+  const label = t("New thread");
   return (
     <View
+      accessible={false}
       pointerEvents="box-none"
       className={props.className}
       style={[{ left: 20 }, props.style, { height: fabSize }]}
     >
       <View
-        pointerEvents="none"
-        importantForAccessibility="no-hide-descendants"
+        accessible={false}
+        pointerEvents="box-none"
         style={{
+          alignSelf: "flex-end",
+          width: constrainedWidth ?? "100%",
           transform: [{ scale }],
           transformOrigin: I18nManager.isRTL ? "top left" : "top right",
         }}
@@ -53,15 +60,18 @@ export function ScrollComposeButton(props: {
         <NativeThemeHost
           matchContents={{ vertical: true }}
           ignoreSafeAreaKeyboardInsets
+          pointerEvents="box-none"
           style={{ width: "100%" }}
         >
           <Box modifiers={[fillMaxWidth()]} contentAlignment="centerEnd">
             <ExtendedFloatingActionButton
               expanded={props.expanded}
+              onClick={props.onPress}
               containerColor={colors["--color-primary"]}
               modifiers={[
                 defaultMinSize({ minWidth: nativeSize }),
                 height(nativeSize),
+                semantics({ contentDescription: label }),
                 onSizeChanged(rememberWidth),
               ]}
             >
@@ -83,29 +93,13 @@ export function ScrollComposeButton(props: {
                     fontWeight: "500",
                   }}
                 >
-                  {t("New thread")}
+                  {label}
                 </Text>
               </ExtendedFloatingActionButton.Text>
             </ExtendedFloatingActionButton>
           </Box>
         </NativeThemeHost>
       </View>
-      {/* The visual host is wider than the button; only this target intercepts list touches. */}
-      <Pressable
-        onPress={props.onPress}
-        accessibilityRole="button"
-        accessibilityLabel={t("New thread")}
-        android_ripple={{ foreground: true }}
-        style={{
-          position: "absolute",
-          right: 0,
-          top: 0,
-          bottom: 0,
-          width: props.expanded ? buttonWidth * scale : fabSize,
-          borderRadius: 16 * scale,
-          overflow: "hidden",
-        }}
-      />
     </View>
   );
 }

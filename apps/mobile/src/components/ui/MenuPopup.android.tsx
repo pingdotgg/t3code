@@ -94,7 +94,11 @@ export function MenuPopupItems(
   const itemModifiers = [width(props.menuWidth), defaultMinSize({ minHeight: menuItemHeight })];
   function renderRow(action: PopupMenuAction, index: number, compact = false) {
     const key = action.id ?? `${index}-${action.title}`;
-    const textOverflow = compact ? { maxLines: 1, overflow: "ellipsis" as const } : undefined;
+    const titleOverflow =
+      compact || action.title.includes("…")
+        ? { maxLines: 1, overflow: "ellipsis" as const }
+        : undefined;
+    const subtitleOverflow = compact ? { maxLines: 1, overflow: "ellipsis" as const } : undefined;
     return (
       <DropdownMenuItem
         key={key}
@@ -125,7 +129,7 @@ export function MenuPopupItems(
         <DropdownMenuItem.Text>
           <Column>
             <Text
-              {...textOverflow}
+              {...titleOverflow}
               style={{ typography: "bodyLarge", ...body }}
               color={
                 action.attributes?.disabled
@@ -138,7 +142,11 @@ export function MenuPopupItems(
               {action.title}
             </Text>
             {action.subtitle ? (
-              <Text {...textOverflow} color={muted} style={{ typography: "bodySmall", ...caption }}>
+              <Text
+                {...subtitleOverflow}
+                color={muted}
+                style={{ typography: "bodySmall", ...caption }}
+              >
                 {action.subtitle}
               </Text>
             ) : null}
@@ -368,6 +376,7 @@ export function MenuPopup(props: MenuPopupProps) {
         onDismissRequest={props.onClose}
         color={colors["--color-card-alt"]}
         cornerRadius={MENU_CORNER_RADIUS * scale}
+        shadowElevation={8}
       >
         <DropdownMenu.Trigger>
           <Box modifiers={[size(props.anchor.width, props.anchor.height)]} />

@@ -242,7 +242,7 @@ function PairingForm({
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: 4,
-          paddingBottom: Math.max(insets.bottom, 18) + 18,
+          paddingBottom: Math.max(insets.bottom, Platform.OS === "android" ? 36 : 18) + 24,
         }}
       >
         <View collapsable={false} className="gap-6.5">
