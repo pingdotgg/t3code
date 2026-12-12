@@ -792,8 +792,7 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
     remote: OrchestrationV2RemoteTaskChild,
   ) {
-    const { cancelKey } = remote;
-    const runId = remote.answeringRunId ?? remote.runId;
+    const { cancelKey, runId } = remote;
     const parentId = scope.thread.threadId;
     const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
     const key = cancelKey ?? (runId === undefined ? count : `${count}:${runId}`);
@@ -807,7 +806,7 @@ const make = Effect.gen(function* () {
     if (
       runId !== undefined &&
       (remote.stopScope === "run" ||
-        (run && (yield* run.kept)) ||
+        (run && (remote.answeringRunId !== undefined || (yield* run.kept))) ||
         (yield* stopsRunAlone(scope, remote, runId)) ||
         (run && (yield* hasLiveSibling(parentId, taskId, remote))))
     ) {
@@ -1240,7 +1239,7 @@ const make = Effect.gen(function* () {
         });
       }
       const { reason } = input;
-      const runId = remote.answeringRunId ?? remote.runId;
+      const runId = remote.runId;
       const there = followScope(scope.thread, remote);
       // One request is one caller's key for one task: tasks that share a thread there are
       // cancelled apart. A later cancel stops what started there since; a retry of this one,
@@ -1305,8 +1304,10 @@ const make = Effect.gen(function* () {
         !reached && runId !== undefined && notes !== undefined && (yield* recorded(notes.run.kept));
       // A follow-up on the same linked thread has its own task. Even when this run is active
       // or already finished, a thread stop would also interrupt or hold that sibling.
-      if (task.result !== null && !reached && !runAlone && runId !== undefined) {
-        runAlone = yield* recorded(hasLiveSibling(task.threadId, task.id, remote));
+      if (!reached && !runAlone && runId !== undefined) {
+        runAlone =
+          remote.answeringRunId !== undefined ||
+          (yield* recorded(hasLiveSibling(task.threadId, task.id, remote)));
         if (runAlone && notes !== undefined) yield* recorded(notes.run.keep);
       }
       // How the run had already ended there, when the stop named it alone and found nothing to
@@ -1392,6 +1393,7 @@ const make = Effect.gen(function* () {
                           () => Effect.succeed(true),
                         ),
                       )) ||
+                      // A sibling may have been recorded during the peer read.
                       (yield* hasLiveSibling(task.threadId, task.id, remote))
                     ) {
                       // Kept before the stop is sent, so no repeat can find it sent and unkept.
@@ -1403,8 +1405,16 @@ const make = Effect.gen(function* () {
                     }
                   }
                   const ended = yield* stopRequest(runAlone);
-                  if (ended === undefined) yield* keepStopped;
-                  return { ended, unstopped: undefined };
+                  // Send now already cancelled our queued run. Stop following the shared answer
+                  // without cancelling the run that took our message or waking for its result.
+                  if (
+                    ended !== undefined &&
+                    !(ended === "cancelled" && remote.answeringRunId !== undefined)
+                  ) {
+                    return { ended, unstopped: undefined };
+                  }
+                  yield* keepStopped;
+                  return { ended: undefined, unstopped: undefined };
                 }).pipe(
                   Effect.catchTags({
                     OrchestratorMcpFailure: (error) =>

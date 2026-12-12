@@ -1118,7 +1118,7 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   title: Schema.optional(Schema.String),
   /** Only the kind crosses into the parent timeline. Answers stay on the linked thread. */
   pendingRequest: Schema.optional(LinkedTaskRequest),
-  /** A restart or a delegated result can move the answer to a later run. */
+  /** For status only. Send now or a result wake can share another task's run. Stops name runId. */
   answeringRunId: Schema.optional(RunId),
   /** The run there that carries the task; absent on tasks recorded before it was kept. */
   runId: Schema.optional(RunId),
