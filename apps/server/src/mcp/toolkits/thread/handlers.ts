@@ -178,6 +178,10 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
+const groupsThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) => McpToolAccess.groupsThreads((params: P) => [params.threadId], handle);
+
 // The tool is hidden while the setting is off. A call that still arrives is refused here too.
 const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) =>
@@ -541,7 +545,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
-  t3_thread_group: writesThread((input) =>
+  t3_thread_group: groupsThread((input) =>
     Effect.gen(function* () {
       yield* threadGroupsOn;
       const { threads, projection } = yield* readThread(input.threadId);

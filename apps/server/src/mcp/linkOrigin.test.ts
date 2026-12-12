@@ -670,6 +670,82 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 
+  it.effect(
+    "an auto agent can group a full-access thread, but a link still cannot group work it did not start",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const autoCaller = ThreadId.make("thread:auto-organizer");
+        const fullTarget = ThreadId.make("thread:full-access-target");
+        for (const [threadId, runtimeMode] of [
+          [autoCaller, "auto"],
+          [fullTarget, "full-access"],
+        ] as const) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId,
+            title: threadId,
+            modelSelection: { instanceId, model: "gpt-5" },
+            runtimeMode,
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("start:auto-organizer"),
+          threadId: autoCaller,
+          messageId: MessageId.make("message:auto-organizer"),
+          text: "Organize the sidebar.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const callerScope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:box"),
+          requestNamespace: "session:auto-organizer",
+          thread: {
+            threadId: autoCaller,
+            providerSessionId: "session",
+            providerInstanceId: instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+          threadGroups: true,
+        };
+        const group = { id: "sidebar-cleanup", name: "Sidebar cleanup" };
+        const grouped = yield* call(callerScope, "t3_thread_group", {
+          threadId: fullTarget,
+          action: "group",
+          group,
+        });
+        assert.equal(grouped.isError, false, JSON.stringify(grouped.content));
+        assert.deepEqual((yield* projections.getThreadShell(fullTarget))?.group, group);
+
+        const fenced: McpInvocationContext.McpInvocationScope = {
+          ...laptop,
+          threadGroups: true,
+        };
+        assert.equal(
+          failureCode(
+            yield* call(fenced, "t3_thread_group", {
+              threadId: fullTarget,
+              action: "ungroup",
+            }),
+          ),
+          "capability_denied",
+        );
+      }),
+  );
+
   it.effect("is not fenced when the link has full access, but still says where it came from", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
