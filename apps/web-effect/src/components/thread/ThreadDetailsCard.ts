@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
@@ -1932,7 +1933,8 @@ function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded:
           .children(
             icon(h, CircleDot, "mt-px"),
             h.span
-              .class("min-w-0 flex-1 line-clamp-2 whitespace-normal leading-4.5")
+              .attr("dir", textDirection(link.title))
+              .class("min-w-0 flex-1 line-clamp-2 whitespace-normal text-start leading-4.5")
               .children(link.title),
           ),
         h.div
