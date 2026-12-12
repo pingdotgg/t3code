@@ -336,6 +336,39 @@ it.each([
   expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
 });
 
+// A right-to-left folder name truncates from its end, like the commit subject beside it.
+it("lays a right-to-left repository name out right to left in the repository picker", async () => {
+  using context = setup(null);
+  const name = "שרת הזמנות ראשי";
+  const repository = `${cwd}/orders`;
+  const threadFolderStatus = AsyncResult.getOrThrow(context.registry.get(state.status));
+  state.status = Atom.make(AsyncResult.success({ ...threadFolderStatus, isRepo: false }));
+  state.project = { ...state.project, trackedFolders: [{}] };
+  state.taskFolder = Atom.make(
+    AsyncResult.success({
+      taskFolder: {
+        root: cwd,
+        repositories: [{ repositoryPath: repository, name, worktreePath: repository }],
+      },
+    }),
+  );
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  const picker = screen.getByRole("button", { name: `Repository: ${name}` });
+  await expect.element(picker.getByText(name, { exact: true })).toHaveAttribute("dir", "rtl");
+});
+
 // A repository the picker selects in a plain task folder has a status of its own.
 it.each([{ checkout: "the thread folder", repository: null }])(
   "rereads the Uncommitted list after the Git menu commits $checkout",
