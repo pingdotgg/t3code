@@ -140,6 +140,7 @@ const target: LiveActivities.TargetRow = {
   ended_at: null,
   last_aggregate_json: null,
   last_live_activity_delivery_at: null,
+  last_aggregate_queued_at: null,
 };
 
 function layerFor(input: {
@@ -157,6 +158,8 @@ function layerFor(input: {
   readonly activityStates?: ReadonlyArray<RelayAgentActivityState>;
   readonly currentActivityStates?: ReadonlyArray<RelayAgentActivityState>;
   readonly activityRecheckFails?: boolean;
+  readonly failMarkDelivery?: () => boolean;
+  readonly failCompletion?: () => boolean;
   readonly execute?: (
     request: HttpClientRequest.HttpClientRequest,
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse>;
@@ -209,14 +212,27 @@ function layerFor(input: {
               return "claimed";
             }),
           completeSourceJob: (completion) =>
-            Effect.sync(() => {
-              const attempt = input.attempts.find(
-                (row) => row.sourceJobId === completion.sourceJobId,
-              );
-              if (attempt) {
-                Object.assign(attempt, completion);
-              }
-            }),
+            input.failCompletion?.()
+              ? Effect.fail(
+                  new DeliveryAttempts.DeliveryAttemptRecordPersistenceError({
+                    operation: "complete-source-job",
+                    sourceJobId: completion.sourceJobId,
+                    userId: null,
+                    environmentId: null,
+                    threadId: null,
+                    deviceId: null,
+                    kind: null,
+                    cause: new Error("database unavailable"),
+                  }),
+                )
+              : Effect.sync(() => {
+                  const attempt = input.attempts.find(
+                    (row) => row.sourceJobId === completion.sourceJobId,
+                  );
+                  if (attempt) {
+                    Object.assign(attempt, completion);
+                  }
+                }),
         }),
         Layer.succeed(LiveActivities.LiveActivities, {
           register: () => Effect.void,
@@ -225,9 +241,19 @@ function layerFor(input: {
             Effect.die("unused listDeliveryTargetsForEnvironment"),
           listIdleArmedTargets: () => Effect.succeed([]),
           markDelivery: (delivery) =>
-            Effect.sync(() => {
-              input.markedDeliveries?.push(delivery);
-            }),
+            input.failMarkDelivery?.()
+              ? Effect.fail(
+                  new LiveActivities.LiveActivityDeliveryMarkPersistenceError({
+                    operation: "mark-delivery",
+                    userId: delivery.userId,
+                    deviceId: delivery.deviceId,
+                    kind: delivery.kind,
+                    cause: new Error("database unavailable"),
+                  }),
+                )
+              : Effect.sync(() => {
+                  input.markedDeliveries?.push(delivery);
+                }),
           invalidateDeliveryToken: (invalidated) =>
             Effect.sync(() => {
               input.invalidatedTokens?.push(invalidated);
@@ -751,6 +777,230 @@ describe("ApnsDeliveries", () => {
       ).toEqual(["job-0", "job-1"]);
       expect(attempts.every((attempt) => attempt.apnsStatus === 200)).toBe(true);
     }).pipe(Effect.provide(NodeCryptoLayer.layerMac)),
+  );
+
+  it.effect.each([{ status: 503 }, { status: 429 }])(
+    "leaves a job for the queue to retry when APNs answers $status",
+    ({ status }) => {
+      const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+      const markedDeliveries: Parameters<
+        LiveActivities.LiveActivities["Service"]["markDelivery"]
+      >[0][] = [];
+      const signed = signApnsDeliveryJob({
+        secret: config.apnsDeliveryJobSigningSecret,
+        payload: makeApnsDeliveryJobPayload({
+          kind: "live_activity_update",
+          userId: target.user_id,
+          deviceId: target.device_id,
+          token: "activity-token",
+          aggregate,
+          createdAt: "1970-01-01T00:00:00.000Z",
+          expiresAt: "1970-01-01T00:10:00.000Z",
+          jobId: "job-update-busy",
+        }),
+      });
+      return Effect.gen(function* () {
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        const error = yield* deliveries.processSignedJob(yield* signed).pipe(Effect.flip);
+
+        expect(error).toMatchObject({ _tag: "ApnsDeliveryTransientError", apnsStatus: status });
+        // A recorded outcome would make the redelivered job a duplicate.
+        expect(attempts).toHaveLength(1);
+        expect(attempts[0]).not.toHaveProperty("apnsStatus");
+        expect(markedDeliveries).toEqual([]);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts,
+            markedDeliveries,
+            config: signingConfig,
+            execute: (request) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status }))),
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect("skips a Live Activity job queued before the snapshot the card already shows", () => {
+    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+    let apnsRequests = 0;
+    const signed = signApnsDeliveryJob({
+      secret: config.apnsDeliveryJobSigningSecret,
+      payload: makeApnsDeliveryJobPayload({
+        kind: "live_activity_update",
+        userId: target.user_id,
+        deviceId: target.device_id,
+        token: "activity-token",
+        aggregate,
+        createdAt: "1970-01-01T00:00:00.000Z",
+        expiresAt: "1970-01-01T00:10:00.000Z",
+        jobId: "job-update-retried",
+      }),
+    });
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      const result = yield* deliveries.processSignedJob(yield* signed);
+
+      expect(result.apnsReason).toBe("Stale APNs delivery job skipped.");
+      expect(apnsRequests).toBe(0);
+      expect(attempts).toMatchObject([{ apnsReason: "Superseded APNs delivery job skipped." }]);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts,
+          config: signingConfig,
+          currentTargets: [{ ...target, last_aggregate_queued_at: "1970-01-01T00:00:01.000Z" }],
+          execute: (request) =>
+            Effect.sync(() => {
+              apnsRequests += 1;
+              return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+            }),
+        }),
+      ),
+    );
+  });
+
+  it.effect(
+    "a failed record of an accepted Live Activity neither repeats the alert nor retries the job",
+    () => {
+      const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+      const markedDeliveries: Parameters<
+        LiveActivities.LiveActivities["Service"]["markDelivery"]
+      >[0][] = [];
+      const alerts: Array<unknown> = [];
+      const acked: Array<string> = [];
+      let saves = 0;
+      let completions = 0;
+      const waiting = { ...state, phase: "waiting_for_approval" as const };
+      const other = { ...state, threadId: ThreadId.make("thread-2") };
+      const row = aggregate.activities[0]!;
+      const waitingRow = { ...row, phase: waiting.phase, status: "Approval" };
+      const snapshots = [
+        { ...aggregate, activities: [waitingRow] },
+        {
+          ...aggregate,
+          activeCount: 2,
+          activities: [waitingRow, { ...row, threadId: other.threadId }],
+        },
+      ];
+      return Effect.gen(function* () {
+        const jobs = yield* Effect.forEach(snapshots, (snapshot, i) =>
+          signApnsDeliveryJob({
+            secret: config.apnsDeliveryJobSigningSecret,
+            payload: makeApnsDeliveryJobPayload({
+              kind: "live_activity_update",
+              userId: target.user_id,
+              deviceId: target.device_id,
+              token: "activity-token",
+              aggregate: snapshot,
+              alert: { title: "Thread", body: "Approval: Project" },
+              createdAt: `1970-01-01T00:00:00.00${i}Z`,
+              expiresAt: "1970-01-01T00:10:00.000Z",
+              jobId: `job-${i}`,
+            }),
+          }),
+        );
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        yield* deliveries.processBatch(
+          Stream.fromIterable(
+            jobs.map((body) => ({ body, ack: () => void acked.push(body.payload.jobId) })),
+          ),
+        );
+
+        // The first alert reached the phone; the second job must see that despite the failed save.
+        expect(alerts).toEqual([expect.anything(), undefined]);
+        // Acknowledged although neither write landed: a redelivery would ring the phone again.
+        expect(acked).toEqual(["job-0", "job-1"]);
+        expect(attempts.map((attempt) => attempt.apnsStatus)).toEqual([undefined, 200]);
+        expect(markedDeliveries).toMatchObject([{ queuedAt: "1970-01-01T00:00:00.001Z" }]);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts,
+            markedDeliveries,
+            config: signingConfig,
+            currentTargets: [{ ...target, last_aggregate_json: JSON.stringify(aggregate) }],
+            activityStates: [waiting, other],
+            failMarkDelivery: () => saves++ === 0,
+            failCompletion: () => completions++ === 0,
+            execute: (request) =>
+              Effect.sync(() => {
+                if (request.body._tag === "Uint8Array") {
+                  alerts.push(JSON.parse(new TextDecoder().decode(request.body.body)).aps.alert);
+                }
+                return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+              }),
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect.each([
+    { name: "a readable answer", body: () => "" },
+    {
+      name: "an answer whose body cannot be read",
+      body: () =>
+        new ReadableStream({ start: (controller) => controller.error(new Error("stream reset")) }),
+    },
+  ])(
+    "acknowledges a push APNs accepted with $name when recording the attempt fails",
+    ({ body: responseBody }) => {
+      const acked: Array<string> = [];
+      let apnsRequests = 0;
+      const waiting = { ...state, phase: "waiting_for_approval" as const };
+      return Effect.gen(function* () {
+        const body = yield* signApnsDeliveryJob({
+          secret: config.apnsDeliveryJobSigningSecret,
+          payload: makeApnsDeliveryJobPayload({
+            kind: "push_notification",
+            userId: target.user_id,
+            deviceId: target.device_id,
+            token: "apns-device-token",
+            aggregate: null,
+            notification: {
+              title: "Thread",
+              body: "Approval: Project",
+              environmentId: "env",
+              threadId: "thread",
+              deepLink: "/",
+              phase: waiting.phase,
+              updatedAt: waiting.updatedAt,
+            },
+            createdAt: "1970-01-01T00:00:00.000Z",
+            expiresAt: "1970-01-01T00:10:00.000Z",
+            jobId: "job-push-unrecorded",
+          }),
+        });
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        yield* deliveries.processBatch(
+          Stream.fromIterable([{ body, ack: () => void acked.push(body.payload.jobId) }]),
+        );
+
+        // Left unacknowledged, the job would come back with an open claim and alert a second time.
+        expect(acked).toEqual(["job-push-unrecorded"]);
+        expect(apnsRequests).toBe(1);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts: [],
+            config: signingConfig,
+            currentTargets: [{ ...target, push_token: "apns-device-token" }],
+            currentActivityStates: [waiting],
+            failCompletion: () => true,
+            execute: (request) =>
+              Effect.sync(() => {
+                apnsRequests += 1;
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(responseBody(), { status: 200 }),
+                );
+              }),
+          }),
+        ),
+      );
+    },
   );
 
   it.effect("skips duplicate signed queue jobs before calling APNs", () => {
