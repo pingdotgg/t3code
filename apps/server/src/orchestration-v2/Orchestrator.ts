@@ -8445,7 +8445,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.deliveryIntent === "auto" &&
       command.createdBy === "agent" &&
-      (command.senderThreadId !== undefined || command.linkedSender !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       const queuedRuns = projection.runs.filter(

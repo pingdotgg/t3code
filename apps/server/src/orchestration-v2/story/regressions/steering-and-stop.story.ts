@@ -35,9 +35,7 @@ describe("Regressions: Steering & Stop Safety", () => {
 
       Story.when(Thread.send(target, "/help", agent)),
       Story.when(Thread.send(target, "unknown sender", agent)),
-      Story.call(Provider.steerTurn, { threadId: target, text: /unknown sender$/ }),
-      Story.succeed(Provider.steerTurn),
-      Story.runs(target, ["running", "queued", "queued", "queued"]),
+      Story.runs(target, ["running", "queued", "queued", "queued", "queued"]),
     );
   });
 
