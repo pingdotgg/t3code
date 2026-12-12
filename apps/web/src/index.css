@@ -1889,10 +1889,11 @@ body {
   padding-right: var(--desktop-window-right-resize-inset);
 }
 
-/* Blur the app surface with a plain filter instead of a backdrop-filter on modal
-   backdrops, which Chromium intermittently drops for a frame on macOS >60 Hz
-   displays while scrolling (#25552, #23788, #30759). Scoping :has() to `~` keeps
-   DOM mutations inside #root from invalidating it. */
+/* Blur what sits under an open modal with a plain filter instead of a backdrop-filter,
+   which Chromium intermittently drops for a frame on macOS >60 Hz displays while scrolling
+   (#25552, #23788, #30759). Scoping :has() to `~` keeps DOM mutations inside #root from
+   invalidating it. A dialog under a nested dialog lives outside #root, so Base UI's
+   nested flag blurs it instead. */
 :is(#root, [data-dialog-blur-target]) {
   transition: filter 200ms ease;
 }
@@ -1907,31 +1908,21 @@ body {
       .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style]),
       [data-slot="sheet-backdrop"][data-open]:not([data-starting-style], [data-ending-style])
     )
-) {
+),
+:is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"])[data-nested-dialog-open] {
   filter: blur(4px);
+
+  /* Glass under the blur would still cost a backdrop pass per frame. */
+  & *,
+  & *::before,
+  & *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
 
-/* Suspend backdrop-filter passes inside the already-blurred background surface while
-   a modal is open so Chromium allocates zero backdrop passes behind it. */
-:is(#root, [data-dialog-blur-target]):has(
-    ~ :is(
-      .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style]),
-      [data-slot="sheet-backdrop"][data-open]:not([data-starting-style], [data-ending-style])
-    ),
-    ~ *
-      :is(
-        .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style]),
-        [data-slot="sheet-backdrop"][data-open]:not([data-starting-style], [data-ending-style])
-      )
-  )
-  :is(*, *::before, *::after) {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-
-/* Modal popups already sit over the blurred app surface; dropping their redundant
-   backdrop-filter keeps every dialog (including Cmd+K and pickers) on zero
-   backdrop-filter passes while keeping their translucent glass fill. */
+/* Modal popups sit over an already blurred surface, so their own backdrop-filter is
+   redundant and is the second pass that drops out (Cmd+K in #23788). */
 :is(
   [data-slot="dialog-popup"],
   [data-slot="alert-dialog-popup"],
