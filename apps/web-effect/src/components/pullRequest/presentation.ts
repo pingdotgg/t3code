@@ -377,6 +377,11 @@ export function ReactionBar<M>(
         onPress: input.onToggle(reaction.content, !reaction.viewerHasReacted),
       })
         .key(reaction.content)
+        .class(
+          reaction.viewerHasReacted
+            ? "forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+            : undefined,
+        )
         .attr("aria-pressed", reaction.viewerHasReacted ? "true" : "false")
         .attr(
           "aria-label",
