@@ -5103,8 +5103,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
-    "same instance",
-    "different instance",
+    "provider switch",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5252,8 +5251,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
-      const pickingModel = scenario === "same instance" || scenario === "different instance";
-      if (pickingModel) yield* orchestrator.dispatch(arm);
+      if (scenario === "provider switch") yield* orchestrator.dispatch(arm);
       else yield* orchestrator.autoArmLimitRecovery(automaticArm);
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
@@ -5312,37 +5310,38 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           Date.parse(resetAt),
         );
       }
-      if (pickingModel) {
-        assert.isTrue(armedShell.limitRecovery?.autoResume);
-        yield* orchestrator.dispatch({
-          type: "thread.model-selection.set",
-          commandId: CommandId.make(`recovery:select:${scenario}`),
-          threadId,
-          modelSelection: {
-            instanceId:
-              scenario === "same instance" ? modelSelection.instanceId : alternateInstanceId,
-            model: "gpt-5.5",
-          },
-        });
-        const sameInstance = scenario === "same instance";
-        const recovery = orchestrator
-          .getThreadProjection(threadId)
-          .pipe(Effect.map((current) => current.thread.limitRecovery));
-        assert.deepInclude(yield* recovery, { runId: run.id, autoResume: sameInstance });
-        if (!sameInstance) {
-          const rearm = yield* orchestrator
-            .dispatch({ ...arm, commandId: CommandId.make("recovery:rearm") })
-            .pipe(Effect.flip);
-          assert.include(String(rearm.cause), "Switch back");
-          yield* orchestrator.dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make(`recovery:clear:${scenario}`),
+      if (scenario === "provider switch") {
+        const select = (instanceId: typeof alternateInstanceId, step: string) =>
+          orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make(`recovery:select:${step}`),
             threadId,
-            limitRecovery: null,
+            modelSelection: { instanceId, model: "gpt-5.5" },
           });
-          yield* orchestrator.autoArmLimitRecovery(automaticArm);
-          assert.deepInclude(yield* recovery, { runId: run.id, autoResume: false });
-        }
+        const dueThread = Effect.gen(function* () {
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const due = yield* store.getLimitRecoveryCandidates({
+            now: yield* DateTime.now,
+            autoResume: false,
+            snooze: false,
+          });
+          return due.find((candidate) => candidate.id === threadId);
+        });
+        yield* select(alternateInstanceId, "away");
+        assert.isTrue(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
+        );
+        // Arming while away is kept for the limited instance, not refused.
+        yield* orchestrator.dispatch({ ...arm, commandId: CommandId.make("recovery:rearm") });
+        yield* TestClock.adjust("1 minute");
+        assert.isUndefined(yield* dueThread);
+        yield* select(modelSelection.instanceId, "back");
+        const due = yield* dueThread;
+        assert.isTrue(due?.limitRecovery?.autoResume);
+        assert.equal(
+          limitRecoveryCommand(due!, false, DateTime.toEpochMillis(yield* DateTime.now))?.type,
+          "message.dispatch",
+        );
         return;
       }
       yield* TestClock.adjust("1 minute");
