@@ -18,7 +18,7 @@ import { msg } from "gt-react";
 import { useContext } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import { m, type MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import {
   type EnvironmentPresentation,
@@ -39,8 +39,11 @@ function reportScratchFailure(title: string, error: unknown) {
 }
 
 /** The client's translated copy of the server's English `scratchBlockedMessage`. */
-export const scratchBlockedCopy = ({ baseDir, repositoryRoot }: ScratchBlockedByRepository) =>
-  m(
+export const scratchBlockedCopy = (
+  { baseDir, repositoryRoot }: ScratchBlockedByRepository,
+  resolve: MessageResolver = m,
+) =>
+  resolve(
     msg`T3 Code keeps threads without a project in ${{ baseDir }}, which is inside the Git repository at ${{ repositoryRoot }}. To keep that repository safe, these threads are disabled on this machine.`,
   );
 

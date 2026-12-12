@@ -28,7 +28,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -110,6 +110,7 @@ const NO_PULL_REQUEST_THREAD_LOOKUP = Atom.make(null);
 export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const locationKey = useLocation({ select: (location) => location.state.__TSR_key ?? "" });
   const gt = useGT();
+  const resolve = useMessages();
   const navigate = useNavigate();
   const ready = useAtomValue(allReachableShellsLiveAtom);
   const projects = useProjects();
@@ -394,7 +395,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
           description={
             blocked === null
               ? gt`None of your machines can start a thread without a project right now.`
-              : scratchBlockedCopy(blocked)
+              : scratchBlockedCopy(blocked, resolve)
           }
         >
           {blocked === null ? null : (
