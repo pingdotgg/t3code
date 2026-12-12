@@ -64,7 +64,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       }),
     );
 
-    it.effect("gives a custom model provider a separate continuation key in the same home", () =>
+    it.effect("keeps different model providers separate within the same Codex home", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const sharedHome = yield* makeTempDir("t3code-codex-shared-");
@@ -75,12 +75,16 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         const proxy = yield* resolveCodexHomeLayout(
           decodeCodexSettings({ homePath: sharedHome, launchArgs }),
         );
+        const otherProxy = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, launchArgs: '-c model_provider="other"' }),
+        );
         const proxyOverlay = yield* resolveCodexHomeLayout(
           decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome, launchArgs }),
         );
 
         expect(proxy.sharedHomePath).toBe(native.sharedHomePath);
         expect(proxy.continuationKey).not.toBe(native.continuationKey);
+        expect(otherProxy.continuationKey).not.toBe(proxy.continuationKey);
         expect(proxyOverlay.continuationKey).toBe(proxy.continuationKey);
       }),
     );
