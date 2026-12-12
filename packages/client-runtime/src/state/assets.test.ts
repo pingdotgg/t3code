@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   type AssetCreateUrlResult,
   type AssetResource,
@@ -126,6 +127,8 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
     Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
   );
   return {
+    registry,
+    atoms,
     started,
     inFlight: (environmentId: EnvironmentId) => inFlight.get(environmentId) ?? 0,
     maxInFlight: (environmentId: EnvironmentId) => maxInFlight.get(environmentId) ?? 0,
@@ -403,4 +406,57 @@ describe("makeRevisionedAssetUrlFamily", () => {
     expect(requested).toEqual([resource]);
     expect(result._tag).toBe("Failure");
   });
+});
+
+describe("revisioned asset URLs over the asset query cache", () => {
+  const remote = EnvironmentId.make("asset-revisioned");
+  const resource: AssetResource = {
+    _tag: "workspace-file",
+    threadId: ThreadId.make("thread-revisioned"),
+    path: "image.png",
+  } as AssetResource;
+
+  it.effect("mints once for a new revision after the idle cache expired", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const harness = yield* makeAssetUrlHarness([remote]);
+      const revisioned = makeRevisionedAssetUrlFamily(harness.atoms.createUrl);
+      const atom = (revision: string) =>
+        revisioned({ environmentId: remote, input: { resource }, revision });
+      const settled = (revision: string) =>
+        Effect.callback<void>((resume) => {
+          const isDone = () => AsyncResult.isSuccess(harness.registry.get(atom(revision)));
+          if (isDone()) return resume(Effect.void);
+          const stop = harness.registry.subscribe(atom(revision), () => {
+            if (!isDone()) return;
+            stop();
+            resume(Effect.void);
+          });
+        });
+
+      const first = harness.registry.mount(atom("revision-a"));
+      yield* Queue.take(harness.started);
+      yield* harness.release(remote);
+      yield* settled("revision-a");
+      first();
+      // The query cache is layered: the outer node's removal (after the fiber it
+      // interrupts finishes) starts the inner node's idle TTL.
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(61 * 60_000));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(61 * 60_000));
+      const queryNode = harness.atoms.createUrl({ environmentId: remote, input: { resource } });
+      expect(harness.registry.getNodes().has(queryNode)).toBe(false);
+
+      const second = harness.registry.mount(atom("revision-b"));
+      yield* Queue.take(harness.started);
+      yield* harness.release(remote);
+      yield* settled("revision-b");
+
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+      second();
+
+      // The mint that settled revision-b is its answer; no second mint should start.
+      expect(yield* Queue.size(harness.started)).toBe(0);
+    }),
+  );
 });
