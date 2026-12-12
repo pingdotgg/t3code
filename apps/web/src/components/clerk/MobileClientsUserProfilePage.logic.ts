@@ -1,15 +1,15 @@
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { msg } from "gt-react";
 
-const mobileClientUpdatedAtFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+import { m, type MessageResolver } from "~/i18n/messages";
+import { resolveHour12 } from "~/timestampFormat";
 
 const NOTIFICATION_PREFERENCES = [
-  ["notifyOnApproval", "approvals"],
-  ["notifyOnInput", "input requests"],
-  ["notifyOnCompletion", "completions"],
-  ["notifyOnFailure", "failures"],
+  ["notifyOnApproval", msg("approvals")],
+  ["notifyOnInput", msg("input requests")],
+  ["notifyOnCompletion", msg("completions")],
+  ["notifyOnFailure", msg("failures")],
 ] as const satisfies ReadonlyArray<
   readonly [keyof RelayClientDeviceRecord["notifications"], string]
 >;
@@ -24,22 +24,39 @@ export function mobileClientPlatformLabel(device: RelayClientDeviceRecord): stri
   return `${platform}${device.appVersion ? ` · T3 Code ${device.appVersion}` : ""}`;
 }
 
-export function mobileClientNotificationDetail(device: RelayClientDeviceRecord): string {
+/** Components pass `useMessages()` so the detail follows a language switch. */
+export function mobileClientNotificationDetail(
+  device: RelayClientDeviceRecord,
+  resolve: MessageResolver = m,
+): string {
   if (!device.notifications.enabled) {
-    return "Push notifications are disabled on this device.";
+    return resolve(msg("Push notifications are disabled on this device."));
   }
 
   const enabledPreferences = NOTIFICATION_PREFERENCES.flatMap(([preference, label]) =>
-    device.notifications[preference] ? [label] : [],
+    device.notifications[preference] ? [resolve(label)] : [],
   );
   return enabledPreferences.length > 0
-    ? `Alerts enabled for ${enabledPreferences.join(", ")}.`
-    : "Push notifications are enabled, but no alert types are selected.";
+    ? resolve(msg`Alerts enabled for ${{ alerts: enabledPreferences.join(", ") }}.`)
+    : resolve(msg("Push notifications are enabled, but no alert types are selected."));
 }
 
-export function mobileClientUpdatedAtLabel(updatedAt: string): string {
+export function mobileClientUpdatedAtLabel(
+  updatedAt: string,
+  locale: string | undefined,
+  timestampFormat: TimestampFormat,
+  resolve: MessageResolver = m,
+): string {
   const date = new Date(updatedAt);
   return Number.isNaN(date.getTime())
-    ? "Update time unavailable"
-    : `Updated ${mobileClientUpdatedAtFormatter.format(date)}`;
+    ? resolve(msg("Update time unavailable"))
+    : resolve(
+        msg`Updated ${{
+          date: new Intl.DateTimeFormat(locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+            hour12: resolveHour12(timestampFormat),
+          }).format(date),
+        }}`,
+      );
 }

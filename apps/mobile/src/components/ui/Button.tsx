@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { Pressable } from "react-native";
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -8,12 +9,15 @@ export interface ButtonProps {
   readonly label: string;
   readonly accessibilityLabel?: string;
   readonly icon?: AppSymbolName;
+  /** A mark that is not a system symbol, such as a provider's logo; shown in place of `icon`. */
+  readonly leading?: ReactNode;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly accessibilityHint?: string;
   readonly loading?: boolean;
   readonly tone?: "primary" | "secondary" | "danger" | "text" | "contrast";
   readonly fullWidth?: boolean;
+  readonly size?: "default" | "compact";
 }
 
 const TONE_CLASS_NAMES = {
@@ -36,13 +40,17 @@ export function Button(props: ButtonProps) {
       disabled={disabled}
       onPress={props.onPress}
       className={cn(
-        "min-h-12 flex-row items-center justify-center gap-2 rounded-full px-6 active:opacity-70",
+        "flex-row items-center justify-center gap-2 rounded-full active:opacity-70",
+        props.size === "compact" ? "min-h-10 px-5" : "min-h-[44px] px-6 android:min-h-[48px]",
         props.fullWidth ? "w-full" : "self-start",
         disabled ? "bg-subtle-strong" : containerClassName,
+        props.disabled && "opacity-50",
       )}
     >
       {props.loading ? (
         <AppActivityIndicator colorClassName="accent-foreground-muted" />
+      ) : props.leading ? (
+        props.leading
       ) : props.icon ? (
         <SymbolView
           name={props.icon}

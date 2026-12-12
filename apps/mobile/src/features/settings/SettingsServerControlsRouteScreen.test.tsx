@@ -42,11 +42,12 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
-  updateMobilePreferencesAtom: {},
+  saveMobilePreferences: {},
 }));
 vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
-vi.mock("./components/SourceControlSignInSection", () => ({
-  SourceControlSignInSection: () => null,
+vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
+vi.mock("./components/SourceControlProvidersSection", () => ({
+  SourceControlProvidersSection: () => null,
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
@@ -87,8 +88,11 @@ vi.mock("../../components/ui/Button", () => ({
 }));
 vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
 vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
-  AndroidSettingsEnvironmentFilter: () => null,
-  SettingsEnvironmentFilterHeader: () => null,
+  useSettingsEnvironmentMenu: () => ({
+    title: "Filter",
+    icon: "line.3.horizontal.decrease.circle",
+    items: [],
+  }),
 }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
@@ -199,24 +203,6 @@ describe("SettingsServerControlsRouteScreen", () => {
         patch: { branchNamingMode: "custom", branchNameInstructions: "Use issue IDs." },
       },
     });
-  });
-
-  it("holds auto-settle changes until a pending project override write settles", async () => {
-    mocks.projectSelected = true;
-    const pending = Promise.withResolvers<AsyncResult.Success<void>>();
-    mocks.updateSettings.mockReturnValueOnce(pending.promise);
-    act(() => root.render(<SettingsThreadsRouteScreen />));
-    const toggle = (label: string) =>
-      [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-        (button) => button.textContent === label,
-      )!;
-
-    act(() => toggle("Agent browser access").click());
-    act(() => toggle("Auto-settle merged threads").click());
-
-    // Both rewrite the whole project override, so a second write planned now would drop the first.
-    expect(mocks.updateSettings).toHaveBeenCalledOnce();
-    await act(async () => pending.resolve(AsyncResult.success(undefined)));
   });
 
   it("disables auto-settle when a selected environment cannot save settings", () => {

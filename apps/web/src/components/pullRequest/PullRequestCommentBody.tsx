@@ -1,15 +1,26 @@
+import { useGT } from "gt-react";
 import { useId, useRef, useState, type ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { observeResize } from "~/lib/observeResize";
+import { LRUCache } from "~/lib/lruCache";
+
+// Right-panel tabs unmount when switched away, so expansion outlives the component.
+const expandedComments = new LRUCache<boolean>(256, 64 * 1024);
 
 export function PullRequestCommentBody({
   className,
+  expandedKey,
   ...props
-}: ComponentProps<typeof PullRequestMarkdown>) {
-  const [expanded, setExpanded] = useState(false);
+}: ComponentProps<typeof PullRequestMarkdown> & { expandedKey: string }) {
+  const gt = useGT();
+  const [expanded, setExpandedState] = useState(() => expandedComments.get(expandedKey) ?? false);
+  const setExpanded = (next: boolean) => {
+    expandedComments.set(expandedKey, next, 8 + expandedKey.length * 2);
+    setExpandedState(next);
+  };
   const [overflowing, setOverflowing] = useState(false);
   const clip = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -51,7 +62,7 @@ export function PullRequestCommentBody({
             setExpanded(!expanded);
           }}
         >
-          {expanded ? "Show less" : "Show full comment"}
+          {expanded ? gt`Show less` : gt`Show full comment`}
         </Button>
       ) : null}
     </div>

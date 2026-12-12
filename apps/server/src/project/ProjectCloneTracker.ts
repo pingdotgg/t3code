@@ -31,6 +31,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import type { ProjectConflictError } from "./ProjectService.ts";
+import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
@@ -53,15 +55,17 @@ export class ProjectCloneTracker extends Context.Service<
 >()("t3/project/ProjectCloneTracker") {}
 
 export interface ProjectCloneHooks {
+  /** Fails with `ProjectConflictError` when another project already owns the destination. */
   readonly createProject: (input: {
     readonly projectId: ProjectId;
     readonly title: string;
     readonly workspaceRoot: string;
     readonly createdAt: string;
-  }) => Effect.Effect<void, OrchestrationDispatchCommandError>;
+  }) => Effect.Effect<void, OrchestrationDispatchCommandError | ProjectConflictError>;
   readonly onCloned: (input: {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
+    readonly subdirectory: string | null;
   }) => Effect.Effect<void>;
 }
 
@@ -72,7 +76,8 @@ const DONE_RETENTION = "30 seconds";
 const STALL_AFTER = "20 seconds";
 
 function clampText(text: string, maxLength: number): string {
-  return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`;
+  if (text.length <= maxLength) return text;
+  return `${cutGraphemes(text, maxLength - 1)}…`;
 }
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -87,6 +92,7 @@ interface TrackedClone {
     readonly destinationPath: string;
     readonly repository: SourceControlRepositoryInfo | null;
     readonly protocol: SourceControlCloneProtocol;
+    readonly subdirectory: string | null;
   };
 }
 
@@ -233,24 +239,32 @@ export const make = Effect.gen(function* () {
 
   /**
    * `onExit` records outcomes even on interruption; `matchCause` would be skipped.
-   * Mark the clone done before the post-clone hook so a late Cancel cannot remove it.
+   * After git succeeds the rest is uninterruptible: the post-clone hook settles the
+   * project's folder before "done" is published, and a late Cancel waits, sees
+   * "done" and keeps the checkout.
    */
   const runClone = (projectId: ProjectId, tracked: TrackedClone) =>
-    cloneWatchingForStall(projectId, tracked).pipe(
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit)
-          ? finish(projectId, "done", null)
-          : Cause.hasInterruptsOnly(exit.cause)
-            ? finish(projectId, "cancelled", null)
-            : finish(projectId, "failed", describeCloneFailure(exit.cause)),
+    Effect.uninterruptibleMask((restore) =>
+      restore(cloneWatchingForStall(projectId, tracked)).pipe(
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit)
+            ? Effect.void
+            : Cause.hasInterruptsOnly(exit.cause)
+              ? finish(projectId, "cancelled", null)
+              : finish(projectId, "failed", describeCloneFailure(exit.cause)),
+        ),
+        Effect.flatMap(() =>
+          tracked.hooks
+            .onCloned({
+              projectId,
+              workspaceRoot: tracked.input.destinationPath,
+              subdirectory: tracked.input.subdirectory,
+            })
+            .pipe(Effect.ignoreCause({ log: true })),
+        ),
+        Effect.andThen(finish(projectId, "done", null)),
       ),
-      Effect.flatMap(() =>
-        tracked.hooks
-          .onCloned({ projectId, workspaceRoot: tracked.input.destinationPath })
-          .pipe(Effect.ignoreCause({ log: true })),
-      ),
-      Effect.ignoreCause(),
-    );
+    ).pipe(Effect.ignoreCause());
 
   const launch = Effect.fn("ProjectCloneTracker.launch")(function* (projectId: ProjectId) {
     const current = yield* Ref.get(clones);
@@ -265,6 +279,16 @@ export const make = Effect.gen(function* () {
       return next;
     });
   });
+
+  const moveClaim = (from: ProjectId, to: ProjectId) =>
+    Ref.modify(clones, (current) => {
+      const claim = current.get(from);
+      if (!claim || current.has(to)) return [false, current] as const;
+      const next = new Map(current);
+      next.delete(from);
+      next.set(to, { ...claim, snapshot: { ...claim.snapshot, projectId: to } });
+      return [true, next] as const;
+    });
 
   const start: ProjectCloneTracker["Service"]["start"] = Effect.fn("ProjectCloneTracker.start")(
     function* (input, hooks) {
@@ -285,14 +309,19 @@ export const make = Effect.gen(function* () {
         endedAt: null,
         sequence: ++sequence,
       };
-      const claimed = yield* Ref.modify(clones, (current) => {
-        const conflict = Array.from(current.values()).some(
+      const claim = yield* Ref.modify(clones, (current) => {
+        const overlapping = Array.from(current.values()).filter(
           (tracked) =>
             tracked.snapshot.projectId === input.projectId ||
             tracked.input.destinationPath === prepared.destinationPath,
         );
-        if (conflict) return [false, current] as const;
+        // Only a running clone owns its destination; a failed or cancelled one
+        // left nothing behind, so a fresh start supersedes it.
+        if (overlapping.some((tracked) => tracked.snapshot.phase === "running")) {
+          return [null, current] as const;
+        }
         const next = new Map(current);
+        for (const stale of overlapping) next.delete(stale.snapshot.projectId);
         next.set(input.projectId, {
           snapshot,
           fiber: null,
@@ -302,34 +331,51 @@ export const make = Effect.gen(function* () {
             destinationPath: prepared.destinationPath,
             repository: prepared.repository,
             protocol: input.protocol ?? "auto",
+            subdirectory: input.subdirectory ?? null,
           },
         });
-        return [true, next] as const;
+        return [overlapping.map((stale) => stale.snapshot.projectId), next] as const;
       });
-      if (!claimed) {
-        return yield* new SourceControlRepositoryError({
-          operation: "cloneRepository",
-          provider: input.provider ?? SourceControlProviderKind.make("unknown"),
-          detail: "A clone into this destination is already in progress.",
-        });
-      }
+      const alreadyInProgress = new SourceControlRepositoryError({
+        operation: "cloneRepository",
+        provider: input.provider ?? SourceControlProviderKind.make("unknown"),
+        detail: "A clone into this destination is already in progress.",
+      });
+      if (claim === null) return yield* alreadyInProgress;
+      // A superseded done entry's pending removal would otherwise delete the new claim.
+      yield* Effect.forEach(claim, clearRetention, { discard: true });
       // Finish or release the claim despite disconnects; a claim without a fiber cannot be cancelled or retried.
-      yield* Effect.uninterruptible(
+      const projectId = yield* Effect.uninterruptible(
         Effect.gen(function* () {
           yield* clearRetention(input.projectId);
           // Register before creation so racing thread.create and project.delete see the clone.
-          yield* hooks.createProject({
-            projectId: input.projectId,
-            title: input.title,
-            workspaceRoot: prepared.destinationPath,
-            createdAt: input.createdAt,
-          });
+          const projectId = yield* hooks
+            .createProject({
+              projectId: input.projectId,
+              title: input.title,
+              workspaceRoot: prepared.destinationPath,
+              createdAt: input.createdAt,
+            })
+            .pipe(
+              Effect.as(input.projectId),
+              // A failed clone's project still owns its empty folder after a restart
+              // forgets the clone; clone for that project instead.
+              Effect.catchTags({
+                ProjectConflictError: (conflict) =>
+                  moveClaim(input.projectId, conflict.conflictingProjectId).pipe(
+                    Effect.flatMap((moved) =>
+                      moved ? Effect.succeed(conflict.conflictingProjectId) : alreadyInProgress,
+                    ),
+                  ),
+              }),
+            );
           yield* publish;
-          yield* launch(input.projectId);
+          yield* launch(projectId);
+          return projectId;
         }).pipe(Effect.tapError(() => remove(input.projectId))),
       );
       return {
-        projectId: input.projectId,
+        projectId,
         cwd: prepared.destinationPath,
         remoteUrl: prepared.remoteUrl,
         repository: prepared.repository,

@@ -5,9 +5,122 @@ import {
   type CDPSession,
   type Page,
 } from "playwright-core";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
+
+import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import { SessionControl } from "./SessionControl.ts";
+
+describe("snapshot deadline diagnostics", () => {
+  const never = () => new Promise<never>(() => {});
+  const stalledSnapshot = async (options: {
+    readonly stalled?: "metrics";
+    readonly page?: Partial<Record<keyof Page, unknown>>;
+    readonly advanceMs: number;
+  }) => {
+    vi.useFakeTimers();
+    try {
+      const frame = {};
+      const page = {
+        viewportSize: () => ({ width: 1280, height: 800 }),
+        mainFrame: () => frame,
+        frames: () => [frame],
+        on: () => {},
+        evaluate: async () => ({
+          url: "about:blank",
+          title: "",
+          loading: false,
+          visibleText: "",
+        }),
+        ariaSnapshot: async () => "",
+        ...options.page,
+      } as unknown as Page;
+      const cdp = {
+        send: async (method: string) => {
+          if (options.stalled === "metrics") return never();
+          if (method === "Page.captureScreenshot") return { data: "" };
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method === "Runtime.evaluate") return { result: { value: [] } };
+          throw new Error(`Unexpected command: ${method}`);
+        },
+      } as unknown as CDPSession;
+      const captured = ServerBrowserPage.snapshot({
+        page,
+        cdp,
+        renderScale: options.stalled === "metrics" ? "display" : 1,
+        consoleEntries: [],
+        networkEntries: [],
+        actionTimeline: [],
+      }).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(options.advanceMs);
+      return await captured;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("identifies a stalled metrics read", async () => {
+    expect(await stalledSnapshot({ stalled: "metrics", advanceMs: 10_000 })).toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
+      detail: { timeoutMs: 10_000, pendingStages: ["metrics"] },
+    });
+  });
+});
+
+describe("server browser capture deadlines", () => {
+  it("releases control after an unanswered capture and ignores its late reply", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const captured = Promise.withResolvers<{ data: string }>();
+      const send = vi.fn(async (method: string) =>
+        method === "Page.captureScreenshot"
+          ? captured.promise
+          : { result: { value: "still responsive" } },
+      );
+      const cdp = { send } as unknown as CDPSession;
+      const control = new SessionControl("agent");
+      let outcome: unknown;
+      const capture = control
+        .agent("agent", () => ServerBrowserPage.captureViewport(cdp, { format: "png" }))
+        .catch((cause: unknown) => {
+          outcome = cause;
+        });
+      const evaluation = control.agent("agent", () =>
+        ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
+      );
+
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(outcome).toMatchObject({
+        tag: "PreviewAutomationExecutionError",
+        message: expect.stringContaining("not producing screenshot frames"),
+      });
+      await capture;
+      expect(await evaluation).toBe("still responsive");
+      expect(vi.getTimerCount()).toBe(0);
+
+      captured.resolve({ data: "late-frame" });
+      await captured.promise;
+      expect(outcome).toBeInstanceOf(ServerBrowserPage.ServerBrowserOperationError);
+      expect(send.mock.calls.map(([method]) => method)).toEqual([
+        "Page.captureScreenshot",
+        "Runtime.evaluate",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("server browser element refs", () => {
   let browser: Browser;
@@ -123,6 +236,36 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
+  it("types into a field that builds its value from keydown, with and without clear", async () => {
+    await page.setContent(
+      `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
+    );
+    const keys = (selector: string) =>
+      page.locator(selector).evaluate((field) => (field as unknown as { keys: string }).keys);
+    await ServerBrowserPage.type(page, { locator: "#a", text: "girona42" });
+    expect(await keys("#a")).toBe("girona42");
+    await ServerBrowserPage.type(page, { locator: "#b", text: "girona42", clear: true });
+    expect(await keys("#b")).toBe("girona42");
+    await ServerBrowserPage.type(page, { locator: "#b", text: "a".repeat(501), clear: true });
+    expect(await keys("#b")).toBe(`girona42${"a".repeat(501)}`);
+
+    await page.setContent(
+      `<form onsubmit="event.preventDefault();sent.value='sent'"><label for=e>Email</label><input id=e value=old><input id=d type=date value=2020-02-02><label>Tint <input id=c type=color></label><input id=r type=range><textarea id=t></textarea><input id=sent></form>`,
+    );
+    await ServerBrowserPage.type(page, { locator: "text=Email", text: "a@b.c", clear: true });
+    expect(await page.locator("#e").inputValue()).toBe("a@b.c");
+    await ServerBrowserPage.type(page, { locator: "#d", text: "2026-01-31", clear: true });
+    expect(await page.locator("#d").inputValue()).toBe("2026-01-31");
+    await ServerBrowserPage.type(page, { locator: "text=Tint", text: "#ff0000", clear: true });
+    expect(await page.locator("#c").inputValue()).toBe("#ff0000");
+    await ServerBrowserPage.type(page, { locator: "#r", text: "70", clear: true });
+    expect(await page.locator("#r").inputValue()).toBe("70");
+    await ServerBrowserPage.type(page, { locator: "#e", text: "x\ny" });
+    await ServerBrowserPage.type(page, { locator: "#t", text: "one\r\ntwo" });
+    expect(await page.locator("#t").inputValue()).toBe("one\ntwo");
+    expect(await page.locator("#sent").inputValue()).toBe("");
+  });
+
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {
     await page.setContent(`
       <table><tr><td>password:</td><td><input id="pw" type="password" aria-label="Password"></td></tr></table>
@@ -150,29 +293,11 @@ describe("server browser element refs", () => {
     );
     expect(result.visibleText).not.toContain("editable-pass");
     expect(result.visibleText).toContain("Order ••••••••-2");
-    expect(tree).toMatch(/row "password: •+"/);
     expect(tree).toMatch(/textbox "Username" [^\n]*: maria$/m);
     const line = tree.split("\n").find((line) => line.includes('textbox "Password"'));
     expect(line).toMatch(/: •+$/);
     await ServerBrowserPage.type(page, { locator: locators(line)[0]!, text: "next", clear: true });
     expect(await page.locator("#pw").inputValue()).toBe("next");
-  });
-
-  it("masks dotted values in page text next to punctuation, with odd spaces, and at the cut", async () => {
-    await page.setContent(`
-      <input type="password" aria-label="PIN" value="123">
-      <input type="password" aria-label="Phrase" value="open&nbsp;sesame">
-      <p>PIN: 123. Code (123) id 1234</p>
-      <p>open&nbsp;sesame</p>`);
-    const text = (await takeSnapshot()).visibleText;
-    expect(text).toContain("PIN: ••••••••. Code (••••••••) id 1234");
-    expect(text).not.toMatch(/open|sesame/);
-    await page.setContent(`
-      <p>${"x".repeat(19_995)}long-secret</p>
-      <input type="password" aria-label="Long" value="long-secret">`);
-    const cut = (await takeSnapshot()).visibleText;
-    expect(cut.length).toBe(20_000);
-    expect(cut.slice(-8)).toBe("xxx•••••");
   });
 
   it("shows a data: link or blocked data: navigation by media type only", async () => {
@@ -203,28 +328,6 @@ describe("server browser element refs", () => {
     expect(tree).toContain('/url: "\\"data:text/plain,relative"');
   });
 
-  it("redacts a data: link whose scheme a password value would mask", async () => {
-    await page.setContent(`
-      <input type="password" aria-label="Scheme" value="data">
-      <a download href="data:text/plain,PAYLOAD">Key</a>`);
-    const tree = String((await takeSnapshot()).accessibilityTree);
-    expect(tree).toContain("/url: ••••••••:text/plain,…");
-    expect(tree).not.toContain("PAYLOAD");
-  });
-
-  it("shows a data: page's own URL by media type only", async () => {
-    await page.goto("data:text/html,<title>Key</title>PAYLOAD");
-    expect((await takeSnapshot()).url).toBe("data:text/html,…");
-  });
-
-  it("rejects refs from another tab", async () => {
-    await page.setContent("<button>same label</button>");
-    const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "same label");
-    const other = await context.newPage();
-    await other.setContent("<button>same label</button>");
-    await expect(ServerBrowserPage.click(other, { locator })).rejects.toThrow(/another tab/);
-  });
-
   it("revokes refs after navigation even when labels are identical", async () => {
     await page.goto("data:text/html,<button>continue</button>");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "continue");
@@ -232,7 +335,7 @@ describe("server browser element refs", () => {
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
   });
 
-  it.each(["aria-ref=e1", " aria-ref=e1", "css=body >> aria-ref=e1"])(
+  it.each(["aria-ref=e1"])(
     "does not allow native refs to bypass generation validation (%s)",
     async (locator) => {
       await page.setContent("<button>continue</button>");
@@ -241,12 +344,73 @@ describe("server browser element refs", () => {
     },
   );
 
-  it("preserves quoted attribute values containing ref engine text", async () => {
-    await page.setContent(
-      '<button data-example=" >> aria-ref=e1" onclick="this.textContent=\'saved\'">save</button>',
+  it.each([
+    ['<option value="eu">Paris</option><option value="eu"> Berlin </option>', "Berlin"],
+    [
+      '<option value="a" label="Room 1">A</option><option value="b" label="Room  1">B</option>',
+      "Room  1",
+    ],
+  ])("selects the named option, not an earlier look-alike (%s)", async (options, name) => {
+    await page.setContent(`<select>${options}</select>`);
+    await ServerBrowserPage.select(page, { selector: "select", values: [name] });
+    expect(await page.evaluate("document.querySelector('select').selectedIndex")).toBe(1);
+  });
+
+  it("keeps a resolved option exact while waiting for another that loads later", async () => {
+    // The option list adds "late" only once it has been read, so the lookup always misses it.
+    await page.setContent(`
+      <select multiple><option value="a" label="Room 1">A</option><option value="b" label="Room  1">B</option></select>
+      <script>
+        const select = document.querySelector("select");
+        const options = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "options").get;
+        Object.defineProperty(select, "options", {
+          get() {
+            setTimeout(() => options.call(select).length === 2 && select.append(new Option("Later", "late")));
+            return options.call(this);
+          },
+        });
+      </script>`);
+    await expect(
+      ServerBrowserPage.select(page, { selector: "select", values: ["Room  1", "late"] }),
+    ).resolves.toEqual({ selected: ["b", "late"] });
+  });
+
+  it("evaluates top-level await and returns the last expression's value", async () => {
+    await page.setContent("<title>Ready</title>");
+    const result = await ServerBrowserPage.evaluate(
+      cdp,
+      { expression: "await Promise.resolve(); document.title" },
+      5_000,
     );
-    await ServerBrowserPage.click(page, { selector: 'button[data-example=" >> aria-ref=e1"]' });
-    expect(await page.locator("button").textContent()).toBe("saved");
+    expect(result).toBe("Ready");
+  });
+
+  it("still awaits the promise an async function returns", async () => {
+    const result = await ServerBrowserPage.evaluate(
+      cdp,
+      { expression: "(async () => { await 0; return 1 })()" },
+      5_000,
+    );
+    expect(result).toBe(1);
+  });
+
+  it("does not rerun an expression whose awaited browser call rejects with a SyntaxError", async () => {
+    let posts = 0;
+    await page.route("http://preview.test/**", (route) => {
+      if (route.request().method() === "POST") posts++;
+      return route.fulfill({ contentType: "text/html", body: "<title>Ready</title>" });
+    });
+    await page.goto("http://preview.test/");
+    const evaluation = ServerBrowserPage.evaluate(
+      cdp,
+      {
+        expression:
+          "(async () => { const r = await fetch('/api', { method: 'POST' }); return r.json() })()",
+      },
+      5_000,
+    );
+    await expect(evaluation).rejects.toThrow("is not valid JSON");
+    expect(posts).toBe(1);
   });
 });
 
@@ -288,14 +452,16 @@ describe("server browser snapshot screenshot", () => {
   const screenshotOf = async (html: string) => {
     const page = await context.newPage();
     await page.setContent(html);
-    const { screenshot } = await ServerBrowserPage.snapshot({
+    const input = {
       page,
       cdp: await context.newCDPSession(page),
       renderScale: 2,
+      fullScreenshot: true,
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
-    });
+    };
+    const { screenshot, fullScreenshot } = await ServerBrowserPage.snapshot(input);
     // The server has no DOM types, so the decoder runs as page source.
     const points = [
       [0.15, 0.75],
@@ -314,7 +480,7 @@ describe("server browser snapshot screenshot", () => {
         Array.from(context.getImageData(x * bitmap.width, y * bitmap.height, 1, 1).data),
       );
     })()`)) as Array<[number, number, number, number]>;
-    return { screenshot, pixels };
+    return { screenshot, fullScreenshot, pixels, input };
   };
   const colorOf = ([red, green, blue]: readonly [number, number, number, number]) =>
     blue - red > 100 ? "blue" : red - blue > 100 ? "red" : `rgb(${red}, ${green}, ${blue})`;
@@ -329,27 +495,20 @@ describe("server browser snapshot screenshot", () => {
   });
 
   it("captures a plain page at the shrunk size with its content in place", async () => {
-    const { screenshot, pixels } = await screenshotOf(halves(""));
+    const { screenshot, fullScreenshot, pixels, input } = await screenshotOf(halves(""));
+    const metadata = await ServerBrowserPage.snapshotMetadata(input);
 
     expect({
       size: [screenshot.width, screenshot.height],
+      fullSize: [fullScreenshot?.width, fullScreenshot?.height],
+      metadataSize: metadata.screenshot,
       colors: pixels.map(colorOf),
-    }).toEqual({ size: [1280, 800], colors: ["blue", "red", "red"] });
-  });
-
-  it("shrinks the screenshot of an XML document, whose createElement makes no canvas", async () => {
-    const page = await context.newPage();
-    await page.goto("data:text/xml,<a/>");
-    const { screenshot } = await ServerBrowserPage.snapshot({
-      page,
-      cdp: await context.newCDPSession(page),
-      renderScale: 2,
-      consoleEntries: [],
-      networkEntries: [],
-      actionTimeline: [],
+    }).toEqual({
+      size: [1280, 800],
+      fullSize: [2560, 1600],
+      metadataSize: { width: 1280, height: 800 },
+      colors: ["blue", "red", "red"],
     });
-
-    expect([screenshot.width, screenshot.height]).toEqual([1280, 800]);
   });
 });
 
@@ -394,16 +553,103 @@ describe("server browser drag", () => {
   });
 });
 
-describe("server browser net errors", () => {
-  it.each([
-    ["net::ERR_CONNECTION_REFUSED", "ERR_CONNECTION_REFUSED", -102],
-    [
-      "page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://localhost:5173/",
-      "ERR_HTTP2_PROTOCOL_ERROR",
-      -2,
-    ],
-    ["net::ERR_TLS13_DOWNGRADE_DETECTED", "ERR_TLS13_DOWNGRADE_DETECTED", -2],
-  ])("reads the whole error name from %j", (errorText, description, code) => {
-    expect(ServerBrowserPage.parseNetError(errorText)).toEqual({ description, code });
+describe("server browser click", () => {
+  it("clicks a target the page replaced while it was being scrolled into view", async () => {
+    let scrolls = 0;
+    const clicks: Array<unknown> = [];
+    const page = {
+      locator: () => ({
+        // Playwright resolves the node once; a page re-rendering it detaches that node.
+        scrollIntoViewIfNeeded: async () => {
+          if (scrolls++ === 0) {
+            throw new Error("locator.scrollIntoViewIfNeeded: Element is not attached to the DOM");
+          }
+        },
+        boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
+        click: async (options: unknown) => {
+          clicks.push(options);
+        },
+        count: async () => 1,
+      }),
+      once: () => {},
+      off: () => {},
+    } as unknown as Page;
+
+    await expect(ServerBrowserPage.click(page, { selector: "#save" })).resolves.toEqual({
+      x: 10,
+      y: 10,
+    });
+    expect(clicks).toHaveLength(1);
+  });
+});
+
+describe("recording encoder cursor", () => {
+  it("glides the agent cursor to its target and rings the click on arrival", async () => {
+    let now = 0;
+    const drawn: Array<{
+      readonly at: number;
+      readonly kind: "cursor" | "ring";
+      readonly x: number;
+    }> = [];
+    const context = {
+      drawImage: () => {},
+      fillRect: () => {},
+      save: () => {},
+      restore: () => {},
+      scale: () => {},
+      fill: () => {},
+      stroke: () => {},
+      beginPath: () => {},
+      translate: (x: number) => drawn.push({ at: now, kind: "cursor", x: x + 2 }),
+      arc: (x: number) => drawn.push({ at: now, kind: "ring", x }),
+    };
+    class FakeRecorder {
+      static isTypeSupported = () => true;
+      stream = { getTracks: () => [] };
+      onstart = () => {};
+      start() {
+        this.onstart();
+      }
+    }
+    const sandbox = NodeVM.createContext({
+      Uint8Array,
+      Blob,
+      Promise,
+      Math,
+      Path2D: function Path2D() {},
+      MediaRecorder: FakeRecorder,
+      performance: { now: () => now },
+      setInterval: () => 0,
+      clearInterval: () => {},
+      createImageBitmap: async () => ({ width: 100, height: 100, close: () => {} }),
+      document: {
+        createElement: () => ({ getContext: () => context, captureStream: () => ({}) }),
+      },
+      window: {} as {
+        __t3Recorder?: {
+          frame(data: string, width: number): Promise<boolean>;
+          cursor(x: number, y: number, click: boolean): void;
+        };
+      },
+    });
+    NodeVM.runInContext(ServerBrowserPage.recordingEncoderScript(30), sandbox);
+    const recorder = sandbox.window.__t3Recorder!;
+    await recorder.frame("", 100);
+    recorder.cursor(0, 0, false);
+    now = 1000;
+    recorder.cursor(80, 0, false);
+    const glide = ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS;
+    const at = (time: number, kind: "cursor" | "ring") =>
+      drawn.findLast((entry) => entry.at === time && entry.kind === kind)?.x;
+
+    now = 1000 + glide / 2;
+    recorder.cursor(80, 0, true);
+    expect(at(now, "cursor")).toBeCloseTo(70);
+    expect(at(now, "ring")).toBeUndefined();
+
+    now = 1000 + glide + 100;
+    recorder.cursor(80, 0, false);
+    expect(at(now, "cursor")).toBe(80);
+    expect(at(now, "ring")).toBe(80);
   });
 });

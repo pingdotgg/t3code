@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off -- Child-process deadlines run outside Effect fibers.
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node child process.
+// oxlint-disable effecttsgo/global-timers -- Child-process deadlines run outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only helper owns a Node child process.
 import * as NodeChildProcess from "node:child_process";
 
 import * as Electron from "electron";
@@ -175,10 +175,9 @@ export function makeRegionSnapShotPool(
 export async function captureRegionWindowSnapshot(
   pool: Pick<RegionSnapShotPool, "capture">,
   active: ActiveWindow,
-  region: Electron.Rectangle,
   maxSize: Electron.Size,
 ): Promise<{ readonly source: RegionSnapShotSource; readonly png: Buffer }> {
-  const shot = await pool.capture(region);
+  const shot = await pool.capture(active.bounds);
   const scale = Math.min(maxSize.width / shot.width, maxSize.height / shot.height, 1);
   const png =
     scale < 1

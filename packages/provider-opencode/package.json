@@ -45,7 +45,6 @@
     }
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {

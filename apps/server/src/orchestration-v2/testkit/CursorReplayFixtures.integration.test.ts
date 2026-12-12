@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Effect from "effect/Effect";
 import { describe, it } from "@effect/vitest";
 
 import { CursorOrchestratorReplayHarness } from "../Adapters/CursorAdapterV2.testkit.ts";
@@ -10,7 +12,9 @@ import {
 
 describe("Cursor replay fixtures", () => {
   itRunsReplayFixtures("cursor", (input) =>
-    runReplayFixture({ ...input, harness: CursorOrchestratorReplayHarness }),
+    runReplayFixture({ ...input, harness: CursorOrchestratorReplayHarness }).pipe(
+      Effect.provide(NodeCrypto.layerSecureRandom),
+    ),
   );
 
   const cursorSteeringProvider = findReplayFixture("message_steering")?.providers.find(
@@ -21,9 +25,15 @@ describe("Cursor replay fixtures", () => {
       runReplayFixture({
         fixtureName: "message_steering",
         buildInput: messageRestartInput,
-        driver: cursorSteeringProvider,
+        driver: {
+          ...cursorSteeringProvider,
+          transcriptFile: new URL(
+            "./fixtures/message_steering/cursor_restart_transcript.ndjson",
+            import.meta.url,
+          ),
+        },
         harness: CursorOrchestratorReplayHarness,
-      }),
+      }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
     );
   }
 });

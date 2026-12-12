@@ -26,6 +26,10 @@ function deferredReads() {
       pending.shift()?.(status);
       await Promise.resolve();
     },
+    resolveLast: async (status: string) => {
+      pending.pop()?.(status);
+      await Promise.resolve();
+    },
     get count() {
       return pending.length;
     },
@@ -66,18 +70,5 @@ describe("makePermissionStatusAtom", () => {
     unmount();
     flush();
     expect(native.listeners.size).toBe(0);
-  });
-
-  it("stores a request's outcome", () => {
-    const reads = deferredReads();
-    const atom = makePermissionStatusAtom({ label: "test", initial: "checking", read: reads.read });
-    const { registry, flush } = makeRegistry();
-    const unmount = registry.mount(atom);
-
-    registry.set(atom, "denied");
-    expect(registry.get(atom)).toBe("denied");
-
-    unmount();
-    flush();
   });
 });

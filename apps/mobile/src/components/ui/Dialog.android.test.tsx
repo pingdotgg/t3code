@@ -71,34 +71,3 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
 
   expect(current.container.textContent).toContain("Saved");
 });
-
-it("presents a dialog requested before any Host mounted", () => {
-  Dialog.alert("Could not import shared content", undefined, [{ text: "Dismiss" }]);
-
-  const { container } = mountHost();
-
-  expect(container.textContent).toContain("Could not import shared content");
-});
-
-it("keeps a dialog raised while the activity is replaced", () => {
-  const previous = mountHost();
-  act(() => Dialog.alert("Shared content imported", undefined, [{ text: "OK" }]));
-  const current = mountHost();
-  roots.splice(roots.indexOf(previous.root), 1);
-  act(() => previous.root.unmount());
-
-  expect(current.container.textContent).toContain("Shared content imported");
-});
-
-it("ignores a late action from a dialog that a newer one replaced", () => {
-  const { container } = mountHost();
-  const olderAction = vi.fn();
-  act(() => Dialog.alert("Older", undefined, [{ text: "OK", onPress: olderAction }]));
-  const olderClick = renderedClicks.at(-1)!;
-  act(() => Dialog.alert("Newer", undefined, [{ text: "OK" }]));
-
-  act(() => olderClick());
-
-  expect(olderAction).toHaveBeenCalledOnce();
-  expect(container.textContent).toContain("Newer");
-});

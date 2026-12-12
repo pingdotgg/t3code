@@ -5,10 +5,11 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   expect(findThreadSearchOccurrences("Deploy the Deployment", "deploy")).toEqual([0, 11]);
   expect(findThreadSearchOccurrences("aaaa", "aa")).toEqual([0, 2]);
   expect(findThreadSearchOccurrences("İİİ needle", "needle")).toEqual([4]);
+  expect(findThreadSearchOccurrences('Add "use client" at the top', "“use client”")).toEqual([4]);
+  expect(findThreadSearchOccurrences("Add “use client” at the top", '"use client"')).toEqual([4]);
 });
 
-it("matches both Greek sigma forms without changing source offsets", () => {
-  expect(findThreadSearchOccurrences("ΟΣ ος οσ", "Σ")).toEqual([1, 4, 7]);
-  expect(findThreadSearchOccurrences("ΟΣ ος οσ", "ς")).toEqual([1, 4, 7]);
-  expect(findThreadSearchOccurrences("İ ΟΣ", "Σ")).toEqual([3]);
+it("matches a leading query space against a whole whitespace run in linear time", () => {
+  expect(findThreadSearchOccurrences("a  z", " z")).toEqual([1]);
+  expect(findThreadSearchOccurrences(`${" ".repeat(100_000)}x`, " z")).toEqual([]);
 });

@@ -7,8 +7,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq } from "drizzle-orm";
-import { sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import { relayLiveActivities, relayMobileDevices } from "../persistence/schema.ts";
@@ -53,6 +53,20 @@ export class DeviceListPersistenceError extends Schema.TaggedError<DeviceListPer
   }
 }
 
+export class DevicePrunePersistenceError extends Schema.TaggedError<DevicePrunePersistenceError>()(
+  "DevicePrunePersistenceError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to prune mobile devices without push tokens.";
+  }
+}
+
+export const TOKENLESS_DEVICE_RETENTION_DAYS = 30;
+const DEVICE_PRUNE_BATCH_SIZE = 500;
+
 export class Devices extends Context.Service<
   Devices,
   {
@@ -67,6 +81,8 @@ export class Devices extends Context.Service<
     readonly listForUser: (input: {
       readonly userId: string;
     }) => Effect.Effect<ReadonlyArray<RelayClientDeviceRecord>, DeviceListPersistenceError>;
+    /** Deletes devices left with no way to reach them; returns how many were removed. */
+    readonly pruneTokenless: Effect.Effect<number, DevicePrunePersistenceError>;
   }
 >()("t3code-relay/agentActivity/Devices") {}
 
@@ -222,6 +238,7 @@ const make = Effect.gen(function* () {
           iosMajorVersion: relayMobileDevices.iosMajorVersion,
           androidApiLevel: relayMobileDevices.androidApiLevel,
           appVersion: relayMobileDevices.appVersion,
+          pushToken: relayMobileDevices.pushToken,
           preferences: relayMobileDevices.preferencesJson,
           updatedAt: relayMobileDevices.updatedAt,
         })
@@ -240,7 +257,8 @@ const make = Effect.gen(function* () {
         androidApiLevel: row.androidApiLevel,
         appVersion: row.appVersion,
         notifications: {
-          enabled: row.preferences.notificationsEnabled,
+          // Clients keep the preference on while the device has no token; nothing is delivered then.
+          enabled: row.preferences.notificationsEnabled && row.pushToken !== null,
           notifyOnApproval: row.preferences.notifyOnApproval,
           notifyOnInput: row.preferences.notifyOnInput,
           notifyOnCompletion: row.preferences.notifyOnCompletion,
@@ -252,6 +270,82 @@ const make = Effect.gen(function* () {
         updatedAt: row.updatedAt,
       }));
     }),
+    pruneTokenless: Effect.gen(function* () {
+      const before = DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { days: TOKENLESS_DEVICE_RETENTION_DAYS }),
+      );
+      yield* Effect.annotateCurrentSpan({ "relay.mobile_devices_prune.before": before });
+      const prunable = and(
+        isNull(relayMobileDevices.pushToken),
+        isNull(relayMobileDevices.pushToStartToken),
+        lt(relayMobileDevices.updatedAt, before),
+        notExists(
+          new QueryBuilder()
+            .select({ deviceId: relayLiveActivities.deviceId })
+            .from(relayLiveActivities)
+            .where(
+              and(
+                eq(relayLiveActivities.userId, relayMobileDevices.userId),
+                eq(relayLiveActivities.deviceId, relayMobileDevices.deviceId),
+                // Live Activity use never touches the device row, so a recent card keeps it.
+                or(
+                  isNotNull(relayLiveActivities.activityPushToken),
+                  gte(relayLiveActivities.updatedAt, before),
+                ),
+              ),
+            ),
+        ),
+      );
+      const keys = yield* db
+        .select({ userId: relayMobileDevices.userId, deviceId: relayMobileDevices.deviceId })
+        .from(relayMobileDevices)
+        .where(prunable)
+        .limit(DEVICE_PRUNE_BATCH_SIZE);
+      const deleted =
+        keys.length === 0
+          ? []
+          : yield* db
+              .delete(relayMobileDevices)
+              .where(
+                and(
+                  or(
+                    ...keys.map((key) =>
+                      and(
+                        eq(relayMobileDevices.userId, key.userId),
+                        eq(relayMobileDevices.deviceId, key.deviceId),
+                      ),
+                    ),
+                  ),
+                  prunable,
+                ),
+              )
+              .returning({ deviceId: relayMobileDevices.deviceId });
+      // Live Activity rows have no foreign key. Sweeping every unarmed, stale row without a device
+      // (not just this batch's) also clears rows a failed earlier run left behind, and keeps the
+      // row of a device that registered again after its delete.
+      yield* db.delete(relayLiveActivities).where(
+        and(
+          isNull(relayLiveActivities.activityPushToken),
+          lt(relayLiveActivities.updatedAt, before),
+          notExists(
+            new QueryBuilder()
+              .select({ deviceId: relayMobileDevices.deviceId })
+              .from(relayMobileDevices)
+              .where(
+                and(
+                  eq(relayMobileDevices.userId, relayLiveActivities.userId),
+                  eq(relayMobileDevices.deviceId, relayLiveActivities.deviceId),
+                ),
+              ),
+          ),
+        ),
+      );
+      yield* Effect.annotateCurrentSpan({ "relay.mobile_devices_prune.deleted": deleted.length });
+      return deleted.length;
+    }).pipe(
+      Effect.mapError((cause) => new DevicePrunePersistenceError({ cause })),
+      Effect.withSpan("relay.devices.prune_tokenless"),
+    ),
   });
 });
 

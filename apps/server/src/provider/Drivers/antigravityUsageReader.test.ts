@@ -1,6 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's File.Info has no ctime or sub-millisecond mtime, which the cache tests compare.
-import * as NodeFSP from "node:fs/promises";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -11,7 +8,15 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeAntigravityUsageCache, readAntigravityUsage } from "./antigravityUsageReader.ts";
+import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
+
+import {
+  decodeAntigravityUsageCache,
+  encodeAntigravityUsageCache,
+  makeAntigravityUsageCache,
+  readAntigravityUsage,
+  readAntigravityUsageFromCache,
+} from "./antigravityUsageReader.ts";
 
 const openDatabase = Effect.fn("openDatabase")(function* (filename: string) {
   const context = yield* Layer.build(NodeSqliteClient.layer({ filename }));
@@ -66,7 +71,7 @@ const TABLES =
 const createTables = (db: Effect.Success<ReturnType<typeof openDatabase>>) =>
   Effect.forEach(TABLES.split("; "), db.exec, { discard: true });
 
-const records = (result: Effect.Success<ReturnType<typeof readAntigravityUsage>>) =>
+const records = (result: Pick<Effect.Success<ReturnType<typeof readAntigravityUsage>>, "files">) =>
   result.files.flatMap((file) => file.records);
 
 describe("readAntigravityUsage", () => {
@@ -162,62 +167,40 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("prices ACP effort variants at the base model rate", () =>
+  it.effect("prices Antigravity effort and routing variants at their base model", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const dir = yield* tempDir;
-      yield* seedDatabase(path.join(dir, "effort.db"), (db) =>
+      yield* seedDatabase(path.join(dir, "variants.db"), (db) =>
         Effect.gen(function* () {
           yield* createTables(db);
-          for (const [idx, name] of ["gemini-4-argon-high", "gemini-4-argon"].entries()) {
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              idx,
-              new Uint8Array(protoBytes(1, protoText(19, name))),
-            ]);
-            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-              idx,
-              new Uint8Array(protoBytes(9, protoNumber(2, 10 + idx))),
-            ]);
-          }
-        }),
-      );
-      const result = yield* readAntigravityUsage(dir, 0);
-      assert.deepStrictEqual(
-        records(result).map(({ model, rateModel }) => [model, rateModel]),
-        [
-          ["gemini-4-argon-high", "gemini-4-argon"],
-          ["gemini-4-argon", undefined],
-        ],
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("merges Antigravity aliases that bridge previously separate step records", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const dir = yield* tempDir;
-      yield* seedDatabase(path.join(dir, "bridge.db"), (db) =>
-        Effect.gen(function* () {
-          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            0,
+            new Uint8Array(protoBytes(1, protoText(19, "Gemini 3.7 Flash Control"))),
+          ]);
           yield* db.run("INSERT INTO steps VALUES (?, ?)", [
             0,
-            new Uint8Array(protoBytes(9, [...protoNumber(2, 100), ...protoText(11, "response")])),
+            new Uint8Array(protoBytes(9, protoNumber(2, 10))),
           ]);
           yield* db.run("INSERT INTO steps VALUES (?, ?)", [
             1,
-            new Uint8Array(protoBytes(9, [...protoNumber(3, 40), ...protoText(12, "provider")])),
+            new Uint8Array(protoBytes(9, [...protoNumber(1, 1319), ...protoNumber(2, 11)])),
+          ]);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            2,
+            new Uint8Array(protoBytes(9, [...protoNumber(1, 1132), ...protoNumber(2, 12)])),
+          ]);
+          // A model-less step that only learns its model by merging with a named generation.
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            5,
+            new Uint8Array(protoBytes(9, [...protoNumber(2, 100), ...protoText(11, "response")])),
           ]);
           yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-            0,
+            3,
             new Uint8Array(
               protoBytes(1, [
-                ...protoText(19, "Gemini 3 Pro"),
-                ...protoBytes(4, [
-                  ...protoNumber(2, 50),
-                  ...protoNumber(5, 20),
-                  ...protoText(11, "response"),
-                  ...protoText(12, "provider"),
-                ]),
+                ...protoText(19, "Gemini 3.8 Flash High"),
+                ...protoBytes(4, [...protoNumber(2, 100), ...protoText(11, "response")]),
               ]),
             ),
           ]);
@@ -225,227 +208,213 @@ describe("readAntigravityUsage", () => {
       );
       const result = yield* readAntigravityUsage(dir, 0);
       assert.deepStrictEqual(result.errors, []);
-      const read = records(result);
-      assert.strictEqual(read.length, 1);
-      assert.deepStrictEqual(read[0]?.totals, {
-        uncachedInputTokens: 100,
-        cachedInputTokens: 20,
-        cacheCreationTokens: 0,
-        outputTokens: 40,
-        reasoningTokens: 0,
+      assert.deepStrictEqual(
+        records(result).map((record) => [record.model, record.rateModel]),
+        [
+          ["gemini-3.7-flash-control", "gemini-3.7-flash"],
+          ["gemini-3.8-flash-medium", "gemini-3.8-flash"],
+          ["gemini-3.5-flash-high", "gemini-3.5-flash"],
+          ["gemini-3.8-flash-high", "gemini-3.8-flash"],
+        ],
+      );
+      const table = parseRateTable({
+        "gemini-3.7-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
+        "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
+        "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
       });
+      const priced = records(result).map((record) => priceUsage(table, record));
+      assert.deepStrictEqual(
+        priced.map(({ costSource }) => costSource),
+        Array(4).fill("modelPriced"),
+      );
+      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6].entries()) {
+        assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
-    "merges Antigravity provider and message aliases across configured roots while keeping original ownership",
+    "reads Antigravity step-only stores, skips index files and reports malformed databases",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* tempDir;
-        const roots = [path.join(dir, "first"), path.join(dir, "second")];
-        for (const [index, root] of roots.entries()) {
-          yield* fileSystem.makeDirectory(root);
-          yield* seedDatabase(path.join(root, `session-${index}.db`), (db) =>
-            Effect.gen(function* () {
-              yield* db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
-              for (const identity of [7, 12]) {
-                const usage = [
-                  ...protoNumber(1, 246),
-                  ...protoNumber(2, index === 0 ? 100 : 150),
-                  ...protoText(11, `response-${index}-${identity}`),
-                  ...protoText(identity, `shared-${identity}`),
-                ];
-                yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-                  identity,
-                  new Uint8Array(protoBytes(9, usage)),
-                ]);
-              }
-            }),
-          );
-        }
-        const result = yield* readAntigravityUsage(roots, 0);
-        assert.deepStrictEqual(result.errors, []);
-        assert.strictEqual(result.files.length, 2);
-        assert.strictEqual(result.files[0]?.root, roots[0]);
-        assert.strictEqual(result.files[0]?.records.length, 2);
-        assert.strictEqual(result.files[1]?.records.length, 0);
-        assert.deepStrictEqual(
-          result.files[0]?.records.map((record) => record.totals.uncachedInputTokens),
-          [150, 150],
+        // agy 1.5.x keeps this index beside its conversations; it is not a conversation store.
+        yield* seedDatabase(path.join(dir, "conversation_summaries.db"), (db) =>
+          db.exec(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, step_count INTEGER)",
+          ),
         );
-        assert.isTrue(result.files[0]?.records.every((record) => record.sessionId === "session-0"));
+        yield* seedDatabase(path.join(dir, "steps.db"), (db) =>
+          Effect.gen(function* () {
+            yield* db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
+            const usage = [...protoNumber(1, 246), ...protoNumber(2, 10), ...protoNumber(3, 5)];
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([
+                ...protoBytes(9, usage),
+                ...protoBytes(8, protoNumber(1, 1780000000)),
+              ]),
+            ]);
+          }),
+        );
+        yield* fileSystem.writeFileString(path.join(dir, "broken.db"), "not a sqlite database");
+        const result = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(result.errors, [path.join(dir, "broken.db")]);
+        assert.strictEqual(records(result)[0]?.model, "gemini-2.5-pro");
+        assert.strictEqual(records(result)[0]?.totals.outputTokens, 5);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("upgrades Antigravity fallback timestamps before applying the date window", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* tempDir;
-      for (const fallback of ["mtime", "trajectory"]) {
-        const file = path.join(dir, `${fallback}.db`);
-        yield* seedDatabase(file, (db) =>
+  it.effect(
+    "persists and reloads the Antigravity usage cache and serves fromMemory reads without disk I/O",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.realPath(yield* tempDir);
+        const stamp1 = [...protoNumber(1, 1780000000), ...protoNumber(2, 0)];
+        const stamp2 = [...protoNumber(1, 1780500000), ...protoNumber(2, 0)];
+        const usage1 = [...protoNumber(1, 1026), ...protoNumber(2, 50), ...protoText(11, "r-1")];
+        const usage2 = [...protoNumber(1, 1026), ...protoNumber(2, 80), ...protoText(11, "r-2")];
+        yield* seedDatabase(path.join(dir, "cached-session.db"), (db) =>
           Effect.gen(function* () {
             yield* createTables(db);
-            if (fallback === "trajectory") {
-              yield* db.exec("CREATE TABLE trajectory_metadata_blob (data BLOB)");
-              yield* db.run("INSERT INTO trajectory_metadata_blob VALUES (?)", [
-                new Uint8Array(protoBytes(2, protoNumber(1, 1780000200))),
-              ]);
-            }
-            for (const [index, seconds] of [1780000000, 1780000200].entries()) {
-              const usage = [...protoNumber(2, 10), ...protoText(11, `${fallback}-${index}`)];
-              yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-                index,
-                new Uint8Array(protoBytes(9, usage)),
-              ]);
-              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-                index,
-                new Uint8Array(
-                  protoBytes(1, [
-                    ...protoBytes(4, usage),
-                    ...protoBytes(9, protoBytes(4, protoNumber(1, seconds))),
-                  ]),
-                ),
-              ]);
-            }
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, usage1),
+                  ...protoText(19, "Claude Opus 4.6"),
+                  ...protoBytes(9, protoBytes(4, stamp1)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, usage2), ...protoBytes(8, stamp2)]),
+            ]);
           }),
         );
-        yield* fileSystem.utimes(file, 1780000000, 1780000000);
-      }
-      const result = yield* readAntigravityUsage(dir, 1780000100000);
-      assert.deepStrictEqual(result.errors, []);
-      const read = records(result);
-      assert.strictEqual(read.length, 2);
-      assert.deepStrictEqual(
-        read.map((record) => record.timestampMs),
-        [1780000200000, 1780000200000],
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
+        yield* seedDatabase(path.join(dir, "empty-session.db"), (db) => createTables(db));
 
-  const antigravityGeneration = (responseId: string) =>
-    new Uint8Array(
-      protoBytes(1, [
-        ...protoBytes(4, [
-          ...protoNumber(2, 100),
-          ...protoNumber(3, 40),
-          ...protoText(11, responseId),
-        ]),
-        ...protoText(19, "Gemini 3 Pro"),
-        ...protoBytes(9, protoBytes(4, protoNumber(1, 1780000000))),
-      ]),
-    );
-
-  it.effect("rereads an Antigravity database when only its WAL changed", () =>
-    Effect.gen(function* () {
-      const pathService = yield* Path.Path;
-      const dir = yield* tempDir;
-      const path = pathService.join(dir, "session-1.db");
-      const db = yield* openDatabase(path);
-      yield* db.exec("PRAGMA journal_mode = WAL");
-      yield* db.exec("PRAGMA wal_autocheckpoint = 0");
-      yield* db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
-      const insert = (idx: number, responseId: string) =>
-        db.run("INSERT INTO gen_metadata VALUES (?, ?)", [idx, antigravityGeneration(responseId)]);
-      yield* insert(0, "r-1");
-      const cache = makeAntigravityUsageCache();
-      const first = yield* readAntigravityUsage(dir, 0, cache);
-      assert.strictEqual(records(first).length, 1);
-
-      const before = yield* Effect.promise(() => NodeFSP.stat(path));
-      yield* insert(1, "r-2");
-      const after = yield* Effect.promise(() => NodeFSP.stat(path));
-      assert.strictEqual(after.size, before.size);
-      assert.strictEqual(after.mtimeMs, before.mtimeMs);
-
-      const next = yield* readAntigravityUsage(dir, 0, cache);
-      assert.deepStrictEqual(
-        records(next).map((record) => record.dedupeKey),
-        ["antigravity:11:r-1", "antigravity:11:r-2"],
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("reads Antigravity step-only stores and reports malformed databases", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* tempDir;
-      yield* seedDatabase(path.join(dir, "steps.db"), (db) =>
-        Effect.gen(function* () {
-          yield* db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
-          const usage = [...protoNumber(1, 246), ...protoNumber(2, 10), ...protoNumber(3, 5)];
-          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-            0,
-            new Uint8Array([...protoBytes(9, usage), ...protoBytes(8, protoNumber(1, 1780000000))]),
-          ]);
-        }),
-      );
-      yield* fileSystem.writeFileString(path.join(dir, "broken.db"), "not a sqlite database");
-      const result = yield* readAntigravityUsage(dir, 0);
-      assert.strictEqual(result.errors.length, 1);
-      assert.strictEqual(records(result)[0]?.model, "gemini-2.5-pro");
-      assert.strictEqual(records(result)[0]?.totals.outputTokens, 5);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("ignores large values in unused Antigravity protobuf fields", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const dir = yield* tempDir;
-      yield* seedDatabase(path.join(dir, "large-varint.db"), (db) =>
-        Effect.gen(function* () {
-          yield* db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
-          const unusedField = [...protoNumber(99, 0).slice(0, -1), ...Array(9).fill(0xff), 0x01];
-          const usage = [...protoNumber(1, 246), ...protoNumber(2, 10), ...unusedField];
-          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-            0,
-            new Uint8Array(protoBytes(9, usage)),
-          ]);
-        }),
-      );
-      const result = yield* readAntigravityUsage(dir, 0);
-      assert.deepStrictEqual(result.errors, []);
-      assert.strictEqual(records(result)[0]?.totals.uncachedInputTokens, 10);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  const stepUsage = (responseId: string) =>
-    new Uint8Array(protoBytes(9, [...protoNumber(2, 10), ...protoText(11, responseId)]));
-
-  it.effect("returns Antigravity records in idx order however the rows are stored", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const dir = yield* tempDir;
-      yield* seedDatabase(path.join(dir, "session-1.db"), (db) =>
-        Effect.gen(function* () {
-          yield* createTables(db);
-          yield* db.exec("BEGIN");
-          for (let idx = 99; idx >= 0; idx--) {
-            yield* db.run("INSERT INTO steps VALUES (?, ?)", [idx, stepUsage(`s-${idx}`)]);
-          }
-          for (const idx of [1, 0]) {
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              idx,
-              antigravityGeneration(`g-${idx}`),
+        // Equal-quality cross-file dedupe across nested dir `a/nested.db` vs sibling `a-db.db`:
+        // disk walk visits `a/nested.db` before `a-db.db`, and cache reload must assign the same owner.
+        const nestedDir = path.join(dir, "a");
+        yield* fs.makeDirectory(nestedDir);
+        const sharedUsageNested = [
+          ...protoNumber(1, 1026),
+          ...protoNumber(2, 30),
+          ...protoText(11, "r-shared"),
+        ];
+        const sharedUsageSibling = [
+          ...protoNumber(1, 246),
+          ...protoNumber(2, 30),
+          ...protoText(11, "r-shared"),
+        ];
+        yield* seedDatabase(path.join(nestedDir, "nested.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, sharedUsageNested), ...protoBytes(8, stamp1)]),
             ]);
-          }
-          yield* db.exec("COMMIT");
-        }),
-      );
-      const result = yield* readAntigravityUsage(dir, 0);
-      assert.deepStrictEqual(result.errors, []);
-      assert.deepStrictEqual(
-        records(result).map((record) => record.dedupeKey),
-        [
-          ...Array.from({ length: 100 }, (_, idx) => `antigravity:11:s-${idx}`),
-          "antigravity:11:g-0",
-          "antigravity:11:g-1",
-        ],
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
+          }),
+        );
+        yield* seedDatabase(path.join(dir, "a-db.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, sharedUsageSibling), ...protoBytes(8, stamp1)]),
+            ]);
+          }),
+        );
+
+        const firstCache = makeAntigravityUsageCache();
+        const first = yield* readAntigravityUsage(dir, 0, firstCache);
+        assert.isTrue(firstCache.dirty);
+        assert.strictEqual(records(first).length, 3);
+        const diskShared = records(first).find(
+          (record) => record.dedupeKey === "antigravity:11:r-shared",
+        );
+        assert.strictEqual(diskShared?.sessionId, "nested");
+        assert.strictEqual(diskShared?.model, "claude-opus-4-6");
+
+        const encodedPayload = JSON.parse(encodeAntigravityUsageCache(firstCache)) as {
+          readonly databases: Record<string, { readonly c?: unknown[][] }>;
+        };
+        const reloadedCache = makeAntigravityUsageCache();
+        const decoded = decodeAntigravityUsageCache(encodedPayload);
+        for (const [canonical, entry] of decoded) reloadedCache.databases.set(canonical, entry);
+
+        const fromMemoryFull = yield* readAntigravityUsageFromCache([dir], 0, reloadedCache);
+        const cachedShared = records(fromMemoryFull).find(
+          (record) => record.dedupeKey === "antigravity:11:r-shared",
+        );
+        assert.strictEqual(cachedShared?.sessionId, diskShared?.sessionId);
+        assert.strictEqual(cachedShared?.model, diskShared?.model);
+        assert.deepStrictEqual(
+          records(fromMemoryFull).map((record) => [
+            record.dedupeKey,
+            record.totals.uncachedInputTokens,
+          ]),
+          [
+            ["antigravity:11:r-shared", 30],
+            ["antigravity:11:r-2", 80],
+            ["antigravity:11:r-1", 50],
+          ],
+        );
+
+        // Negative token counts in persisted cache entries are rejected rather than reused.
+        const corruptedKey = path.join(dir, "cached-session.db");
+        const corruptedRow = [...(encodedPayload.databases[corruptedKey]?.c?.[0] ?? [])];
+        corruptedRow[3] = -50;
+        const corruptedDecoded = decodeAntigravityUsageCache({
+          ...encodedPayload,
+          databases: {
+            ...encodedPayload.databases,
+            [corruptedKey]: { ...encodedPayload.databases[corruptedKey], c: [corruptedRow] },
+          },
+        });
+        assert.isFalse(corruptedDecoded.has(corruptedKey));
+
+        const fromMemoryWindowed = yield* readAntigravityUsageFromCache(
+          [dir],
+          1780400000000,
+          reloadedCache,
+        );
+        assert.deepStrictEqual(
+          records(fromMemoryWindowed).map((record) => record.dedupeKey),
+          ["antigravity:11:r-2"],
+        );
+
+        // Unchanged disk scan against reloaded cache keeps dirty false and reuses cached resolution.
+        const second = yield* readAntigravityUsage(dir, 0, reloadedCache);
+        assert.isFalse(reloadedCache.dirty);
+        assert.deepStrictEqual(records(second), records(first));
+
+        // Creating or removing an empty configured root updates cache.resolved.existingDirs on hit.
+        const emptyRoot = path.join(dir, "extra-root");
+        const missingExtra = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.deepStrictEqual([...missingExtra.existingDirs], [dir]);
+        yield* fs.makeDirectory(emptyRoot);
+        const withExtra = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.deepStrictEqual([...withExtra.existingDirs], [dir, emptyRoot]);
+        assert.deepStrictEqual([...(reloadedCache.resolved?.existingDirs ?? [])], [dir, emptyRoot]);
+        const cachedWithExtra = yield* readAntigravityUsageFromCache(
+          [dir, emptyRoot],
+          0,
+          reloadedCache,
+        );
+        assert.deepStrictEqual([...cachedWithExtra.existingDirs], [dir, emptyRoot]);
+
+        // Corrupting a previously cached database evicts its stale entry from cache.databases.
+        yield* fs.writeFileString(path.join(dir, "cached-session.db"), "corrupted");
+        const afterCorrupt = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
+        assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

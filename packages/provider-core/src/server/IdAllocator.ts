@@ -21,7 +21,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- derive ids are synchronous, so the hash must be too.
+import * as NodeCrypto from "node:crypto";
+
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -140,6 +144,11 @@ export interface IdAllocatorV2Derive {
     readonly nativeThreadId: string;
     readonly providerInstanceId?: ProviderInstanceId;
   }) => ThreadId;
+  readonly subagentThread: (input: {
+    readonly driver: ProviderDriverKind;
+    readonly nativeThreadId: string;
+    readonly providerInstanceId?: ProviderInstanceId;
+  }) => ThreadId;
   readonly run: (input: { readonly threadId: ThreadId; readonly ordinal: number }) => RunId;
   readonly runAttempt: (input: {
     readonly runId: RunId;
@@ -212,6 +221,18 @@ export function deriveThreadFromProviderThread(input: {
   );
 }
 
+// Agents quote subagent thread ids back to thread tools, and the native id often
+// nests the parent's encoded ids, so hash it to a short stable id instead. Adapters
+// re-derive child ids on resume, so a child stored under its legacy id keeps it.
+const makeDeriveSubagentThread =
+  (legacyThreadIds: ReadonlySet<string>): IdAllocatorV2Derive["subagentThread"] =>
+  (input) => {
+    const legacy = deriveThreadFromProviderThread(input);
+    if (legacyThreadIds.has(legacy)) return legacy;
+    const digest = NodeCrypto.createHash("sha256").update(legacy).digest("hex").slice(0, 16);
+    return ThreadId.make(`thread:subagent:${digest}`);
+  };
+
 export function deriveProviderThread(input: {
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId?: ProviderInstanceId;
@@ -229,6 +250,13 @@ export function deriveProviderThread(input: {
       input.nativeThreadId,
     ),
   );
+}
+
+export function deriveReimportedProviderThread(
+  providerThreadId: ProviderThreadId,
+  threadId: ThreadId,
+): ProviderThreadId {
+  return ProviderThreadId.make(joinId("provider-thread", "reimport", threadId, providerThreadId));
 }
 
 const randomId =
@@ -251,6 +279,11 @@ const randomId =
       ),
     );
 
+const DELEGATED_TASK_THREAD_PREFIX = joinId("thread", "delegated-task", "");
+
+export const isDelegatedTaskThread = (threadId: ThreadId): boolean =>
+  threadId.startsWith(DELEGATED_TASK_THREAD_PREFIX);
+
 export const derive: IdAllocatorV2Derive = {
   providerSession: (input) =>
     ProviderSessionId.make(
@@ -258,7 +291,7 @@ export const derive: IdAllocatorV2Derive = {
     ),
   delegatedTaskNode: (input) => NodeId.make(joinId("node", "delegated-task", input.commandId)),
   delegatedTaskThread: (input) =>
-    ThreadId.make(joinId("thread", "delegated-task", input.commandId)),
+    ThreadId.make(`${DELEGATED_TASK_THREAD_PREFIX}${encodePart(input.commandId)}`),
   delegatedTaskMessage: (input) =>
     MessageId.make(joinId("message", "delegated-task", input.commandId)),
   delegatedTaskTurnItem: (input) =>
@@ -266,6 +299,7 @@ export const derive: IdAllocatorV2Derive = {
   createdThreadTurnItem: (input) =>
     TurnItemId.make(joinId("turn-item", "created-thread", input.commandId)),
   threadFromProviderThread: deriveThreadFromProviderThread,
+  subagentThread: makeDeriveSubagentThread(new Set()),
   run: (input) => RunId.make(joinId("run", "thread", input.threadId, "ordinal", input.ordinal)),
   runAttempt: (input) =>
     RunAttemptId.make(joinId("run-attempt", "run", input.runId, "attempt", input.attemptOrdinal)),
@@ -293,9 +327,15 @@ export const derive: IdAllocatorV2Derive = {
     TurnItemId.make(joinId("turn-item", "runtime-request", input.requestId)),
 };
 
-export const layer: Layer.Layer<IdAllocatorV2> = Layer.succeed(
-  IdAllocatorV2,
-  IdAllocatorV2.of({
+const make = Effect.gen(function* () {
+  const secureRandom = yield* SecureRandom.SecureRandom;
+  // Compact time-ordered IDs omit thread/command prefixes so new event_id index
+  // writes stay clustered across threads instead of scattering across B-tree pages.
+  const allocateEventId = secureRandom
+    .uuidV7()
+    .pipe(Effect.map((uuid) => EventId.make(`event:${uuid}`)));
+
+  return IdAllocatorV2.of({
     allocate: {
       command: (input) =>
         randomId<CommandId, typeof input>({
@@ -304,19 +344,7 @@ export const layer: Layer.Layer<IdAllocatorV2> = Layer.succeed(
           parts: ["fixture", input.fixtureName, input.commandName],
           make: CommandId.make,
         })(input),
-      event: (input) =>
-        randomId<EventId, typeof input>({
-          kind: "event",
-          prefix: "event",
-          parts: [
-            ...(input.threadId === undefined ? [] : ["thread", input.threadId]),
-            ...(input.commandId === undefined ? [] : ["command", input.commandId]),
-            ...(input.providerSessionId === undefined
-              ? []
-              : ["provider-session", input.providerSessionId]),
-          ],
-          make: EventId.make,
-        })(input),
+      event: () => allocateEventId,
       rawEvent: (input) =>
         randomId<RawEventId, typeof input>({
           kind: "raw_event",
@@ -428,5 +456,22 @@ export const layer: Layer.Layer<IdAllocatorV2> = Layer.succeed(
         })(input),
     },
     derive,
-  }),
-);
+  });
+});
+
+export const layer = Layer.effect(IdAllocatorV2, make);
+
+/** For adapters: subagent threads already stored under a legacy derived id keep that id. */
+export const layerWithLegacySubagentThreads = (
+  legacyThreadIds: ReadonlySet<string>,
+): Layer.Layer<IdAllocatorV2, never, SecureRandom.SecureRandom> =>
+  Layer.effect(
+    IdAllocatorV2,
+    Effect.gen(function* () {
+      const base = yield* IdAllocatorV2;
+      return IdAllocatorV2.of({
+        allocate: base.allocate,
+        derive: { ...base.derive, subagentThread: makeDeriveSubagentThread(legacyThreadIds) },
+      });
+    }),
+  ).pipe(Layer.provide(layer));

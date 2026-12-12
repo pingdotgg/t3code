@@ -40,8 +40,6 @@ import type { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thre
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
 
-const TIMELINE_SCROLL_CANCEL_SENTINEL = Object.freeze({});
-
 interface TimelineAnchor {
   readonly threadKey: string | null;
   readonly messageId: MessageId | null;
@@ -113,7 +111,6 @@ function createTimelineFollowStore() {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    snapshot: () => snapshot,
     read,
     /** Ref callback for the composer overlay. */
     attachComposerOverlay: (element: HTMLElement | null) => {
@@ -180,10 +177,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineAnchorMessageId,
     setTimelineAnchor,
   } = input;
-  const [visitState, setVisit] = useState<TimelineFollowVisit>({
+  const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
     threadKey: activeThreadKey,
-    followEnd: true,
-  });
+    followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
+  }));
   let visit = visitState;
   if (visit.threadKey !== activeThreadKey) {
     visit = {
@@ -195,7 +192,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // Keyed by visit, so a pill decision from the previous thread (a pending
   // debounce) never shows here.
   const [pill, setPill] = useState<{ readonly visit: TimelineFollowVisit; readonly show: boolean }>(
-    { visit, show: false },
+    () => ({ visit, show: !visit.followEnd }),
   );
   const showScrollToBottom = pill.visit === visit ? pill.show : !visit.followEnd;
   // Called on every streamed chunk while following; an unchanged pill must
@@ -205,13 +202,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       current.visit === visit && current.show === show ? current : { visit, show },
     );
   const [followStore] = useState(createTimelineFollowStore);
-  const followSnapshot = useSyncExternalStore(followStore.subscribe, followStore.snapshot);
-  const follow =
-    followSnapshot.visit === visit ? followSnapshot.follow : initialTimelineFollow(visit.followEnd);
-  const timelineLiveFollowEnabled = follow.mode === "following";
+  // Only the mode is rendered; the whole state would re-render ChatView on every atEnd flip while scrolling.
+  const timelineLiveFollowEnabled = useSyncExternalStore(
+    followStore.subscribe,
+    () => followStore.read(visit).mode === "following",
+  );
   const readFollow = () => followStore.read(visit);
   // Async settles outlive their render; this reads the visit shown now.
   const readCurrentFollow = useStableCallback(readFollow);
+  const readCurrentVisit = useStableCallback(() => visit);
   const isTimelineAtLogicalEnd = () => {
     const current = readFollow();
     return (
@@ -247,25 +246,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       cancelAnimationFrame(scroll.anchorScrollRestoreFrame);
       scroll.anchorScrollRestoreFrame = null;
     }
-    if (before.mode === "following") {
-      // LegendList may run queued scrolls after user navigation. A new imperative
-      // scroll cancels that queue; a missing item cancels without moving the view.
-      void legendListRef.current?.scrollToItem({
-        item: TIMELINE_SCROLL_CANCEL_SENTINEL,
-        animated: false,
-      });
-      // An already-started animated scroll (behavior: smooth) keeps running in
-      // the browser regardless of the queue; a same-position instant write is
-      // the only way to halt it where it is.
-      const scrollNode = legendListRef.current?.getScrollableNode() as
-        | { scrollTop?: number }
-        | null
-        | undefined;
-      const currentScrollTop = scrollNode?.scrollTop;
-      if (scrollNode && typeof currentScrollTop === "number") {
-        scrollNode.scrollTop = currentScrollTop;
-      }
-    }
+    if (before.mode === "following") legendListRef.current?.cancelScroll();
   };
 
   // A run that starts while the live end is followed anchors its user message
@@ -333,7 +314,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     // list lands short of the real end.
     requestAnimationFrame(() => {
       const list = legendListRef.current;
-      if (!list) return;
+      // The list is reused across threads; a frame that outlived its visit
+      // would scroll the next thread.
+      if (!list || readCurrentVisit() !== visit) return;
       void Promise.resolve(
         list.scrollToEnd?.({
           animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -556,7 +539,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
-    scrollToEnd,
+    scrollToEnd: scrollToEndStable,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,

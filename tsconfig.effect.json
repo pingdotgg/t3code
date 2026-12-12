@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "plugins": [
+      {
+        // Options only. The rules run as effecttsgo/* in the root vite.config.ts lint block.
+        "name": "@effect/language-service",
+        "diagnostics": false,
+        "namespaceImportPackages": ["@effect/platform-node", "effect"],
+        "effectFn": ["span", "inferred-span", "suggested-span"]
+      }
+    ]
+  }
+}

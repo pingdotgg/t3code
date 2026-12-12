@@ -24,9 +24,9 @@ import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
   resetPreviewStateForTests,
-  setActivePreviewTab,
 } from "~/previewStateStore";
 
+import { addBrowserSurface } from "./addBrowserSurface";
 import { openPreviewSession } from "./openPreviewSession";
 
 const threadRef = {
@@ -58,6 +58,61 @@ afterEach(() => {
 });
 
 describe("openPreviewSession", () => {
+  it("duplicates a browser beside its source using its URL, profile, viewport and runtime", async () => {
+    const source: PreviewSessionSnapshot = {
+      ...snapshot,
+      profileId: "work",
+      viewport: { _tag: "freeform", width: 800, height: 600 },
+      runtime: "server",
+    };
+    const panels = useRightPanelStore.getState();
+    panels.openBrowser(threadRef, source.tabId);
+    panels.openBrowser(threadRef, "other-tab");
+    const openPreview = vi.fn(async () =>
+      AsyncResult.success({ ...source, tabId: "duplicate-tab" }),
+    );
+
+    await addBrowserSurface({ threadRef, openPreview, duplicateFrom: source });
+
+    expect(openPreview).toHaveBeenCalledWith({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        url: "https://t3.chat/",
+        profileId: "work",
+        viewport: source.viewport,
+        runtime: "server",
+        zoomFactor: 1,
+        colorScheme: "system",
+      },
+    });
+    const state = useRightPanelStore.getState();
+    expect(Object.values(state.byThreadKey)[0]?.surfaces.map((surface) => surface.id)).toEqual([
+      `browser:${source.tabId}`,
+      "browser:duplicate-tab",
+      "browser:other-tab",
+    ]);
+    expect(selectActiveRightPanelSurface(state.byThreadKey, threadRef)?.id).toBe(
+      "browser:duplicate-tab",
+    );
+
+    const failed = await addBrowserSurface({
+      threadRef,
+      duplicateFrom: source,
+      openPreview: async () => AsyncResult.failure(Cause.fail(new Error("offline"))),
+    });
+    expect(failed._tag).toBe("Failure");
+    expect(useRightPanelStore.getState().byThreadKey).toBe(state.byThreadKey);
+
+    vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
+    const clientRendered = { ...source, runtime: undefined };
+    await addBrowserSurface({ threadRef, openPreview, duplicateFrom: clientRendered });
+    expect(openPreview).toHaveBeenLastCalledWith({
+      environmentId: threadRef.environmentId,
+      input: expect.not.objectContaining({ runtime: expect.anything() }),
+    });
+  });
+
   it.each(["session", "link"] as const)(
     "does not open a %s with unread settings and uses the saved profile on retry",
     async (entryPoint) => {
@@ -100,7 +155,7 @@ describe("openPreviewSession", () => {
 });
 
 describe("openUrlInPreview from a link", () => {
-  it.each(["link", "file"] as const)(
+  it.each(["link"] as const)(
     "opens a side chat's %s in the parent's browser panel after the pane unmounts",
     async (entryPoint) => {
       const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
@@ -155,24 +210,5 @@ describe("openUrlInPreview from a link", () => {
     const state = readThreadPreviewState(threadRef);
     expect(state.activeTabId).toBe("tab-current");
     expect(Object.keys(state.sessions).toSorted()).toEqual(["tab-1", "tab-current"]);
-  });
-
-  it("keeps a tab the user picked while a background open was in flight", async () => {
-    applyPreviewServerSnapshot(threadRef, { ...snapshot, tabId: "tab-current" });
-    applyPreviewServerSnapshot(threadRef, { ...snapshot, tabId: "tab-other" });
-    setActivePreviewTab(threadRef, "tab-current");
-
-    await openUrlInPreview({
-      openPreview: async () => {
-        applyPreviewServerSnapshot(threadRef, snapshot);
-        setActivePreviewTab(threadRef, "tab-other");
-        return AsyncResult.success(snapshot);
-      },
-      threadRef,
-      url: "https://t3.chat/",
-      background: true,
-    });
-
-    expect(readThreadPreviewState(threadRef).activeTabId).toBe("tab-other");
   });
 });

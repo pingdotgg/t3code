@@ -1,4 +1,5 @@
 import {
+  canonicalJsonDigest,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
@@ -10,48 +11,21 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 
-export interface ShortcutEventLike {
-  getModifierState?: (key: "AltGraph") => boolean;
-  type?: string;
-  code?: string;
-  key: string;
-  repeat?: boolean;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-}
-
-export interface ShortcutModifierStateLike {
-  metaKey: boolean;
-  ctrlKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-}
-
-export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
-  Backquote: "`",
-  Backslash: "\\",
-  BracketLeft: "[",
-  BracketRight: "]",
-  Comma: ",",
-  Digit0: "0",
-  Digit1: "1",
-  Digit2: "2",
-  Digit3: "3",
-  Digit4: "4",
-  Digit5: "5",
-  Digit6: "6",
-  Digit7: "7",
-  Digit8: "8",
-  Digit9: "9",
-  Equal: "=",
-  Minus: "-",
-  Period: ".",
-  Quote: "'",
-  Semicolon: ";",
-  Slash: "/",
-};
+export {
+  createKeybindingShortcutMatcher,
+  duplicateSymbolLetterKey,
+  EVENT_CODE_SHORTCUT_KEYS,
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  matchesKeybindingShortcutModifiers,
+  normalizeEventKey,
+  resolveEventKeys,
+  shiftedBracketKey,
+  shortcutKeyFromEvent,
+  type ShortcutEventLike,
+  type ShortcutModifierStateLike,
+  type ShortcutKeyboardLayoutMap,
+} from "./keybindingMatching.ts";
 
 export const US_SHIFTED_TO_UNSHIFTED_KEYS: ReadonlyMap<string, string> = new Map([
   ["!", "1"],
@@ -77,65 +51,6 @@ export const US_SHIFTED_TO_UNSHIFTED_KEYS: ReadonlyMap<string, string> = new Map
   ["?", "/"],
 ]);
 
-export function isMacPlatform(platform: string): boolean {
-  return /mac|iphone|ipad|ipod/i.test(platform);
-}
-
-export function normalizeEventKey(key: string): string {
-  const normalized = key.toLowerCase();
-  if (normalized === "esc") return "escape";
-  return normalized;
-}
-
-export function shortcutKeyFromEvent(event: Pick<ShortcutEventLike, "key" | "code">): string {
-  const layoutKey = normalizeEventKey(event.key);
-  if (/^[a-z]$/.test(layoutKey)) return layoutKey;
-  const physicalKey = event.code ? EVENT_CODE_SHORTCUT_KEYS[event.code] : undefined;
-  return physicalKey ?? layoutKey;
-}
-
-export function resolveEventKeys(event: ShortcutEventLike): Set<string> {
-  const layoutKey = normalizeEventKey(event.key);
-  const keys = new Set([layoutKey]);
-  const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
-  if (letterCode && !/^[a-z]$/.test(layoutKey)) {
-    keys.add(letterCode.toLowerCase());
-  }
-  keys.add(shortcutKeyFromEvent(event));
-  return keys;
-}
-
-export function matchesKeybindingShortcutModifiers(
-  event: ShortcutModifierStateLike,
-  shortcut: KeybindingShortcut,
-  platform: string,
-): boolean {
-  const useMetaForMod = isMacPlatform(platform);
-  const expectedMeta = shortcut.metaKey || (shortcut.modKey && useMetaForMod);
-  const expectedCtrl = shortcut.ctrlKey || (shortcut.modKey && !useMetaForMod);
-  return (
-    event.metaKey === expectedMeta &&
-    event.ctrlKey === expectedCtrl &&
-    event.shiftKey === shortcut.shiftKey &&
-    event.altKey === shortcut.altKey
-  );
-}
-
-export function matchesKeybindingShortcut(
-  event: ShortcutEventLike,
-  shortcut: KeybindingShortcut,
-  platform: string,
-): boolean {
-  if (
-    !isMacPlatform(platform) &&
-    event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
-  )
-    return false;
-  if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
-  return resolveEventKeys(event).has(shortcut.key);
-}
-
 type WhenToken =
   | { type: "identifier"; value: string }
   | { type: "not" }
@@ -155,12 +70,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
   { key: "mod+j", command: "terminal.toggle" },
   { key: "mod+alt+b", command: "rightPanel.toggle" },
+  { key: "mod+alt+e", command: "rightPanel.toggleMaximized" },
   { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
   { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
   { key: "mod+d", command: "terminal.split", when: "terminalFocus" },
   { key: "mod+shift+d", command: "terminal.splitVertical", when: "terminalFocus" },
+  { key: "mod+shift+d", command: "composer.dictation", when: "!terminalFocus" },
   { key: "mod+n", command: "terminal.new", when: "terminalFocus" },
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
+  { key: "ctrl+alt+[", command: "terminal.previous", when: "terminalFocus && !isMac" },
+  { key: "ctrl+alt+]", command: "terminal.next", when: "terminalFocus && !isMac" },
   { key: "mod+w", command: "rightPanel.close", when: "!terminalFocus" },
   { key: "mod+shift+t", command: "view.reopenClosed" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
@@ -171,6 +90,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod++", command: "preview.zoomIn", when: "previewFocus" },
   { key: "mod+-", command: "preview.zoomOut", when: "previewFocus" },
   { key: "mod+0", command: "preview.resetZoom", when: "previewFocus" },
+  { key: "mod+f", command: "preview.find", when: "previewFocus" },
   { key: "mod+k", command: "commandPalette.toggle", when: "!terminalFocus" },
   { key: "mod+p", command: "filePicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+f", command: "projectSearch.toggle", when: "!terminalFocus" },
@@ -197,6 +117,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "composer.sendAndNewThread",
     when: "composerFocus && !draftThreadRoute",
   },
+  {
+    key: "mod+enter",
+    command: "composer.sendAndNextThread",
+    when: "composerFocus && !draftThreadRoute && !turnRunning",
+  },
+  {
+    key: "ctrl+enter",
+    command: "thread.steerQueuedMessage",
+    when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
+  },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
@@ -215,6 +145,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+o", command: "editor.openFavorite" },
   { key: "mod+shift+[", command: "thread.previous" },
   { key: "mod+shift+]", command: "thread.next" },
+  { key: "cmd+shift+[", command: "terminal.previous", when: "terminalFocus && isMac" },
+  { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },
@@ -255,8 +187,10 @@ export function parseKeybindingShortcut(value: string): KeybindingShortcut | nul
     trailingEmptyCount += 1;
     tokens.pop();
   }
-  if (trailingEmptyCount > 0) {
+  if (trailingEmptyCount === 2) {
     tokens.push("+");
+  } else if (trailingEmptyCount !== 0) {
+    return null;
   }
   if (tokens.some((token) => token.length === 0)) {
     return null;
@@ -291,7 +225,7 @@ export function parseKeybindingShortcut(value: string): KeybindingShortcut | nul
         modKey = true;
         break;
       default: {
-        if (key !== null) return null;
+        if (key !== null || /\s/.test(token)) return null;
         key = normalizeKeyToken(token);
       }
     }
@@ -477,6 +411,150 @@ export function compileResolvedKeybindingsConfig(
 
 export const DEFAULT_RESOLVED_KEYBINDINGS = compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS);
 
+/** Compiled defaults digest gating overrides-only wire keybindings; mismatches fall back to full rules. */
+export const KEYBINDINGS_DEFAULTS_DIGEST = canonicalJsonDigest({
+  maxCount: MAX_KEYBINDINGS_COUNT,
+  defaults: DEFAULT_RESOLVED_KEYBINDINGS,
+});
+
+export function resolveShortcutForComposerModifier(
+  binding: ResolvedKeybindingRule,
+  composerRequiresModifier: boolean,
+): KeybindingShortcut {
+  const { shortcut } = binding;
+  // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
+  if (
+    composerRequiresModifier &&
+    (binding.command === "composer.sendAlternate" ||
+      binding.command === "composer.sendBackground" ||
+      binding.command === "composer.sendAndNextThread") &&
+    shortcut.key === "enter" &&
+    shortcut.modKey &&
+    !shortcut.metaKey &&
+    !shortcut.ctrlKey &&
+    !shortcut.altKey &&
+    !shortcut.shiftKey
+  ) {
+    return { ...shortcut, shiftKey: true };
+  }
+  return shortcut;
+}
+
+function sameWhenAst(
+  left: KeybindingWhenNode | undefined,
+  right: KeybindingWhenNode | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.type !== right.type) return false;
+  switch (left.type) {
+    case "identifier":
+      return right.type === "identifier" && left.name === right.name;
+    case "not":
+      return right.type === "not" && sameWhenAst(left.node, right.node);
+    case "and":
+      return (
+        right.type === "and" &&
+        sameWhenAst(left.left, right.left) &&
+        sameWhenAst(left.right, right.right)
+      );
+    case "or":
+      return (
+        right.type === "or" &&
+        sameWhenAst(left.left, right.left) &&
+        sameWhenAst(left.right, right.right)
+      );
+  }
+}
+
+function sameResolvedKeybindingRule(
+  left: ResolvedKeybindingRule,
+  right: ResolvedKeybindingRule,
+): boolean {
+  return (
+    left.command === right.command &&
+    left.shortcut.key === right.shortcut.key &&
+    left.shortcut.metaKey === right.shortcut.metaKey &&
+    left.shortcut.ctrlKey === right.shortcut.ctrlKey &&
+    left.shortcut.shiftKey === right.shortcut.shiftKey &&
+    left.shortcut.altKey === right.shortcut.altKey &&
+    left.shortcut.modKey === right.shortcut.modKey &&
+    sameWhenAst(left.whenAst, right.whenAst)
+  );
+}
+
+function sameResolvedKeybindingList(
+  left: ReadonlyArray<ResolvedKeybindingRule>,
+  right: ReadonlyArray<ResolvedKeybindingRule>,
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (!sameResolvedKeybindingRule(left[index]!, right[index]!)) return false;
+  }
+  return true;
+}
+
+function groupByCommand(
+  bindings: ReadonlyArray<ResolvedKeybindingRule>,
+): Map<string, Array<ResolvedKeybindingRule>> {
+  const grouped = new Map<string, Array<ResolvedKeybindingRule>>();
+  for (const binding of bindings) {
+    const entries = grouped.get(binding.command);
+    if (entries) {
+      entries.push(binding);
+    } else {
+      grouped.set(binding.command, [binding]);
+    }
+  }
+  return grouped;
+}
+
+// Group by modifiers only: resolveEventKeys can match one event to distinct key strings (e.g. "ü"/"[", "!"/"1").
+function shortcutModifierKey(shortcut: KeybindingShortcut, isMac: boolean): string {
+  const meta = shortcut.metaKey || (isMac && shortcut.modKey);
+  const ctrl = shortcut.ctrlKey || (!isMac && shortcut.modKey);
+  return `${meta ? 1 : 0}|${ctrl ? 1 : 0}|${shortcut.shiftKey ? 1 : 0}|${shortcut.altKey ? 1 : 0}`;
+}
+
+function groupByShortcutModifiers(
+  bindings: ReadonlyArray<ResolvedKeybindingRule>,
+  isMac: boolean,
+  composerRequiresModifier: boolean,
+): Map<string, Array<ResolvedKeybindingRule>> {
+  const grouped = new Map<string, Array<ResolvedKeybindingRule>>();
+  for (const binding of bindings) {
+    const modifiers = shortcutModifierKey(
+      resolveShortcutForComposerModifier(binding, composerRequiresModifier),
+      isMac,
+    );
+    const entries = grouped.get(modifiers);
+    if (entries) {
+      entries.push(binding);
+    } else {
+      grouped.set(modifiers, [binding]);
+    }
+  }
+  return grouped;
+}
+
+function sameGroupedRules(
+  left: ReadonlyMap<string, ReadonlyArray<ResolvedKeybindingRule>>,
+  right: ReadonlyMap<string, ReadonlyArray<ResolvedKeybindingRule>>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, leftEntries] of left) {
+    const rightEntries = right.get(key);
+    if (rightEntries === undefined || !sameResolvedKeybindingList(leftEntries, rightEntries)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const DEFAULT_KEYBINDINGS_BY_COMMAND: ReadonlyMap<
+  string,
+  ReadonlyArray<ResolvedKeybindingRule>
+> = groupByCommand(DEFAULT_RESOLVED_KEYBINDINGS);
+
 export function mergeWithDefaultKeybindings(
   custom: ResolvedKeybindingsConfig,
 ): ResolvedKeybindingsConfig {
@@ -495,4 +573,54 @@ export function mergeWithDefaultKeybindings(
   }
 
   return merged.slice(-MAX_KEYBINDINGS_COUNT);
+}
+
+/**
+ * Strips commands whose resolved rules match `DEFAULT_RESOLVED_KEYBINDINGS` so wire payloads
+ * carry only overrides; falls back to `resolved` if re-merging would alter shortcut precedence.
+ */
+export function extractKeybindingOverrides(
+  resolved: ResolvedKeybindingsConfig,
+): ResolvedKeybindingsConfig {
+  const resolvedByCommand = groupByCommand(resolved);
+  const overriddenCommands = new Set<string>();
+  for (const [command, bindings] of resolvedByCommand) {
+    const defaults = DEFAULT_KEYBINDINGS_BY_COMMAND.get(command);
+    if (defaults === undefined || !sameResolvedKeybindingList(bindings, defaults)) {
+      overriddenCommands.add(command);
+    }
+  }
+  if (overriddenCommands.size === 0 && resolved.length === DEFAULT_RESOLVED_KEYBINDINGS.length) {
+    if (sameResolvedKeybindingList(resolved, DEFAULT_RESOLVED_KEYBINDINGS)) {
+      return [];
+    }
+  }
+  const overrides = resolved.filter((binding) => overriddenCommands.has(binding.command));
+  if (overrides.length >= resolved.length) {
+    return resolved;
+  }
+  const merged = mergeWithDefaultKeybindings(overrides);
+  if (
+    merged.length === resolved.length &&
+    sameGroupedRules(groupByCommand(merged), resolvedByCommand) &&
+    sameGroupedRules(
+      groupByShortcutModifiers(merged, true, false),
+      groupByShortcutModifiers(resolved, true, false),
+    ) &&
+    sameGroupedRules(
+      groupByShortcutModifiers(merged, true, true),
+      groupByShortcutModifiers(resolved, true, true),
+    ) &&
+    sameGroupedRules(
+      groupByShortcutModifiers(merged, false, false),
+      groupByShortcutModifiers(resolved, false, false),
+    ) &&
+    sameGroupedRules(
+      groupByShortcutModifiers(merged, false, true),
+      groupByShortcutModifiers(resolved, false, true),
+    )
+  ) {
+    return overrides;
+  }
+  return resolved;
 }

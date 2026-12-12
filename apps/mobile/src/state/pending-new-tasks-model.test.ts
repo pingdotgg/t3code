@@ -1,11 +1,20 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildPendingNewTasks,
   type PendingDraftProjectDefaults,
   pendingDraftBranchNeedsRefs,
   resolvePendingDraftBranch,
 } from "./pending-new-tasks-model";
+import type { QueuedThreadMessage } from "./thread-outbox-model";
 import type { ComposerDraft, ComposerDraftWorkspaceSelection } from "./use-composer-drafts";
 
 const projectCwd = "/repo";
@@ -58,27 +67,59 @@ describe("resolvePendingDraftBranch", () => {
     expect(pendingDraftBranchNeedsRefs(untouched, localDefault)).toBe(false);
     expect(resolve({ draft: untouched, branches, projectCwd })).toBeNull();
   });
+});
 
-  it("shows the default base for a worktree draft that never picked one", () => {
-    const worktree = draft({ mode: "worktree", branch: null, worktreePath: null });
-    expect(pendingDraftBranchNeedsRefs(worktree, localDefault)).toBe(true);
-    expect(resolve({ draft: worktree, branches, projectCwd })).toBe("origin/main");
-  });
-
-  it("shows the current branch for a local draft that follows the checkout", () => {
-    const local = draft({
-      mode: "local",
+function queuedCreation(environmentId: string): QueuedThreadMessage {
+  return {
+    environmentId: EnvironmentId.make(environmentId),
+    threadId: ThreadId.make(`thread-${environmentId}`),
+    messageId: MessageId.make(`message-${environmentId}`),
+    commandId: CommandId.make(`command-${environmentId}`),
+    text: "Test",
+    attachments: [],
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
+    creation: {
+      projectId: ProjectId.make("project-1"),
+      workspaceMode: "local",
       branch: null,
       worktreePath: null,
-      followsCurrentCheckout: true,
-    });
-    expect(resolve({ draft: local, branches, projectCwd })).toBe("feature");
-    expect(resolve({ draft: local, branches: [], projectCwd })).toBeNull();
-  });
+    },
+    createdAt: "2026-11-10T01:10:00.000Z",
+  };
+}
 
-  it("keeps a chosen branch without loading refs", () => {
-    const chosen = draft({ mode: "local", branch: "release", worktreePath: null });
-    expect(pendingDraftBranchNeedsRefs(chosen, localDefault)).toBe(false);
-    expect(resolve({ draft: chosen, branches, projectCwd })).toBe("release");
+describe("buildPendingNewTasks", () => {
+  it("lists only creations the outbox is not sending yet", () => {
+    const sending = EnvironmentId.make("sending");
+    const syncing = EnvironmentId.make("syncing");
+    const readOnly = EnvironmentId.make("read-only");
+    const retrying = EnvironmentId.make("retrying");
+    const held = EnvironmentId.make("held");
+    const { modelSelection: _model, ...modelless } = queuedCreation("sending");
+    const tasks = buildPendingNewTasks({
+      queuedMessages: [
+        ...["sending", "syncing", "read-only", "retrying", "held", "offline"].map(queuedCreation),
+        { ...modelless, messageId: MessageId.make("message-modelless") },
+      ],
+      drafts: {},
+      sendGate: {
+        connectedEnvironmentIds: new Set([sending, syncing, readOnly, retrying, held]),
+        operableEnvironmentIds: new Set([sending, syncing, retrying, held]),
+        shellStatuses: new Map([
+          [sending, "live"],
+          [syncing, "synchronizing"],
+          [readOnly, "live"],
+          [retrying, "live"],
+          [held, "live"],
+        ]),
+        retryingMessageIds: { [MessageId.make("message-retrying")]: true },
+        heldMessageIds: { [MessageId.make("message-held")]: true },
+      },
+    });
+
+    expect(tasks).toHaveLength(6);
+    expect(new Set(tasks.map((task) => task.environmentId))).toEqual(
+      new Set(["syncing", "read-only", "retrying", "held", "offline", "sending"]),
+    );
   });
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- builds platform-native absolute paths for the policy cases
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -16,14 +16,14 @@ import {
 } from "./clientPolicy.ts";
 
 function permissionRequest(
-  kind: NonNullable<EffectAcpSchema.RequestPermissionRequest["toolCall"]["kind"]>,
+  kind: EffectAcpSchema.RequestPermissionRequest["toolCall"]["kind"],
   locations?: ReadonlyArray<EffectAcpSchema.ToolCallLocation>,
 ): EffectAcpSchema.RequestPermissionRequest {
   return {
     options: [],
     sessionId: "permission-session",
     toolCall: {
-      kind,
+      ...(kind === undefined ? {} : { kind }),
       ...(locations === undefined ? {} : { locations }),
       toolCallId: "permission-tool-call",
     },
@@ -66,45 +66,193 @@ describe("acpPermissionDisposition", () => {
       ),
       "allow",
     );
+    // A multi-folder thread's other folders are writable roots too.
+    const tracked: AcpRuntimePolicy = {
+      ...policy,
+      sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
+      workspace: { extraRoots: [writableRoot] },
+    };
+    const edit = (path: string) =>
+      acpPermissionDisposition(tracked, permissionRequest("edit", [{ path }]));
+    assert.equal(edit(NodePath.join(writableRoot, "generated.ts")), "allow");
+    assert.equal(edit(NodePath.resolve(process.cwd(), "untracked-folder", "file.ts")), "deny");
   });
 
-  it("denies missing or out-of-root mutation locations", () => {
+  it("auto-accept-edits approves file changes inside the thread's folders and asks for the rest", () => {
+    const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
     const outside = NodePath.resolve(process.cwd(), "outside-acp-permission-workspace", "file.ts");
-    assert.equal(acpPermissionDisposition(policy, permissionRequest("edit")), "deny");
-    assert.equal(
-      acpPermissionDisposition(policy, permissionRequest("delete", [{ path: "../escape.ts" }])),
-      "deny",
-    );
+    for (const kind of ["edit", "delete", "move"] as const) {
+      assert.equal(
+        acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind, [{ path: "src/a.ts" }])),
+        "allow",
+      );
+      assert.equal(
+        acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind, [{ path: outside }])),
+        "ask",
+      );
+      assert.equal(
+        acpPermissionDisposition(
+          autoAcceptEdits,
+          permissionRequest(kind, [{ path: NodePath.join(cwd, "inside.ts") }, { path: outside }]),
+        ),
+        "ask",
+      );
+      assert.equal(
+        acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind, [{ path: "../up.ts" }])),
+        "ask",
+      );
+      // Without a location there is no folder to check, so the user decides.
+      assert.equal(acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind)), "ask");
+    }
+    // A multi-folder thread's other folders count as its own.
     assert.equal(
       acpPermissionDisposition(
-        policy,
-        permissionRequest("move", [{ path: NodePath.join(cwd, "inside.ts") }, { path: outside }]),
+        { ...autoAcceptEdits, workspace: { extraRoots: [writableRoot] } },
+        permissionRequest("edit", [{ path: NodePath.join(writableRoot, "generated.ts") }]),
       ),
-      "deny",
+      "allow",
     );
-  });
-
-  it("keeps non-mutating workspace permissions and denials unchanged", () => {
-    assert.equal(acpPermissionDisposition(policy, permissionRequest("read")), "allow");
-    assert.equal(acpPermissionDisposition(policy, permissionRequest("execute")), "deny");
-  });
-
-  it("auto-accept-edits approves file changes without locations and asks for the rest", () => {
-    const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
-    for (const kind of ["edit", "delete", "move"] as const) {
-      assert.equal(acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind)), "allow");
-    }
     for (const kind of ["execute", "fetch", "other"] as const) {
       assert.equal(acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind)), "ask");
     }
     assert.equal(acpPermissionDisposition(autoAcceptEdits, permissionRequest("read")), "allow");
+    for (const kind of [undefined, "edit", "read"] as const) {
+      const commandSubjectRequest: EffectAcpSchema.RequestPermissionRequest = {
+        ...permissionRequest(kind, [{ path: "src/a.ts" }]),
+        subject: { type: "command", command: "rm -rf /tmp/probe", cwd },
+      };
+      assert.equal(acpPermissionDisposition(autoAcceptEdits, commandSubjectRequest), "ask");
+      assert.equal(
+        acpPermissionDisposition({ runtimeMode: "approval-required", cwd }, commandSubjectRequest),
+        "ask",
+      );
+      assert.equal(
+        acpPermissionDisposition(
+          {
+            runtimeMode: "full-access",
+            cwd,
+            approvalPolicy: "never",
+            sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false },
+          },
+          commandSubjectRequest,
+        ),
+        "deny",
+      );
+      assert.equal(
+        acpPermissionDisposition(
+          {
+            runtimeMode: "full-access",
+            cwd,
+            approvalPolicy: "never",
+            sandboxPolicy: { type: "readOnly" },
+          },
+          commandSubjectRequest,
+        ),
+        "deny",
+      );
+    }
     assert.equal(
       acpPermissionDisposition(
         { ...autoAcceptEdits, approvalPolicy: "on-request" },
-        permissionRequest("edit"),
+        permissionRequest("edit", [{ path: "src/a.ts" }]),
       ),
       "ask",
     );
+    // Full access and Auto are not narrowed.
+    for (const runtimeMode of ["full-access", "auto"] as const) {
+      assert.equal(
+        acpPermissionDisposition(
+          { runtimeMode, cwd },
+          permissionRequest("edit", [{ path: outside }]),
+        ),
+        "allow",
+      );
+    }
+  });
+
+  it("asks about a file change whose path may mean another file to the agent", () => {
+    const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
+    const edit = (path: unknown) =>
+      acpPermissionDisposition(
+        autoAcceptEdits,
+        permissionRequest("edit", [{ path }] as ReadonlyArray<EffectAcpSchema.ToolCallLocation>),
+      );
+    assert.equal(edit("src/a.ts"), "allow");
+    assert.equal(edit("./src/../src/a.ts"), "allow");
+    for (const path of [
+      "",
+      " ",
+      "\n",
+      7,
+      null,
+      undefined,
+      ["src/a.ts"],
+      "~",
+      "~/notes.txt",
+      "~other/notes.txt",
+      `file://${cwd}/src/a.ts`,
+      "file:src/a.ts",
+      "vscode-remote://host/src/a.ts",
+      "src/a.ts\0",
+      `${cwd}/src/a.ts\0.png`,
+      "src/../../up.ts",
+      `${cwd}/../up.ts`,
+    ]) {
+      assert.equal(edit(path), "ask", JSON.stringify(path));
+    }
+    if (NodePath.sep === "/") {
+      for (const path of ["C:\\work\\a.ts", "C:a.ts", "\\\\host\\share\\a.ts", "src\\..\\a.ts"]) {
+        assert.equal(edit(path), "ask", path);
+      }
+    }
+  });
+
+  it("reads a request's diffs and raw input as well as its locations", () => {
+    const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
+    const outside = NodePath.resolve(process.cwd(), "outside-acp-permission-workspace", "file.ts");
+    const edit = (toolCall: Record<string, unknown>) =>
+      acpPermissionDisposition(autoAcceptEdits, {
+        options: [],
+        sessionId: "permission-session",
+        toolCall: { kind: "edit", toolCallId: "permission-tool-call", ...toolCall },
+      } as EffectAcpSchema.RequestPermissionRequest);
+    const inside = [{ path: "src/a.ts" }];
+    assert.equal(edit({ locations: inside, rawInput: { path: "src/a.ts" } }), "allow");
+    assert.equal(edit({ content: [{ type: "diff", path: "src/a.ts", newText: "" }] }), "allow");
+    assert.equal(edit({ rawInput: { file_path: "src/a.ts", command: "write" } }), "allow");
+    for (const toolCall of [
+      { locations: inside, content: [{ type: "diff", path: outside, newText: "" }] },
+      { locations: inside, rawInput: { path: outside } },
+      // The same key under another spelling still counts.
+      { locations: inside, rawInput: { path: "src/a.ts", filePath: outside } },
+      { locations: inside, rawInput: { path: "src/a.ts", file_path: outside } },
+      { locations: inside, rawInput: { path: 7 } },
+      { locations: inside, rawInput: { path: " " } },
+      { locations: inside, content: [{ type: "diff", newText: "" }] },
+      { locations: inside, content: [{ type: "diff", changes: {} }] },
+      { locations: inside, content: [{ type: "_t3_unknown", originalType: "_patch", raw: {} }] },
+      { locations: inside, content: "diff" },
+      { locations: { path: "src/a.ts" } },
+      // A diff that carries a path beside its changes changes both.
+      {
+        content: [
+          { type: "diff", path: outside, changes: [{ operation: "modify", path: "src/a.ts" }] },
+        ],
+      },
+      { content: [{ type: "diff", changes: [{ operation: "_swap", path: "src/a.ts" }] }] },
+      {
+        content: [
+          { type: "diff", changes: [{ operation: "move", oldPath: outside, path: "src/a.ts" }] },
+        ],
+      },
+      { content: [{ type: "diff", changes: [{ operation: "move", path: "src/a.ts" }] }] },
+      // No path at all.
+      {},
+      { locations: [] },
+      { rawInput: "src/a.ts" },
+    ]) {
+      assert.equal(edit(toolCall), "ask", JSON.stringify(toolCall));
+    }
   });
 
   it("auto-allows read-kind permission requests under on-request approval", () => {
@@ -319,12 +467,13 @@ describe("client terminal disposition", () => {
 });
 
 describe("makeAcpClientPolicyGrants", () => {
-  it("grants terminals only from commands, never from an approved read or edit", () => {
+  it("grants terminals only from execute approvals, never from any other approved kind", () => {
     const grants = makeAcpClientPolicyGrants();
-    grants.recordApproval({ kind: "file-read", scope: "turn", turnKey: "turn-1" });
-    grants.recordApproval({ kind: "file-change", scope: "session", turnKey: "turn-1" });
+    for (const toolKind of ["read", "edit", "switch_mode", "other", "unknown", "browse"]) {
+      grants.recordApproval({ toolKind, scope: "session", turnKey: "turn-1" });
+    }
     assert.isFalse(grants.allowsExecute("turn-1"));
-    grants.recordApproval({ kind: "command", scope: "turn", turnKey: "turn-1" });
+    grants.recordApproval({ toolKind: "execute", scope: "turn", turnKey: "turn-1" });
     assert.isTrue(grants.allowsExecute("turn-1"));
     assert.isFalse(grants.allowsExecute("turn-2"));
     assert.isFalse(grants.allowsExecute(null));
@@ -332,16 +481,8 @@ describe("makeAcpClientPolicyGrants", () => {
 
   it("keeps accept-for-session command grants across turns", () => {
     const grants = makeAcpClientPolicyGrants();
-    grants.recordApproval({ kind: "command", scope: "session", turnKey: "turn-1" });
+    grants.recordApproval({ toolKind: "execute", scope: "session", turnKey: "turn-1" });
     assert.isTrue(grants.allowsExecute("turn-9"));
     assert.isTrue(grants.allowsExecute(null));
-  });
-
-  it("drops a turn's command grant when a later turn approves one", () => {
-    const grants = makeAcpClientPolicyGrants();
-    grants.recordApproval({ kind: "command", scope: "turn", turnKey: "turn-1" });
-    grants.recordApproval({ kind: "command", scope: "turn", turnKey: "turn-2" });
-    assert.isFalse(grants.allowsExecute("turn-1"));
-    assert.isTrue(grants.allowsExecute("turn-2"));
   });
 });

@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "t3uikit"],
+  "apple": {
+    "moduleName": "T3UIKit"
+  },
+  "android": {
+    "namespace": ["app", "t3uikit"],
+    "cxxLibName": "T3UIKit"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

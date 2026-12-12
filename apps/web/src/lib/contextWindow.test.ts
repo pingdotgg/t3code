@@ -1,49 +1,88 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
 import { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { formatContextWindowCompactionMessage } from "../components/chat/ContextWindowMeter.logic";
+import { formatContextWindowCompactionMessage } from "../components/chat/compaction.logic";
 import * as DateTime from "effect/DateTime";
-import {
-  ContextTransferId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ContextTransferId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts";
 import { makeThreadProjectionFixture } from "../test-fixtures";
-import { shouldOfferResumeCompaction } from "../components/chat/ContextWindowMeter.logic";
-import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from "./contextWindow";
+import { formatContextWindowTokens } from "./contextWindow";
+import {
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnTokenUsage,
+  shouldOfferResumeCompaction,
+} from "@t3tools/client-runtime/state/context-window";
 
 const decodeTokenUsage = Schema.decodeSync(OrchestrationV2ProviderTurnTokenUsage);
 
+const compactionEntry = (providerThreadId: string | null) =>
+  ({
+    item: {
+      id: "compaction-1" as never,
+      threadId: "thread-1" as never,
+      runId: null,
+      nodeId: null,
+      providerThreadId: providerThreadId as never,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+      type: "compaction",
+      driver: null,
+      beforeTokenCount: 10_000,
+      afterTokenCount: 2_000,
+    },
+  }) satisfies { item: ThreadStructureTurnItem };
+
 describe("V2 context window presentation", () => {
-  it("uses retained compaction token data when available", () => {
-    const snapshot = deriveLatestContextWindowSnapshot([
-      {
-        item: {
-          id: "compaction-1" as never,
-          threadId: "thread-1" as never,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
-          status: "completed",
-          title: null,
-          startedAt: null,
-          completedAt: null,
-          updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
-          type: "compaction",
-          driver: null,
-          beforeTokenCount: 10_000,
-          afterTokenCount: 2_000,
-        },
-      },
-    ]);
+  it("prefers a completed compaction over usage reported before it", () => {
+    const usageBeforeCompaction = decodeTokenUsage({
+      usedTokens: 985_000,
+      maxTokens: 1_000_000,
+      updatedAt: "2026-06-19T23:55:00.000Z",
+    });
+    const snapshot = deriveLatestContextWindowSnapshot(
+      [compactionEntry(null)],
+      usageBeforeCompaction,
+    );
     expect(snapshot?.usedTokens).toBe(2_000);
-    expect(snapshot?.totalProcessedTokens).toBe(10_000);
+    expect(snapshot?.maxTokens).toBe(1_000_000);
+
+    // A report in the compaction's own millisecond is the provider's post-compaction usage.
+    const reportedWithCompaction = decodeTokenUsage({
+      usedTokens: 2_000,
+      maxTokens: 1_000_000,
+      autoCompactThreshold: 900_000,
+      updatedAt: "2026-06-20T00:00:00.000Z",
+    });
+    expect(
+      deriveLatestContextWindowSnapshot([compactionEntry(null)], reportedWithCompaction)
+        ?.autoCompactThreshold,
+    ).toBe(900_000);
+
+    const { afterTokenCount: _, ...withoutCount } = compactionEntry(null).item;
+    expect(
+      deriveLatestContextWindowSnapshot([{ item: withoutCount }], usageBeforeCompaction),
+    ).toBeNull();
+    // A metadata-only provider thread update reports no usage, so an older count stays hidden.
+    const olderCompaction = {
+      item: {
+        ...compactionEntry(null).item,
+        updatedAt: DateTime.makeUnsafe("2026-06-19T00:00:00.000Z"),
+      },
+    };
+    expect(
+      deriveLatestContextWindowSnapshot([olderCompaction, { item: withoutCount }], null, {
+        id: ProviderThreadId.make("thread"),
+        contextUsage: null,
+        updatedAt: DateTime.makeUnsafe("2026-06-21T00:00:00.000Z"),
+      }),
+    ).toBeNull();
   });
 });
 
@@ -64,20 +103,22 @@ describe("live provider-turn usage (#8144)", () => {
     expect(snapshot?.remainingTokens).toBe(158_000);
     expect(snapshot?.usedPercentage).toBe(21);
     expect(snapshot?.autoCompactThreshold).toBe(150_000);
-    expect(
-      formatContextWindowCompactionMessage("Claude Sonnet 4.6", snapshot?.autoCompactThreshold),
-    ).toBe("Compacts automatically at about 150,000 tokens.");
+    expect(formatContextWindowCompactionMessage(snapshot?.autoCompactThreshold)).toBe(
+      "Compacts automatically at about 150,000 tokens.",
+    );
   });
 });
 
 describe("latestProviderTurnTokenUsage", () => {
   it("picks the newest report, not the last turn in snapshot order", () => {
+    const providerThreadId = ProviderThreadId.make("provider-thread");
     const usage = (usedTokens: number, updatedAt: string) => ({
+      providerThreadId,
       tokenUsage: { usedTokens, updatedAt },
     });
     const latest = latestProviderTurnTokenUsage([
       usage(300_000, "2026-06-20T12:00:00.000Z"),
-      {},
+      { providerThreadId },
       usage(90_000, "2026-06-20T09:00:00.000Z"),
     ]);
     expect(latest?.usedTokens).toBe(300_000);
@@ -137,70 +178,20 @@ describe("latestProviderTurnTokenUsage", () => {
       }),
     ).toBe(true);
   });
+});
 
-  it("replaces inherited usage with the fork's own report", () => {
-    const tokenUsage = { usedTokens: 42_000, updatedAt: "2026-10-19T12:10:00.000Z" };
-    expect(latestProviderTurnTokenUsage([{ tokenUsage }], forkProjection())).toEqual(tokenUsage);
-  });
-
-  it.each([0, 42_000])(
-    "prefers target provider-thread usage of %d tokens over inherited usage",
-    (usedTokens) => {
-      const providerThread = {
-        contextUsage: {
-          usedTokens,
-          maxTokens: 200_000,
-          cost: { amount: 0.42, currency: "USD" },
-        },
-        updatedAt: DateTime.makeUnsafe("2026-10-19T12:10:00.000Z"),
-      };
-      const usage = latestProviderTurnTokenUsage([], forkProjection(), providerThread);
-      const snapshot = deriveLatestContextWindowSnapshot([], usage, providerThread);
-
-      expect(snapshot).toMatchObject({
-        usedTokens,
-        maxTokens: 200_000,
-        cost: { amount: 0.42, currency: "USD" },
-        updatedAt: "2026-10-19T12:10:00.000Z",
-      });
-    },
-  );
-
-  it("keeps the fallback after a native fork is consumed", () => {
-    const projection = forkProjection();
-    const transfer = projection.contextTransfers[0]!;
+describe("formatContextWindowTokens", () => {
+  it("rounds exact half-step token counts up in both units", () => {
     expect(
-      latestProviderTurnTokenUsage([], {
-        ...projection,
-        contextTransfers: [
-          {
-            ...transfer,
-            status: "consumed",
-            resolution: {
-              strategy: "native_fork",
-              providerThreadRef: {
-                driver: ProviderDriverKind.make("claudeAgent"),
-                nativeId: "fork",
-                strength: "strong",
-              },
-            },
-          },
-        ],
-      }),
-    ).toEqual(sourceUsage);
+      [1_149, 1_150, 1_151, 9_950, 999_499, 999_500, 9_950_000].map((value) =>
+        formatContextWindowTokens(value, "en"),
+      ),
+    ).toEqual(["1.1k", "1.2k", "1.2k", "10k", "999k", "1m", "10m"]);
   });
 
-  it("does not reuse usage for portable handoffs, different providers, or missing history", () => {
-    const projection = forkProjection();
-    const transfer = projection.contextTransfers[0]!;
-    for (const contextTransfers of [
-      [],
-      [{ ...transfer, sourceTokenUsage: undefined }],
-      [{ ...transfer, status: "resolved_portable" as const }],
-      [{ ...transfer, sourceProviderInstanceId: ProviderInstanceId.make("other") }],
-      [{ ...transfer, sourcePoint: { ...transfer.sourcePoint, runId: RunId.make("later") } }],
-    ]) {
-      expect(latestProviderTurnTokenUsage([], { ...projection, contextTransfers })).toBeNull();
-    }
+  it("uses the formatting locale's decimal separator for fractional values", () => {
+    expect(
+      [1_500, 12_000, 1_500_000].map((value) => formatContextWindowTokens(value, "de")),
+    ).toEqual(["1,5k", "12k", "1,5m"]);
   });
 });

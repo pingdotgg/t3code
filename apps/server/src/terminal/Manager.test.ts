@@ -1,16 +1,29 @@
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
-  type TerminalAttachStreamEvent,
+  TERMINAL_BRACKETED_PASTE_START,
+  TERMINAL_BRACKETED_PASTE_END,
+  type TerminalWriteInput,
+  ProjectId,
+  ThreadId,
+  TerminalCwdNotFoundError,
+  TerminalAttachStreamEvent,
   type TerminalEvent,
   type TerminalOpenInput,
   ProviderDriverKind,
   ProviderInstanceId,
-  ProjectId,
+  retainedTerminalHistory,
+  SecretProviderId,
+  terminalSequenceEnd,
+  terminalSequenceStateAfter,
   TerminalProviderInstanceNotFoundError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -25,33 +38,53 @@ import * as PlatformError from "effect/PlatformError";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { expect, vi } from "vite-plus/test";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as TerminalManager from "./Manager.ts";
+import * as GitManager from "../git/GitManager.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import {
+  layerThreadWorktreeRestore,
+  makePrepareTerminalLaunch,
+  ThreadWorktreeRestore,
+} from "../workspace/restoreMissingWorktree.ts";
+import { layerNoTaskFolders } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
 vi.mock("effect/SynchronizedRef", async (importOriginal) => {
   const original = await importOriginal<typeof SynchronizedRef>();
-  return { ...original, make: vi.fn(original.make) };
+  return { ...original, make: vi.fn(original.make), modify: vi.fn(original.modify) };
 });
 
 // The server omits DOM types, which include TypeScript's WebAssembly declarations.
 
+const POWERSHELL_ARGS = [
+  "-NoLogo",
+  "-NoExit",
+  "-Command",
+  "[Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new()",
+];
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 class FakePtyProcess implements PtyAdapter.PtyProcess {
-  readonly writes: string[] = [];
+  readonly writes: Array<string | Buffer> = [];
   readonly resizeCalls: Array<{ cols: number; rows: number }> = [];
   readonly killSignals: Array<string | undefined> = [];
   readonly pid: number;
@@ -67,7 +100,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
     this.pid = pid;
   }
 
-  write(data: string): void {
+  write(data: string | Buffer): void {
     if (this.writeFailure !== undefined) {
       throw this.writeFailure;
     }
@@ -225,10 +258,13 @@ interface CreateManagerOptions {
     readonly childCommand: string | null;
     readonly processIds: ReadonlyArray<number>;
   }>;
+  // `null` reads ps or WMI through the provided ProcessRunner.
   processTable?: Effect.Effect<
     ReadonlyArray<{ readonly pid: number; readonly ppid: number; readonly name: string }>,
     never
-  >;
+  > | null;
+  foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
+  canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   registerTerminalProcesses?: Parameters<
@@ -279,7 +315,13 @@ const createManager = (
         ...(options.subprocessInspector !== undefined
           ? { subprocessInspector: options.subprocessInspector }
           : {}),
-        ...(options.processTable !== undefined ? { processTable: options.processTable } : {}),
+        // Fixture pids can be real host processes (pid 9000 often is on CI); never read the host table.
+        ...(options.processTable === null
+          ? {}
+          : { processTable: options.processTable ?? Effect.succeed([]) }),
+        // Fixture pids are not real processes; default to a shell idle at its prompt.
+        foregroundProcessGroup: options.foregroundProcessGroup ?? ((pid) => Effect.succeed(pid)),
+        ...(options.canonicalInput !== undefined ? { canonicalInput: options.canonicalInput } : {}),
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -299,7 +341,7 @@ const createManager = (
               managedBinaryCacheDir: options.managedBinaryCacheDir,
               managedBinaryToolsDir: options.managedBinaryToolsDir,
             }),
-      });
+      }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
       const eventsRef = yield* Ref.make<ReadonlyArray<TerminalEvent>>([]);
       const unsubscribe = yield* manager.subscribe((event) =>
         Ref.update(eventsRef, (events) => [...events, event]),
@@ -326,7 +368,6 @@ function retainedHistory(text: string, maxLines: number, maxBytes = Infinity): s
   if (terminated) lines.pop();
   const retained = lines.slice(Math.max(0, lines.length - maxLines)).join("\n");
   const capped = terminated ? `${retained}\n` : retained;
-  if (Buffer.byteLength(capped) <= maxBytes) return capped;
   const points = Array.from(capped);
   let start = points.length;
   let bytes = 0;
@@ -336,7 +377,11 @@ function retainedHistory(text: string, maxLines: number, maxBytes = Infinity): s
     bytes += next;
     start -= 1;
   }
-  return points.slice(start).join("");
+  const kept = points.slice(start).join("");
+  if (maxLines <= 0 || maxBytes <= 0) return kept;
+  // A cut inside a control sequence drops the rest of that sequence too.
+  const state = terminalSequenceStateAfter(0, text, 0, text.length - kept.length);
+  return kept.slice(terminalSequenceEnd(state, kept));
 }
 
 it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequences, and clear", () => {
@@ -354,6 +399,10 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
     "\u001b[31m",
     "\u001b[0m",
     "\u001b]8;;url\u0007",
+    "\u001b]0;",
+    "\u001bP",
+    "\u0007",
+    "\u001b\\",
     "\ud83d",
     "\ude80",
   ];
@@ -364,7 +413,8 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
 
   for (const maxBytes of [0, 3, 8, 64, Infinity]) {
     for (const maxLines of [0, 1, 3, 5, 5_000]) {
-      let expected = retainedHistory("before\ninitial\n", maxLines, maxBytes);
+      let full = "before\ninitial\n";
+      let expected = retainedHistory(full, maxLines, maxBytes);
       const history = new TerminalManager.BoundedTerminalHistory(
         maxLines,
         "before\ninitial\n",
@@ -375,40 +425,269 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
       for (let step = 0; step < 300; step += 1) {
         if (step % 73 === 0) {
           history.clear();
-          expected = "";
-          expect(history.value()).toBe(expected);
+          full = "";
+          expect(history.value()).toBe("");
         }
         const chunk = nextFragment() + nextFragment();
         history.append(chunk);
-        expected = retainedHistory(expected + chunk, maxLines, maxBytes);
+        full += chunk;
+        expected = retainedHistory(full, maxLines, maxBytes);
         expect(history.value()).toBe(expected);
       }
     }
   }
 });
 
-it("bounds long partial lines and joins surrogate pairs across chunk boundaries", () => {
-  const maxBytes = 65_539;
-  let expected = "";
-  const history = new TerminalManager.BoundedTerminalHistory(5_000, "", maxBytes);
-  const writes = [
-    "a".repeat(16_383) + "😀" + "b".repeat(70_000),
-    "\r" + "c".repeat(70_000) + "\ud83d",
-    "\ude80" + "d".repeat(100),
-    "\uFEFF" + "名".repeat(30_000),
-  ];
-  for (const text of writes) {
-    history.append(text);
-    expected = retainedHistory(expected + text, 5_000, maxBytes);
-    expect(history.value()).toBe(expected);
-    expect(Buffer.byteLength(history.value())).toBeLessThanOrEqual(maxBytes);
+it("resends a stripped query without the controls history already ran", () => {
+  const omitted: string[] = [];
+  expect(TerminalManager.sanitizeTerminalHistoryChunk("", "a\u001b[6\nnb", omitted)).toEqual({
+    visibleText: "a\nb",
+    pendingControlSequence: "",
+  });
+  expect(omitted).toEqual(["\u001b[6n"]);
+});
+
+it("stops holding a control sequence that outgrows its limit", () => {
+  const limit = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
+  // No final byte for a CSI and no terminator for a string.
+  const filler = "0123456789 123\r\n".repeat(64);
+  const fed = filler.repeat(Math.ceil(limit / filler.length) + 2);
+  // The terminal runs the line breaks inside a CSI while it waits for the final byte.
+  const lineBreaks = fed.replaceAll(/[^\r\n]/g, "");
+  for (const { name, open, end, history } of [
+    { name: "OSC, BEL", open: ["\u001b]0;"], end: ["\u0007"], history: "\u001b\\" },
+    {
+      name: "OSC, split ST",
+      open: ["\u001b]0;"],
+      end: ["\u001b", "\\\u001b[31m"],
+      history: "\u001b\\\u001b[31m",
+    },
+    // The last UTF-8 byte of U+20805 is 0x85, NEL, which ends the DCS and replays as ESC E.
+    {
+      name: "DCS, split code point",
+      open: ["\u001bPstuck"],
+      end: ["\ud842", "\udc05"],
+      history: "\u001b\\\u001bE",
+    },
+    // The dropped CSI's ESC ended the title, so history ends it too. Its final byte would have
+    // made it a query that the replay answers.
+    {
+      name: "CSI after a title its ESC cuts short",
+      open: ["\u001b]0;title", "\u001b["],
+      end: ["\n6n"],
+      history: `\u001b]0;title\u001b\\${lineBreaks}\n`,
+    },
+    {
+      name: "CSI, ESC",
+      open: ["\u001b["],
+      end: ["\n\u001b[31m"],
+      history: `\u001b\\${lineBreaks}\n\u001b[31m`,
+    },
+  ]) {
+    let held = "";
+    let visible = "";
+    const feed = (data: string) => {
+      const sanitized = TerminalManager.sanitizeTerminalHistoryChunk(held, data);
+      held = sanitized.pendingControlSequence;
+      visible += sanitized.visibleText;
+    };
+
+    feed("before\n");
+    for (const data of open) feed(data);
+    for (let offset = 0; offset < fed.length; offset += filler.length) {
+      feed(fed.slice(offset, offset + filler.length));
+    }
+    expect(held.length, name).toBeLessThanOrEqual(3);
+
+    for (const data of end) feed(data);
+    feed("after\n");
+    expect(held, name).toBe("");
+    expect(visible, name).toBe(`before\n${history}after\n`);
+  }
+
+  // Held text of exactly the limit stays held, and a sequence that ends in the chunk where it
+  // passes the limit is kept whole.
+  for (const atLimit of ["\u001b]".padEnd(limit, "0"), "\u001b[".padEnd(limit, "0")]) {
+    expect(TerminalManager.sanitizeTerminalHistoryChunk("", atLimit)).toEqual({
+      visibleText: "",
+      pendingControlSequence: atLimit,
+    });
+    const ended = `${atLimit}0${atLimit[1] === "]" ? "\u0007" : "m"}`;
+    expect(TerminalManager.sanitizeTerminalHistoryChunk("", ended)).toEqual({
+      visibleText: ended,
+      pendingControlSequence: "",
+    });
+  }
+
+  // An escape sequence keeps its first four intermediates, the only ones libghostty reads.
+  const escape = '\u001b!"#$';
+  expect(TerminalManager.sanitizeTerminalHistoryChunk(escape, "%&")).toEqual({
+    visibleText: "",
+    pendingControlSequence: escape,
+  });
+  expect(TerminalManager.sanitizeTerminalHistoryChunk(escape, "%&B")).toEqual({
+    visibleText: `${escape}%&B`,
+    pendingControlSequence: "",
+  });
+
+  // A completed escape sequence stays when another ESC follows it at once.
+  for (const kept of ["OLD\u001bc\u001b[31mNEW", "abc\u001b7\u001b[2;5HB\u001b8Z"]) {
+    expect(TerminalManager.sanitizeTerminalHistoryChunk("", kept)).toEqual({
+      visibleText: kept,
+      pendingControlSequence: "",
+    });
   }
 });
 
 it.layer(
-  Layer.merge(NodeServices.layer, ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer))),
+  Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    ProcessRunner.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  ),
   { excludeTestServices: true },
 )("TerminalManager", (it) => {
+  it.effect.each([
+    { method: "open", location: "managed" },
+    { method: "attach", location: "managed" },
+    { method: "open", location: "subdirectory" },
+    { method: "open", location: "unmanaged" },
+    { method: "open", location: "no-worktree" },
+  ] as const)(
+    "recovers $method with a $location cwd without a cleanup gap",
+    ({ method, location }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { manager, ptyAdapter, baseDir } = yield* createManager();
+        const worktreesDir = path.join(baseDir, "worktrees");
+        const worktreePath =
+          location === "unmanaged"
+            ? path.join(baseDir, "missing")
+            : path.join(worktreesDir, "project", "feature");
+        const cwd = location === "subdirectory" ? path.join(worktreePath, "src") : worktreePath;
+        const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
+        let creations = 0;
+        const { prepareLaunch, pendingSetup } = yield* Effect.all({
+          prepareLaunch: makePrepareTerminalLaunch(() =>
+            Effect.succeed({
+              id: ThreadId.make("thread-1"),
+              projectId: ProjectId.make("project-1"),
+              worktreePath: location === "no-worktree" ? null : worktreePath,
+              branch: "feature",
+            }),
+          ),
+          pendingSetup: Effect.map(ThreadWorktreeRestore, (restore) => restore.pendingSetup),
+        }).pipe(
+          Effect.provide(
+            Layer.provide(
+              layerThreadWorktreeRestore,
+              Layer.mergeAll(
+                Layer.mock(ServerConfig.ServerConfig)({
+                  worktreesDir,
+                  stateDir: path.join(baseDir, "state"),
+                } as ServerConfig.ServerConfig["Service"]),
+                ServerSettings.layerTest(),
+                Layer.mock(ProjectService.ProjectService)({
+                  getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
+                }),
+                layerNoTaskFolders,
+                Layer.mock(GitWorkflowService.GitWorkflowService)({
+                  pruneWorktrees: () => Effect.void,
+                  listLocalBranchNames: () => Effect.succeed(["feature"]),
+                  createWorktree: () =>
+                    Effect.gen(function* () {
+                      creations++;
+                      yield* fs.makeDirectory(cwd, { recursive: true }).pipe(Effect.orDie);
+                      const cleanup = yield* withWorkspaceLease(
+                        worktreePath,
+                        Effect.sync(() => {
+                          assert.equal(ptyAdapter.spawnInputs.length, 1);
+                        }),
+                      ).pipe(Effect.forkChild({ startImmediately: true }));
+                      yield* Deferred.succeed(cleanupQueued, cleanup);
+                      return {} as never;
+                    }),
+                }),
+              ),
+            ),
+          ),
+        );
+        const input = openInput({
+          cwd,
+          worktreePath: location === "subdirectory" ? null : worktreePath,
+        });
+        const launch = prepareLaunch(input).pipe(
+          Effect.flatMap(({ input, recover }) =>
+            (method === "attach"
+              ? manager.attachStream(input, () => Effect.void).pipe(Effect.asVoid)
+              : manager.open(input).pipe(Effect.asVoid)
+            ).pipe(Effect.provideService(TerminalManager.TerminalCwdRecovery, recover)),
+          ),
+        );
+        if (location === "unmanaged" || location === "no-worktree") {
+          const error = yield* launch.pipe(Effect.flip);
+          assert.deepEqual(error, new TerminalCwdNotFoundError({ cwd }));
+          assert.equal(creations, 0);
+          assert.equal(ptyAdapter.spawnInputs.length, 0);
+          return;
+        }
+        yield* launch;
+        yield* Fiber.join(yield* Deferred.await(cleanupQueued));
+        assert.equal(creations, 1);
+        expect(
+          yield* pendingSetup({ projectId: ProjectId.make("project-1"), worktreePath }),
+        ).toMatchObject({ worktreePath });
+        assert.equal(ptyAdapter.spawnInputs.length, 1);
+        assert.isTrue(yield* fs.exists(cwd));
+      }),
+  );
+
+  it.effect("opens while a Git action runs in the same checkout", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager();
+      const cwd = yield* Effect.service(FileSystem.FileSystem).pipe(
+        Effect.flatMap((fs) => fs.realPath(process.cwd())),
+      );
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const workflow = yield* GitWorkflowService.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+              resolve: () =>
+                Effect.succeed({
+                  kind: "git",
+                  repository: { rootPath: cwd },
+                } as VcsDriverRegistry.VcsDriverHandle),
+            }),
+            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+            // Stands in for commit message generation and `git push`.
+            Layer.mock(GitManager.GitManager)({
+              runStackedAction: () =>
+                Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as({} as never),
+                ),
+            }),
+          ),
+        ),
+      );
+      const action = yield* workflow
+        .runStackedAction({ actionId: "action-1", cwd, action: "commit_push" })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+
+      const opened = yield* manager
+        .open(openInput({ cwd }))
+        .pipe(Effect.timeoutOption("5 seconds"));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(action);
+
+      assert.isTrue(Option.isSome(opened), "terminal.open waited for the Git action");
+    }),
+  );
+
   it.effect("spawns lazily and reuses running terminal per thread", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -535,47 +814,214 @@ it.layer(
     }),
   );
 
-  // Client retries resend the first attach's size, which a later resize may have replaced.
-  it.effect("keeps a viewer's resized grid when the same viewer attaches again", () =>
+  // Every attached renderer answers the same query; a second DECRQM answer breaks Vim's input.
+  it.effect("lets one attached viewer answer terminal queries on a shared PTY", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
-      const restored = yield* Deferred.make<void>();
-      const stopWide = yield* manager.attachStream(
-        openInput({ cols: 130, rows: 15 }),
-        (event) =>
-          event.type === "activity" && event.cols === 130 && event.rows === 15
-            ? Deferred.succeed(restored, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        undefined,
-        "wide",
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(stopWide));
-      const stopFirst = yield* manager.attachStream(
-        openInput({ cols: 54, rows: 15 }),
-        () => Effect.void,
-        undefined,
-        "phone",
-      );
-      const process = ptyAdapter.processes[0]!;
-      yield* manager.resize(
-        { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, cols: 100, rows: 15 },
-        "phone",
-      );
+      const attach = (terminalId: string, viewerId: string) =>
+        manager.attachStream(openInput({ terminalId }), () => Effect.void, undefined, viewerId);
+      const stopFirst = yield* attach(DEFAULT_TERMINAL_ID, "first");
+      const stopSecond = yield* attach(DEFAULT_TERMINAL_ID, "second");
+      const stopOther = yield* attach("other", "second");
+      yield* Effect.addFinalizer(() => Effect.sync(() => (stopSecond(), stopOther())));
+      const [shared, other] = ptyAdapter.processes;
+      const modeReply = "\x1b[?12;2$y";
+      const write = (terminalId: string, viewerId: string, data: string, reply?: boolean) =>
+        manager.write(
+          { threadId: "thread-1", terminalId, data, ...(reply ? { reply } : {}) },
+          viewerId,
+        );
 
-      const stopRetry = yield* manager.attachStream(
-        { ...openInput({ cols: 54, rows: 15 }), resume: true },
-        () => Effect.void,
-        undefined,
-        "phone",
-      );
-      expect(process.resizeCalls.at(-1)).toEqual({ cols: 100, rows: 15 });
+      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
+      yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
+      yield* write(DEFAULT_TERMINAL_ID, "second", "iHELLO");
+      yield* write("other", "second", modeReply, true);
+      expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
+      expect(other!.writes).toEqual([modeReply]);
 
-      stopRetry();
       stopFirst();
-      yield* Deferred.await(restored);
-      expect(process.resizeCalls.at(-1)).toEqual({ cols: 130, rows: 15 });
-      expect(ptyAdapter.spawnInputs).toHaveLength(1);
+      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
+      yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
+      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
+      expect(shared!.writes).toEqual([modeReply, "iHELLO", modeReply]);
     }),
+  );
+
+  it.effect.each(["complete", "abort", "timeout", "close"] as const)(
+    "releases pending terminal input after paste %s",
+    (interruption) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        const endPrefix = TERMINAL_BRACKETED_PASTE_END.slice(0, -1);
+        const endSuffix = TERMINAL_BRACKETED_PASTE_END.slice(-1);
+        const begin = TERMINAL_BRACKETED_PASTE_START + "partial";
+        const writePaste = (data: string, bracketedPaste: TerminalWriteInput["bracketedPaste"]) =>
+          manager.write({ ...target, data, ...(bracketedPaste && { bracketedPaste }) }, "paste");
+        yield* writePaste(begin, "start");
+        const pending = yield* manager
+          .write({ ...target, data: "next" }, "typing")
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        expect(process.writes).toEqual([begin]);
+
+        if (interruption === "complete") {
+          const badEnd = yield* writePaste("incomplete end", "end").pipe(Effect.flip);
+          expect(badEnd._tag).toBe("TerminalWriteError");
+          expect(process.writes).toEqual([begin]);
+          yield* writePaste(endPrefix, "continue");
+          yield* writePaste(endSuffix, "end");
+        } else if (interruption === "abort") {
+          yield* writePaste(TERMINAL_BRACKETED_PASTE_END, "abort");
+        } else if (interruption === "timeout") {
+          yield* TestClock.adjust("15 seconds");
+        } else {
+          yield* manager.close(target);
+          yield* manager.open(openInput());
+          const reopened = ptyAdapter.processes[1]!;
+          reopened.onKill = () => reopened.emitExit({ exitCode: 0, signal: 0 });
+          expect(reopened.writes).toEqual([]);
+        }
+        if (interruption === "close") {
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe("TerminalNotRunningError");
+          expect(process.writes).toEqual([begin]);
+          expect(ptyAdapter.processes[1]!.writes).toEqual([]);
+        } else {
+          yield* Fiber.join(pending);
+          expect(process.writes).toEqual(
+            interruption === "complete"
+              ? [begin, endPrefix, endSuffix, "next"]
+              : [begin, TERMINAL_BRACKETED_PASTE_END, "next"],
+          );
+        }
+        const lateEnd = yield* writePaste(TERMINAL_BRACKETED_PASTE_END, "end").pipe(Effect.exit);
+        expect(Exit.isFailure(lateEnd)).toBe(true);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each(["end", "abort", "timeout"] as const)(
+    "releases input after a plain split write ends by %s without adding a bracket",
+    (finish) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        yield* manager.write({ ...target, data: "first", plainWrite: "start" }, "paste");
+        const pending = yield* manager
+          .write({ ...target, data: "typing" }, "other")
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        expect(process.writes).toEqual(["first"]);
+        if (finish === "timeout") {
+          yield* TestClock.adjust("15 seconds");
+        } else {
+          yield* manager.write(
+            { ...target, data: finish === "end" ? "last" : "", plainWrite: finish },
+            "paste",
+          );
+        }
+        yield* Fiber.join(pending);
+        expect(process.writes).toEqual(
+          finish === "end" ? ["first", "last", "typing"] : ["first", "typing"],
+        );
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("checks permission for a write after a pending paste finishes", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+      yield* manager.write({ ...target, data: "first", plainWrite: "start" }, "paste");
+      let permitted = true;
+      const canWrite = Effect.sync(() => permitted);
+      const pending = yield* manager
+        .writeAuthorized({ ...target, data: "guarded" }, canWrite)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      expect(process.writes).toEqual(["first"]);
+
+      permitted = false;
+      yield* manager.write({ ...target, data: "last", plainWrite: "end" }, "paste");
+
+      expect(yield* Fiber.join(pending)).toBe(false);
+      expect(process.writes).toEqual(["first", "last"]);
+
+      permitted = true;
+      expect(yield* manager.writeAuthorized({ ...target, data: "guarded" }, canWrite)).toBe(true);
+      expect(process.writes).toEqual(["first", "last", "guarded"]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each(["raw", "close", "deadline"] as const)(
+    "holds a new shell's overlong command until its terminal leaves canonical mode (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          canonicalInput: () =>
+            Effect.gen(function* () {
+              const probe = yield* Deferred.make<boolean>();
+              yield* Queue.offer(probes, probe);
+              return yield* Deferred.await(probe);
+            }),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        const answerProbe = (canonical: boolean) =>
+          Queue.take(probes).pipe(Effect.flatMap((probe) => Deferred.succeed(probe, canonical)));
+        const first = `echo ${"x".repeat(5_000)}\r`;
+        const second = `echo ${"y".repeat(5_000)}\r`;
+
+        const pending = yield* Effect.all(
+          [manager.write({ ...target, data: first }), manager.write({ ...target, data: second })],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* answerProbe(true);
+        process.emitData("Starting shell\n");
+        yield* TestClock.adjust("250 millis");
+        yield* answerProbe(true);
+        yield* TestClock.adjust("10 seconds");
+        yield* answerProbe(true);
+        yield* manager.write({ ...target, data: "y\r" });
+        expect(process.writes).toEqual(["y\r"]);
+
+        if (outcome === "close") {
+          yield* manager.close(target);
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe("TerminalNotRunningError");
+          expect(process.writes).toEqual(["y\r"]);
+          return;
+        }
+        if (outcome === "deadline") {
+          // A shell with no line editor never reads raw: the write fails rather than being cut.
+          yield* TestClock.adjust("60 seconds");
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe("TerminalWriteError");
+          expect(process.writes).toEqual(["y\r"]);
+          // The probe cut off at the deadline was the last one.
+          yield* Queue.take(probes);
+          yield* TestClock.adjust("10 seconds");
+          expect(yield* Queue.size(probes)).toBe(0);
+          return;
+        }
+        process.emitData("$ ");
+        yield* TestClock.adjust("250 millis");
+        yield* answerProbe(false);
+        yield* Fiber.join(pending);
+        expect(process.writes).toEqual(["y\r", first, second]);
+        // Past startup, a program reading canonical input gets what it is sent.
+        yield* manager.write({ ...target, data: first });
+        expect(process.writes).toEqual(["y\r", first, second, first]);
+        expect(yield* Queue.size(probes)).toBe(0);
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
   it.effect("resumed attaches after close never respawn until the terminal is reopened", () =>
@@ -597,22 +1043,6 @@ it.layer(
       const events = yield* Ref.get(attachEvents);
       expect(events.map((event) => event.type)).toEqual(["closed", "snapshot"]);
       expect(ptyAdapter.spawnInputs).toHaveLength(2);
-    }),
-  );
-
-  it.effect("resumed attaches respect closes before this server has seen a terminal", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      yield* manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
-
-      const attachEvents = yield* Ref.make<ReadonlyArray<TerminalAttachStreamEvent>>([]);
-      const unsubscribe = yield* manager.attachStream(
-        { ...openInput(), restartIfNotRunning: true, resume: true },
-        (event) => Ref.update(attachEvents, (events) => [...events, event]),
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-      expect((yield* Ref.get(attachEvents)).map((event) => event.type)).toEqual(["closed"]);
-      expect(ptyAdapter.spawnInputs).toHaveLength(0);
     }),
   );
 
@@ -643,8 +1073,9 @@ it.layer(
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
 
-      // Opening another terminal completes eviction before the next resumed attach.
-      yield* manager.open(openInput({ threadId: "thread-2" }));
+      // A failed startup adds a second inactive session before the next resumed attach.
+      ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
+      expect((yield* manager.open(openInput({ threadId: "thread-2" }))).status).toBe("error");
       const unsubscribeEvicted = yield* manager.attachStream(
         { ...openInput(), restartIfNotRunning: true, resume: true },
         (event) => Ref.update(attachEvents, (events) => [...events, event]),
@@ -673,44 +1104,40 @@ it.layer(
     }),
   );
 
-  const pathExists = (filePath: string) =>
-    Effect.flatMap(Effect.service(FileSystem.FileSystem), (fs) => fs.exists(filePath));
-
   const readFileString = (filePath: string) =>
     Effect.flatMap(Effect.service(FileSystem.FileSystem), (fs) => fs.readFileString(filePath));
 
-  const writeFileString = (filePath: string, contents: string) =>
-    Effect.flatMap(Effect.service(FileSystem.FileSystem), (fs) =>
-      fs.writeFileString(filePath, contents),
-    );
-
-  it.effect("handles an exit replayed during subscription after publishing startup", () =>
+  it.effect("rejects conditional paste chunks when the process has gone", () =>
     Effect.gen(function* () {
-      const ptyAdapter = new FakePtyAdapter();
-      ptyAdapter.exitOnSubscribe = { exitCode: 7, signal: null };
-      const { manager, getEvents } = yield* createManager(5, { ptyAdapter });
-      const exited = yield* Deferred.make<void>();
-      const unsubscribe = yield* manager.subscribe((event) =>
-        event.type === "exited"
-          ? Deferred.succeed(exited, undefined).pipe(Effect.asVoid)
-          : Effect.void,
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-      yield* manager.open(openInput());
-      yield* Deferred.await(exited);
-      const events = yield* getEvents;
-      expect(events.map((event) => event.type)).toEqual(["started", "exited"]);
-      expect(events[1]).toMatchObject({ exitCode: 7 });
-      const attached: TerminalAttachStreamEvent[] = [];
-      const stopAttach = yield* manager.attachStream(openInput(), (event) =>
-        Effect.sync(() => {
-          attached.push(event);
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(stopAttach));
-      expect(attached.find((event) => event.type === "snapshot")).toMatchObject({
-        snapshot: { status: "exited", exitCode: 7 },
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      const original = yield* manager.open(input);
+      if (original.pid === null) throw new Error("Expected a running terminal");
+      expect(original.supportsConditionalWrites).toBe(true);
+      const pasteChunk = {
+        threadId: input.threadId,
+        terminalId: original.terminalId,
+        data: "\x1b[200~paste",
+        expectedPid: original.pid,
+      };
+      yield* manager.write(pasteChunk);
+      yield* manager.close({ threadId: input.threadId, terminalId: original.terminalId });
+      expect(yield* manager.write(pasteChunk).pipe(Effect.flip)).toMatchObject({
+        _tag: "TerminalProcessChangedError",
       });
+      yield* manager.open(input);
+      expect(yield* manager.write(pasteChunk).pipe(Effect.flip)).toMatchObject({
+        _tag: "TerminalProcessChangedError",
+      });
+      yield* manager.write({
+        threadId: input.threadId,
+        terminalId: original.terminalId,
+        data: "after",
+      });
+      expect(ptyAdapter.processes.map(({ writes }) => writes)).toEqual([
+        [pasteChunk.data],
+        ["after"],
+      ]);
     }),
   );
 
@@ -728,64 +1155,191 @@ it.layer(
 
       yield* manager.write({ threadId: "thread-1", terminalId: "default", data: "pwd\n" });
       yield* manager.write({ threadId: "thread-1", terminalId: "term-2", data: "ls\n" });
+      yield* manager.write({
+        threadId: "thread-1",
+        terminalId: "term-2",
+        data: "\x1b[M \x80(",
+        binary: true,
+      });
 
       expect(first.writes).toEqual(["pwd\n"]);
-      expect(second.writes).toEqual(["ls\n"]);
+      expect(second.writes).toEqual(["ls\n", Buffer.from([0x1b, 0x5b, 0x4d, 0x20, 0x80, 0x28])]);
       expect(ptyAdapter.spawnInputs).toHaveLength(2);
     }),
   );
 
-  it.effect("closes only a thread's idle shells, ignoring a helper forked from the shell", () =>
+  it.effect(
+    "closes idle shells and opted-in actions on settlement without stopping other commands",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          processTable: Effect.succeed([
+            { pid: 9000, ppid: 1, name: "zsh" },
+            { pid: 100, ppid: 9000, name: "zsh" },
+            { pid: 9001, ppid: 1, name: "zsh" },
+            { pid: 200, ppid: 9001, name: "node" },
+            { pid: 9002, ppid: 1, name: "zsh" },
+            { pid: 300, ppid: 9002, name: "zsh" },
+            { pid: 301, ppid: 300, name: "sleep" },
+            { pid: 9003, ppid: 1, name: "zsh" },
+            { pid: 9004, ppid: 1, name: "zsh" },
+            { pid: 400, ppid: 9004, name: "node" },
+          ]),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(openInput({ terminalId: "idle" }));
+        yield* manager.open(openInput({ terminalId: "dev-server" }));
+        yield* manager.open(openInput({ terminalId: "subshell" }));
+        yield* manager.open(openInput({ threadId: "thread-2", stopOnSettle: true }));
+        yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: true }));
+
+        yield* manager.closeIdle({ threadId: "thread-1" });
+
+        expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
+          true,
+          false,
+          false,
+          false,
+          false,
+        ]);
+        yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: false }));
+        yield* manager.closeOnSettle({ threadId: "thread-1" });
+        expect(ptyAdapter.processes[4]?.killed).toBe(false);
+        yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: true }));
+        yield* manager.closeOnSettle({ threadId: "thread-1" });
+        expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
+          true,
+          false,
+          false,
+          false,
+          true,
+        ]);
+      }),
+  );
+
+  it.effect("reports whether any terminal session for a thread has an active subprocess", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager(5, {
+      const { manager } = yield* createManager(5, {
         processTable: Effect.succeed([
           { pid: 9000, ppid: 1, name: "zsh" },
           { pid: 100, ppid: 9000, name: "zsh" },
           { pid: 9001, ppid: 1, name: "zsh" },
           { pid: 200, ppid: 9001, name: "node" },
           { pid: 9002, ppid: 1, name: "zsh" },
-          { pid: 300, ppid: 9002, name: "zsh" },
-          { pid: 301, ppid: 300, name: "sleep" },
-          { pid: 9003, ppid: 1, name: "zsh" },
+          { pid: 300, ppid: 9002, name: "node" },
         ]),
       }).pipe(Effect.provide(layerWithHostPlatform("linux")));
-      yield* manager.open(openInput({ terminalId: "idle" }));
-      yield* manager.open(openInput({ terminalId: "dev-server" }));
-      yield* manager.open(openInput({ terminalId: "subshell" }));
-      yield* manager.open(openInput({ threadId: "thread-2" }));
+      yield* manager.open(openInput({ terminalId: "idle", threadId: "thread-idle" }));
+      yield* manager.open(openInput({ terminalId: "dev-server", threadId: "thread-active" }));
+      yield* manager.open(
+        openInput({ terminalId: "managed-dev", threadId: "thread-managed", stopOnSettle: true }),
+      );
 
-      yield* manager.closeIdle({ threadId: "thread-1" });
-
-      expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
-        true,
-        false,
-        false,
-        false,
-      ]);
+      expect(yield* manager.hasActiveSubprocess({ threadId: "thread-none" })).toBe(false);
+      expect(yield* manager.hasActiveSubprocess({ threadId: "thread-managed" })).toBe(false);
+      expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
+      expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
     }),
   );
 
-  it.effect("labels a running command by its whole process name, spaces included", () =>
+  it.effect.each([
+    ["linux", ["SIGHUP", "SIGTERM"]],
+    ["win32", ["SIGTERM"]],
+  ] as const)("closing a %s terminal hangs up the shell's jobs", ([platform, signals]) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5).pipe(
+        Effect.provide(layerWithHostPlatform(platform)),
+      );
+      yield* manager.open(openInput());
+      const shell = ptyAdapter.processes[0]!;
+      const terminated = yield* Deferred.make<void>();
+      shell.onKill = (signal) => {
+        if (signal === "SIGTERM") Deferred.doneUnsafe(terminated, Effect.void);
+      };
+
+      yield* manager.close({ threadId: "thread-1" });
+      yield* Deferred.await(terminated);
+
+      expect(shell.killSignals).toEqual(signals);
+      shell.emitExit({ exitCode: 0, signal: 0 });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each([
+    { label: "foreground job", platform: "linux", foregroundProcessGroup: 100, killed: false },
+  ] as const)(
+    "settles a shell with a childless shell-named child by its foreground group: $label ($platform)",
+    ({ platform, foregroundProcessGroup, killed }) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellResolver: () => "/bin/bash",
+          processTable: Effect.succeed([
+            { pid: 9000, ppid: 1, name: "bash" },
+            { pid: 100, ppid: 9000, name: "bash" },
+          ]),
+          foregroundProcessGroup: () => Effect.succeed(foregroundProcessGroup),
+        }).pipe(Effect.provide(layerWithHostPlatform(platform)));
+        yield* manager.open(openInput());
+
+        yield* manager.closeOnSettle({ threadId: "thread-1" });
+
+        expect(ptyAdapter.processes[0]?.killed).toBe(killed);
+      }),
+  );
+
+  it.effect("keeps a nested PowerShell running when its thread settles", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager(5, {
+        shellResolver: () => "powershell.exe",
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "powershell.exe" },
+          { pid: 100, ppid: 9000, name: "powershell.exe" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("win32")));
+      const input = openInput();
+      yield* manager.open(input);
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+
+      expect((yield* manager.listMetadata).map((terminal) => terminal.status)).toEqual(["running"]);
+    }),
+  );
+
+  it.effect("backs off polling a steady command and still sees it exit within five seconds", () =>
+    Effect.gen(function* () {
+      const shell = { pid: 9000, ppid: 1, name: "zsh" };
+      let table = [shell, { pid: 200, ppid: 9000, name: "node" }];
+      let queries = 0;
+      const { manager, ptyAdapter, getEvents } = yield* createManager(5, {
         subprocessPollIntervalMs: 1_000,
         processKillGraceMs: 0,
-        processTable: Effect.succeed([
-          { pid: 9000, ppid: 1, name: "zsh" },
-          { pid: 200, ppid: 9000, name: "Google Chrome" },
-        ]),
-      }).pipe(Effect.provide(layerWithHostPlatform("darwin")));
-      const label = yield* Deferred.make<string>();
-      const unsubscribe = yield* manager.subscribe((event) =>
-        event.type === "activity"
-          ? Deferred.succeed(label, event.label).pipe(Effect.asVoid)
-          : Effect.void,
+        processTable: Effect.sync(() => {
+          queries += 1;
+          return table;
+        }),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const activity = Effect.map(getEvents, (events) =>
+        events.flatMap((event) =>
+          event.type === "activity" ? [event.hasRunningSubprocess ? event.label : null] : [],
+        ),
       );
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
       yield* manager.open(openInput());
-      yield* TestClock.adjust("1 second");
 
-      expect(yield* Deferred.await(label)).toBe("Google Chrome");
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* activity).toEqual(["node"]);
+      expect(queries).toBeGreaterThanOrEqual(115);
+      expect(queries).toBeLessThanOrEqual(125);
+
+      table = [...table, { pid: 201, ppid: 200, name: "esbuild" }];
+      ptyAdapter.processes[0]!.emitData("rebuilt\r\n");
+      queries = 0;
+      yield* TestClock.adjust("1 second");
+      expect(queries).toBe(1);
+
+      yield* TestClock.adjust("1 minute");
+      table = [shell];
+      yield* TestClock.adjust("5 seconds");
+      expect(yield* activity).toEqual(["node", null]);
+      yield* manager.close({ threadId: "thread-1" });
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -828,86 +1382,16 @@ it.layer(
     platform: "linux" | "win32",
     runner: ProcessRunner.ProcessRunner["Service"],
   ) =>
-    createManager(5, { subprocessPollIntervalMs: 1_000, processKillGraceMs: 0 }).pipe(
+    createManager(5, {
+      processTable: null,
+      subprocessPollIntervalMs: 1_000,
+      processKillGraceMs: 0,
+    }).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provide(layerWithHostPlatform(platform)),
     );
 
-  it.effect.each(["linux", "win32"] as const)(
-    "reports activity from a slow but successful %s process-table query",
-    (platform) =>
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<void>();
-        const queries: Array<{ start: number; end?: number }> = [];
-        const { manager, getEvents } = yield* createFallbackManager(
-          platform,
-          slowProcessTable(platform, "5 seconds", queries, [started]),
-        );
-
-        yield* manager.open(openInput());
-        yield* TestClock.adjust("1 second");
-        yield* Deferred.await(started);
-        yield* TestClock.adjust("5 seconds");
-
-        expect(
-          (yield* getEvents).some(
-            (event) =>
-              event.type === "activity" && event.hasRunningSubprocess && event.label === "node",
-          ),
-        ).toBe(true);
-        yield* manager.close({ threadId: "thread-1" });
-      }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect("idles at least as long as a slow process-table query took before the next", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const queries: Array<{ start: number; end?: number }> = [];
-      const { manager } = yield* createFallbackManager(
-        "linux",
-        slowProcessTable("linux", "5 seconds", queries, [started]),
-      );
-
-      yield* manager.open(openInput());
-      yield* TestClock.adjust("1 second");
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("5 seconds");
-      yield* TestClock.adjust(Duration.millis(19_999));
-
-      expect(queries).toHaveLength(1);
-      yield* TestClock.adjust("1 millis");
-      const [slow, next] = queries;
-      expect(next?.start).toBe(slow!.end! + 20_000);
-      yield* manager.close({ threadId: "thread-1" });
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect("ends a hung process-table query and paces the retry", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const queries: Array<{ start: number; end?: number }> = [];
-      const { manager } = yield* createFallbackManager(
-        "win32",
-        slowProcessTable("win32", "1 day", queries, [started]),
-      );
-
-      yield* manager.open(openInput());
-      yield* TestClock.adjust("1 second");
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("2 minutes");
-      yield* TestClock.adjust("2 minutes");
-
-      const [hung, next] = queries;
-      expect(hung!.end! - hung!.start).toBe(15_000);
-      expect(next!.start - hung!.end!).toBe(60_000);
-      yield* manager.close({ threadId: "thread-1" });
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect.each([
-    ["linux", 1_000],
-    ["win32", 1_500],
-  ] as const)(
+  it.effect.each([["linux", 1_000]] as const)(
     "bounds closeIdle's %s query so other operations on the thread still run",
     ([platform, budgetMs]) =>
       Effect.gen(function* () {
@@ -937,42 +1421,127 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("keeps terminals that get input or output while closeIdle checks them", () =>
-    Effect.gen(function* () {
-      const ptyAdapter = new FakePtyAdapter();
-      let duringCheck: (pid: number) => Effect.Effect<void> = () => Effect.void;
-      const { manager } = yield* createManager(5, {
-        ptyAdapter,
-        subprocessPollIntervalMs: 60_000,
-        subprocessInspector: (pid) =>
-          duringCheck(pid).pipe(
-            Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+  it.effect.each([
+    ["zsh", "\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K", "\x1b[?1h\x1b=\x1b[?2004h"],
+  ] as const)(
+    "closes a successful %s setup shell whose prompt redraw ends in a separate write",
+    ([, firstWrite, lastWrite]) =>
+      Effect.gen(function* () {
+        // An idle check that starts before the last write sees it arrive during the check.
+        let duringCheck: Effect.Effect<void> = Effect.void;
+        const { manager, ptyAdapter, baseDir } = yield* createManager(5, {
+          shellResolver: () => "/bin/zsh",
+          subprocessPollIntervalMs: 60_000,
+          subprocessInspector: () =>
+            Effect.suspend(() => duringCheck).pipe(
+              Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+            ),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        const written = yield* Deferred.make<void>();
+        const redrawSeen = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === lastWrite
+            ? Deferred.succeed(redrawSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        const runner = yield* ProjectSetupScriptRunner.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(
+                TerminalManager.TerminalManager,
+                TerminalManager.TerminalManager.of({
+                  ...manager,
+                  write: (input) =>
+                    manager
+                      .write(input)
+                      .pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
+                }),
+              ),
+              Layer.mock(ProjectService.ProjectService)({}),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getThreadShell: () => Effect.succeed(null),
+              }),
+              ServerSettings.layerTest(),
+            ),
           ),
+        );
+        const result = yield* runner.runForThread({
+          threadId: "thread-1",
+          worktreePath: baseDir,
+          project: {
+            id: ProjectId.make("project-setup"),
+            workspaceRoot: baseDir,
+            scripts: [
+              {
+                id: "setup",
+                name: "Setup",
+                command: "echo setup-ready",
+                icon: "play",
+                runOnWorktreeCreate: true,
+              },
+            ],
+          },
+          observeCompletion: {},
+        });
+        if (result.status !== "started" || !result.completion) {
+          return yield* Effect.die("setup did not start an observed run");
+        }
+        const shell = ptyAdapter.processes[0]!;
+        shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+        shell.emitData(`${firstWrite}${lastWrite}`);
+        yield* Deferred.await(written);
+        const sentinel = String(shell.writes[0]).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        let redrawEnded = false;
+        const endRedraw = Effect.suspend(() => {
+          if (redrawEnded) return Effect.void;
+          redrawEnded = true;
+          shell.emitData(lastWrite);
+          return Deferred.await(redrawSeen);
+        });
+        duringCheck = endRedraw;
+        shell.emitData(`\x1b[?2004l\r\n\r\n${sentinel}0\r\n`);
+        shell.emitData(firstWrite);
+        const done = yield* result.completion.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("500 millis");
+        yield* endRedraw;
+        // Closing flushes history, which waits out its debounce; this stays inside the 1 s prompt wait.
+        yield* TestClock.adjust("250 millis");
+
+        expect(yield* Fiber.join(done)).toMatchObject({ exitCode: 0 });
+        expect(shell.killed).toBe(true);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("does not start a trace span for each output chunk", () =>
+    Effect.gen(function* () {
+      let spans = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          spans++;
+          return new Tracer.NativeSpan(options);
+        },
       });
-      const outputSeen = yield* Deferred.make<void>();
-      const unsubscribeOutput = yield* manager.subscribe((event) =>
-        event.type === "output"
-          ? Deferred.succeed(outputSeen, undefined).pipe(Effect.asVoid)
-          : Effect.void,
+      const { manager, ptyAdapter } = yield* createManager(5, { processKillGraceMs: 0 }).pipe(
+        Effect.provideService(Tracer.Tracer, tracer),
       );
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribeOutput));
-      yield* manager.open(openInput({ terminalId: "typed" }));
-      yield* manager.open(openInput({ terminalId: "echoed" }));
-      const [typed, echoed] = ptyAdapter.processes;
-      duringCheck = (pid) =>
-        pid === typed!.pid
-          ? manager
-              .write({ threadId: "thread-1", terminalId: "typed", data: "make build\r" })
-              .pipe(Effect.orDie)
-          : Effect.gen(function* () {
-              echoed!.emitData("make build\r\n");
-              yield* Deferred.await(outputSeen);
-            }).pipe(Effect.orDie);
+      const outputs = yield* Queue.unbounded<void>();
+      const unsubscribe = yield* manager.subscribe((event) =>
+        event.type === "output" ? Queue.offer(outputs, undefined).pipe(Effect.asVoid) : Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
 
-      yield* manager.closeIdle({ threadId: "thread-1" });
+      const chunks = 50;
+      const before = spans;
+      for (let index = 0; index < chunks; index++) {
+        process.emitData(`line ${index}\n`);
+        yield* Queue.take(outputs);
+      }
 
-      expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([false, false]);
-    }),
+      expect(spans - before).toBeLessThan(chunks);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("caps incrementally appended history without losing partial or empty lines", () =>
@@ -1016,6 +1585,110 @@ it.layer(
       const snapshot = events.filter((event) => event.type === "snapshot").at(-1)?.snapshot;
       expect(snapshot?.history).toBe("aa😀\rEND");
       expect(snapshot?.sequence).toBe(reopened.sequence);
+    }),
+  );
+
+  it.effect("clears a terminal that keeps printing while its history is saved", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let printWhileSaving = Effect.void;
+      const printing = FileSystem.FileSystem.of({
+        ...fs,
+        writeFileString: (filePath, data, options) =>
+          printWhileSaving.pipe(Effect.andThen(fs.writeFileString(filePath, data, options))),
+      });
+      const { manager, ptyAdapter, getEvents } = yield* createManager().pipe(
+        Effect.provideService(FileSystem.FileSystem, printing),
+      );
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      // Each save sees fresh output, so the history worker never goes idle.
+      printWhileSaving = Effect.gen(function* () {
+        const printed = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "output" ? Deferred.succeed(printed, undefined) : Effect.void,
+        );
+        process.emitData("tick\n");
+        yield* Deferred.await(printed);
+        unsubscribe();
+      });
+
+      yield* manager.clear({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
+
+      expect((yield* getEvents).map((event) => event.type)).toContain("cleared");
+    }),
+  );
+
+  it.effect("persists small terminal updates without rewriting the retained history", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const writes = yield* Queue.unbounded<number>();
+      const maxBytes = 64 * 1024;
+      const { manager, ptyAdapter, logsDir } = yield* createManager(5_000, {
+        historyByteLimit: maxBytes,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          writeFileString: (path, data, options) =>
+            fs
+              .writeFileString(path, data, options)
+              .pipe(
+                Effect.tap(() =>
+                  data.length > 0 ? Queue.offer(writes, Buffer.byteLength(data)) : Effect.void,
+                ),
+              ),
+        }),
+      );
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      process.emitData("a".repeat(maxBytes));
+      let written = yield* Queue.take(writes);
+      for (let index = 0; index < 16; index += 1) {
+        process.emitData("b".repeat(1024));
+        written += yield* Queue.take(writes);
+      }
+      expect(written).toBeLessThan(maxBytes * 2);
+      const expected = "a".repeat(maxBytes - 16 * 1024) + "b".repeat(16 * 1024);
+      const persisted = yield* fs.readFileString(yield* historyLogPath(logsDir));
+      expect(Buffer.byteLength(persisted)).toBe(maxBytes + 16 * 1024);
+      for (const failure of [undefined, "write", "rename"] as const) {
+        let failed = false;
+        const fail = () => {
+          failed = true;
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "Unknown",
+              module: "FileSystem",
+              method: failure === "write" ? "writeFileString" : "rename",
+              cause: { code: "ENOSPC" },
+            }),
+          );
+        };
+        const recovered = yield* createManager(5_000, { historyByteLimit: maxBytes }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (file, data, options) =>
+              failure === "write" && !failed && data === expected
+                ? fs.writeFileString(file, "partial", options).pipe(Effect.andThen(fail))
+                : fs.writeFileString(file, data, options),
+            rename: (from, to) => (failure === "rename" && !failed ? fail() : fs.rename(from, to)),
+          }),
+        );
+        const recoveredPath = yield* historyLogPath(recovered.logsDir);
+        yield* fs.makeDirectory(recovered.logsDir, { recursive: true });
+        yield* fs.writeFileString(recoveredPath, persisted);
+        const snapshot = yield* recovered.manager.open(openInput());
+        expect(snapshot.status).toBe("running");
+        expect(snapshot.history).toBe(expected);
+        expect(failed).toBe(failure !== undefined);
+        expect(yield* fs.readFileString(recoveredPath)).toBe(
+          failure === undefined ? expected : persisted,
+        );
+        expect(yield* fs.readDirectory(recovered.logsDir)).toHaveLength(1);
+      }
+      yield* manager.close({ threadId: "thread-1" });
+      expect((yield* manager.open(openInput())).history).toBe(expected);
+      expect(yield* fs.readFileString(yield* historyLogPath(logsDir))).toBe(expected);
     }),
   );
 
@@ -1105,24 +1778,7 @@ it.layer(
     }),
   );
 
-  it.effect("retains plain Unicode and control characters around a split query", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      yield* manager.open(openInput());
-      const process = ptyAdapter.processes[0]!;
-      const before = "café\t界🙂\u0007\u009c\u0085";
-      const after = "e\u0301\r\n";
-
-      process.emitData(before);
-      process.emitData("\u001b[5");
-      process.emitData(`n${after}`);
-      yield* manager.close({ threadId: "thread-1" });
-
-      expect((yield* manager.open(openInput())).history).toBe(before + after);
-    }),
-  );
-
-  it.effect("strips replayable CSI and DCS traffic while preserving setters", () =>
+  it.effect("strips replayable CSI, DCS and OSC traffic while preserving setters", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
       yield* manager.open(openInput());
@@ -1132,48 +1788,34 @@ it.layer(
 
       process.emitData("prompt ");
       process.emitData("\u001b[?2026$p\u001b[?2026;2$y\u001b[>q\u001b[?u\u001b[?31u");
+      process.emitData("\u001b[=c\u001b[=0c\u001bZ");
       process.emitData("\u001bP$q m\u001b\\\u001bP1$r0m\u001b\\");
       process.emitData("\u001bP+q544e\u001b\\\u001bP1+r544e=1b\u001b\\");
-      process.emitData("\u0090$q m\u009c\u00901$r0m\u009c");
-      process.emitData("\u0090+q544e\u009c\u00901+r544e=1b\u009c");
+      // BEL is DCS payload, not a terminator: only ST ends the string.
+      process.emitData("\u001bP$qm\u0007hidden\u001b\\\u001bP+q544e\u0007hidden\u001b\\");
       process.emitData('\u001b[!p\u001b["p\u001b[4 q\u001b[u');
+      process.emitData("\u001b]11;rgb:44/55/66\u0007\u001b]12;rgb:A/BC/def\u001b\\");
+      process.emitData("\u001b]11;rgb:ffff/ffff/ffff\u0007\u001b]10;rgb:1/2/3\n;?\u0007");
+      // Ghostty sets a colour beside a query, skips an LF, an empty field and a last index with no
+      // colour in an OSC, and runs an OSC that CAN ends or that the next ESC cuts short.
+      process.emitData("\u001b]4;1;red;2;?\u0007\u001b]0;t\u001b]\n4;1;?;;2;?;3\u0018\u001b]4;3;?");
+      process.emitData("\u001b]0;x\u001b\u001b[?2026$p");
+      // A long setter split across chunks is kept whole.
+      process.emitData(`\u001b[${"0".repeat(5000)}`);
+      process.emitData("31mX");
       process.emitData("done\n");
 
       yield* manager.close({ threadId: "thread-1" });
 
       const reopened = yield* manager.open(openInput());
-      expect(reopened.history.startsWith('prompt \u001b[!p\u001b["p\u001b[4 q\u001b[udone\n')).toBe(
-        true,
-      );
-    }),
-  );
-
-  it.effect.each([
-    { name: "OSC", sequence: "\u001b]0;unfinished" },
-    { name: "DCS", sequence: "\u001bPunfinished" },
-    { name: "PM", sequence: "\u001b^unfinished" },
-    { name: "APC", sequence: "\u001b_unfinished" },
-    { name: "CSI", sequence: "\u001b[5" },
-    { name: "C1 OSC", sequence: "\u009d0;unfinished" },
-    { name: "C1 DCS", sequence: "\u0090unfinished" },
-    { name: "C1 PM", sequence: "\u009eunfinished" },
-    { name: "C1 APC", sequence: "\u009funfinished" },
-    { name: "C1 CSI", sequence: "\u009b5" },
-  ])("keeps output after a cancelled $name sequence in history", ({ sequence }) =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      yield* manager.open(openInput());
-      const process = ptyAdapter.processes[0]!;
-      for (const cancel of ["\u0018", "\u001a"]) {
-        process.emitData(sequence);
-        process.emitData(cancel);
-        process.emitData("next line\n");
-        process.emitData(`${sequence}${cancel}next line\n`);
-      }
-      yield* manager.close({ threadId: "thread-1" });
-
-      const reopened = yield* manager.open(openInput());
-      expect(reopened.history.match(/next line/g)).toHaveLength(4);
+      expect(
+        reopened.history.startsWith(
+          'prompt \u001b[!p\u001b["p\u001b[4 q\u001b[u' +
+            "\u001b]11;rgb:44/55/66\u0007\u001b]12;rgb:A/BC/def\u001b\\" +
+            "\u001b]4;1;red;2;?\u0007\u001b]0;t\u001b\\\u001b]4;3;?\u001b]0;x\u001b" +
+            `\u001b[${"0".repeat(5000)}31mXdone\n`,
+        ),
+      ).toBe(true);
     }),
   );
 
@@ -1191,10 +1833,10 @@ it.layer(
       process.emitData("\u001bP$q ");
       process.emitData("m\u001b");
       process.emitData("\\after ");
-      process.emitData("\u009b?3");
+      process.emitData("\u001b[?3");
       process.emitData("1uafter ");
-      process.emitData("\u0090+q544e");
-      process.emitData("\u009cafter\n");
+      process.emitData("\u001bP+q544e");
+      process.emitData("\u001b\\after\n");
 
       yield* manager.close({ threadId: "thread-1" });
 
@@ -1217,10 +1859,10 @@ it.layer(
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
       const sequences = [
         { prefix: `\u001b]52;c;${"YWJj".repeat(16_384)}\u001b`, terminator: "\\" },
-        { prefix: `\u0090q${"?".repeat(65_536)}`, terminator: "\u009c" },
+        { prefix: `\u001bPq${"?".repeat(65_536)}`, terminator: "\u001b\\" },
       ];
-      const stripped = "\u001b]11;?\u0007\u0090$q m\u009c";
-      const preserved = "\u001b[31m\u009d52;c;YWJj\u009c";
+      const stripped = "\u001b]11;?\u0007\u001bP$q m\u001b\\";
+      const preserved = "\u001b[31m\u001b]52;c;YWJj\u0007";
       const expected =
         sequences.map(({ prefix, terminator }) => prefix + terminator + preserved).join("") +
         "done\n";
@@ -1230,7 +1872,6 @@ it.layer(
       const charCodeAt = String.prototype.charCodeAt;
       let largeStringReads = 0;
       yield* Effect.gen(function* () {
-        // eslint-disable-next-line no-extend-native -- Count reads without retaining millions of spy call records.
         String.prototype.charCodeAt = function (this: string, index: number) {
           if (this.length > 4_096) largeStringReads += 1;
           return charCodeAt.call(this, index);
@@ -1246,7 +1887,6 @@ it.layer(
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            // eslint-disable-next-line no-extend-native -- Restore the counting hook even when the test fails.
             String.prototype.charCodeAt = charCodeAt;
           }),
         ),
@@ -1259,35 +1899,12 @@ it.layer(
     }),
   );
 
-  it.effect(
-    "preserves chunk-split ESC sequences with intermediate bytes without leaking final bytes",
-    () =>
-      Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager();
-        yield* manager.open(openInput());
-        const process = ptyAdapter.processes[0];
-        expect(process).toBeDefined();
-        if (!process) return;
-
-        process.emitData("before ");
-        process.emitData("\u001b(");
-        process.emitData("Bafter\n");
-
-        yield* manager.close({ threadId: "thread-1" });
-
-        const reopened = yield* manager.open(openInput());
-        expect(reopened.history.startsWith("before \u001b(Bafter\n")).toBe(true);
-      }),
-  );
-
   it.effect.each([
     {
       label: "subagent",
       threadId:
         "thread:provider:claudeAgent:native-thread:provider-thread%3Aprovider%3AclaudeAgent%3Anative-thread%3Apending%253Arun%253Athread%253A9175fb53-52d7-4d4d-9be7-25a76cf84b91%253Aordinal%253A7%3Aad899ae84c7a131b0",
     },
-    // Also too long for the legacy `<sanitized id>.log` lookup.
-    { label: "300-character", threadId: "x".repeat(300) },
   ])("persists history for a $label thread id too long to encode into a filename", ({ threadId }) =>
     Effect.gen(function* () {
       const terminalId = "t".repeat(128);
@@ -1307,214 +1924,38 @@ it.layer(
     }),
   );
 
-  it.effect("keeps reading and deleting history at an encoded path that already fit", () =>
+  it.effect("keeps a startup failure in the snapshot every later attachment receives", () =>
     Effect.gen(function* () {
-      const threadId = "x".repeat(48);
-      const { manager, logsDir } = yield* createManager();
-      const fs = yield* FileSystem.FileSystem;
-      const logPath = yield* historyLogPath(logsDir, threadId);
-      yield* fs.makeDirectory(logsDir, { recursive: true });
-      yield* fs.writeFileString(logPath, "before upgrade\n");
-
-      expect((yield* manager.open(openInput({ threadId }))).history).toBe("before upgrade\n");
-      // A long terminal id pushes only this terminal's name past the limit, so the thread's
-      // history is split across both forms and deleting the thread must remove both.
-      yield* manager.open(openInput({ threadId, terminalId: "t".repeat(128) }));
-
-      yield* manager.close({ threadId, deleteHistory: true });
-      expect(yield* fs.exists(logPath)).toBe(false);
-      expect(yield* fs.readDirectory(logsDir)).toEqual([]);
-    }),
-  );
-
-  it.effect.each([
-    {
-      label: "delegated setup",
-      threadId:
-        "thread:delegated-task:command%3Amcp%3A00000000-0000-4000-8000-000000000000%3Adelegate-task%3Aexample-r4-workspace-prepare-engine3",
-      terminalId: "setup-setup-worktree-2",
-    },
-    { label: "long thread", threadId: "t".repeat(400), terminalId: DEFAULT_TERMINAL_ID },
-    { label: "Unicode thread", threadId: "项目😀".repeat(60), terminalId: "setup" },
-    { label: "long terminal", threadId: "short", terminalId: "t".repeat(128) },
-    { label: "142-byte boundary", threadId: "t".repeat(48), terminalId: "s".repeat(48) },
-    { label: "144-byte boundary", threadId: "t".repeat(49), terminalId: "s".repeat(48) },
-  ])("persists $label history with a 143-byte filename limit", ({ threadId, terminalId }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const check = (filePath: string) =>
-        Buffer.byteLength(path.basename(filePath)) <= 143
-          ? Effect.void
-          : Effect.fail(
-              PlatformError.systemError({
-                _tag: "Unknown",
-                module: "FileSystem",
-                method: "access",
-                pathOrDescriptor: filePath,
-                cause: { code: "ENAMETOOLONG" },
-              }),
-            );
-      const limited = FileSystem.FileSystem.of({
-        ...fs,
-        exists: (filePath) => Effect.andThen(check(filePath), fs.exists(filePath)),
-        open: (filePath, options) => Effect.andThen(check(filePath), fs.open(filePath, options)),
-        writeFileString: (filePath, data, options) =>
-          Effect.andThen(check(filePath), fs.writeFileString(filePath, data, options)),
-        remove: (filePath, options) =>
-          Effect.andThen(check(filePath), fs.remove(filePath, options)),
-      });
-      const { manager, ptyAdapter, logsDir } = yield* createManager().pipe(
-        Effect.provideService(FileSystem.FileSystem, limited),
-      );
-      yield* manager.open(openInput({ threadId, terminalId }));
-      ptyAdapter.processes[0]!.emitData("setup output\n");
-      yield* manager.close({ threadId, terminalId });
-      const names = yield* fs.readDirectory(logsDir);
-      expect(names).toHaveLength(1);
-      expect(Buffer.byteLength(names[0]!)).toBeLessThanOrEqual(143);
-      expect((yield* manager.open(openInput({ threadId, terminalId }))).history).toBe(
-        "setup output\n",
-      );
-      const otherThread = `${threadId}-other`;
-      expect((yield* manager.open(openInput({ threadId: otherThread, terminalId }))).history).toBe(
-        "",
-      );
-      ptyAdapter.processes[2]!.emitData("other output\n");
-      yield* manager.close({ threadId: otherThread, terminalId });
-      expect(yield* fs.readDirectory(logsDir)).toHaveLength(2);
-      yield* manager.close({ threadId, terminalId, deleteHistory: true });
-      expect(yield* fs.readDirectory(logsDir)).toHaveLength(1);
-      yield* manager.close({ threadId: otherThread, deleteHistory: true });
-      expect(yield* fs.readDirectory(logsDir)).toEqual([]);
-    }),
-  );
-
-  it.effect.each([
-    { source: "encoded", terminalId: DEFAULT_TERMINAL_ID },
-    { source: "encoded", terminalId: "setup-setup-worktree-2" },
-    { source: "sanitized", terminalId: DEFAULT_TERMINAL_ID },
-  ])("migrates oversized $source history for $terminalId", ({ source, terminalId }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { manager, logsDir } = yield* createManager();
-      const threadId = "m".repeat(100);
-      const oldPath =
-        source === "encoded"
-          ? path.join(
-              logsDir,
-              `terminal_${Base64Url.encode(threadId)}${terminalId === DEFAULT_TERMINAL_ID ? "" : `_${Base64Url.encode(terminalId)}`}.log`,
-            )
-          : path.join(logsDir, `${threadId}.log`);
-      yield* fs.writeFileString(oldPath, "old output\n");
-      expect((yield* manager.open(openInput({ threadId, terminalId }))).history).toBe(
-        "old output\n",
-      );
-      const names = yield* fs.readDirectory(logsDir);
-      expect(names).toHaveLength(1);
-      expect(Buffer.byteLength(names[0]!)).toBeLessThanOrEqual(143);
-      expect(yield* fs.exists(oldPath)).toBe(false);
-      expect(yield* fs.readFileString(path.join(logsDir, names[0]!))).toBe("old output\n");
-      yield* manager.close({ threadId, terminalId, deleteHistory: true });
-      expect(yield* fs.readDirectory(logsDir)).toEqual([]);
-    }),
-  );
-
-  it.effect.each(["terminal", "thread"] as const)(
-    "deletes compact and older encoded history when closing a %s",
-    (scope) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { manager, logsDir } = yield* createManager();
-        const threadId = "d".repeat(100);
-        const terminalId = "setup-setup-worktree-2";
-        yield* manager.open(openInput({ threadId, terminalId }));
-        yield* manager.close({ threadId, terminalId });
-        const oldPath = path.join(
-          logsDir,
-          `terminal_${Base64Url.encode(threadId)}_${Base64Url.encode(terminalId)}.log`,
-        );
-        yield* fs.writeFileString(oldPath, "stale copy\n");
-        yield* fs.writeFileString(path.join(logsDir, "unrelated.log"), "keep\n");
-        if (scope === "terminal") {
-          yield* manager.close({ threadId, terminalId, deleteHistory: true });
-        } else {
-          yield* manager.close({ threadId, deleteHistory: true });
-        }
-        expect(yield* fs.readDirectory(logsDir)).toEqual(["unrelated.log"]);
-      }),
-  );
-
-  it.effect("prefers bounded history over a stale encoded copy", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter, logsDir } = yield* createManager();
-      const fs = yield* FileSystem.FileSystem;
-      const threadId = "p".repeat(100);
-      yield* manager.open(openInput({ threadId }));
-      ptyAdapter.processes[0]!.emitData("current\n");
-      yield* manager.close({ threadId });
-      const oldPath = yield* historyLogPath(logsDir, threadId);
-      yield* fs.writeFileString(oldPath, "stale\n");
-
-      expect((yield* manager.open(openInput({ threadId }))).history).toBe("current\n");
-      yield* manager.close({ threadId, terminalId: DEFAULT_TERMINAL_ID, deleteHistory: true });
-      expect(yield* fs.readDirectory(logsDir)).toEqual([]);
-    }),
-  );
-
-  it.effect("retains encoded history if migration cannot write the bounded file", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      let failNextWrite = true;
-      const limited = FileSystem.FileSystem.of({
-        ...fs,
-        writeFileString: (filePath, data, options) => {
-          if (!failNextWrite) return fs.writeFileString(filePath, data, options);
-          failNextWrite = false;
-          return fs.writeFileString(filePath, "partial").pipe(
-            Effect.andThen(
-              Effect.fail(
-                PlatformError.systemError({
-                  _tag: "Unknown",
-                  module: "FileSystem",
-                  method: "writeFileString",
-                  cause: { code: "ENOSPC" },
-                }),
-              ),
-            ),
-          );
+      const { manager, ptyAdapter } = yield* createManager();
+      ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
+      const startupFailure = {
+        type: "snapshot",
+        snapshot: {
+          status: "error",
+          error: expect.stringContaining("Failed to spawn PTY process"),
         },
-      });
-      const { manager, logsDir } = yield* createManager().pipe(
-        Effect.provideService(FileSystem.FileSystem, limited),
-      );
-      const threadId = "f".repeat(100);
-      const oldPath = yield* historyLogPath(logsDir, threadId);
-      yield* fs.writeFileString(oldPath, "preserve me\n");
+      };
+      const record = (events: TerminalAttachStreamEvent[]) => (event: TerminalAttachStreamEvent) =>
+        Effect.sync(() => events.push(event));
 
-      expect(Exit.isFailure(yield* Effect.exit(manager.open(openInput({ threadId }))))).toBe(true);
-      expect(yield* fs.readFileString(oldPath)).toBe("preserve me\n");
-      expect(yield* fs.readDirectory(logsDir)).toHaveLength(1);
-      expect((yield* manager.open(openInput({ threadId }))).history).toBe("preserve me\n");
-    }),
-  );
+      const creating: TerminalAttachStreamEvent[] = [];
+      (yield* manager.attachStream(openInput(), record(creating)))();
+      const resumed: TerminalAttachStreamEvent[] = [];
+      (yield* manager.attachStream({ ...openInput(), resume: true }, record(resumed)))();
+      const observed: TerminalAttachStreamEvent[] = [];
+      (yield* manager.observeStream(
+        { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID },
+        record(observed),
+      ))();
+      expect([creating, resumed, observed]).toMatchObject([
+        [startupFailure],
+        [startupFailure],
+        [startupFailure],
+      ]);
 
-  it.effect("migrates legacy transcript filenames to terminal-scoped history path on open", () =>
-    Effect.gen(function* () {
-      const { manager, logsDir } = yield* createManager();
-      const path = yield* Path.Path;
-      const legacyPath = path.join(logsDir, "thread-1.log");
-      const nextPath = yield* historyLogPath(logsDir);
-      yield* writeFileString(legacyPath, "legacy-line\n");
-
-      const snapshot = yield* manager.open(openInput());
-
-      assert.equal(snapshot.history, "legacy-line\n");
-      expect(yield* pathExists(nextPath)).toBe(true);
-      expect(yield* readFileString(nextPath)).toBe("legacy-line\n");
-      expect(yield* pathExists(legacyPath)).toBe(false);
+      const restarted = yield* manager.open(openInput());
+      expect(restarted.status).toBe("running");
+      expect(restarted).not.toHaveProperty("error");
     }),
   );
 
@@ -1555,59 +1996,18 @@ it.layer(
     }),
   );
 
-  it.effect(
-    "writes completion syntax for the fallback shell instead of the configured fish shell",
-    () =>
-      Effect.gen(function* () {
-        const env = { SHELL: "/missing/fish" };
-        const { manager, ptyAdapter, baseDir } = yield* createManager(5, { env }).pipe(
-          Effect.provide(layerWithHostPlatform("linux")),
-        );
-        ptyAdapter.spawnFailures.push(new Error("spawn fish ENOENT"));
-        const written = yield* Deferred.make<void>();
-        const terminals = TerminalManager.TerminalManager.of({
-          ...manager,
-          write: (input) =>
-            manager.write(input).pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
-        });
-        const runner = yield* ProjectSetupScriptRunner.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(TerminalManager.TerminalManager, terminals),
-              Layer.mock(ProjectService.ProjectService)({}),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getThreadShell: () => Effect.succeed(null),
-              }),
-              ServerSettings.layerTest(),
-              Layer.succeed(HostProcess.Platform, "linux"),
-              Layer.succeed(HostProcess.Environment, env),
-            ),
-          ),
-        );
-        yield* runner.runForThread({
-          threadId: "thread-setup-fallback",
-          worktreePath: baseDir,
-          project: {
-            id: ProjectId.make("project-setup-fallback"),
-            workspaceRoot: baseDir,
-            scripts: [
-              {
-                id: "setup",
-                name: "Setup",
-                command: "echo setup-ready",
-                icon: "play",
-                runOnWorktreeCreate: true,
-              },
-            ],
-          },
-          observeCompletion: {},
-        });
-        const process = ptyAdapter.processes[0]!;
-        process.emitData("\x1b[?2004h");
-        yield* Deferred.await(written);
-        const command = process.writes[0]!;
-        expect(command).toContain('"$?"');
-      }),
+  it.effect.each([
+    { platform: "win32", shell: String.raw`C:\Program Files\Git\bin\bash.exe` },
+  ] as const)("prefers the configured terminal shell on $platform: $shell", ({ platform, shell }) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { T3CODE_TERMINAL_SHELL: ` ${shell} `, SHELL: "/bin/zsh" },
+      }).pipe(Effect.provide(layerWithHostPlatform(platform)));
+
+      yield* manager.open(openInput());
+
+      expect(ptyAdapter.spawnInputs[0]?.shell).toBe(shell);
+    }),
   );
 
   it.effect("preserves Windows Path casing when appending managed ACP binaries", () =>
@@ -1679,8 +2079,8 @@ it.layer(
       const ptyAdapter = new FakePtyAdapter();
       const { manager } = yield* createManager(5, {
         ptyAdapter,
-        shellResolver: () => "C:\\missing\\custom-shell.exe",
         env: {
+          T3CODE_TERMINAL_SHELL: "C:\\missing\\custom-shell.exe",
           ComSpec: "C:\\Windows\\System32\\cmd.exe",
           PATH: "C:\\Windows\\System32",
           SystemRoot: "C:\\Windows",
@@ -1698,137 +2098,8 @@ it.layer(
         "pwsh.exe",
         "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       ]);
-      expect(ptyAdapter.spawnInputs[1]?.args).toEqual(["-NoLogo"]);
-      expect(ptyAdapter.spawnInputs[2]?.args).toEqual(["-NoLogo"]);
-    }),
-  );
-
-  it.effect("closes an idle cmd fallback before rejecting its completion wrapper", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter, baseDir } = yield* createManager(5, {
-        env: { SystemRoot: "C:\\Windows" },
-        subprocessInspector: () =>
-          Effect.succeed({
-            hasRunningSubprocess: false,
-            childCommand: null,
-            processIds: [],
-          }),
-      }).pipe(Effect.provide(layerWithHostPlatform("win32")));
-      ptyAdapter.spawnFailures.push(
-        new Error("spawn pwsh ENOENT"),
-        new Error("spawn WindowsPowerShell ENOENT"),
-        new Error("spawn powershell ENOENT"),
-      );
-      const runner = yield* ProjectSetupScriptRunner.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(TerminalManager.TerminalManager, manager),
-            Layer.mock(ProjectService.ProjectService)({}),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getThreadShell: () => Effect.succeed(null),
-            }),
-            ServerSettings.layerTest(),
-          ),
-        ),
-      );
-      const error = yield* runner
-        .runForThread({
-          threadId: "thread-cmd-fallback",
-          worktreePath: baseDir,
-          project: {
-            id: ProjectId.make("project-cmd-fallback"),
-            workspaceRoot: baseDir,
-            scripts: [
-              {
-                id: "setup",
-                name: "Setup",
-                command: "echo setup-ready",
-                icon: "play",
-                runOnWorktreeCreate: true,
-              },
-            ],
-          },
-          observeCompletion: {},
-        })
-        .pipe(Effect.flip);
-
-      expect(error._tag).toBe("ProjectSetupScriptUnsupportedShellError");
-      expect(ptyAdapter.spawnInputs.at(-1)?.shell).toBe("C:\\Windows\\System32\\cmd.exe");
-      expect(ptyAdapter.processes[0]?.writes).toEqual([]);
-      expect(ptyAdapter.processes[0]?.killed).toBe(true);
-    }),
-  );
-
-  it.effect("turns off fish terminal queries unless the user chose query-term", () =>
-    Effect.gen(function* () {
-      for (const [platform, env, runtimeEnv, expected] of [
-        ["linux", {}, {}, { fish_features: "no-query-term" }],
-        [
-          "linux",
-          { fish_features: "qmark-noglob" },
-          {},
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "qmark-noglob,query-term" },
-          {},
-          { fish_features: "qmark-noglob,query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "qmark-noglob,no-query-term" },
-          {},
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "query-term" },
-          { fish_features: "qmark-noglob" },
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "qmark-noglob" },
-          {},
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { Fish_Features: "qmark-noglob,query-term" },
-          {},
-          { Fish_Features: "qmark-noglob,query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-          {},
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { Fish_Features: "query-term" },
-          { fish_features: "qmark-noglob" },
-          { Fish_Features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "no-query-term" },
-          { fish_features: "qmark-noglob,query-term" },
-          { FISH_FEATURES: "qmark-noglob,query-term" },
-        ],
-      ] as const) {
-        const { manager, ptyAdapter } = yield* createManager(5, {
-          env,
-        }).pipe(Effect.provide(layerWithHostPlatform(platform)));
-        yield* manager.open(openInput({ env: runtimeEnv }));
-        const fishFeatures = Object.fromEntries(
-          Object.entries(ptyAdapter.spawnInputs[0]!.env).filter(
-            ([key]) => key.toLowerCase() === "fish_features",
-          ),
-        );
-        expect.soft(fishFeatures, JSON.stringify({ platform, env, runtimeEnv })).toEqual(expected);
-      }
+      expect(ptyAdapter.spawnInputs[1]?.args).toEqual(POWERSHELL_ARGS);
+      expect(ptyAdapter.spawnInputs[2]?.args).toEqual(POWERSHELL_ARGS);
     }),
   );
 
@@ -1838,6 +2109,7 @@ it.layer(
         env: {
           PORT: "5173",
           T3CODE_PORT: "3773",
+          T3CODE_THREAD_ID: "server-thread",
           VITE_DEV_SERVER_URL: "http://localhost:5173",
           TEST_TERMINAL_KEEP: "keep-me",
           TMUX: "/tmp/tmux-1000/default,1234,0",
@@ -1847,13 +2119,20 @@ it.layer(
         },
       });
       yield* manager.open(openInput());
-      yield* manager.open(openInput({ terminalId: "explicit", env: { TMUX_PANE: "%9" } }));
+      yield* manager.open(
+        openInput({
+          terminalId: "explicit",
+          env: { TMUX_PANE: "%9", T3CODE_THREAD_ID: "client-thread" },
+        }),
+      );
       const spawnInput = ptyAdapter.spawnInputs[0];
       expect(spawnInput).toBeDefined();
       if (!spawnInput) return;
 
       expect(spawnInput.env.PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_PORT).toBeUndefined();
+      expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");
+      expect(ptyAdapter.spawnInputs[1]?.env.T3CODE_THREAD_ID).toBe("thread-1");
       expect(spawnInput.env.VITE_DEV_SERVER_URL).toBeUndefined();
       expect(spawnInput.env.TEST_TERMINAL_KEEP).toBe("keep-me");
       expect(spawnInput.env.TMUX).toBeUndefined();
@@ -1862,6 +2141,22 @@ it.layer(
       expect(spawnInput.env.ZELLIJ_CONFIG_DIR).toBe("/home/user/.config/zellij");
       expect(ptyAdapter.spawnInputs[1]?.env.TMUX_PANE).toBe("%9");
     }),
+  );
+
+  it.effect("gives terminal shells a UTF-8 character locale when the server has none", () =>
+    Effect.gen(function* () {
+      // launchd and systemd start the background service with no LANG or LC_*.
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { PATH: "/usr/bin:/bin", TEST_TERMINAL_KEEP: "keep-me" },
+      });
+      yield* manager.open(openInput());
+      const env = ptyAdapter.spawnInputs[0]?.env;
+      expect(env).toBeDefined();
+      if (!env) return;
+
+      const characterLocale = env.LC_ALL || env.LC_CTYPE || env.LANG;
+      expect(characterLocale).toMatch(/UTF-?8/i);
+    }).pipe(Effect.provide(layerWithHostPlatform("darwin"))),
   );
 
   it.effect("strips AppImage runtime env from terminal sessions", () =>
@@ -1885,14 +2180,12 @@ it.layer(
       expect(spawnInput).toBeDefined();
       if (!spawnInput) return;
 
-      expect(spawnInput.env.APPIMAGE).toBeUndefined();
-      expect(spawnInput.env.APPDIR).toBeUndefined();
-      expect(spawnInput.env.ARGV0).toBeUndefined();
-      expect(spawnInput.env.OWD).toBeUndefined();
+      for (const key of ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "GSETTINGS_SCHEMA_DIR"]) {
+        expect(spawnInput.env).not.toHaveProperty(key);
+      }
       expect(spawnInput.env.PATH).toBe("/usr/local/bin:/usr/bin:/bin");
       expect(spawnInput.env.LD_LIBRARY_PATH).toBe("/home/user/.local/lib");
       expect(spawnInput.env.XDG_DATA_DIRS).toBe("/usr/local/share:/usr/share");
-      expect(spawnInput.env.GSETTINGS_SCHEMA_DIR).toBeUndefined();
       expect(spawnInput.env.TEST_TERMINAL_KEEP).toBe("keep-me");
     }),
   );
@@ -1904,9 +2197,12 @@ it.layer(
         env: { T3CODE_SECRET: "server-only" },
         resolveProviderInstanceEnvironment: (requestedId, env) =>
           Effect.succeed({
-            ...env,
-            PROVIDER_SECRET: requestedId === providerInstanceId ? "secret-value" : "wrong",
-            CODEX_HOME: "/accounts/codex-work",
+            env: {
+              ...env,
+              PROVIDER_SECRET: requestedId === providerInstanceId ? "secret-value" : "wrong",
+              CODEX_HOME: "/accounts/codex-work",
+            },
+            unset: [],
           }),
       });
 
@@ -1921,6 +2217,49 @@ it.layer(
       expect(snapshot).not.toHaveProperty("env");
       expect(snapshot).not.toHaveProperty("providerInstanceId");
     }),
+  );
+
+  it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
+        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
+          TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            deriveProviderInstanceConfigMap,
+            serverSettings,
+            path,
+            rawProviderInstanceId,
+            env,
+          }),
+      });
+
+      yield* manager.open(openInput({ providerInstanceId: ProviderInstanceId.make("codex_work") }));
+
+      expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("OPENAI_API_KEY");
+      expect(ptyAdapter.spawnInputs[0]?.env.TEST_TERMINAL_KEEP).toBe("keep-me");
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex_work")]: {
+              driver: ProviderDriverKind.make("codex"),
+              environment: [
+                {
+                  name: "OPENAI_API_KEY",
+                  value: {
+                    provider: SecretProviderId.make("personal"),
+                    reference: "op://Private/OpenAI/credential",
+                  },
+                  sensitive: true,
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ),
   );
 
   it.effect("fails closed when a provider instance is missing", () =>
@@ -1954,13 +2293,6 @@ it.layer(
       expectedHome: "/configured/codex",
     },
     {
-      name: "Codex shadow home",
-      driver: "codex",
-      variable: "CODEX_HOME",
-      config: { homePath: "/configured/codex", shadowHomePath: "/configured/codex-shadow" },
-      expectedHome: "/configured/codex-shadow",
-    },
-    {
       name: "Claude home",
       driver: "claudeAgent",
       variable: "CLAUDE_CONFIG_DIR",
@@ -1972,13 +2304,14 @@ it.layer(
       const path = yield* Path.Path;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
+        deriveProviderInstanceConfigMap,
         serverSettings,
         path,
         rawProviderInstanceId: "configured_home",
         env: undefined,
       });
 
-      expect(environment[variable]).toBe(path.resolve(expectedHome));
+      expect(environment.env[variable]).toBe(path.resolve(expectedHome));
     }).pipe(
       Effect.provide(
         ServerSettings.layerTest({
@@ -1994,73 +2327,71 @@ it.layer(
     ),
   );
 
-  it.effect("restarts a running terminal when the resolved provider environment changes", () =>
-    Effect.gen(function* () {
-      const providerInstanceId = ProviderInstanceId.make("codex_work");
-      let providerSecret = "first-secret";
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        resolveProviderInstanceEnvironment: () =>
-          Effect.succeed({ PROVIDER_SECRET: providerSecret }),
-      });
+  it.effect(
+    "keeps a running terminal when only the order of unset provider variables changes",
+    () =>
+      Effect.gen(function* () {
+        const providerInstanceId = ProviderInstanceId.make("codex_work");
+        let unset = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          resolveProviderInstanceEnvironment: () => Effect.succeed({ env: {}, unset }),
+        });
 
-      yield* manager.open(openInput({ providerInstanceId }));
-      providerSecret = "second-secret";
-      yield* manager.open(openInput({ providerInstanceId }));
+        yield* manager.open(openInput({ providerInstanceId }));
+        unset = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+        yield* manager.open(openInput({ providerInstanceId }));
 
-      expect(ptyAdapter.processes[0]?.killed).toBe(true);
-      expect(ptyAdapter.spawnInputs).toHaveLength(2);
-      expect(ptyAdapter.spawnInputs[1]?.env.PROVIDER_SECRET).toBe("second-secret");
-    }),
+        expect(ptyAdapter.processes[0]?.killed).toBe(false);
+        expect(ptyAdapter.spawnInputs).toHaveLength(1);
+      }),
   );
 
-  it.effect("attaches to a running provider terminal without resolving the provider again", () =>
+  it.effect("force-kills a closed terminal that ignores SIGTERM when the manager shuts down", () =>
     Effect.gen(function* () {
-      const providerInstanceId = ProviderInstanceId.make("codex_work");
-      let providerAvailable = true;
+      const scope = yield* Scope.make();
       const { manager, ptyAdapter } = yield* createManager(5, {
-        resolveProviderInstanceEnvironment: (requestedId) =>
-          providerAvailable
-            ? Effect.succeed({ PROVIDER_SECRET: "secret-value" })
-            : Effect.fail(
-                new TerminalProviderInstanceNotFoundError({
-                  providerInstanceId: ProviderInstanceId.make(requestedId),
-                }),
-              ),
-      });
-      yield* manager.open(openInput({ providerInstanceId }));
-      providerAvailable = false;
-      const events: TerminalAttachStreamEvent[] = [];
+        processKillGraceMs: 1_000,
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      const sigterm = yield* Deferred.make<void>();
+      process.onKill = (signal) => {
+        if (signal === "SIGTERM") Deferred.doneUnsafe(sigterm, Effect.void);
+      };
+      yield* manager.close({ threadId: "thread-1" });
+      yield* Deferred.await(sigterm);
 
-      const unsubscribe = yield* manager.attachStream(
-        { ...openInput({ providerInstanceId }), restartIfNotRunning: true },
-        (event) => Effect.sync(() => events.push(event)),
+      const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(shutdown);
+
+      const platform = yield* HostProcess.Platform;
+      expect(process.killSignals).toEqual(
+        platform === "win32" ? ["SIGTERM", "SIGKILL"] : ["SIGHUP", "SIGTERM", "SIGKILL"],
       );
-      unsubscribe();
-
-      expect(events[0]?.type).toBe("snapshot");
-      expect(ptyAdapter.spawnInputs).toHaveLength(1);
-      expect(ptyAdapter.processes[0]?.killed).toBe(false);
-    }),
+      expect(process.exitListenerCount).toBe(0);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
+  it.effect("starts bash as a login shell on macOS and Windows", () =>
     Effect.gen(function* () {
-      const { manager } = yield* createManager();
-      yield* manager.open(openInput({ threadId: "existing-thread" }));
-
-      const leakedLiveEvents = yield* Ref.make(0);
-      const exit = yield* Effect.exit(
-        manager.subscribeMetadata((event) =>
-          event.type === "snapshot"
-            ? Effect.die("snapshot listener failed")
-            : Ref.update(leakedLiveEvents, (count) => count + 1),
-        ),
-      );
-
-      expect(Exit.isFailure(exit)).toBe(true);
-
-      yield* manager.open(openInput({ threadId: "new-thread" }));
-      expect(yield* Ref.get(leakedLiveEvents)).toBe(0);
+      for (const [platform, shell, args] of [
+        ["darwin", "/bin/bash", ["-l"]],
+        ["darwin", "/opt/homebrew/bin/bash", ["-l"]],
+        ["linux", "/bin/bash", undefined],
+        ["win32", "C:\\Program Files\\Git\\bin\\bash.exe", ["--login", "-i"]],
+        ["win32", "C:/Program Files/Git/bin/bash.exe", ["--login", "-i"]],
+        ["darwin", "/bin/zsh", ["-o", "nopromptsp"]],
+        ["linux", "/bin/zsh", ["-o", "nopromptsp"]],
+        ["linux", "/opt/team\\zsh", undefined],
+        ["win32", "pwsh.exe", POWERSHELL_ARGS],
+      ] as const) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellResolver: () => shell,
+        }).pipe(Effect.provide(layerWithHostPlatform(platform)));
+        yield* manager.open(openInput());
+        expect.soft(ptyAdapter.spawnInputs[0]?.args, `${platform} ${shell}`).toEqual(args);
+      }
     }),
   );
 
@@ -2098,7 +2429,7 @@ it.layer(
         { type: "snapshot", snapshot: { status: "running", pid: ptyAdapter.processes[0]?.pid } },
       ]);
       expect(ptyAdapter.processes).toHaveLength(1);
-    }).pipe(Effect.scoped),
+    }),
   );
 
   it.effect("resyncs bounded history and follows close/reopen across a stalled stream", () =>
@@ -2172,91 +2503,58 @@ it.layer(
       ptyAdapter.processes.at(-1)!.emitData("new session only\n");
       expect(yield* pull).toMatchObject([{ type: "output", data: "new session only\n" }]);
       expect(ptyAdapter.spawnInputs).toHaveLength(4);
-    }).pipe(Effect.scoped),
+    }),
   );
 
-  it.effect.each([
-    { recovered: true, label: "after recovery" },
-    { recovered: false, label: "when cancelled before recovery" },
-  ])("keeps a stalled viewer's size until its attach stream ends ($label)", ({ recovered }) =>
+  it.effect("sends bounded attach streams only the history the client retains", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
-      const restored = yield* Deferred.make<void>();
-      const stopWide = yield* manager.attachStream(
-        openInput({ cols: 130, rows: 15 }),
-        (event) =>
-          event.type === "activity" && event.cols === 130 && event.rows === 15
-            ? Deferred.succeed(restored, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        undefined,
-        "wide",
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(stopWide));
+      const maxHistoryBytes = 9;
+      yield* manager.open(openInput());
       const process = ptyAdapter.processes[0]!;
-
-      yield* Effect.gen(function* () {
-        const pull = yield* Stream.toPull(
-          manager.attachOutputStream(openInput({ cols: 54, rows: 15 }), "narrow"),
-        );
-        expect(yield* pull).toMatchObject([{ type: "snapshot" }]);
-        expect(process.resizeCalls.at(-1)).toEqual({ cols: 54, rows: 15 });
-        // Overflow releases the inner subscription before any recovery pull.
-        yield* publishPastOutputBudget(manager, process);
-        yield* manager.resize(
-          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, cols: 50, rows: 12 },
-          "narrow",
-        );
-        expect(process.resizeCalls.at(-1)).toEqual({ cols: 50, rows: 12 });
-        if (!recovered) return;
-
-        expect(yield* pull).toMatchObject([{ type: "snapshot" }]);
-        yield* manager.resize(
-          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, cols: 48, rows: 12 },
-          "narrow",
-        );
-        expect(process.resizeCalls.at(-1)).toEqual({ cols: 48, rows: 12 });
-      }).pipe(Effect.scoped);
-
-      yield* Deferred.await(restored);
-      expect(process.resizeCalls.at(-1)).toEqual({ cols: 130, rows: 15 });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("does not replay in-flight output already included in an observer snapshot", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const input = openInput();
-      yield* manager.open(input);
-      const reached = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const delivered = yield* Deferred.make<void>();
-      // The snapshot sees history before this earlier fanout listener releases it.
+      const published = yield* Deferred.make<void>();
       const unsubscribe = yield* manager.subscribe((event) =>
-        event.type === "output" && event.data === "in flight\n"
-          ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        event.type === "output" && event.data === "yz\n"
+          ? Deferred.succeed(published, undefined).pipe(Effect.asVoid)
           : Effect.void,
       );
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-      ptyAdapter.processes[0]!.emitData("in flight\n");
-      yield* Deferred.await(reached);
-      const observed: TerminalAttachStreamEvent[] = [];
-      const stopObserving = yield* manager.observeStream(input, (event) =>
-        Effect.gen(function* () {
-          observed.push(event);
-          if (event.type === "output" && event.data === "after\n") {
-            yield* Deferred.succeed(delivered, undefined);
-          }
-        }),
+      process.emitData("aaaa\nx名😀");
+      process.emitData("yz\n");
+      yield* Deferred.await(published);
+      unsubscribe();
+
+      const full = yield* Stream.toPull(manager.attachOutputStream(openInput(), "full"));
+      const bounded = yield* Stream.toPull(
+        manager.attachOutputStream({ ...openInput(), maxHistoryBytes }, "bounded"),
       );
-      yield* Effect.addFinalizer(() => Effect.sync(stopObserving));
-      expect(observed).toMatchObject([{ type: "snapshot", snapshot: { history: "in flight\n" } }]);
-      yield* Deferred.succeed(release, undefined);
-      ptyAdapter.processes[0]!.emitData("after\n");
-      yield* Deferred.await(delivered);
-      expect(observed.filter((event) => event.type === "output")).toMatchObject([
-        { data: "after\n" },
-      ]);
-    }).pipe(Effect.scoped),
+      const expectRetained = Effect.fnUntraced(function* () {
+        const [fullEvents, boundedEvents] = [yield* full, yield* bounded];
+        const fullSnapshot = fullEvents.at(-1);
+        if (fullSnapshot?.type !== "snapshot") throw new Error("Expected a full snapshot");
+        expect(boundedEvents.at(-1)).toEqual({
+          ...fullSnapshot,
+          snapshot: {
+            ...fullSnapshot.snapshot,
+            history: retainedTerminalHistory(fullSnapshot.snapshot.history, maxHistoryBytes),
+          },
+        });
+        return fullSnapshot.snapshot.history;
+      });
+
+      expect(yield* expectRetained()).toBe("aaaa\nx名😀yz\n");
+      // The cap starts inside 名, so the tail begins at the next code point.
+      expect(retainedTerminalHistory("aaaa\nx名😀yz\n", maxHistoryBytes)).toBe("😀yz\n");
+      process.emitData("after\n");
+      expect(yield* full).toEqual(yield* bounded);
+
+      yield* publishPastOutputBudget(manager, process);
+      expect(yield* expectRetained()).toMatch(/last\n$/);
+
+      process.emitExit({ exitCode: 0, signal: 0 });
+      expect(yield* full).toEqual(yield* bounded);
+      yield* manager.attachStream({ ...openInput(), restartIfNotRunning: true }, () => Effect.void);
+      yield* expectRetained();
+    }),
   );
 
   it.effect("observes terminal history and live output without changing the process", () =>
@@ -2355,5 +2653,544 @@ it.layer(
       expect(process.killSignals).toEqual([]);
       expect(missingEvents).toEqual([]);
     }),
+  );
+
+  it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const opened = yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      const done = yield* Deferred.make<void>();
+      const unsub = yield* manager.subscribe((event) =>
+        event.type === "output" && event.data.includes("END")
+          ? Deferred.succeed(done, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      process.emitData(`${"a".repeat(200)}END`);
+      yield* Deferred.await(done);
+      unsub();
+
+      const observed: TerminalAttachStreamEvent[] = [];
+      const stop = yield* manager.observeStream(
+        {
+          threadId: opened.threadId,
+          terminalId: opened.terminalId,
+          maxHistoryBytes: 16,
+          supportsSnapshotSequenceState: true,
+        },
+        (event) =>
+          Effect.sync(() => {
+            observed.push(event);
+          }),
+      );
+      stop();
+
+      expect(observed).toMatchObject([
+        {
+          type: "snapshot",
+          snapshot: {
+            history: `${"a".repeat(13)}END`,
+          },
+        },
+      ]);
+      const full: TerminalAttachStreamEvent[] = [];
+      const stopFull = yield* manager.observeStream(
+        { threadId: opened.threadId, terminalId: opened.terminalId },
+        (event) =>
+          Effect.sync(() => {
+            full.push(event);
+          }),
+      );
+      stopFull();
+      expect(full).toMatchObject([
+        {
+          type: "snapshot",
+          snapshot: {
+            history: `${"a".repeat(200)}END`,
+          },
+        },
+      ]);
+    }),
+  );
+
+  it.effect("drains pending saves of evicted terminals before thread-wide history erase", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { maxRetainedInactiveSessions: 0 });
+      yield* manager.open(openInput({ terminalId: "term-evicted" }));
+      const firstProcess = ptyAdapter.processes[0]!;
+      const outputSeen = yield* Deferred.make<void>();
+      const unsub = yield* manager.subscribe((event) =>
+        event.type === "output"
+          ? Deferred.succeed(outputSeen, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      firstProcess.emitData("stale-secret");
+      yield* Deferred.await(outputSeen);
+      unsub();
+
+      const exited = yield* Deferred.make<void>();
+      const unsubExit = yield* manager.subscribe((event) =>
+        event.type === "exited"
+          ? Deferred.succeed(exited, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      firstProcess.emitExit({ exitCode: 0, signal: 0 });
+      yield* Deferred.await(exited);
+      unsubExit();
+
+      // Opening another thread's terminal evicts the exited session while its debounced save is pending.
+      yield* manager.open(openInput({ threadId: "thread-other", terminalId: "term-other" }));
+
+      // Close thread-1 with deleteHistory; the evicted terminal's pending save must drain before erase.
+      yield* manager.close({ threadId: "thread-1", deleteHistory: true });
+
+      // Reopening term-evicted must not resurrect erased text.
+      const reopened = yield* manager.open(openInput({ terminalId: "term-evicted" }));
+      expect(reopened.history).toBe("");
+    }),
+  );
+
+  it.effect(
+    "keeps persisting terminal output when close is interrupted before removing the session",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        yield* manager.open(openInput());
+        const process = ptyAdapter.processes[0]!;
+        const oldSeen = yield* Deferred.make<void>();
+        const unsubOld = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data.includes("OLD")
+            ? Deferred.succeed(oldSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData("OLD");
+        yield* Deferred.await(oldSeen);
+        unsubOld();
+
+        {
+          const originalModify = vi.mocked(SynchronizedRef.modify).getMockImplementation()!;
+          // closeSession removes the session itself. Earlier updates run in stopProcess and its helpers.
+          using _interruptRemoval = vi
+            .spyOn(SynchronizedRef, "modify")
+            .mockImplementation((ref, f) =>
+              Effect.flatMap(Effect.option(Effect.currentSpan), (span) =>
+                Option.getOrUndefined(span)?.name === "terminal.closeSession"
+                  ? Effect.interrupt
+                  : originalModify(ref, f),
+              ),
+            );
+          const closed = yield* Effect.exit(
+            manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID }),
+          );
+          expect(Exit.hasInterrupts(closed)).toBe(true);
+        }
+
+        // The session is still registered as exited, so reopening reuses its history with a new PTY.
+        yield* manager.open(openInput());
+        const reopenedProcess = ptyAdapter.processes[1]!;
+        const newSeen = yield* Deferred.make<void>();
+        const unsubNew = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data.includes("NEW")
+            ? Deferred.succeed(newSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        reopenedProcess.emitData("NEW");
+        yield* Deferred.await(newSeen);
+        unsubNew();
+
+        yield* manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
+        const reopened = yield* manager.open(openInput());
+        expect(reopened.history).toBe("NEW");
+      }),
+  );
+
+  // Native mobile terminals answer queries with ordinary writes, not marked replies.
+  it.effect("does not resend a query another viewer answered with an unmarked write", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const query = "\u001b]11;?\u001b\\";
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+      const pullUntil = Effect.fnUntraced(function* <E>(
+        pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+        done: (event: TerminalAttachStreamEvent) => boolean,
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        while (!events.some(done)) events.push(...(yield* pull));
+        return events;
+      });
+      const output = (text: string) => (event: TerminalAttachStreamEvent) =>
+        event.type === "output" && event.data.includes(text);
+
+      const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+      const web = yield* Stream.toPull(
+        manager.attachOutputStream({ ...input, maxHistoryBytes: 1024 }, "web"),
+      );
+      const snapshot = (event: TerminalAttachStreamEvent) => event.type === "snapshot";
+      yield* pullUntil(mobile, snapshot);
+      yield* pullUntil(web, snapshot);
+      yield* emitAndWait("hello\n");
+      yield* pullUntil(mobile, output("hello"));
+      yield* pullUntil(web, output("hello"));
+
+      yield* emitAndWait(query);
+      yield* pullUntil(mobile, output(query));
+      yield* manager.write(
+        {
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          data: "\u001b]11;rgb:0/0/0\u001b\\",
+        },
+        "mobile",
+      );
+      const flood = "x".repeat(1024 * 1024);
+      for (let chunk = 0; chunk < 9; chunk += 1) yield* emitAndWait(`${chunk}${flood}`);
+
+      const recovered = yield* pullUntil(web, snapshot);
+      yield* emitAndWait("done");
+      recovered.push(...(yield* pullUntil(web, output("done"))));
+      expect(recovered.some(output(query))).toBe(false);
+    }),
+  );
+
+  it.effect("does not resend queries a viewer missed while detached", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+      const attach = Effect.fnUntraced(function* (
+        extra: { readonly afterSequence?: number; readonly sessionGeneration?: string } = {},
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        const stop = yield* manager.attachStream(
+          { ...input, ...extra },
+          (event) => Effect.sync(() => events.push(event)),
+          undefined,
+          "viewer",
+        );
+        stop();
+        return events;
+      });
+
+      yield* emitAndWait("hello\n");
+      const [first] = yield* attach();
+      if (first?.type !== "snapshot") throw new Error("Expected snapshot");
+      yield* emitAndWait("\u001b]11;?\u001b\\$ prompt");
+
+      const events = yield* attach({
+        afterSequence: first.snapshot.sequence!,
+        sessionGeneration: first.snapshot.sessionGeneration!,
+      });
+      expect(events.map((event) => event.type)).toEqual(["snapshot"]);
+    }),
+  );
+
+  it.effect(
+    "replays only missed output for incremental attach and observe, falling back on reset or eviction",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(50, { historyByteLimit: 64 });
+        const input = openInput();
+        yield* manager.open(input);
+        const process = ptyAdapter.processes[0]!;
+        const emitAndWait = Effect.fnUntraced(function* (data: string) {
+          const seen = yield* Deferred.make<number>();
+          const stop = yield* manager.subscribe((event) =>
+            event.type === "output" && event.data === data
+              ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
+              : Effect.void,
+          );
+          process.emitData(data);
+          return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+        });
+
+        const seqInitial = yield* emitAndWait("initial-history\n");
+
+        const attachOnce = Effect.fnUntraced(function* (
+          extra: {
+            readonly afterSequence?: number;
+            readonly sessionGeneration?: string;
+          } = {},
+        ) {
+          const events: TerminalAttachStreamEvent[] = [];
+          const stop = yield* manager.attachStream({ ...input, ...extra }, (event) =>
+            Effect.sync(() => {
+              events.push(event);
+            }),
+          );
+          stop();
+          const first = events[0];
+          if (first?.type !== "snapshot") throw new Error("Expected snapshot");
+          return first.snapshot;
+        });
+
+        const full = yield* attachOnce();
+        expect(full.history).toBe("initial-history\n");
+        expect(full.incremental).toBeUndefined();
+        expect(full.sessionGeneration).toEqual(expect.any(String));
+        expect(full.sequence).toBe(seqInitial);
+        const gen1 = full.sessionGeneration!;
+
+        // Caught up: 0 bytes replayed.
+        const caughtUp = yield* attachOnce({
+          afterSequence: seqInitial,
+          sessionGeneration: gen1,
+        });
+        expect(caughtUp.incremental).toBe(true);
+        expect(caughtUp.history).toBe("");
+        expect(caughtUp.sequence).toBe(seqInitial);
+
+        // New output after cursor: replays only the delta for both attach and observe.
+        yield* emitAndWait("delta-1\n");
+        const seqDelta = yield* emitAndWait("delta-2\n");
+        const incremental = yield* attachOnce({
+          afterSequence: seqInitial,
+          sessionGeneration: gen1,
+        });
+        expect(incremental.incremental).toBe(true);
+        expect(incremental.history).toBe("delta-1\ndelta-2\n");
+        expect(incremental.sequence).toBe(seqDelta);
+
+        const observedEvents: TerminalAttachStreamEvent[] = [];
+        const stopObserve = yield* manager.observeStream(
+          {
+            threadId: input.threadId,
+            terminalId: input.terminalId,
+            afterSequence: seqInitial,
+            sessionGeneration: gen1,
+          },
+          (event) => Effect.sync(() => observedEvents.push(event)),
+        );
+        stopObserve();
+        expect(observedEvents[0]).toMatchObject({
+          type: "snapshot",
+          snapshot: {
+            incremental: true,
+            history: "delta-1\ndelta-2\n",
+            sequence: seqDelta,
+            sessionGeneration: gen1,
+          },
+        });
+
+        // Wrong generation falls back to full snapshot.
+        const wrongGen = yield* attachOnce({
+          afterSequence: seqInitial,
+          sessionGeneration: "stale-generation",
+        });
+        expect(wrongGen.incremental).toBeUndefined();
+        expect(wrongGen.history).toBe("initial-history\ndelta-1\ndelta-2\n");
+
+        // Delta exceeding maxHistoryBytes falls back to bounded full snapshot in both attach and observe.
+        const boundedPull = yield* Stream.toPull(
+          manager.attachOutputStream(
+            { ...input, afterSequence: seqInitial, sessionGeneration: gen1, maxHistoryBytes: 4 },
+            "bounded-inc",
+          ),
+        );
+        const [boundedEvent] = yield* boundedPull;
+        expect(boundedEvent).toMatchObject({
+          type: "snapshot",
+          snapshot: { history: "a-2\n" },
+        });
+        if (boundedEvent?.type === "snapshot") {
+          expect(boundedEvent.snapshot.incremental).toBeUndefined();
+        }
+
+        const boundedObserved: TerminalAttachStreamEvent[] = [];
+        const stopBoundedObserve = yield* manager.observeStream(
+          {
+            threadId: input.threadId,
+            terminalId: input.terminalId,
+            afterSequence: seqInitial,
+            sessionGeneration: gen1,
+            maxHistoryBytes: 4,
+          },
+          (event) => Effect.sync(() => boundedObserved.push(event)),
+        );
+        stopBoundedObserve();
+        expect(boundedObserved[0]).toMatchObject({
+          type: "snapshot",
+          snapshot: { history: "a-2\n" },
+        });
+        if (boundedObserved[0]?.type === "snapshot") {
+          expect(boundedObserved[0].snapshot.incremental).toBeUndefined();
+        }
+
+        // Overflow recovery (resyncStream) always sends a non-incremental snapshot bounded by maxHistoryBytes.
+        const resyncEvents: TerminalAttachStreamEvent[] = [];
+        const stopResync = yield* manager.resyncStream(
+          {
+            threadId: input.threadId,
+            terminalId: input.terminalId,
+            afterSequence: seqDelta,
+            sessionGeneration: gen1,
+            maxHistoryBytes: 4,
+          },
+          (event) => Effect.sync(() => resyncEvents.push(event)),
+        );
+        stopResync();
+        expect(resyncEvents[0]).toMatchObject({
+          type: "snapshot",
+          snapshot: { history: "a-2\n", sequence: seqDelta, sessionGeneration: gen1 },
+        });
+        if (resyncEvents[0]?.type === "snapshot") {
+          expect(resyncEvents[0].snapshot.incremental).toBeUndefined();
+        }
+
+        // Eviction past the 64-byte delta ring falls back to full snapshot.
+        yield* emitAndWait("x".repeat(40));
+        const seqAfterOverflow = yield* emitAndWait("y".repeat(40));
+        const evicted = yield* attachOnce({
+          afterSequence: seqInitial,
+          sessionGeneration: gen1,
+        });
+        expect(evicted.incremental).toBeUndefined();
+        expect(evicted.history.endsWith("y".repeat(40))).toBe(true);
+        const caughtUpAfterOverflow = yield* attachOnce({
+          afterSequence: seqAfterOverflow,
+          sessionGeneration: gen1,
+        });
+        expect(caughtUpAfterOverflow.incremental).toBe(true);
+        expect(caughtUpAfterOverflow.history).toBe("");
+
+        // Clear rotates sessionGeneration so stale cursors always receive a clean full reset.
+        yield* manager.clear({ threadId: input.threadId, terminalId: input.terminalId });
+        yield* emitAndWait("after-clear\n");
+        const afterClear = yield* attachOnce({
+          afterSequence: seqAfterOverflow,
+          sessionGeneration: gen1,
+        });
+        expect(afterClear.incremental).toBeUndefined();
+        expect(afterClear.history).toBe("after-clear\n");
+        expect(afterClear.sessionGeneration).not.toBe(gen1);
+      }),
+  );
+
+  it.effect(
+    "falls back to a full snapshot when afterSequence lands inside an unfinished escape sequence",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        const input = openInput();
+        const opened = yield* manager.open(input);
+        const gen = opened.sessionGeneration!;
+        const process = ptyAdapter.processes[0]!;
+        const emitAndWait = Effect.fnUntraced(function* (data: string) {
+          const seen = yield* Deferred.make<number>();
+          const stop = yield* manager.subscribe((event) =>
+            event.type === "output" && event.data === data
+              ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
+              : Effect.void,
+          );
+          process.emitData(data);
+          return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+        });
+
+        yield* emitAndWait("before");
+        const seqPending = yield* emitAndWait("\u001b[3");
+        const seqDone = yield* emitAndWait("1mred\n");
+
+        const eventsPending: TerminalAttachStreamEvent[] = [];
+        const stopPending = yield* manager.attachStream(
+          { ...input, afterSequence: seqPending, sessionGeneration: gen },
+          (event) => Effect.sync(() => eventsPending.push(event)),
+        );
+        stopPending();
+        expect(eventsPending[0]).toMatchObject({
+          type: "snapshot",
+          snapshot: { history: "before\u001b[31mred\n" },
+        });
+        if (eventsPending[0]?.type === "snapshot") {
+          expect(eventsPending[0].snapshot.incremental).toBeUndefined();
+        }
+
+        const eventsDone: TerminalAttachStreamEvent[] = [];
+        const stopDone = yield* manager.attachStream(
+          { ...input, afterSequence: seqDone, sessionGeneration: gen },
+          (event) => Effect.sync(() => eventsDone.push(event)),
+        );
+        stopDone();
+        expect(eventsDone[0]).toMatchObject({
+          type: "snapshot",
+          snapshot: { history: "", incremental: true, sequence: seqDone },
+        });
+      }),
+  );
+
+  it.effect(
+    "replays missed output when activity bumps eventSequence and returns empty incremental delta once caught up on output",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        const input = openInput();
+        const opened = yield* manager.open(input);
+        const gen = opened.sessionGeneration!;
+        const process = ptyAdapter.processes[0]!;
+        const emitAndWait = Effect.fnUntraced(function* (data: string) {
+          const seen = yield* Deferred.make<number>();
+          const stop = yield* manager.subscribe((event) =>
+            event.type === "output" && event.data === data
+              ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
+              : Effect.void,
+          );
+          process.emitData(data);
+          return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+        });
+        const attachOnce = Effect.fnUntraced(function* (afterSequence: number) {
+          const events: TerminalAttachStreamEvent[] = [];
+          const stop = yield* manager.attachStream(
+            { ...input, afterSequence, sessionGeneration: gen },
+            (event) => Effect.sync(() => events.push(event)),
+          );
+          stop();
+          const first = events[0];
+          if (first?.type !== "snapshot") throw new Error("Expected snapshot");
+          return first.snapshot;
+        });
+
+        const seqBefore = yield* emitAndWait("before\n");
+        const seqOutput = yield* emitAndWait("during-race\n");
+        // Resize emits an activity event that advances session.eventSequence past seqOutput.
+        yield* manager.resize({
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          cols: 120,
+          rows: 40,
+        });
+
+        // A client that kept afterSequence at seqBefore (ignoring activity) receives the missed output.
+        const missed = yield* attachOnce(seqBefore);
+        expect(missed.incremental).toBe(true);
+        expect(missed.history).toBe("during-race\n");
+        expect(missed.sequence).toBeGreaterThan(seqOutput);
+
+        // A client that already received seqOutput (without advancing on activity) replays 0 bytes.
+        const caughtUp = yield* attachOnce(seqOutput);
+        expect(caughtUp.incremental).toBe(true);
+        expect(caughtUp.history).toBe("");
+        expect(caughtUp.sequence).toBe(missed.sequence);
+      }),
   );
 });

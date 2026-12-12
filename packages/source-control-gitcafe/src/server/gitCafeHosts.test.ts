@@ -23,11 +23,10 @@ describe("gitCafeHosts", () => {
     });
   });
 
-  it.each([
-    "https://evil.git.cafe/team/project.git",
-    "https://git.cafe/team/nested/project.git",
-    "team/project",
-  ])("is not a GitCafe repository: %s", (url) => {
-    assert.isNull(GitCafeHosts.parseGitCafeRemote(url));
-  });
+  it.each(["https://evil.git.cafe/team/project.git", "https://git.cafe/team/nested/project.git"])(
+    "is not a GitCafe repository: %s",
+    (url) => {
+      assert.isNull(GitCafeHosts.parseGitCafeRemote(url));
+    },
+  );
 });

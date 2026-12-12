@@ -1,7 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - OAuth loopback listener and PKCE use Node APIs.
-import * as NodeCrypto from "node:crypto";
+// oxlint-disable effecttsgo/node-builtin-import -- OAuth loopback listener uses Node APIs.
 import * as NodeHttp from "node:http";
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import {
   ProviderSetupError,
   type ChatGptReconnectProfile,
@@ -9,12 +7,16 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { codexCallbackUrl } from "@t3tools/shared/codexAuthHandoff";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { openAiUserId } from "../telemetry/Identify.ts";
-import * as Crypto from "effect/Crypto";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
+import * as JoseError from "effect/jose/JoseError";
+import * as Jwks from "effect/jose/Jwks";
+import * as Jwt from "effect/jose/Jwt";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import { codexAuthCallbackPage, codexAuthReturnUrl } from "./CodexAuthCallbackPage.ts";
@@ -27,6 +29,7 @@ import type { ProviderAuthFlowContext } from "@t3tools/provider-core/server/prov
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
+import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -35,6 +38,12 @@ const isSetupError = Schema.is(ProviderSetupError);
 const RESOURCE = "https://api.openai.com/v1";
 const REQUIRED_SCOPE = "chatgpt.tokens.use.direct";
 const DISCOVERY = "https://auth.openai.com/.well-known/openid-configuration";
+const TRANSIENT_OAUTH_ERRORS = new Set(["temporarily_unavailable", "server_error"]);
+const isTransientHttpStatus = (status: number) => status === 408 || status === 429 || status >= 500;
+class TransientExchangeError extends Schema.TaggedError<TransientExchangeError>()(
+  "CodexChatGptTransientExchangeError",
+  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {}
 const TokenResponse = Schema.Struct({
   access_token: Schema.NonEmptyString,
   refresh_token: Schema.optionalKey(Schema.NonEmptyString),
@@ -94,6 +103,13 @@ const Discovery = Schema.Struct({
   revocation_endpoint: Schema.optionalKey(Schema.String),
 });
 const OAuthError = Schema.Struct({ error: Schema.String });
+const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+const IdTokenClaims = Schema.Struct({
+  sub: Schema.String,
+  nonce: Schema.optionalKey(Schema.Unknown),
+  email: Schema.optionalKey(Schema.Unknown),
+});
+const decodeKeySet = Schema.decodeUnknownEffect(Jwks.KeySet);
 const decodeSessions = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Union([Sessions, Record])),
 );
@@ -162,7 +178,9 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     options.instanceId,
   );
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const crypto = yield* Crypto.Crypto;
+  const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
+  const signature = yield* Signature.Signature;
   const environmentLocks = sessionLocks.get(secrets) ?? new Map<string, Semaphore.Semaphore>();
   sessionLocks.set(secrets, environmentLocks);
   const lock = environmentLocks.get(store.binding.key) ?? (yield* Semaphore.make(1));
@@ -175,17 +193,25 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   const failure = (operation: string, detail: string) =>
     new ProviderSetupError({ instanceId: options.instanceId, operation, detail });
   let metadata: typeof Discovery.Type | undefined;
-  let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
-  const discover = Effect.gen(function* () {
+  const discoverEndpoints = Effect.gen(function* () {
     if (metadata) return metadata;
-    const result = yield* http.get(options.discoveryUrl ?? DISCOVERY).pipe(
-      Effect.flatMap((response) =>
-        Effect.gen(function* () {
-          if (response.status < 200 || response.status >= 300)
-            return yield* failure("discover", "Could not reach ChatGPT sign-in. Try again.");
-          return yield* response.json;
-        }),
+    const response = yield* http.get(options.discoveryUrl ?? DISCOVERY).pipe(
+      Effect.mapError(
+        (cause) =>
+          new TransientExchangeError({
+            detail: "Could not reach ChatGPT sign-in. Try again.",
+            cause,
+          }),
       ),
+    );
+    if (response.status < 200 || response.status >= 300) {
+      if (isTransientHttpStatus(response.status))
+        return yield* new TransientExchangeError({
+          detail: "Could not reach ChatGPT sign-in. Try again.",
+        });
+      return yield* failure("discover", "Could not reach ChatGPT sign-in. Try again.");
+    }
+    const result = yield* response.json.pipe(
       Effect.flatMap(decodeDiscoveryEffect),
       Effect.mapError(() => failure("discover", "Could not reach ChatGPT sign-in. Try again.")),
     );
@@ -199,11 +225,61 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           ...(result.revocation_endpoint ? [result.revocation_endpoint] : []),
         ].some((url) => new URL(url).origin !== result.issuer))
     )
-      return yield* failure("discover", "ChatGPT sign-in configuration could not be verified.");
+      return yield* failure("verify", "ChatGPT sign-in configuration could not be verified.");
     metadata = result;
-    jwks = createRemoteJWKSet(new URL(result.jwks_uri));
     return result;
   });
+  const discover = discoverEndpoints.pipe(
+    Effect.catchTags({
+      CodexChatGptTransientExchangeError: (error) => Effect.fail(failure("discover", error.detail)),
+    }),
+  );
+  // Reused for 10 minutes like jose's remote set; an unknown kid refetches once for rotation.
+  let keySet: { readonly keys: Jwks.KeySet; readonly expiresAt: number } | undefined;
+  const fetchKeySet = Effect.fn("CodexChatGptAuth.fetchKeySet")(function* (jwksUri: string) {
+    return yield* http.get(jwksUri).pipe(
+      Effect.filterOrFail(
+        (response) => response.status === 200,
+        () => failure("verify", "Could not reach ChatGPT sign-in. Try again."),
+      ),
+      Effect.flatMap((response) => response.json),
+      Effect.flatMap(decodeKeySet),
+      // Bounds the body read too, as jose's remote set did; a stalled endpoint fails the sign-in.
+      Effect.timeoutOrElse({
+        duration: "5 seconds",
+        orElse: () => Effect.fail(failure("verify", "Could not reach ChatGPT sign-in. Try again.")),
+      }),
+      Effect.tap((fetched) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          keySet = { keys: fetched, expiresAt: now + JWKS_CACHE_TTL_MS };
+        }),
+      ),
+    );
+  });
+  const verifyIdToken = Effect.fn("CodexChatGptAuth.verifyIdToken")(
+    function* (token: string, audience: string) {
+      const endpoints = yield* discover;
+      const verifyWith = (keys: Jwks.KeySet) =>
+        Jwt.verifyWithKeySet(IdTokenClaims, token, {
+          issuer: endpoints.issuer,
+          audience,
+          algorithms: ["RS256", "ES256"],
+          clockTolerance: "5 seconds",
+          requiredClaims: ["exp"],
+        }).pipe(Effect.provideServiceEffect(Jwks.Jwks, Jwks.makeLocal(keys)));
+      const fresh = fetchKeySet(endpoints.jwks_uri).pipe(Effect.flatMap(verifyWith));
+      const cached = keySet;
+      return yield* cached === undefined || cached.expiresAt <= (yield* Clock.currentTimeMillis)
+        ? fresh
+        : verifyWith(cached.keys).pipe(
+            Effect.catchIf(
+              (error) => JoseError.isJoseError(error) && error.reason._tag === "KeyNotFound",
+              () => fresh,
+            ),
+          );
+    },
+    Effect.provideService(Signature.Signature, signature),
+  );
   const readSessions = store.get.pipe(
     Effect.mapError(() => failure("read", "Could not read the saved ChatGPT connection.")),
     Effect.flatMap((bytes) =>
@@ -225,18 +301,6 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         saved.sessions.find((session) => session.clientId === saved.activeClientId),
       ),
     ),
-    // The OpenAI account is the person, so it marks who owns this install.
-    Effect.tap((credentials) => {
-      const userId = Option.flatMap(credentials, (saved) =>
-        Option.flatMap(Option.fromUndefinedOr(saved.idToken), openAiUserId),
-      );
-      return Option.isSome(userId) && Option.isSome(analytics)
-        ? analytics.value.recordOwners(
-            [{ source: "openai", ownerId: hashTelemetryId(userId.value) }],
-            "server",
-          )
-        : Effect.void;
-    }),
   );
   const writeSessions = (saved: typeof Sessions.Type) =>
     encodeSessions(saved).pipe(
@@ -321,16 +385,22 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     };
   }).pipe(
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
-    Effect.provideService(Crypto.Crypto, crypto),
+    Effect.provideService(SecureRandom.SecureRandom, random),
+    Effect.provideService(Digest.Digest, digest),
   );
   const saveRegistration = Effect.fnUntraced(function* (profile: typeof Registration.Type) {
     const saved = yield* readRegistrations;
+    let connectionNumber = saved.profiles.length + 1;
+    while (
+      saved.profiles.some((entry) => entry.connectionLabel === `Connection ${connectionNumber}`)
+    )
+      connectionNumber++;
     profile = {
       ...profile,
       connectionLabel:
         saved.profiles.find((entry) => entry.clientId === profile.clientId)?.connectionLabel ??
         profile.connectionLabel ??
-        `Connection ${saved.profiles.length + 1}`,
+        `Connection ${connectionNumber}`,
     };
     yield* encodeRegistration({
       profiles: [profile, ...saved.profiles.filter((entry) => entry.clientId !== profile.clientId)],
@@ -375,8 +445,8 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     yield* clearTokens;
   });
   const exchange = Effect.fn("CodexChatGptAuth.exchange")(function* (body: URLSearchParams) {
-    const endpoints = yield* discover;
-    const response = yield* http
+    const endpoints = yield* discoverEndpoints;
+    const httpResponse = yield* http
       .execute(
         HttpClientRequest.post(endpoints.token_endpoint).pipe(
           HttpClientRequest.setHeader("accept", "application/json"),
@@ -384,23 +454,38 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         ),
       )
       .pipe(
-        Effect.flatMap((result) =>
-          result.json.pipe(
-            Effect.map((raw) => ({
-              ok: result.status >= 200 && result.status < 300,
-              status: result.status,
-              raw,
-            })),
-          ),
-        ),
-        Effect.mapError(() =>
-          failure("exchange", "ChatGPT sign-in is temporarily unavailable. Try again."),
+        Effect.mapError(
+          () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- the transport error holds the token request, whose body carries the authorization code or refresh token
+            new TransientExchangeError({
+              detail: "ChatGPT sign-in is temporarily unavailable. Try again.",
+            }),
         ),
       );
-    if (!response.ok) {
-      const error = yield* Effect.try({
-        try: () => decodeOAuthError(response.raw).error,
-        catch: () => failure("exchange", "ChatGPT did not accept this sign-in. Try again."),
+    const ok = httpResponse.status >= 200 && httpResponse.status < 300;
+    const parsedBody = yield* httpResponse.json.pipe(Effect.result);
+    if (parsedBody._tag === "Failure") {
+      if (isTransientHttpStatus(httpResponse.status))
+        return yield* new TransientExchangeError({
+          detail: "ChatGPT sign-in is temporarily unavailable. Try again.",
+        });
+      return yield* failure(
+        "exchange",
+        ok
+          ? "ChatGPT returned an invalid token response. Sign in again."
+          : "ChatGPT did not accept this sign-in. Try again.",
+      );
+    }
+    const raw = parsedBody.success;
+    if (!ok) {
+      const oauthError = yield* Effect.try({
+        try: () => decodeOAuthError(raw).error,
+        catch: () =>
+          isTransientHttpStatus(httpResponse.status)
+            ? new TransientExchangeError({
+                detail: "ChatGPT sign-in is temporarily unavailable. Try again.",
+              })
+            : failure("exchange", "ChatGPT did not accept this sign-in. Try again."),
       });
       if (
         body.get("grant_type") === "refresh_token" &&
@@ -411,30 +496,33 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           "refresh_token_expired",
           "refresh_token_invalidated",
           "refresh_token_reused",
-        ].includes(error)
+        ].includes(oauthError)
       ) {
-        yield* remove;
         return yield* failure(
           "refresh",
           "Your ChatGPT connection expired or was disconnected. Sign in again.",
         );
       }
-      if (error === "invalid_client")
+      if (oauthError === "invalid_client")
         return yield* failure(
           "client",
           "OpenAI rejected this app's client registration. Check the ChatGPT connection configuration.",
         );
-      if (body.get("grant_type") === "authorization_code" && error === "invalid_grant")
+      if (body.get("grant_type") === "authorization_code" && oauthError === "invalid_grant")
         return yield* failure("code-expired", "This sign-in code expired. Start again.");
+      if (TRANSIENT_OAUTH_ERRORS.has(oauthError))
+        return yield* new TransientExchangeError({
+          detail: "ChatGPT could not complete sign-in. Try again.",
+        });
       return yield* failure(
         "exchange",
-        error === "access_denied"
+        oauthError === "access_denied"
           ? "ChatGPT sign-in was declined. Sign in again when you are ready."
           : "ChatGPT could not complete sign-in. Try again.",
       );
     }
     return yield* Effect.try({
-      try: () => decodeTokens(response.raw),
+      try: () => decodeTokens(raw),
       catch: () =>
         failure("exchange", "ChatGPT returned an invalid token response. Sign in again."),
     });
@@ -465,12 +553,14 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     const selectedTokens = (yield* readSessions).sessions.find(
       (session) => session.clientId === selectedClientId,
     );
-    const state = NodeCrypto.randomBytes(32).toString("base64url");
-    const nonce = NodeCrypto.randomBytes(32).toString("base64url");
-    const verifier = NodeCrypto.randomBytes(64).toString("base64url");
+    const randomToken = (size: number) =>
+      random.randomBytes(size).pipe(Effect.map(Base64Url.encode));
+    const state = yield* randomToken(32);
+    const nonce = yield* randomToken(32);
+    const verifier = yield* randomToken(64);
     const returnUrl =
       codexAuthReturnUrl(context.returnUrl) ?? codexAuthReturnUrl(options.defaultReturnUrl);
-    const pageNonce = NodeCrypto.randomBytes(24).toString("base64url");
+    const pageNonce = yield* randomToken(24);
     const callback = Promise.withResolvers<{ url: URL; response?: NodeHttp.ServerResponse }>();
     const clientCallback = context.callbackMode === "client";
     let used = false;
@@ -480,9 +570,10 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           Effect.tryPromise({
             try: () =>
               new Promise<NodeHttp.Server>((resolve, reject) => {
+                const callbackBase = "http://127.0.0.1/auth/callback";
                 const server = NodeHttp.createServer((request, response) => {
-                  const url = new URL(request.url ?? "/", "http://127.0.0.1");
-                  if (request.method !== "GET" || url.pathname !== "/auth/callback") {
+                  const url = URL.parse(request.url ?? "/", callbackBase);
+                  if (request.method !== "GET" || url?.pathname !== "/auth/callback") {
                     response.writeHead(404).end();
                     return;
                   }
@@ -490,8 +581,18 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
                     response.writeHead(410).end("Sign-in is no longer active.");
                     return;
                   }
+                  // Reject a stray request without ending the sign-in, so the real redirect still lands.
+                  let returned: URL;
+                  try {
+                    returned = codexCallbackUrl(url.toString(), callbackBase, state);
+                  } catch {
+                    response
+                      .writeHead(400)
+                      .end("This response does not belong to the active sign-in.");
+                    return;
+                  }
                   used = true;
-                  callback.resolve({ url, response });
+                  callback.resolve({ url: returned, response });
                 });
                 server.once("error", reject);
                 server.listen(0, "127.0.0.1", () => resolve(server));
@@ -513,9 +614,14 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       return yield* failure("callback", "Could not start the local sign-in callback.");
     // Only the port may vary between attempts; token exchange uses this exact URI.
     const port =
-      address && typeof address !== "string" ? address.port : NodeCrypto.randomInt(49_152, 65_536);
+      address && typeof address !== "string"
+        ? address.port
+        : yield* random.intBetween(49_152, 65_536, { halfOpen: true });
     const redirectUri = `http://127.0.0.1:${port}/auth/callback`;
     const idTokenHint = selectedTokens?.idToken ?? options.reconnectProfile?.idTokenHint;
+    const codeChallenge = Base64Url.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)),
+    );
     const url = new URL(endpoints.authorization_endpoint);
     url.search = new URLSearchParams({
       client_id: registeredClientId ?? "dynamic_agent_client",
@@ -537,7 +643,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       state,
       nonce,
       code_challenge_method: "S256",
-      code_challenge: NodeCrypto.createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge: codeChallenge,
     }).toString();
     yield* context.setInteraction(
       {
@@ -590,6 +696,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           "ChatGPT registration is incomplete. Start sign-in again.",
         );
       yield* context.verifying;
+      const issuedAt = yield* Clock.currentTimeMillis;
       const tokens = yield* exchange(
         new URLSearchParams({
           grant_type: "authorization_code",
@@ -602,6 +709,9 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       ).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
+            if (error._tag === "CodexChatGptTransientExchangeError") {
+              return yield* failure("exchange", error.detail);
+            }
             if (error.operation === "code-expired") {
               if (!registeredClientId)
                 yield* withSessionLock(saveRegistration({ clientId, redirectUri }));
@@ -619,22 +729,19 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           "verify",
           "ChatGPT did not return a verified identity. Sign in again.",
         );
-      const identity = yield* Effect.tryPromise({
-        try: async () => {
-          const { payload } = await jwtVerify(tokens.id_token!, jwks!, {
-            issuer: endpoints.issuer,
-            audience: clientId,
-            algorithms: ["RS256", "ES256"],
-            clockTolerance: 5,
-          });
-          if (payload.nonce !== nonce || !payload.sub || !payload.exp) throw new Error("identity");
-          return {
-            subject: payload.sub,
-            email: typeof payload.email === "string" ? payload.email : null,
-          };
-        },
-        catch: () => failure("verify", "ChatGPT sign-in could not be verified. Start again."),
-      });
+      const identity = yield* verifyIdToken(tokens.id_token, clientId).pipe(
+        Effect.flatMap(({ claims }) =>
+          claims.nonce === nonce
+            ? Effect.succeed({
+                subject: claims.sub,
+                email: typeof claims.email === "string" ? claims.email : null,
+              })
+            : Effect.fail(failure("verify", "identity")),
+        ),
+        Effect.mapError(() =>
+          failure("verify", "ChatGPT sign-in could not be verified. Start again."),
+        ),
+      );
       const expectedSubject =
         savedRegistration?.subject ??
         (previous?.clientId === registeredClientId ? previous?.subject : undefined);
@@ -684,7 +791,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
               idToken: tokens.id_token!,
               issuer: endpoints.issuer,
               refreshToken: tokens.refresh_token ?? null,
-              expiresAt: (yield* Clock.currentTimeMillis) + tokens.expires_in * 1000,
+              expiresAt: issuedAt + tokens.expires_in * 1000,
               earliestRefreshAt: earliest(tokens.earliest_refresh_at),
               scopes,
               ...identity,
@@ -728,9 +835,9 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   // ID tokens survive renewal but change on sign-in. Bind active children to the
   // launch profile without putting an identity token or subject in their argv.
   const profileKey = (record: CodexChatGptCredentials) =>
-    crypto
+    digest
       .digest(
-        "SHA-256",
+        Digest.sha256,
         new TextEncoder().encode(
           JSON.stringify([record.clientId, record.subject, record.idToken ?? null]),
         ),
@@ -752,7 +859,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         "Token sharing is disabled. Sign in with ChatGPT and enable token sharing.",
       );
     const now = yield* Clock.currentTimeMillis;
-    if (record.expiresAt - now > 60_000) return record;
+    if (record.expiresAt - now > TOKEN_RENEWAL_MARGIN_MS) return record;
     if (record.earliestRefreshAt !== null && record.earliestRefreshAt > now) {
       if (record.expiresAt > now) return record;
       return yield* failure(
@@ -761,25 +868,41 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       );
     }
     if (!record.refreshToken) {
+      if (record.expiresAt > now) return record;
       yield* remove;
       return yield* failure("refresh", "Your ChatGPT connection expired. Sign in again.");
     }
-    const tokens = yield* exchange(
+    const exchanged = yield* exchange(
       new URLSearchParams({
         grant_type: "refresh_token",
         client_id: record.clientId,
         refresh_token: record.refreshToken,
         resource,
       }),
-    ).pipe(
-      Effect.interruptible,
-      Effect.timeout("20 seconds"),
-      Effect.mapError((error) =>
-        error._tag === "ProviderSetupError" && error.operation === "client"
-          ? error
-          : failure("refresh", "Could not renew the ChatGPT connection. Retry, or sign in again."),
-      ),
-    );
+    ).pipe(Effect.interruptible, Effect.timeout("20 seconds"), Effect.result);
+    if (exchanged._tag === "Failure") {
+      const error = exchanged.failure;
+      // Run revocation cleanup outside the interruptible 20 s exchange timeout so slow
+      // store removal cannot time out into the transient bearer fallback.
+      if (error._tag === "ProviderSetupError" && error.operation === "refresh") {
+        yield* remove;
+        return yield* failure(
+          "refresh",
+          "Could not renew the ChatGPT connection. Retry, or sign in again.",
+        );
+      }
+      const transientFailure =
+        error._tag === "TimeoutError" || error._tag === "CodexChatGptTransientExchangeError";
+      // On transient renewal errors, keep returning an unexpired bearer; Codex retries
+      // refresh on the next TOKEN_REFRESH_INTERVAL_MS tick.
+      if (transientFailure && record.expiresAt > (yield* Clock.currentTimeMillis)) {
+        return record;
+      }
+      return yield* error._tag === "ProviderSetupError" && error.operation === "client"
+        ? error
+        : failure("refresh", "Could not renew the ChatGPT connection. Retry, or sign in again.");
+    }
+    const tokens = exchanged.success;
     if (!tokens.refresh_token || tokens.token_type.toLowerCase() !== "bearer") {
       return yield* failure("refresh", "ChatGPT returned an invalid renewal. Sign in again.");
     }
@@ -787,7 +910,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       ...record,
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token,
-      expiresAt: (yield* Clock.currentTimeMillis) + tokens.expires_in * 1000,
+      expiresAt: now + tokens.expires_in * 1000,
       earliestRefreshAt: earliest(tokens.earliest_refresh_at),
       scopes: tokens.scope.split(/\s+/).filter(Boolean),
     };
@@ -796,6 +919,11 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       return yield* failure(
         "sharing",
         "ChatGPT token sharing is no longer enabled. Sign in again.",
+      );
+    if (record.expiresAt <= (yield* Clock.currentTimeMillis))
+      return yield* failure(
+        "refresh",
+        "Could not renew the ChatGPT connection. Retry, or sign in again.",
       );
     return record;
   }).pipe(Effect.uninterruptible, withSessionLock, lock.withPermit);
@@ -845,6 +973,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     methods: Effect.gen(function* () {
       const saved = yield* readRegistrations;
       const active = Option.getOrUndefined(yield* read);
+      const sessions = (yield* readSessions).sessions;
       const current = saved.profiles.find(
         (profile) => profile.clientId === (active?.clientId ?? saved.lastClientId),
       );
@@ -867,6 +996,9 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         },
         ...profiles.slice(0, 30).map((profile) => ({
           id: profileMethodId(profile.clientId),
+          canRemove:
+            profile.subject === undefined &&
+            !sessions.some((session) => session.clientId === profile.clientId),
           name: `${profile.email ?? "ChatGPT account"} · ${profile.connectionLabel}`,
           ...(profile.email ? { accountEmail: profile.email } : {}),
           description: "Reuse this account's original sign-in registration.",
@@ -896,6 +1028,45 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           context.expiresAt,
         ),
       ),
+    removeMethod: Effect.fn("CodexChatGptAuth.removeMethod")(function (methodId) {
+      return lock.withPermit(
+        withSessionLock(
+          Effect.gen(function* () {
+            const saved = yield* readRegistrations;
+            const profile = saved.profiles.find(
+              (entry) => profileMethodId(entry.clientId) === methodId,
+            );
+            if (
+              !profile ||
+              profile.subject !== undefined ||
+              (yield* readSessions).sessions.some(
+                (session) => session.clientId === profile.clientId,
+              )
+            )
+              return yield* failure(
+                "removeMethod",
+                "Only incomplete ChatGPT connections can be removed.",
+              );
+            const profiles = saved.profiles.filter((entry) => entry.clientId !== profile.clientId);
+            yield* encodeRegistration({
+              profiles,
+              lastClientId:
+                saved.lastClientId === profile.clientId
+                  ? (profiles[0]?.clientId ?? null)
+                  : saved.lastClientId,
+            }).pipe(
+              Effect.flatMap((json) => registrationStore.set(new TextEncoder().encode(json))),
+              Effect.mapError(() =>
+                failure(
+                  "removeMethod",
+                  "Could not remove the saved ChatGPT connection. Try again.",
+                ),
+              ),
+            );
+          }),
+        ),
+      );
+    }),
     logout: lock.withPermit(withSessionLock(logout)),
   });
   const reconnectProfile = Effect.fnUntraced(function* (methodId: string) {
@@ -948,20 +1119,15 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
           "import",
           "The transferred ChatGPT connection is invalid or expired.",
         );
-      const identity = yield* Effect.tryPromise({
-        try: () =>
-          jwtVerify(credentials.idToken, jwks!, {
-            issuer: endpoints.issuer,
-            audience: credentials.clientId,
-            algorithms: ["RS256", "ES256"],
-            clockTolerance: 5,
-          }),
-        catch: () => failure("import", "The transferred ChatGPT identity could not be verified."),
-      });
+      const identity = yield* verifyIdToken(credentials.idToken, credentials.clientId).pipe(
+        Effect.mapError(() =>
+          failure("import", "The transferred ChatGPT identity could not be verified."),
+        ),
+      );
       if (
-        identity.payload.sub !== credentials.subject ||
+        identity.claims.sub !== credentials.subject ||
         profile.registration.subject !== credentials.subject ||
-        (identity.payload.email ?? null) !== credentials.email ||
+        (identity.claims.email ?? null) !== credentials.email ||
         (profile.registration.email !== undefined &&
           profile.registration.email !== credentials.email)
       )

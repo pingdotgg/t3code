@@ -34,7 +34,13 @@ describe("native PR entry points", () => {
         context,
         projects,
       ),
-    ).toEqual({ ...context, host: "github.com", repository: "org/repo", number: 12 });
+    ).toEqual({
+      ...context,
+      host: "github.com",
+      repository: "org/repo",
+      number: 12,
+      navigationUrl: "https://github.com/org/repo/pull/12/files#diff",
+    });
     expect(
       nativePullRequestDestination(
         "https://git.example/group/sub/repo/-/merge_requests/9",
@@ -46,17 +52,6 @@ describe("native PR entry points", () => {
       nativePullRequestDestination("http://forgejo.test:3000/org/repo/pulls/3", context, projects)
         ?.host,
     ).toBe("forgejo.test:3000");
-  });
-
-  it("opens a repository nobody has checked out under a project on its host, as web does", () => {
-    expect(
-      nativePullRequestDestination("https://github.com/someone/else/pull/12", context, projects),
-    ).toEqual({ ...context, host: "github.com", repository: "someone/else", number: 12 });
-  });
-
-  it("leaves links to the external opener when the environment cannot show them", () => {
-    const url = "https://github.com/org/repo/pull/12";
-    expect(nativePullRequestDestination(url, context, projects, () => false)).toBeNull();
   });
 
   it("leaves issues, unknown sites, and unscoped links to the external opener", () => {

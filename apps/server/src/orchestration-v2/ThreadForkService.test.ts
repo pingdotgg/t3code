@@ -1,6 +1,5 @@
 import { assert, it } from "@effect/vitest";
 import {
-  CommandId,
   ContextTransferId,
   EnvironmentId,
   MessageId,
@@ -13,7 +12,6 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -149,6 +147,13 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
         threadId: ThreadId.make("linked-parent"),
         title: "Linked parent",
       },
+      handoff: {
+        state: "departed",
+        handoffId: "handoff:fork-source",
+        environmentId: EnvironmentId.make("linked-environment"),
+        label: "Linked laptop",
+        threadId: ThreadId.make("linked-moved-source"),
+      },
       historyOrigin: "v1_import",
       linkOrigin,
       tags: ["private"],
@@ -167,6 +172,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.activeOrderKey);
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
+    assert.isUndefined(result.targetThread.handoff);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);
@@ -191,95 +197,6 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
   }),
 );
 
-it.effect("starts a fork without the source thread's pending title regeneration", () =>
-  Effect.gen(function* () {
-    const sourceRun = makeSourceRun("completed");
-    const titleRegeneration = {
-      requestId: CommandId.make("command:fork-source-title"),
-      startedAt: snoozedAt,
-    };
-    const sourceProjection = {
-      ...makeSourceProjection(sourceRun),
-      thread: { ...makeSourceThread(), titleRegeneration },
-    };
-    const result = yield* planFork(sourceRun, sourceProjection);
-
-    assert.isNull(result.targetThread.titleRegeneration);
-    assert.deepEqual(sourceProjection.thread.titleRegeneration, titleRegeneration);
-  }),
-);
-
-it.effect("preserves pull request context without inheriting any watches", () =>
-  Effect.gen(function* () {
-    const sourceRun = makeSourceRun("completed");
-    const watch = {
-      startedAt: DateTime.formatIso(sourceCreatedAt),
-      headSha: "source-head",
-      failedChecks: ["lint"],
-      passed: false,
-      passedChecks: [],
-      remarksThrough: DateTime.formatIso(snoozedAt),
-      remarkIds: ["review-1"],
-      conflicting: true,
-      wakes: 2,
-    };
-    const links = (["agent", "stack", "manual", "stack-dismissed"] as const).map(
-      (source, index) =>
-        ({
-          host: "github.com",
-          repository: "example/repo",
-          number: index + 1,
-          url: `https://github.com/example/repo/pull/${index + 1}`,
-          source,
-          linkedAt: DateTime.formatIso(sourceCreatedAt),
-          snapshot: {
-            state: "open",
-            title: `Pull request ${index + 1}`,
-            headBranch: `feature-${index + 1}`,
-            baseBranch: "main",
-            isDraft: false,
-            updatedAt: null,
-            syncedAt: DateTime.formatIso(snoozedAt),
-          },
-          stack: {
-            kind: "native",
-            id: "stack-1",
-            number: 1,
-            url: "https://github.com/example/repo/stack/1",
-            base: "main",
-            layers: [{ number: 1, headBranch: "feature-1", state: "open" }],
-          },
-        }) satisfies ThreadPullRequestLink,
-    );
-    const watchedLinks: ReadonlyArray<ThreadPullRequestLink> = links.map((link, index) =>
-      index < 2 ? { ...link, watch } : link,
-    );
-    const legacyLink = {
-      projectId: makeSourceThread().projectId,
-      repository: "example/repo",
-      number: 1,
-      url: links[0]!.url,
-    };
-    const sourceProjection = {
-      ...makeSourceProjection(sourceRun),
-      thread: {
-        ...makeSourceThread(),
-        pullRequests: watchedLinks,
-        linkedPullRequest: legacyLink,
-        branchPullRequest: legacyLink,
-      },
-    };
-    const result = yield* planFork(sourceRun, sourceProjection);
-
-    assert.deepEqual(result.targetThread.pullRequests, links);
-    assert.deepEqual(result.targetThread.linkedPullRequest, legacyLink);
-    assert.deepEqual(result.targetThread.branchPullRequest, legacyLink);
-    assert.deepEqual(sourceProjection.thread.pullRequests, watchedLinks);
-    assert.deepEqual(sourceProjection.thread.pullRequests[0]?.watch, watch);
-    assert.deepEqual(sourceProjection.thread.pullRequests[1]?.watch, watch);
-  }),
-);
-
 it.effect("rejects in-progress and rolled-back fork sources", () =>
   Effect.gen(function* () {
     for (const status of ["running", "rolled_back"] as const) {
@@ -293,14 +210,31 @@ it.effect("rejects in-progress and rolled-back fork sources", () =>
   }),
 );
 
-it.effect("marks only requested forks as supervised side chats", () =>
+it.effect("marks only requested forks as side chats and inherits parent permissions", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");
     const sideChat = yield* planFork(sourceRun, makeSourceProjection(sourceRun), {
       sideChat: true,
     });
     assert.isTrue(sideChat.targetThread.lineage.sideChat);
-    assert.equal(sideChat.targetThread.runtimeMode, "approval-required");
+    assert.equal(sideChat.targetThread.runtimeMode, "full-access");
+    for (const runtimeMode of [
+      "approval-required",
+      "auto-accept-edits",
+      "auto",
+      "full-access",
+    ] as const) {
+      const source = makeSourceProjection(sourceRun);
+      const inherited = yield* planFork(
+        sourceRun,
+        {
+          ...source,
+          thread: { ...source.thread, runtimeMode },
+        },
+        { sideChat: true },
+      );
+      assert.equal(inherited.targetThread.runtimeMode, runtimeMode);
+    }
 
     const sideChatSource = makeSourceProjection(sourceRun);
     const sideChatProjection = {

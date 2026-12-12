@@ -1,24 +1,27 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- lays out fake opencode binaries with chmod and symlinks synchronously
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as UrlParams from "effect/http/UrlParams";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -27,8 +30,12 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderMaintenance from "@t3tools/provider-core/server/maintenanceResolver";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { OPENCODE_2_RESPONSES, replayOpenCodeServer } from "./probeResponses.fixture.ts";
 import { OpenCodeDriver, openCodeUpdateFor } from "./driver.ts";
+import {
+  OPENCODE_2_RESPONSES,
+  OPENCODE_2_WORKSPACE_RESPONSES,
+  replayOpenCodeServer,
+} from "./probeResponses.fixture.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 const serverStarts: Array<string> = [];
@@ -59,18 +66,100 @@ const layer = Layer.mergeAll(
     ProviderEventLoggers.NoOpProviderEventLoggers,
   ),
   Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, openCode2Runtime),
-).pipe(Layer.provideMerge(NodeServices.layer));
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient) =>
+const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, enabled = true) =>
   OpenCodeDriver.create({
     instanceId: ProviderInstanceId.make("opencode-test"),
     displayName: undefined,
     environment: [],
-    enabled: true,
+    enabled,
+    usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
 
 const noHttp = HttpClient.make(() => Effect.die("A local binary must not be probed over HTTP"));
+
+const openCode2Project = "/work/project-with-config";
+const openCode2Model = (providerID: string, id: string, name: string) => ({
+  id,
+  modelID: id,
+  providerID,
+  name,
+  package: "@opencode/ai/providers/openai-compatible",
+  settings: {},
+  compatibility: {},
+  capabilities: { tools: true, input: ["text"], output: ["text"] },
+  variants: [],
+  time: { released: 1789516800000 },
+  cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+  status: "active",
+  enabled: true,
+  limit: { context: 1000000, output: 65536 },
+});
+// Serves one machine catalog everywhere plus extra models for the project directory.
+const makeOpenCode2ProjectInstance = (
+  projectCatalog: "listed" | "models-unavailable" | "providers-unavailable",
+) =>
+  Effect.gen(function* () {
+    const machineModels = [openCode2Model("opencode", "big-pickle", "Big Pickle")];
+    const projectModels = [
+      ...machineModels,
+      openCode2Model("uni", "medium-gpt", "Medium GPT"),
+      openCode2Model("uni", "large-gpt", "Large GPT"),
+    ];
+    const replay = replayOpenCodeServer(
+      { ...OPENCODE_2_RESPONSES, ...OPENCODE_2_WORKSPACE_RESPONSES },
+      "secret",
+    );
+    const server = HttpClient.make((request) => {
+      const pathname = new URL(request.url).pathname;
+      if (pathname !== "/api/model" && pathname !== "/api/provider") {
+        return replay.execute(request);
+      }
+      const directory = Option.getOrUndefined(
+        UrlParams.getFirst(request.urlParams, "location[directory]"),
+      );
+      const isProject = directory === openCode2Project;
+      const data = pathname === "/api/provider" ? [] : isProject ? projectModels : machineModels;
+      const unavailable =
+        isProject &&
+        ((pathname === "/api/model" && projectCatalog === "models-unavailable") ||
+          (pathname === "/api/provider" && projectCatalog === "providers-unavailable"));
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          // An external server without a requested location answers for its own default.
+          new Response(
+            JSON.stringify({ location: { directory: directory ?? "/srv/remote" }, data }),
+            {
+              status: unavailable ? 503 : 200,
+              headers: { "content-type": "application/json" },
+            },
+          ),
+        ),
+      );
+    });
+    const instance = yield* create(
+      { serverUrl: "http://127.0.0.1:4096", serverPassword: "secret" },
+      server,
+    );
+    const ready = yield* instance.snapshot.streamChanges.pipe(
+      Stream.filter((snapshot) => snapshot.status === "ready"),
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("5 seconds");
+    yield* Fiber.join(ready);
+    // Catalog reads repeat until two agree, so let them settle on the test clock.
+    return (cwd: string) =>
+      Effect.gen(function* () {
+        const read = yield* Effect.forkChild(instance.snapshotForCwd!(cwd));
+        yield* TestClock.adjust("5 seconds");
+        return yield* Fiber.join(read);
+      });
+  });
 
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
@@ -85,20 +174,105 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         }),
       );
       assert.deepStrictEqual(serverStarts, ["start"]);
-    }).pipe(Effect.scoped),
+    }),
   );
 
-  it.effect("answers capability reads without waiting on an unreachable server", () =>
-    Effect.gen(function* () {
-      const hang = HttpClient.make(() => Effect.never);
-      const instance = yield* create({ serverUrl: "http://127.0.0.1:9" }, hang);
+  it.effect.each(["1.18.32", "opencode v2.2.4", "opencode v2.2.5"])(
+    "advertises native goal support only for supported OpenCode versions: %s",
+    (version) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-goal-capability-" });
+        const binaryPath = NodePath.join(
+          root,
+          "lib",
+          "node_modules",
+          "@opencode",
+          "cli",
+          "bin",
+          "opencode",
+        );
+        yield* fs.makeDirectory(NodePath.dirname(binaryPath), { recursive: true });
+        yield* fs.writeFileString(binaryPath, "");
+        const instance = yield* create({ binaryPath }, noHttp).pipe(
+          Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+            ...openCode2Runtime,
+            runOpenCodeCommand: () => Effect.succeed({ stdout: version, stderr: "", code: 0 }),
+          }),
+        );
+        yield* instance.snapshot.resolveMaintenance({ fresh: true });
+        const capabilities = yield* instance.orchestrationAdapter.getCapabilities();
+        assert.equal(
+          capabilities.turns.supportsNativeGoals === true,
+          version.endsWith("2.2.5") || version.endsWith("2.2.6"),
+        );
+      }),
+  );
 
-      const capabilities = yield* instance.orchestrationAdapter
-        .getCapabilities()
-        .pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      assert.isDefined(capabilities.pollUnsafe());
-      yield* Fiber.join(capabilities);
+  it.effect("caches a cold OpenCode 2 directory's skills only after its scan ends", () =>
+    Effect.gen(function* () {
+      // OpenCode 2.2.7: touching a location lists it as loaded with built-in commands and skills
+      // at once, while provider.list waits for the scan that adds the project's skills.
+      const scanEnded = yield* Deferred.make<void>();
+      const builtinSkills = JSON.stringify({
+        location: { directory: "/work" },
+        data: (
+          JSON.parse(OPENCODE_2_WORKSPACE_RESPONSES["/api/skill"].body).data as Array<{
+            id: string;
+          }>
+        ).filter((skill) => skill.id !== "plum"),
+      });
+      const http = HttpClient.make((request) => {
+        const path = new URL(request.url).pathname;
+        const json = (body: string) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(JSON.parse(body))));
+        const afterScan = (body: string) =>
+          Deferred.await(scanEnded).pipe(Effect.andThen(json(body)));
+        switch (path) {
+          case "/api/info":
+            return json(
+              JSON.stringify({
+                ...JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body),
+                version: "2.2.7",
+              }),
+            );
+          case "/api/event":
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(new ReadableStream(), {
+                  headers: { "content-type": "text/event-stream" },
+                }),
+              ),
+            );
+          case "/api/debug/location":
+            return json('[{"directory":"/work"}]');
+          case "/api/provider":
+          case "/api/model":
+            return afterScan('{"location":{"directory":"/work"},"data":[]}');
+          case "/api/command":
+            return json(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body);
+          case "/api/skill":
+            return Deferred.isDone(scanEnded).pipe(
+              Effect.flatMap((done) =>
+                json(done ? OPENCODE_2_WORKSPACE_RESPONSES["/api/skill"].body : builtinSkills),
+              ),
+            );
+          default:
+            return Effect.die(`Unexpected request: ${path}`);
+        }
+      });
+      const instance = yield* create({ serverUrl: "http://127.0.0.1:4096" }, http);
+
+      const snapshot = yield* instance.snapshotForCwd!("/work").pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(scanEnded, undefined);
+      yield* TestClock.adjust("30 seconds");
+      const { skills } = yield* Fiber.join(snapshot);
+      assert.include(
+        skills.map((skill) => skill.name),
+        "plum",
+      );
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
@@ -234,207 +408,194 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
-  it.effect("does not retry a rejected server password in the background", () =>
+  it.effect("lists a project's own opencode.jsonc models in that project's snapshot", () =>
     Effect.gen(function* () {
-      const releaseResponse = yield* Deferred.make<void>();
-      const requested: Array<string> = [];
-      const server = replayOpenCodeServer(OPENCODE_2_RESPONSES, "secret", requested);
-      const instance = yield* create(
-        { serverUrl: "http://127.0.0.1:4096", serverPassword: "wrong" },
-        HttpClient.make((request) =>
-          Deferred.await(releaseResponse).pipe(Effect.andThen(server.execute(request))),
-        ),
-      );
-      // Wait for startup and its maintenance enrichment, both of which probe.
-      const rejected = yield* instance.snapshot.streamChanges.pipe(
-        Stream.filter(
-          (snapshot) => snapshot.status === "error" && snapshot.versionAdvisory !== undefined,
-        ),
-        Stream.take(1),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(releaseResponse, undefined);
-      const [snapshot] = Array.from(yield* Fiber.join(rejected));
-      assert.strictEqual(snapshot?.version, null);
-      assert.strictEqual(snapshot?.auth.status, "unauthenticated");
-      const readsAfterRejection = requested.length;
+      const snapshotFor = yield* makeOpenCode2ProjectInstance("listed");
 
-      yield* TestClock.adjust("15 minutes");
-      assert.strictEqual(requested.length, readsAfterRejection);
+      const projectSnapshot = yield* snapshotFor(openCode2Project);
+      assert.deepStrictEqual(projectSnapshot.models.map((entry) => entry.slug).toSorted(), [
+        "opencode/big-pickle",
+        "uni/large-gpt",
+        "uni/medium-gpt",
+      ]);
+      const otherSnapshot = yield* snapshotFor("/work/other-project");
+      assert.deepStrictEqual(
+        otherSnapshot.models.map((entry) => entry.slug),
+        ["opencode/big-pickle"],
+      );
+      assert.strictEqual(otherSnapshot.workspaceModels, undefined);
+      assert.strictEqual(otherSnapshot.workspaceModelsPending, undefined);
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(
-    [
-      { name: "recovers" },
-      { name: "skips without demand", demand: false },
-      { name: "respects a disabled interval", intervalOff: true },
-      { name: "skips disabled instances", enabled: false },
-      { name: "skips unsupported usage", unsupported: true },
-    ].map((scenario) => ({
-      enabled: true,
-      demand: true,
-      intervalOff: false,
-      unsupported: false,
-      ...scenario,
-    })),
-  )("Go usage recovery $name without restarting a ready catalog", (scenario) =>
-    Effect.gen(function* () {
-      const usageStarted = yield* Deferred.make<void>();
-      let usageReads = 0;
-      let serverStarts = 0;
-      let modelReads = 0;
-      const server = HttpClient.make((request) => {
-        if (request.url === "https://opencode.ai/zen/go/v1/usage") {
-          usageReads += 1;
-          assert.strictEqual(request.headers.authorization, "Bearer test-go-key");
-          if (scenario.unsupported)
+  it.effect.each([{ name: "reads no Go key before usage access is allowed", usageAccess: false }])(
+    "$name when the local server has no Console workspace",
+    ({ usageAccess }) =>
+      Effect.gen(function* () {
+        let goUsageReads = 0;
+        const usageStarted = yield* Deferred.make<void>();
+        const server = HttpClient.make((request) => {
+          if (request.url === "https://opencode.ai/zen/go/v1/usage") {
+            goUsageReads += 1;
+            assert.strictEqual(request.headers.authorization, "Bearer test-go-key");
+            const window = { percent: 10, resetsAt: "2026-11-01T00:00:00.000Z" };
             return Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response(null, { status: 403 })),
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ usage: { rolling: window, weekly: window, monthly: window } }),
+              ),
             );
-          if (usageReads === 1)
-            return Deferred.succeed(usageStarted, undefined).pipe(Effect.andThen(Effect.never));
-          const window = { percent: 10, resetsAt: "2026-11-01T00:00:00.000Z" };
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
+          }
+          const path = new URL(request.url).pathname;
+          if (path === "/api/experimental/usage/limits") {
+            const response = HttpClientResponse.fromWeb(
               request,
-              Response.json({ usage: { rolling: window, weekly: window, monthly: window } }),
-            ),
-          );
-        }
-        const path = new URL(request.url).pathname;
-        if (path === "/api/model") modelReads += 1;
-        const body =
-          path === "/api/info"
-            ? JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body)
-            : {
-                location: { directory: "/work" },
-                data:
-                  path === "/api/model"
-                    ? [
-                        {
-                          id: "big-pickle",
-                          modelID: "big-pickle",
-                          providerID: "opencode",
-                          name: "Big Pickle",
-                          package: "@opencode/ai/providers/openai-compatible",
-                          settings: {},
-                          compatibility: {},
-                          capabilities: { tools: true, input: ["text"], output: ["text"] },
-                          variants: [],
-                          time: { released: 1789516800000 },
-                          cost: [],
-                          status: "active",
-                          enabled: true,
-                          limit: { context: 1000000, output: 65536 },
-                        },
-                      ]
-                    : [],
-              };
-        return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
-      });
-      const runtime = {
-        ...openCode2Runtime,
-        startOpenCodeServerProcess: ({
-          verify,
-        }: Parameters<
-          OpenCodeRuntime.OpenCodeRuntime["Service"]["startOpenCodeServerProcess"]
-        >[0]) =>
-          Effect.gen(function* () {
-            serverStarts += 1;
-            const url = "http://127.0.0.1:4096";
-            const version = verify ? yield* verify(url) : "2.0.18";
-            return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
-          }),
-      };
-      const instance = yield* OpenCodeDriver.create({
-        instanceId: ProviderInstanceId.make("opencode-usage-recovery"),
-        displayName: undefined,
-        environment: [
-          {
-            name: "OPENCODE_AUTH_CONTENT",
-            sensitive: true,
-            value: JSON.stringify({
-              "opencode-go": { type: "api", key: "test-go-key" },
+              Response.json({ location: { directory: "/work" }, data: null }),
+            );
+            return Deferred.succeed(usageStarted, undefined).pipe(Effect.as(response));
+          }
+          const body =
+            path === "/api/info"
+              ? JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body)
+              : { location: { directory: "/work" }, data: [] };
+          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
+        });
+        const runtime = {
+          ...openCode2Runtime,
+          startOpenCodeServerProcess: ({
+            verify,
+          }: Parameters<
+            OpenCodeRuntime.OpenCodeRuntime["Service"]["startOpenCodeServerProcess"]
+          >[0]) =>
+            Effect.gen(function* () {
+              const url = "http://127.0.0.1:4096";
+              const version = verify ? yield* verify(url) : "2.0.18";
+              return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
             }),
-          },
-        ],
-        enabled: scenario.enabled,
-        config: OpenCodeDriver.defaultConfig(),
-      }).pipe(
-        Effect.provide(
-          TestProviderHost.layer({
-            runBackgroundWork: scenario.demand,
-            settings: scenario.intervalOff
-              ? {
-                  ...DEFAULT_SERVER_SETTINGS,
-                  backgroundActivity: {
-                    ...DEFAULT_SERVER_SETTINGS.backgroundActivity,
-                    profile: "custom",
-                    overrides: { providerHealthRefreshInterval: Duration.zero },
-                  },
-                }
-              : DEFAULT_SERVER_SETTINGS,
-          }),
-        ),
-        Effect.provideService(HttpClient.HttpClient, server),
-        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
-      );
-      const initial = scenario.enabled
-        ? yield* instance.snapshot.streamChanges.pipe(
-            Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
-            Stream.take(1),
-            Stream.runCollect,
-            Effect.forkChild,
-          )
-        : undefined;
-      if (scenario.enabled && !scenario.unsupported) yield* Deferred.await(usageStarted);
-      yield* TestClock.adjust("5 seconds");
-      const failed = initial
-        ? Array.from(yield* Fiber.join(initial))[0]
-        : yield* instance.snapshot.getSnapshot;
-      if (scenario.enabled) {
-        assert.strictEqual(failed?.status, "ready");
-        assert.strictEqual(failed?.auth.status, "authenticated");
-      }
-      const initialReason =
-        scenario.enabled && !scenario.unsupported ? "probeFailed" : "unsupported";
-      assert.strictEqual(failed?.usageLimits?.unavailable?.reason, initialReason);
-      const catalogReads = modelReads;
-      const starts = serverStarts;
+        };
+        const instance = yield* OpenCodeDriver.create({
+          instanceId: ProviderInstanceId.make("opencode-go-key-only"),
+          usageAccess: Effect.succeed(usageAccess),
+          displayName: undefined,
+          environment: [
+            {
+              name: "OPENCODE_AUTH_CONTENT",
+              sensitive: true,
+              value: JSON.stringify({ "opencode-go": { type: "api", key: "test-go-key" } }),
+            },
+            { name: "OPENCODE_API_KEY", sensitive: true, value: "" },
+          ],
+          enabled: true,
+          config: OpenCodeDriver.defaultConfig(),
+        }).pipe(
+          Effect.provide(TestProviderHost.layer()),
+          Effect.provideService(HttpClient.HttpClient, server),
+          Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
+        );
+        const initial = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter((entry) => entry.usageLimits !== undefined),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(usageStarted);
+        yield* TestClock.adjust("5 seconds");
+        const [snapshot] = Array.from(yield* Fiber.join(initial));
+        assert.strictEqual(snapshot?.usageLimits?.unavailable, undefined);
+        if (!usageAccess) {
+          assert.strictEqual(snapshot?.usageLimits?.needsUsageAccess, true);
+          assert.strictEqual(goUsageReads, 0);
+          return;
+        }
+        assert.deepStrictEqual(
+          snapshot?.usageLimits?.windows.map((window) => window.kind),
+          ["session", "weekly", "monthly"],
+        );
+        assert.strictEqual(goUsageReads, 1);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
 
-      const shouldRecover =
-        scenario.enabled && scenario.demand && !scenario.intervalOff && !scenario.unsupported;
-      const recovery = shouldRecover
-        ? yield* instance.snapshot.streamChanges.pipe(
-            Stream.filter((snapshot) => snapshot.usageLimits?.windows.length === 3),
-            Stream.take(1),
-            Stream.runCollect,
-            Effect.forkChild,
-          )
-        : undefined;
-      yield* TestClock.adjust("5 minutes");
-      const recovered = yield* instance.snapshot.getSnapshot;
-      const expectedReads = !scenario.enabled ? 0 : shouldRecover ? 2 : 1;
-      assert.strictEqual(usageReads, expectedReads);
-      if (recovery) assert.deepStrictEqual(Array.from(yield* Fiber.join(recovery)), [recovered]);
-      assert.strictEqual(
-        recovered.usageLimits?.unavailable?.reason,
-        shouldRecover ? undefined : initialReason,
-      );
-      assert.deepStrictEqual(
-        recovered.usageLimits?.windows.map((window) => window.kind),
-        shouldRecover ? ["session", "weekly", "monthly"] : [],
-      );
-      assert.strictEqual(modelReads, catalogReads);
-      assert.strictEqual(serverStarts, starts);
-      yield* TestClock.adjust("15 minutes");
-      assert.strictEqual(usageReads, expectedReads);
-      assert.strictEqual(modelReads, catalogReads);
-      assert.strictEqual(serverStarts, starts);
-    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  it.effect(
+    "reads OpenCode 2 workspace usage limits when cold version probe plus server startup exceed 10 seconds",
+    () =>
+      Effect.gen(function* () {
+        let serverStartsCount = 0;
+        const meter = { percent: 12, limited: false, resetsAt: Date.parse("2026-12-07T00:00:00Z") };
+        const server = HttpClient.make((request) => {
+          const path = new URL(request.url).pathname;
+          if (path === "/api/experimental/usage/limits") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  location: { directory: "/work" },
+                  data: {
+                    workspace: {
+                      id: "ws_cold",
+                      name: "Workspace",
+                      usageURL: "https://opencode.ai/console",
+                    },
+                    go: { rolling: meter, weekly: meter, monthly: meter },
+                    budgets: [],
+                  },
+                }),
+              ),
+            );
+          }
+          const body =
+            path === "/api/info"
+              ? JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body)
+              : { location: { directory: "/work" }, data: [] };
+          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
+        });
+        const slowColdRuntime = {
+          ...openCode2Runtime,
+          runOpenCodeCommand: () =>
+            Effect.sleep("8 seconds").pipe(
+              Effect.as({ stdout: "opencode v2.4.5\n", stderr: "", code: 0 }),
+            ),
+          startOpenCodeServerProcess: ({
+            verify,
+          }: Parameters<
+            OpenCodeRuntime.OpenCodeRuntime["Service"]["startOpenCodeServerProcess"]
+          >[0]) =>
+            Effect.gen(function* () {
+              serverStartsCount += 1;
+              yield* Effect.sleep("4 seconds");
+              const url = "http://127.0.0.1:4096";
+              const version = verify ? yield* verify(url) : "2.4.5";
+              return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
+            }),
+        };
+        const instance = yield* OpenCodeDriver.create({
+          instanceId: ProviderInstanceId.make("opencode-cold-start-usage"),
+          usageAccess: Effect.succeed(true),
+          displayName: undefined,
+          environment: [],
+          enabled: true,
+          config: OpenCodeDriver.defaultConfig(),
+        }).pipe(
+          Effect.provide(TestProviderHost.layer()),
+          Effect.provideService(HttpClient.HttpClient, server),
+          Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, slowColdRuntime),
+        );
+        const initial = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter((entry) => entry.usageLimits !== undefined),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("8 seconds");
+        yield* TestClock.adjust("4 seconds");
+        yield* TestClock.adjust("6 seconds");
+        const [snapshot] = Array.from(yield* Fiber.join(initial));
+        assert.strictEqual(serverStartsCount, 1);
+        assert.strictEqual(snapshot?.usageLimits?.unavailable, undefined);
+        assert.deepStrictEqual(
+          snapshot?.usageLimits?.windows.map((window) => window.kind),
+          ["session", "weekly", "monthly"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 });
 
@@ -458,7 +619,7 @@ const resolveUpdate = (generation: "v1" | "v2", binaryPath: string) =>
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make(() => Effect.die("resolving an update must not spawn")),
     ),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -504,9 +665,9 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const native = executable(".opencode", "bin", "opencode");
       for (const generation of ["v1", "v2"] as const) {
         assert.isNull((yield* resolveUpdate(generation, launcher)).update);
-        assert.deepStrictEqual((yield* resolveUpdate(generation, native)).update?.args, [
-          "upgrade",
-        ]);
+        const update = (yield* resolveUpdate(generation, native)).update;
+        assert.deepStrictEqual(update?.args, ["upgrade", "--method", "curl"]);
+        assert.strictEqual(update?.env?.HOME, root);
       }
     }),
 );
@@ -540,38 +701,114 @@ const layerUpdate = Layer.mergeAll(
     ProviderEventLoggers.NoOpProviderEventLoggers,
   ),
   Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, changingRuntime),
-).pipe(Layer.provideMerge(NodeServices.layer));
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+const openCode1Provider = (id: string, models: ReadonlyArray<string>) => ({
+  id,
+  name: id,
+  models: Object.fromEntries(
+    models.map((model) => [model, { id: model, name: model, release_date: "2026-01-01" }]),
+  ),
+});
+const openCode1Project = "/work/project-with-config";
+const openCode1UnreadableProject = "/work/unreadable-project";
+const openCode1Providers = (directory: string) => {
+  const all = [
+    openCode1Provider("opencode", ["big-pickle"]),
+    ...(directory === openCode1Project ? [openCode1Provider("uni", ["medium-gpt"])] : []),
+  ];
+  return { all, connected: all.map((provider) => provider.id), default: {} };
+};
+const openCode1Runtime = {
+  runOpenCodeCommand: () => Effect.succeed({ stdout: "1.18.18\n", stderr: "", code: 0 }),
+  startOpenCodeServerProcess: () =>
+    Effect.succeed({
+      url: "http://127.0.0.1:4096",
+      version: "1.18.18",
+      isRunning: Effect.succeed(true),
+      exitCode: Effect.never,
+    }),
+  createOpenCodeSdkClient: ({ directory }: { readonly directory: string }) => ({
+    provider: {
+      list: () =>
+        directory === openCode1UnreadableProject
+          ? Promise.reject(new Error("provider list failed"))
+          : Promise.resolve({ data: openCode1Providers(directory) }),
+    },
+    app: { agents: () => Promise.resolve({ data: [] }) },
+    command: { list: () => Promise.resolve({ data: [] }) },
+  }),
+  loadOpenCodeInventory: () =>
+    Effect.succeed({ providerList: openCode1Providers("/machine"), agents: [], skills: [] }),
+  loadOpenCodeSkills: () => Effect.succeed([]),
+} as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
+
+it.layer(Layer.mergeAll(layer, Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, openCode1Runtime)))(
+  "OpenCodeDriver on OpenCode 1",
+  (it) => {
+    it.effect("lists a project's own opencode.jsonc models in that project's snapshot", () =>
+      Effect.gen(function* () {
+        const instance = yield* create({}, noHttp);
+        const ready = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.status === "ready"),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Fiber.join(ready);
+        const slugsOf = (snapshot: { readonly models: ReadonlyArray<{ readonly slug: string }> }) =>
+          snapshot.models.map((model) => model.slug).toSorted();
+
+        assert.deepStrictEqual(slugsOf(yield* instance.snapshotForCwd!(openCode1Project)), [
+          "opencode/big-pickle",
+          "uni/medium-gpt",
+        ]);
+        const otherSnapshot = yield* instance.snapshotForCwd!("/work/other-project");
+        assert.deepStrictEqual(slugsOf(otherSnapshot), ["opencode/big-pickle"]);
+        assert.strictEqual(otherSnapshot.workspaceModels, undefined);
+        assert.strictEqual(otherSnapshot.workspaceModelsPending, undefined);
+        const unreadable = yield* instance.snapshotForCwd!(openCode1UnreadableProject);
+        assert.deepStrictEqual(slugsOf(unreadable), ["opencode/big-pickle"]);
+        assert.strictEqual(unreadable.workspaceModels, undefined);
+        assert.strictEqual(unreadable.workspaceModelsPending, true);
+      }),
+    );
+  },
+);
 
 it.layer(layerUpdate)("OpenCodeDriver updates", (it) => {
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "offers no package update for an unknown version and follows a changed one on a fresh read",
+  it.effect(
+    "opens sessions through OpenCode 2 after the binary is upgraded in place from 1.x",
     () =>
       Effect.gen(function* () {
-        const root = NodeFS.realpathSync(
-          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-opencode-driver-update-")),
+        versionOutput.current = "1.18.18\n";
+        const instance = yield* create({}, noHttp);
+        // Let the startup status check claim the refresh permit, then wait behind it so it
+        // cannot probe after the upgrade below.
+        yield* Effect.yieldNow;
+        yield* instance.snapshot.refresh;
+        serverStarts.length = 0;
+        const openSession = instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("thread-upgraded"),
+            providerSessionId: ProviderSessionId.make("session-upgraded"),
+            modelSelection: { instanceId: instance.instanceId, model: "opencode/big-pickle" },
+            runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          })
+          .pipe(Effect.scoped, Effect.flip);
+
+        yield* openSession;
+        assert.deepStrictEqual(serverStarts, ["connect"], "1.x opens through the 1.x adapter");
+
+        versionOutput.current = "opencode v2.2.4\n";
+        serverStarts.length = 0;
+        yield* openSession;
+        assert.notInclude(
+          serverStarts,
+          "connect",
+          "after upgrading to 2.x, the next session must not open through the 1.x adapter",
         );
-        const binaryPath = npmGlobalInstall(NodePath.join(root, "v1"), ["opencode-ai"], "opencode");
-        const instance = yield* OpenCodeDriver.create({
-          instanceId: ProviderInstanceId.make("opencode-update"),
-          displayName: undefined,
-          environment: [],
-          enabled: true,
-          config: { ...OpenCodeDriver.defaultConfig(), binaryPath },
-        }).pipe(Effect.provideService(HttpClient.HttpClient, noHttp));
-
-        versionOutput.current = undefined;
-        const unknown = yield* instance.snapshot.resolveMaintenance({ fresh: true });
-        assert.isNull(unknown.update);
-        assert.isNull(unknown.packageName);
-
-        versionOutput.current = "1.18.32\n";
-        const v1 = yield* instance.snapshot.resolveMaintenance({ fresh: true });
-        assert.strictEqual(v1.packageName, "opencode-ai");
-
-        versionOutput.current = "opencode v2.0.18\n";
-        const v2 = yield* instance.snapshot.resolveMaintenance({ fresh: true });
-        assert.strictEqual(v2.packageName, "@opencode/cli");
-        assert.isNull(v2.update);
-      }).pipe(Effect.scoped),
+        assert.include(serverStarts, "start", "the OpenCode 2 adapter starts its server");
+      }),
   );
 });

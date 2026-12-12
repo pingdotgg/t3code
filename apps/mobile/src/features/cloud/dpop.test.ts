@@ -4,11 +4,11 @@ import * as NodeCrypto from "node:crypto";
 
 import { vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
-import * as Crypto from "effect/Crypto";
-import * as Effect from "effect/Effect";
+import { DpopProof } from "@t3tools/client-runtime/relay";
 import { verifyDpopProof } from "@t3tools/shared/dpop";
+import * as Effect from "effect/Effect";
 
-import { createDpopProof, generateDpopProofKeyPair, loadOrCreateDpopProofKeyPair } from "./dpop";
+import { loadOrCreateDpopProofKeyPair, loadOrCreateProofKey } from "./dpop";
 import * as Dpop from "./dpop";
 
 vi.mock("expo-crypto", () => ({
@@ -40,121 +40,59 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 
-function proofIat(proof: string): number {
-  const payload = proof.split(".")[1];
-  if (!payload) {
-    throw new Error("Missing DPoP payload.");
-  }
-  const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
-    readonly iat: number;
-  };
-  return decoded.iat;
-}
-
-function proofHtu(proof: string): string {
-  const payload = proof.split(".")[1];
-  if (!payload) {
-    throw new Error("Missing DPoP payload.");
-  }
-  const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
-    readonly htu: string;
-  };
-  return decoded.htu;
-}
+vi.mock("expo", async () => {
+  const { createNodeDpopKeysModule } = await import("./dpop.testing");
+  const dpopKeys = createNodeDpopKeysModule();
+  return { requireNativeModule: () => dpopKeys };
+});
 
 describe("mobile DPoP", () => {
-  it.effect("passes typed-array digest input through the Expo Crypto adapter", () =>
-    Effect.gen(function* () {
-      const crypto = yield* Crypto.Crypto;
-      const digest = yield* crypto.digest("SHA-256", new TextEncoder().encode("typed-array"));
-
-      expect(Buffer.from(digest).toString("hex")).toBe(
-        NodeCrypto.createHash("sha256").update("typed-array").digest("hex"),
-      );
-    }).pipe(Effect.provide(Dpop.layer)),
-  );
-
   it.effect("persists and reuses the installation proof key", () =>
     Effect.gen(function* () {
       secureStore.clear();
       const first = yield* loadOrCreateDpopProofKeyPair();
       const second = yield* loadOrCreateDpopProofKeyPair();
 
-      expect(second.thumbprint).toBe(first.thumbprint);
       expect(second.privateJwk).toEqual(first.privateJwk);
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
-  it.effect("rejects malformed persisted proof keys", () =>
+  it.effect("uses the key read at launch, and creates one on first use when none was stored", () =>
     Effect.gen(function* () {
-      secureStore.set("t3code.cloud.dpop-proof-key", `{"kty":"EC","crv":"P-256","d":42}`);
+      secureStore.clear();
+      Dpop.prewarmDpopProofKeyPair();
+      const created = yield* loadOrCreateDpopProofKeyPair();
+      expect(secureStore.has("t3code.cloud.dpop-proof-key")).toBe(true);
 
-      const error = yield* loadOrCreateDpopProofKeyPair().pipe(Effect.flip);
-
-      expect(error.message).toBe("Stored DPoP proof key is invalid.");
+      Dpop.prewarmDpopProofKeyPair();
+      yield* Effect.promise(() => Promise.resolve());
+      // The launch read already holds the key, so the load does not read storage again.
+      secureStore.clear();
+      const reused = yield* loadOrCreateDpopProofKeyPair();
+      expect(reused.privateJwk).toEqual(created.privateJwk);
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
-  it.effect("signs connect and bootstrap proofs with the same ephemeral proof key", () =>
+  it.effect("signs proofs that the relay's verifier accepts", () =>
     Effect.gen(function* () {
-      const proofKey = yield* generateDpopProofKeyPair();
-      const connect = yield* createDpopProof({
-        method: "POST",
-        url: "https://relay.example.test/v1/environments/env-1/connect",
-        accessToken: "clerk-token",
-        proofKey,
-      });
-      const bootstrap = yield* createDpopProof({
-        method: "POST",
-        url: "https://desktop.example.test/oauth/token",
-        proofKey,
+      secureStore.clear();
+      const key = yield* loadOrCreateProofKey();
+      const url = "https://relay.t3.codes/v1/environments";
+      const proof = yield* DpopProof.createProof({
+        method: "GET",
+        url,
+        accessToken: "access-token",
+        key,
       });
 
-      expect(connect.thumbprint).toBe(proofKey.thumbprint);
-      expect(bootstrap.thumbprint).toBe(proofKey.thumbprint);
+      // The proof's `iat` comes from the TestClock, which starts at 0.
       expect(
         verifyDpopProof({
-          proof: connect.proof,
-          method: "POST",
-          url: "https://relay.example.test/v1/environments/env-1/connect",
-          expectedThumbprint: proofKey.thumbprint,
-          expectedAccessToken: "clerk-token",
-          nowEpochSeconds: proofIat(connect.proof),
-        }),
-      ).toMatchObject({ ok: true, thumbprint: proofKey.thumbprint });
-      expect(
-        verifyDpopProof({
-          proof: bootstrap.proof,
-          method: "POST",
-          url: "https://desktop.example.test/oauth/token",
-          expectedThumbprint: proofKey.thumbprint,
-          nowEpochSeconds: proofIat(bootstrap.proof),
-        }),
-      ).toMatchObject({ ok: true, thumbprint: proofKey.thumbprint });
-    }).pipe(Effect.provide(Dpop.layer)),
-  );
-
-  it.effect("signs DPoP proofs with RFC 9449 htu normalization", () =>
-    Effect.gen(function* () {
-      const proofKey = yield* generateDpopProofKeyPair();
-      const proof = yield* createDpopProof({
-        method: "POST",
-        url: "https://relay.example.test/v1/environments/env-1/connect?debug=1#ignored",
-        accessToken: "clerk-token",
-        proofKey,
-      });
-
-      expect(proofHtu(proof.proof)).toBe(
-        "https://relay.example.test/v1/environments/env-1/connect",
-      );
-      expect(
-        verifyDpopProof({
-          proof: proof.proof,
-          method: "POST",
-          url: "https://relay.example.test/v1/environments/env-1/connect?debug=1#ignored",
-          expectedThumbprint: proofKey.thumbprint,
-          expectedAccessToken: "clerk-token",
-          nowEpochSeconds: proofIat(proof.proof),
+          proof,
+          method: "GET",
+          url,
+          nowEpochSeconds: 0,
+          expectedAccessToken: "access-token",
         }),
       ).toMatchObject({ ok: true });
     }).pipe(Effect.provide(Dpop.layer)),

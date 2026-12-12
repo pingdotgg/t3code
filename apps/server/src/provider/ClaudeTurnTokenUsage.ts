@@ -77,6 +77,35 @@ export function claudeModelLedger(modelUsage: unknown): ClaudeModelLedger | unde
   return ledger;
 }
 
+/** The window each model in the SDK's `modelUsage` is measured against, as Claude Code resolved it. */
+export function claudeReportedContextWindows(modelUsage: unknown): ReadonlyMap<string, number> {
+  const windows = new Map<string, number>();
+  if (typeof modelUsage !== "object" || modelUsage === null) return windows;
+  for (const [model, entry] of Object.entries(modelUsage as Record<string, unknown>)) {
+    const window = finiteNonNegativeInteger(
+      (entry as Record<string, unknown> | null)?.contextWindow,
+    );
+    if (window !== undefined && window > 0) windows.set(model, window);
+  }
+  return windows;
+}
+
+const CLAUDE_1M_SUFFIX = /\[1m\]$/i;
+
+/**
+ * The window Claude Code reported for `apiModelId`. Claude Code drops the `[1m]` suffix from a
+ * Claude model id before sending it, so `anthropic/claude-opus-5-5[1m]` reports usage under
+ * `anthropic/claude-opus-5-5`, while other ids keep the suffix.
+ */
+export function claudeReportedContextWindow(
+  windows: ReadonlyMap<string, number>,
+  apiModelId: string,
+): number | undefined {
+  const exact = windows.get(apiModelId);
+  if (exact !== undefined || !CLAUDE_1M_SUFFIX.test(apiModelId)) return exact;
+  return windows.get(apiModelId.replace(CLAUDE_1M_SUFFIX, ""));
+}
+
 /** Ledger growth since `previous`. Unknown without a baseline or when a counter goes backwards. */
 export function claudeLedgerDelta(
   previous: ClaudeModelLedger | undefined,

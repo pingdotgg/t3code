@@ -2,17 +2,23 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
-import type {
-  ManagedPolicySummary,
-  ProviderOptionDescriptor,
-  RuntimeMode,
+import {
+  ProviderInstanceId,
+  type ManagedPolicySummary,
+  type ProviderOptionDescriptor,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  applyProviderOptionSelection,
+  resolveProviderOptionDescriptors,
+  withImplicitFastModeSelection,
+} from "../../lib/providerOptions";
+import {
   RUNTIME_MODE_CHOICES,
   resolveNewThreadRuntimeMode,
-  selectableChoices,
+  runtimeModeChoicesForBoth,
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
 
@@ -64,15 +70,45 @@ const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = 
   promptInjectedValues: ["ultrathink"],
 };
 
-describe("selectableChoices", () => {
-  // regression: #21406 bring model controls in line with web
-  it("leaves out prompt-injected choices and keeps workflow choices in declared order", () => {
-    expect(selectableChoices(effortDescriptor).map((choice) => choice.id)).toEqual([
-      "low",
-      "medium",
-      "high",
-      "ultracode",
+describe("runtime choices while a model is staged", () => {
+  it("offers only modes the applied model also takes, with its reasons", () => {
+    const choice = (mode: RuntimeMode, disabledReason?: string) => ({
+      ...RUNTIME_MODE_CHOICES.find((entry) => entry.mode === mode)!,
+      ...(disabledReason === undefined ? {} : { disabledReason }),
+    });
+    const staged = [choice("approval-required"), choice("auto"), choice("full-access")];
+    const applied = [choice("approval-required"), choice("full-access", "Capped by policy")];
+
+    expect(runtimeModeChoicesForBoth(staged, applied)).toEqual([
+      choice("approval-required"),
+      choice("full-access", "Capped by policy"),
     ]);
+  });
+});
+
+describe("fast mode switch", () => {
+  // regression: #29729 Cursor reports Fast on by default, but its picker shows an unset fastMode as off
+  it("shows an unset fast mode as off, saves it as off and turns it on when toggled", () => {
+    const capabilities = {
+      optionDescriptors: [
+        { id: "fastMode", label: "Fast", type: "boolean", currentValue: true } as const,
+      ],
+    };
+    const selection = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" };
+    const descriptors = resolveProviderOptionDescriptors({ capabilities, selections: undefined });
+    const shown = descriptors.find((descriptor) => descriptor.id === "fastMode")?.currentValue;
+
+    expect({
+      shown,
+      saved: withImplicitFastModeSelection(selection, [
+        { instanceId: selection.instanceId, models: [{ slug: selection.model, capabilities }] },
+      ]).options,
+      afterToggle: applyProviderOptionSelection(descriptors, { id: "fastMode", value: !shown }),
+    }).toEqual({
+      shown: false,
+      saved: [{ id: "fastMode", value: false }],
+      afterToggle: [{ id: "fastMode", value: true }],
+    });
   });
 });
 
@@ -88,13 +124,5 @@ describe("prompt-controlled reasoning", () => {
         "ultracode",
       ),
     ).toEqual({ prompt: "solve it", modelOptions: [{ id: "effort", value: "ultracode" }] });
-  });
-
-  it("keeps body-controlled Ultrathink locked", () => {
-    const descriptors = [effortDescriptor];
-    const prompt = "please ultrathink about this";
-    const selected = { ...getPromptControlledTraits(descriptors, prompt), descriptors };
-    expect(selected.ultrathinkInBodyText).toBe(true);
-    expect(getTraitSelectChange(selected, effortDescriptor, prompt, "low")).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 import { PinIcon, PinOffIcon } from "lucide-react";
 import type { KeyboardEvent } from "react";
 
@@ -30,13 +31,19 @@ export function ProjectPinButton(props: {
   readonly pinned: boolean;
   readonly onToggle: () => void;
   readonly shortcutLabel?: string | null;
+  /** For lists that track their own active row instead of the primitive's highlight. */
+  readonly active?: boolean;
 }) {
-  const action = `${props.pinned ? "Unpin" : "Pin"} ${props.name}`;
+  const gt = useGT();
+  const action = props.pinned ? gt`Unpin ${{ name: props.name }}` : gt`Pin ${{ name: props.name }}`;
   return (
     <span
       className={cn(
         "group/pin ml-auto flex",
-        !props.pinned && "opacity-0 in-data-highlighted:opacity-100 pointer-coarse:opacity-100",
+        !(props.pinned || props.active) && "opacity-0 pointer-coarse:opacity-100",
+        !props.pinned && props.active === undefined && "in-data-highlighted:opacity-100",
+        // Hovering the row the primitive already highlights doesn't move the list's active row.
+        props.active === false && "in-[[data-highlighted]:hover]:opacity-100",
       )}
     >
       <Button
@@ -44,9 +51,14 @@ export function ProjectPinButton(props: {
         variant="ghost-muted"
         tabIndex={-1}
         aria-hidden="true"
-        title={props.shortcutLabel ? `${action} (${props.shortcutLabel})` : action}
+        title={
+          props.shortcutLabel ? gt`${{ action }} (${{ shortcut: props.shortcutLabel }})` : action
+        }
         onPointerDown={(event) => event.stopPropagation()}
+        onPointerUp={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.preventDefault()}
+        // Base UI select items commit on mouseup once the popup has been open briefly.
+        onMouseUp={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

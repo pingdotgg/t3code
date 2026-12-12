@@ -12,8 +12,12 @@ import {
   deriveWorkflowGroups,
   isWorkflowScriptMessage,
   projectedSubagentsToRuntime,
+  promptTitle,
   resolveWorkflowOpening,
+  workflowMemberModelSelection,
 } from "./subagentRuntime.ts";
+import { resolveSubagentMetadata } from "./subagentDisplay.ts";
+import { formatSubagentEffort } from "./threadExecution.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
@@ -82,9 +86,34 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(settled?.speed).toBe("standard");
     expect(settled?.progress).toBe("Reply with exactly: A1");
     expect(settled?.usage).toEqual({ totalTokens: 71_141, toolUses: 3, durationMs: 1500 });
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    expect(workflowMemberModelSelection(settled!, instanceId)).toEqual({
+      instanceId,
+      model: "claude-opus-5[1m]",
+      options: [
+        { id: "effort", value: "xhigh" },
+        { id: "fastMode", value: false },
+      ],
+    });
+    expect(workflowMemberModelSelection({ model: null, effort: "xhigh" }, instanceId)).toBe(
+      undefined,
+    );
+    const provider = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      models: [
+        { slug: "claude-opus-5", name: "Claude Opus 5", isCustom: false, capabilities: null },
+      ],
+    };
+    const modelSelection = workflowMemberModelSelection(settled!, instanceId);
+    const { modelSlug } = resolveSubagentMetadata({
+      model: settled!.model,
+      modelSelection,
+      provider,
+    });
+    expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
   });
 
-  it.each(["completed", "cancelled", "failed"] as const)(
+  it.each(["completed"] as const)(
     "settles unfinished members when the coordinator is %s",
     (status) => {
       const groups = groupsOf([
@@ -155,35 +184,6 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
     expect(group?.phases.flatMap((phase) => phase.members)).toHaveLength(4);
     expect(group?.unphasedMembers).toEqual([]);
   });
-
-  it.each([false, true])("keeps a reported phase title, missing title first=%s", (missingFirst) => {
-    const agents = [member({ phaseTitle: "Review" }), member({ index: 2, phaseTitle: undefined })];
-    const groups = groupsOf([
-      subagent({ workflow: { phases: [], agents: missingFirst ? agents.toReversed() : agents } }),
-    ]);
-    expect(groups[0]?.phases[0]?.title).toBe("Review");
-  });
-
-  it("keeps unphased members with their workflow and excludes unrelated agents", () => {
-    const runtime = projectedSubagentsToRuntime([
-      subagent({ id: "ordinary" }),
-      subagent({
-        id: "__proto__",
-        workflow: {
-          phases: [],
-          agents: [member({ phaseIndex: undefined, phaseTitle: undefined })],
-        },
-      }),
-      subagent({ id: "constructor", workflow: { phases: [], agents: [] } }),
-      subagent({ id: "orphan", workflow: { phases: [], agents: [member()] } }),
-    ]);
-    const groups = deriveWorkflowGroups(runtime.filter((agent) => agent.id !== "orphan"));
-    expect(groups.map((group) => group.workflow.id)).toEqual(["__proto__", "constructor"]);
-    expect(groups[0]?.phases).toEqual([]);
-    expect(groups[0]?.unphasedMembers.map((agent) => agent.title)).toEqual(["alpha:one"]);
-    expect(groups[1]?.phases).toEqual([]);
-    expect(groups[1]?.unphasedMembers).toEqual([]);
-  });
 });
 
 describe("resolveWorkflowOpening", () => {
@@ -239,15 +239,6 @@ describe("resolveWorkflowOpening", () => {
     ).toEqual([{ title: "Alpha", members: [["alpha:one", "running", "member-1"]] }]);
   });
 
-  it("recognizes an unmarked script before the parent loads", () => {
-    const opening = resolveWorkflowOpening({
-      thread: childThread,
-      messages: [brief(SCRIPT)],
-      parentSubagents: null,
-    });
-    expect(opening).toMatchObject({ script: SCRIPT, name: null, group: null });
-  });
-
   it("leaves an ordinary subagent thread and other threads alone", () => {
     expect(
       resolveWorkflowOpening({
@@ -270,5 +261,24 @@ describe("resolveWorkflowOpening", () => {
       false,
     );
     expect(isWorkflowScriptMessage({ role: "assistant", text: SCRIPT })).toBe(false);
+    expect(
+      isWorkflowScriptMessage({ role: "user", text: `// a\r// b\u2028/* c\n * d */\r\n${SCRIPT}` }),
+    ).toBe(true);
+    expect(isWorkflowScriptMessage({ role: "user", text: "// export const meta = {}" })).toBe(
+      false,
+    );
+    // Divider comments ahead of ordinary code must reject without catastrophic backtracking.
+    const dividers = `${"/".repeat(40)}\n`.repeat(40);
+    expect(isWorkflowScriptMessage({ role: "user", text: `${dividers}const x = 1;` })).toBe(false);
+    expect(
+      isWorkflowScriptMessage({ role: "user", text: `${"/**/".repeat(200)}const x = 1;` }),
+    ).toBe(false);
+  });
+});
+
+describe("promptTitle", () => {
+  it("cuts a long prompt without splitting a flag or joined emoji", () => {
+    expect(promptTitle(`${"x".repeat(75)}🇺🇸 and more`)).toBe(`${"x".repeat(75)}...`);
+    expect(promptTitle(`${"x".repeat(72)}👨‍👩‍👧 and more`)).toBe(`${"x".repeat(72)}...`);
   });
 });

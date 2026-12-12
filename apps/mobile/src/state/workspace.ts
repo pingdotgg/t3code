@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { createEnvironmentShellSummaryAtom } from "@t3tools/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
 
-import { environmentShell, environmentShellSummaryAtom } from "./shell";
-import { projectWorkspaceState } from "./workspaceModel";
+import { environmentShell } from "./shell";
+import { isEnvironmentShellPending, projectWorkspaceState } from "./workspaceModel";
 import { environmentCatalog } from "../connection/catalog";
 import { environmentPresentations } from "./presentation";
 import { createWorkspaceConnectionAtoms } from "./workspace-connection-atoms";
@@ -13,13 +14,19 @@ export const workspaceConnections = createWorkspaceConnectionAtoms({
   presentationAtom: environmentPresentations.presentationAtom,
 });
 
+const environmentShellSummaryAtom = createEnvironmentShellSummaryAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  shellStateValueAtom: environmentShell.stateValueAtom,
+  leftOutEnvironmentIdsAtom: workspaceConnections.leftOutEnvironmentIdsAtom,
+});
+
 // A disconnected environment's retries also leave its shell synchronizing.
 const hasSyncingConnectedEnvironmentAtom = Atom.make((get) =>
   get(workspaceConnections.environmentsAtom).some(
     (environment) =>
       environment.isEnabled &&
       environment.connectionState === "connected" &&
-      get(environmentShell.stateValueAtom(environment.environmentId)).status === "synchronizing",
+      isEnvironmentShellPending(get(environmentShell.stateValueAtom(environment.environmentId))),
   ),
 ).pipe(Atom.withLabel("mobile:has-syncing-connected-environment"));
 

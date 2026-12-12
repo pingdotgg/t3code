@@ -1,26 +1,31 @@
-import { canCreateProjectInEnvironment } from "@t3tools/client-runtime/operations/projects";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { newTaskFlowKey } from "../threads/new-task-flow-state";
+import { isDraftThreadRoute, type NewTaskDraftRouteParams } from "../threads/thread-route-state";
 
-export function resolveAddProjectEnvironment<
-  T extends {
-    readonly environmentId: EnvironmentId;
-    readonly connectionState: EnvironmentConnectionPhase;
-  },
->(environmentOptions: ReadonlyArray<T>, requestedEnvironmentId: EnvironmentId | null): T | null {
-  if (requestedEnvironmentId !== null) {
-    return (
-      environmentOptions.find(
-        (environment) =>
-          environment.environmentId === requestedEnvironmentId &&
-          canCreateProjectInEnvironment(environment.connectionState),
-      ) ?? null
-    );
-  }
+interface StackRoute {
+  readonly key: string;
+  readonly name: string;
+  readonly params?: object;
+}
 
-  return (
-    environmentOptions.find((environment) =>
-      canCreateProjectInEnvironment(environment.connectionState),
-    ) ?? null
-  );
+const firstParam = (value: string | string[] | undefined) =>
+  Array.isArray(value) ? value[0] : value;
+
+/**
+ * The draft whose project chooser opened Add project, so the added project is picked for it as
+ * choosing one in the chooser is. Null when Add project opened from anywhere else.
+ */
+export function chooserDraftKey(
+  routes: ReadonlyArray<StackRoute>,
+  readFlowDraftKey: (flowKey: string) => string | null,
+): string | null {
+  const chooserIndex = routes.findLastIndex((route) => !route.name.startsWith("AddProject"));
+  const chooser = routes[chooserIndex];
+  if (chooser?.name !== "NewTaskProject") return null;
+  const savedDraftId = firstParam((chooser.params as { draftId?: string | string[] })?.draftId);
+  if (savedDraftId !== undefined) return savedDraftId;
+  const draftRoute = routes[chooserIndex - 1];
+  if (draftRoute === undefined || !isDraftThreadRoute(draftRoute)) return null;
+  const flowKey = newTaskFlowKey(draftRoute);
+  const draft = (draftRoute.params as { draft: NewTaskDraftRouteParams }).draft;
+  return (flowKey && readFlowDraftKey(flowKey)) ?? firstParam(draft.draftId) ?? null;
 }
