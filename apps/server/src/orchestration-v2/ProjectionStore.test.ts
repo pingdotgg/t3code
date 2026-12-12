@@ -803,6 +803,12 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         turnItemNodeIds: [nodeId],
       })
       .pipe(Effect.withTracer(byId.tracer));
+    yield* store
+      .getThreadRecords(threadId, ["subagents"], {
+        subagentRunIds: [found.runs[0]!.id],
+        subagentStatuses: ["idle", "pending", "running", "waiting"],
+      })
+      .pipe(Effect.withTracer(byId.tracer));
     for (const [table, index] of [
       ...[
         "runs",
@@ -814,6 +820,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         "checkpoints",
       ].map((name) => [name, `sqlite_autoindex_orchestration_v2_projection_${name}_1`] as const),
       ["subagents", "orchestration_v2_projection_subagents_child_thread_idx"],
+      ["subagents", "orchestration_v2_projection_subagents_settled_idx (thread_id=? AND status=?)"],
       ["turn_items", "orchestration_v2_projection_turn_items_node_ordinal_idx"],
     ] as const) {
       const plans = yield* Effect.forEach(
@@ -5496,7 +5503,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         deleteOrdinals(2, 498);
         assert.isAtMost(fullSteps, liveSteps() * 1.1);
         // The rows themselves are read only from the newest page, not from all 502.
-        const rowStatements = liveStatements.filter(([query]) => query.includes("work_segments"));
+        const rowStatements = liveStatements.filter(([query]) =>
+          query.includes("retained AS MATERIALIZED"),
+        );
         assert.lengthOf(rowStatements, 1);
         const pageSteps = liveSteps(rowStatements);
         deleteOrdinals(499, 900);
@@ -5550,20 +5559,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           )
         WHERE thread_id = ${threadId} AND ordinal IN (800, 900)
       `;
-      const turnFoldStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
-      yield* projectionStore
-        .getThreadSnapshotWindow(threadId, {
-          rowLimit: sqlPageLimit,
-          userTurnLimit: 1,
-          deferWork: "turn",
-        })
-        .pipe(
-          Effect.provideService(Statement.CurrentTransformer, (statement) => {
-            turnFoldStatements.push(statement.compile());
-            return Effect.succeed(statement);
-          }),
-        );
-      {
+      // The first run has a late item at 999. A short run like this must not pull the
+      // whole history back in when there are too few prompts to bound the read.
+      yield* moveFirstItemToRun("run:bounded-sql-history:999");
+      for (const [userTurnLimit, discardThrough] of [
+        [1, 799],
+        [10, 1_000 - THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT],
+      ] as const) {
+        const turnFoldStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        yield* projectionStore
+          .getThreadSnapshotWindow(threadId, {
+            rowLimit: sqlPageLimit,
+            userTurnLimit,
+            deferWork: "turn",
+          })
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              turnFoldStatements.push(statement.compile());
+              return Effect.succeed(statement);
+            }),
+          );
         const candidateQuery = turnFoldStatements.find(([query]) =>
           query.includes("candidate_runs AS"),
         );
@@ -5572,15 +5587,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         using copy = new NodeSqlite.DatabaseSync(turnFoldPath);
         yield* sql`VACUUM INTO ${turnFoldPath}`;
         const [query, params] = candidateQuery!;
-        // No ANALYZE: startup deletes sqlite_stat1, and only the stat-less plan walked every row.
-        const plan = copy
-          .prepare(`EXPLAIN QUERY PLAN ${query}`)
-          .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
-          .map((row) => String(row.detail));
-        assert.isTrue(
-          plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
-          plan.join("\n"),
-        );
+        if (userTurnLimit === 1) {
+          // No ANALYZE: startup deletes sqlite_stat1, and only the stat-less plan walked every row.
+          const plan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${query}`)
+            .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          assert.isTrue(
+            plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
+            plan.join("\n"),
+          );
+        }
         const candidateSteps = () => {
           const statement = copy.prepare(query);
           statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
@@ -5588,11 +5605,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         };
         const fullSteps = candidateSteps();
         assert.isAbove(fullSteps, 0);
-        copy.exec(
-          "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND 799",
-        );
+        copy
+          .prepare(
+            "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND ?",
+          )
+          .run(discardThrough);
         assert.isAtMost(fullSteps, candidateSteps() * 1.1);
       }
+      yield* moveFirstItemToRun(sharedRunId);
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
         SET type = 'command_execution',
