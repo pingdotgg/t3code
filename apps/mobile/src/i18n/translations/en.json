@@ -10165,6 +10165,7 @@
   "b8b564f4038a8c82": [["days"], "d ", ["hours"], "h"],
   "67079f04d57a89a6": [["label"], " · Expired"],
   "da662099688f1314": "Next reset credit expired. Refresh limits.",
+  "c75b29527b93d32c": "That reset credit expired. Refresh limits.",
   "f721d8b0131c9d36": [["label"], " · ", ["count"], " left · expires in ", ["expires"]],
   "14ee7ef93475b6cf": [["label"], " · ", ["count"], " left"],
   "f9caec72d5132aad": "Use",

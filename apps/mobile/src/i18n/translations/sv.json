@@ -10260,6 +10260,7 @@
   "b8b564f4038a8c82": [["days"], " d ", ["hours"], " h"],
   "67079f04d57a89a6": [["label"], " · Utgången"],
   "da662099688f1314": "Nästa återställningskredit har gått ut. Uppdatera gränserna.",
+  "c75b29527b93d32c": "Den återställningskrediten har gått ut. Uppdatera gränserna.",
   "f721d8b0131c9d36": [["label"], " · ", ["count"], " kvar · går ut om ", ["expires"]],
   "14ee7ef93475b6cf": [["label"], " · ", ["count"], " kvar"],
   "f9caec72d5132aad": "Använd",

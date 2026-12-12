@@ -20,7 +20,14 @@ import {
   usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  limitsNotice,
+  nextResetCreditExpiry,
+  resetCreditChoices,
+  resetCreditExpired,
+  resetCreditExpiredText,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -34,7 +41,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useNowMinuteMs } from "../../lib/clock";
+import { useDeadlinePassed, useNowMinuteMs } from "../../lib/clock";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
@@ -256,6 +263,24 @@ const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   alreadyRedeemed: msg("That credit was already redeemed."),
 };
 
+/**
+ * Choices priced at the later of `now` and a clock that advances exactly when a
+ * credit expires, so a minute tick or a report's frozen time never leaves an expired credit usable.
+ */
+function useResetCreditChoices(
+  ...args: Parameters<typeof resetCreditChoices>
+): ReturnType<typeof resetCreditChoices> {
+  const [credits, input, now, compact, resolve] = args;
+  const [seen, setSeen] = useState(() => Date.now());
+  const choices = resetCreditChoices(credits, input, Math.max(now, seen), compact, resolve);
+  const deadline = nextResetCreditExpiry(choices);
+  // Read the clock in the updater: the compiler would cache a bare Date.now() in render.
+  if (useDeadlinePassed(deadline) && deadline !== null) {
+    setSeen(() => Math.max(deadline, Date.now()));
+  }
+  return choices;
+}
+
 export function ResetCredits(props: {
   readonly environmentId: EnvironmentId;
   readonly input: ProviderConsumeResetCreditInput;
@@ -272,10 +297,16 @@ export function ResetCredits(props: {
   const [status, setStatus] = useState<string | null>(null);
   const gt = useGT();
   const m = useMessages();
+  const choices = useResetCreditChoices(credits, input, now, false, m);
   if (dense && credits.availableCount === 0 && status === null) return null;
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    // The alert stays open past expiry, so its choice can be stale by the time it is tapped.
+    if (resetCreditExpired(choice, Date.now())) {
+      setStatus(resetCreditExpiredText(resolveNow));
+      return;
+    }
     setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });
@@ -297,7 +328,7 @@ export function ResetCredits(props: {
 
   return (
     <View className="gap-1">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (

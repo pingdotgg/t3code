@@ -909,6 +909,8 @@ export interface ResetCreditChoice {
   readonly confirmDescription: string;
   readonly availableCount: number;
   readonly input: ProviderConsumeResetCreditInput;
+  /** Epoch ms after which this choice must not be redeemed; `null` when it never expires. */
+  readonly expiresAt: number | null;
 }
 
 export type ResetCountdown =

@@ -10378,6 +10378,7 @@
   "b8b564f4038a8c82": [["days"], " j ", ["hours"], " h"],
   "67079f04d57a89a6": [["label"], " · Expiré"],
   "da662099688f1314": "Le prochain crédit de réinitialisation a expiré. Actualisez les limites.",
+  "c75b29527b93d32c": "Ce crédit de réinitialisation a expiré. Actualisez les limites.",
   "f721d8b0131c9d36": [["label"], " · ", ["count"], " restants · expire dans ", ["expires"]],
   "14ee7ef93475b6cf": [["label"], " · ", ["count"], " restants"],
   "f9caec72d5132aad": "Utiliser",
