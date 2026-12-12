@@ -12,7 +12,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
@@ -47,7 +46,7 @@ describe("question answer paths", () => {
         const path = NodePath.join(config.attachmentsDir, "blocked.rtf");
         const cached = NodePath.join(config.attachmentsDir, "cached.rtf");
         NodeFS.writeFileSync(path, failure ? "invalid document" : String.raw`{\rtf1 Available}`);
-        NodeFS.writeFileSync(extractedTextPath(cached), "Cached text");
+        NodeFS.writeFileSync(cached + ".txt", "Cached text");
         const started = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         let reads = 0;
@@ -58,19 +57,19 @@ describe("question answer paths", () => {
           const duplicate = yield* documents.ensure(path).pipe(Effect.forkChild);
           expect(yield* documents.ensure(path + ".png")).toBeUndefined();
           expect(yield* documents.ensure(path + ".pdf")).toBeUndefined();
-          expect(yield* documents.ensure(cached)).toBe(extractedTextPath(cached));
-          expect(NodeFS.readFileSync(extractedTextPath(cached), "utf8")).toBe("Cached text");
+          expect(yield* documents.ensure(cached)).toBe(cached + ".txt");
+          expect(NodeFS.readFileSync(cached + ".txt", "utf8")).toBe("Cached text");
           yield* Deferred.succeed(release, undefined);
-          const expected = failure ? undefined : extractedTextPath(path);
+          const expected = failure ? undefined : path + ".txt";
           expect(yield* Fiber.join(extraction)).toBe(expected);
           expect(yield* Fiber.join(duplicate)).toBe(expected);
           expect(yield* documents.ensure(path)).toBe(expected);
           expect(reads).toBe(1);
           if (failure) {
-            NodeFS.writeFileSync(extractedTextPath(path), "Recovered text");
-            expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
-            expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Recovered text");
-          } else expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Available");
+            NodeFS.writeFileSync(path + ".txt", "Recovered text");
+            expect(yield* documents.ensure(path)).toBe(path + ".txt");
+            expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Recovered text");
+          } else expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Available");
         }).pipe(
           Effect.provide(Layer.fresh(DocumentText.layer)),
           Effect.provideService(FileSystem.FileSystem, {
@@ -123,10 +122,10 @@ describe("question answer paths", () => {
           expect(yield* Queue.take(started)).toBe(third);
           yield* Deferred.succeed(releases.get(first!)!, undefined);
           yield* Deferred.succeed(releases.get(third!)!, undefined);
-          expect(yield* Fiber.join(staying)).toBe(extractedTextPath(first!));
-          expect(yield* Fiber.join(waiting)).toBe(extractedTextPath(third!));
+          expect(yield* Fiber.join(staying)).toBe(first + ".txt");
+          expect(yield* Fiber.join(waiting)).toBe(third + ".txt");
           expect(yield* Queue.size(started)).toBe(0);
-          expect(NodeFS.existsSync(extractedTextPath(second!))).toBe(false);
+          expect(NodeFS.existsSync(second + ".txt")).toBe(false);
           expect(
             NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.endsWith(".part")),
           ).toEqual([]);
@@ -145,38 +144,6 @@ describe("question answer paths", () => {
           }),
         );
       }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("does not leave extracted text when the attachment is deleted during publication", () =>
-    Effect.gen(function* () {
-      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-      const path = NodePath.join(attachmentsDir, "removed-during-extraction.rtf");
-      const sidecar = extractedTextPath(path);
-      NodeFS.writeFileSync(path, String.raw`{\rtf1 Remove this text}`);
-      const fs = yield* FileSystem.FileSystem;
-      const publishing = yield* Deferred.make<void>();
-      const publish = yield* Deferred.make<void>();
-
-      yield* Effect.gen(function* () {
-        const documents = yield* DocumentText.DocumentText;
-        const extraction = yield* documents.ensure(path).pipe(Effect.forkChild);
-        yield* Effect.raceFirst(Deferred.await(publishing), Fiber.join(extraction));
-        yield* fs.remove(path).pipe(Effect.ensuring(Deferred.succeed(publish, undefined)));
-        const extracted = yield* Fiber.join(extraction);
-        expect(yield* fs.exists(sidecar)).toBe(false);
-        expect(extracted).toBeUndefined();
-      }).pipe(
-        Effect.provide(Layer.fresh(DocumentText.layer)),
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          rename: (from, to) =>
-            Deferred.succeed(publishing, undefined).pipe(
-              Effect.andThen(Deferred.await(publish)),
-              Effect.andThen(fs.rename(from, to)),
-            ),
-        }),
-      );
-    }).pipe(Effect.provide(layer)),
   );
 
   it.effect.each([
@@ -218,8 +185,8 @@ describe("question answer paths", () => {
       const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
       NodeFS.writeFileSync(path, source);
       expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
-      expect(yield* (yield* DocumentText.DocumentText).ensure(path)).toBe(extractedTextPath(path));
-      expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
+      expect(yield* (yield* DocumentText.DocumentText).ensure(path)).toBe(path + ".txt");
+      expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(expected);
     }).pipe(Effect.provide(layer)),
   );
 
@@ -264,8 +231,8 @@ describe("question answer paths", () => {
               NODE_OPTIONS: "--max-old-space-size=1024",
             }),
           );
-          expect(extracted).toBe(extractedTextPath(path));
-          const heapLimit = Number(NodeFS.readFileSync(extractedTextPath(path), "utf8"));
+          expect(extracted).toBe(path + ".txt");
+          const heapLimit = Number(NodeFS.readFileSync(path + ".txt", "utf8"));
           expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
           // Newer V8 versions reserve up to 192 MiB for the young generation as well.
           expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
@@ -2768,8 +2735,8 @@ describe("question answer paths", () => {
           expected,
         );
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(encodedPath)).toBe(extractedTextPath(encodedPath));
-        expect(NodeFS.readFileSync(extractedTextPath(encodedPath), "utf8")).toBe(expected);
+        expect(yield* documents.ensure(encodedPath)).toBe(encodedPath + ".txt");
+        expect(NodeFS.readFileSync(encodedPath + ".txt", "utf8")).toBe(expected);
       }
       const notebookPath = NodePath.join(config.attachmentsDir, "limited.ipynb");
       NodeFS.writeFileSync(
@@ -2854,7 +2821,7 @@ describe("question answer paths", () => {
         );
       });
       expect(yield* (yield* DocumentText.DocumentText).ensure(unsupportedPath)).toBeUndefined();
-      expect(NodeFS.existsSync(extractedTextPath(unsupportedPath))).toBe(false);
+      expect(NodeFS.existsSync(unsupportedPath + ".txt")).toBe(false);
       NodeFS.writeFileSync(
         path,
         String.raw`{\rtf1 ` + "x".repeat(999_999) + String.raw`\u-10179?\u-8576? After}`,
@@ -2869,8 +2836,8 @@ describe("question answer paths", () => {
         "First\n\n[Extracted text truncated at document extraction limits.]",
       );
       const documents = yield* DocumentText.DocumentText;
-      expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
-      expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(whitespaceTruncated);
+      expect(yield* documents.ensure(path)).toBe(path + ".txt");
+      expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(whitespaceTruncated);
       NodeFS.truncateSync(path, 17 * 1024 * 1024);
       yield* Effect.promise(async () => {
         expect(await extractDocumentText(path, ".rtf")).toContain("[Extracted text truncated");

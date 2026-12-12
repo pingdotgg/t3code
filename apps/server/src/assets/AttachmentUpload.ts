@@ -27,7 +27,7 @@ import {
   resolveAttachmentPathById,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
-import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
@@ -340,9 +340,6 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
   }
 
   const fileSystem = yield* FileSystem.FileSystem;
-  yield* Effect.forEach(
-    attachmentStoragePaths(attachmentPath),
-    (path) => fileSystem.remove(path, { force: true }).pipe(Effect.ignore),
-    { discard: true },
-  );
+  yield* fileSystem.remove(attachmentPath, { force: true }).pipe(Effect.orElseSucceed(() => {}));
+  yield* fileSystem.remove(`${attachmentPath}.txt`, { force: true }).pipe(Effect.ignore);
 });
