@@ -5244,7 +5244,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* reject(`The destination directory is unavailable: ${cwd}`);
       }
       workspaceChanged =
-        command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
+        command.projectId !== thread.projectId ||
+        command.worktreePath !== thread.worktreePath ||
+        command.directoryChanged === true;
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
