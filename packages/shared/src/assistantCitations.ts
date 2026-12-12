@@ -4,6 +4,7 @@ import {
   ASSISTANT_CITATION_MAX_ID_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   AssistantCitation,
+  type OrchestrationV2ProviderRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -287,4 +288,14 @@ export function findAssistantCitationText(
   }
 
   return match ?? (quoteCount === 1 ? onlyQuote : null);
+}
+
+// Claude 5.1+ shows a thinking block before a tool call as a reply. It is still reasoning,
+// which no provider lets users quote, and quoting it trips Claude's reasoning_extraction refusal.
+export function isQuotableAssistantMessage(
+  nativeItemRef: OrchestrationV2ProviderRef | null | undefined,
+) {
+  return !(
+    nativeItemRef?.driver === "claudeAgent" && /:thinking:\d+$/u.test(nativeItemRef.nativeId ?? "")
+  );
 }
