@@ -14,10 +14,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
-  AuthTerminalOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
   FILL_PREVIEW_VIEWPORT,
+  type EnvironmentId,
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
@@ -54,7 +54,7 @@ import {
 } from "~/previewStateStore";
 import {
   resolveDiscoveredServerUrl,
-  resolveExternalServerUrl,
+  resolveSystemBrowserUrl,
 } from "~/browser/browserTargetResolver";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
 import {
@@ -62,7 +62,7 @@ import {
   useEnvironmentHttpBaseUrl,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
-import { canForwardPorts, useForwardLocality } from "~/state/portForwards";
+import { confirmsSharedLoopback } from "~/state/portForwards";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -151,6 +151,14 @@ function previewProfileName(
 
 const localApi = typeof window === "undefined" ? null : ensureLocalApi();
 
+// A tab's localhost is its environment's; the system browser needs its own route there.
+function openInSystemBrowser(environmentId: EnvironmentId, url: string) {
+  if (!localApi) return;
+  void resolveSystemBrowserUrl(environmentId, url, confirmsSharedLoopback)
+    .then((externalUrl) => localApi.shell.openExternal(externalUrl))
+    .catch(() => undefined);
+}
+
 function ServerTabFileNotShown(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
@@ -170,7 +178,7 @@ function ServerTabFileNotShown(props: {
             )
           : null
       }
-      onOpen={() => void localApi?.shell.openExternal(props.url).catch(() => undefined)}
+      onOpen={() => openInSystemBrowser(props.threadRef.environmentId, props.url)}
     />
   );
 }
@@ -224,13 +232,7 @@ export function PreviewView({
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const open = useAtomCommand(previewEnvironment.open);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
-  const environment = useEnvironment(threadRef.environmentId);
-  const environmentLabel = environment?.label ?? null;
-  const probesLocality =
-    useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope) &&
-    environment?.connection.phase === "connected" &&
-    canForwardPorts(environment);
-  const locality = useForwardLocality(probesLocality ? threadRef.environmentId : null);
+  const environmentLabel = useEnvironment(threadRef.environmentId)?.label ?? null;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
   const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
@@ -483,12 +485,7 @@ export function PreviewView({
   };
 
   const handleOpenInBrowser = () => {
-    if (!localApi || !url) return;
-    // A desktop tab's localhost is the environment's; the system browser needs its own route there.
-    const externalUrl = isServerTab
-      ? url
-      : resolveExternalServerUrl(threadRef.environmentId, url, locality === "local");
-    void localApi.shell.openExternal(externalUrl).catch(() => undefined);
+    if (url) openInSystemBrowser(threadRef.environmentId, url);
   };
 
   const moveTarget = alternatePreviewRuntime(

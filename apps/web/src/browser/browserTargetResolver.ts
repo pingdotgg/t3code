@@ -124,17 +124,23 @@ const resolveLoopbackUrl = (
 export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, isElectron ? "tunnel" : "in-app");
 
+/** The URL for the system browser, which has no tunnel and needs an address it can reach itself. */
+export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
+  resolveLoopbackUrl(environmentId, rawUrl, "system-browser");
+
 /**
- * The URL for the system browser, which has no tunnel and needs an address it can reach itself.
- * A saved route can lead back to this computer, where the environment's loopback is already ours:
- * pass `sharesLoopback` once that is confirmed and the URL stays as it is.
+ * Where the system browser finds a tab's page. A saved route can lead back to this computer,
+ * whose loopback-only servers and hostname routers answer only under the tab's own URL, so the
+ * move to the environment's address waits for `sharesLoopback` to settle.
  */
-export const resolveExternalServerUrl = (
+export const resolveSystemBrowserUrl = async (
   environmentId: EnvironmentId,
-  rawUrl: string,
-  sharesLoopback = false,
-): string =>
-  sharesLoopback ? rawUrl : resolveLoopbackUrl(environmentId, rawUrl, "system-browser");
+  tabUrl: string,
+  sharesLoopback: (environmentId: EnvironmentId) => Promise<boolean>,
+): Promise<string> => {
+  const resolved = resolveExternalServerUrl(environmentId, tabUrl);
+  return resolved !== tabUrl && (await sharesLoopback(environmentId)) ? tabUrl : resolved;
+};
 
 /** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
 export const resolveReachableExternalServerUrl = (

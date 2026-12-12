@@ -41,10 +41,19 @@ describe("browser target resolver", () => {
 
   it("maps discovered loopback servers onto a remote environment host", async () => {
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
-    const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
+    const { resolveDiscoveredServerUrl, resolveSystemBrowserUrl } =
+      await import("./browserTargetResolver");
     expect(
       resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:3000/app"),
     ).toBe("http://192.168.1.25:3000/app");
+    // A streamed tab reports the environment's own URL; the web client has no probe to ask.
+    expect(
+      await resolveSystemBrowserUrl(
+        EnvironmentId.make("environment-1"),
+        "http://app.localhost:1355/app",
+        async () => false,
+      ),
+    ).toBe("http://192.168.1.25:1355/app");
   });
 
   it("keeps an explicit loopback host when the web client reaches the environment on loopback", async () => {
@@ -64,7 +73,7 @@ describe("browser target resolver", () => {
 
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
     // WSL NAT advertises a distro IP, but loopback-bound servers only answer on localhost.
-    const { resolveDiscoveredServerUrl, resolveExternalServerUrl } =
+    const { resolveDiscoveredServerUrl, resolveExternalServerUrl, resolveSystemBrowserUrl } =
       await import("./browserTargetResolver");
     env.isElectron = true;
     const environmentId = EnvironmentId.make("environment-1");
@@ -102,12 +111,22 @@ describe("browser target resolver", () => {
         httpBaseUrl: "http://100.100.20.30:3773",
         target: { _tag: "BearerConnectionTarget", connectionId: "saved:same-machine" },
       });
-      expect(resolveExternalServerUrl(environmentId, "http://app.localhost:1355/", true)).toBe(
+      // The click waits for the probe: a pending answer is not proof of another machine.
+      let settle = (_shares: boolean) => {};
+      const pending = resolveSystemBrowserUrl(
+        environmentId,
         "http://app.localhost:1355/",
+        () => new Promise<boolean>((resolve) => (settle = resolve)),
       );
-      expect(resolveExternalServerUrl(environmentId, "http://app.localhost:1355/")).toBe(
-        "http://100.100.20.30:1355/",
-      );
+      settle(true);
+      expect(await pending).toBe("http://app.localhost:1355/");
+      expect(
+        await resolveSystemBrowserUrl(
+          environmentId,
+          "http://app.localhost:1355/",
+          async () => false,
+        ),
+      ).toBe("http://100.100.20.30:1355/");
       readPreparedConnection.mockReturnValue({
         httpBaseUrl: "http://127.0.0.1:43123",
         target: { _tag: "SshConnectionTarget" },
