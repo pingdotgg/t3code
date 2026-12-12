@@ -150,9 +150,17 @@ export const AccentColorPicker = Html.component({
             )
             .style({ backgroundColor: normalized ?? undefined })
             .children(
-              normalized
-                ? h.span.class("sr-only").children(m(msg("Change accent color")))
-                : LucideIcon(h, Plus, { size: 16 }),
+              ...(normalized
+                ? [
+                    h.span.class("sr-only").children(m(msg("Change accent color"))),
+                    h.span
+                      .attr("aria-hidden", "true")
+                      .class(
+                        "absolute inset-1 hidden rounded-sm forced-color-adjust-none forced-colors:block",
+                      )
+                      .style({ backgroundColor: normalized }),
+                  ]
+                : [LucideIcon(h, Plus, { size: 16 })]),
             ),
           Popover.Content(h, popover, {
             padding: "none",
