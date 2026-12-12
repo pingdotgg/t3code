@@ -902,6 +902,20 @@ describe("MessagesTimeline messages", () => {
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
   });
 
+  it("lays a right-to-left side chat parent title out right to left", async () => {
+    setup();
+    const title = "مراجعة شاملة لتصميم واجهة المستخدم وتحسين تجربة القراءة من اليمين إلى اليسار";
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...baseProps()}
+        parentThreadLink={{ title, sideChat: true }}
+        timelineEntries={[message("Short side reply.", { role: "assistant" }, "side-0")]}
+      />,
+    );
+    expect(screen.text()).toContain("Context from");
+    await expect.element(page.getByText(title)).toHaveAttribute("dir", "rtl");
+  });
+
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
       '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
