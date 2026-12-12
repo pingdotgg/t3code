@@ -659,7 +659,8 @@ export function issueTrackerCredentialForm(
   credential: StandaloneIssueTrackerDescriptor["credential"],
   drafts: Readonly<Record<string, string>>,
 ) {
-  const alternate = credential.modes?.alternatives.find(({ key }) => key === drafts["mode"]);
+  const { modes } = credential;
+  const alternate = modes?.alternatives.find(({ key }) => key === drafts["mode"]);
   const form = alternate ?? credential;
   const fields = form.fields ?? [];
   const values = Object.fromEntries(fields.map(({ key }) => [key, drafts[key]?.trim() ?? ""]));
@@ -667,6 +668,8 @@ export function issueTrackerCredentialForm(
     label: form.label,
     helpUrl: form.helpUrl,
     mode: alternate?.key ?? "",
+    modeTitle: alternate?.title ?? modes?.defaultTitle,
+    options: modes ? [{ key: "", title: modes.defaultTitle }, ...modes.alternatives] : undefined,
     fields,
     missing: fields.find(({ key }) => !values[key]),
     values: alternate === undefined ? values : { ...values, mode: alternate.key },

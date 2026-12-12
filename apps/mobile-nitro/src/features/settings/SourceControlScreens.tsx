@@ -857,7 +857,6 @@ export function IssueTrackerScreen() {
     <SettingsPage>
       <Note>{issueTrackerSummary(tracker, bindings, m)}</Note>
       <IssueTrackerCredentialForm
-        title={tracker.credential.label}
         environmentId={environmentId}
         tracker={tracker}
         disabled={disabled}
@@ -888,7 +887,7 @@ export function IssueTrackerScreen() {
 
 /** The credential for one tracker, with what replaces, removes or creates it. */
 function IssueTrackerCredentialForm(props: {
-  readonly title: string;
+  readonly title?: string;
   readonly footer?: string;
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
@@ -936,25 +935,24 @@ function IssueTrackerCredentialForm(props: {
     const error = squashAtomCommandFailure(result);
     setFailure(issueTrackerConnectFailure(error) ?? mNow(msg("The request failed.")));
   };
-  const { helpUrl } = form;
-  const { modes } = tracker.credential;
+  const { helpUrl, options } = form;
   const locked = props.disabled || busy;
   const replacing = tracker.connected && !props.addAccount;
   return (
     <>
-      <GroupedSection title={props.title} {...(props.footer ? { footer: props.footer } : {})}>
-        {modes ? (
+      <GroupedSection
+        title={props.title ?? form.label}
+        {...(props.footer ? { footer: props.footer } : {})}
+      >
+        {options ? (
           <GroupedRow
             title={m(msg("Connection type"))}
-            detail={
-              modes.alternatives.find(({ key }) => key === form.mode)?.title ?? modes.defaultTitle
-            }
+            detail={form.modeTitle}
             chevron={!locked}
             {...(locked
               ? {}
               : {
                   onPress: () => {
-                    const options = [{ key: "", title: modes.defaultTitle }, ...modes.alternatives];
                     void chooseOption(
                       m(msg("Connection type")),
                       options.map(({ key, title }) => ({

@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-import { IssueTrackerKind, type ProjectId } from "@t3tools/contracts";
+import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
@@ -124,11 +124,12 @@ describe("IssueTrackerConnections", () => {
         mode: "data-center",
         server: "https://jira.example.test",
       });
+      const projectId = ProjectId.make("jira-project");
       yield* connections.bindProject({
-        projectId: "jira-project" as ProjectId,
+        projectId,
         binding: { tracker: JIRA, scope: "OPS" },
       });
-      expect((yield* connections.list).bindings["jira-project"]).toMatchObject({
+      expect((yield* connections.list).bindings[projectId]).toMatchObject({
         tracker: JIRA,
         scope: "OPS",
       });

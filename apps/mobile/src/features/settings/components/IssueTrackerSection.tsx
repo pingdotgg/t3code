@@ -189,23 +189,20 @@ export function IssueTrackerCredentialForm(props: {
     const error = squashAtomCommandFailure(result);
     setFailure(issueTrackerConnectFailure(error) ?? gt`The request failed.`);
   };
-  const { helpUrl } = form;
-  const { modes } = tracker.credential;
+  const { helpUrl, options } = form;
   const locked = props.disabled || busy;
   const replacing = tracker.connected && !props.addAccount;
   return (
     <View className="gap-3 p-4">
-      {modes ? (
+      {options ? (
         <Menu
           title={gt`Connection type`}
-          actions={[{ key: "", title: modes.defaultTitle }, ...modes.alternatives].map(
-            ({ key, title }) => ({
-              id: key,
-              title,
-              state: key === form.mode ? "on" : "off",
-              attributes: { disabled: locked },
-            }),
-          )}
+          actions={options.map(({ key, title }) => ({
+            id: key,
+            title,
+            state: key === form.mode ? "on" : "off",
+            attributes: { disabled: locked },
+          }))}
           onPressAction={({ nativeEvent }) => {
             setDraft("");
             setFailure(null);
@@ -216,9 +213,7 @@ export function IssueTrackerCredentialForm(props: {
             icon={undefined}
             label={gt`Connection type`}
             valuePosition="trailing"
-            value={
-              modes.alternatives.find(({ key }) => key === form.mode)?.title ?? modes.defaultTitle
-            }
+            value={form.modeTitle}
             disabled={locked}
           />
         </Menu>

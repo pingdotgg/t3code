@@ -40,6 +40,7 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 type TrackerIcon = ElementType<{ className?: string }>;
+type CredentialForm = ReturnType<typeof issueTrackerCredentialForm>;
 
 /** Web art per tracker kind; the server supplies everything else about a tracker. */
 const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
@@ -144,8 +145,7 @@ function TrackerRow({
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(tracker.fields ?? {});
   const form = issueTrackerCredentialForm(tracker.credential, drafts);
 
-  const submit = async (token: string | null, values = drafts, addAccount = false) => {
-    const submitted = issueTrackerCredentialForm(tracker.credential, values);
+  const submit = async (token: string | null, submitted = form, addAccount = false) => {
     if (token !== null && submitted.missing !== undefined) {
       setFailure({
         adding: addAccount,
@@ -228,10 +228,13 @@ function TrackerRow({
           <fieldset disabled={!canEdit || busy} className="contents">
             <div className="px-3 pb-4 pt-1 sm:px-4">
               <CredentialFieldRows
-                tracker={tracker}
+                form={form}
                 inputId={inputId}
                 values={drafts}
-                onChange={setDrafts}
+                onChange={(values) => {
+                  if (!failure?.adding) setFailure(null);
+                  setDrafts(values);
+                }}
               />
               <SettingsRow
                 title={<label htmlFor={inputId}>{form.label}</label>}
@@ -296,7 +299,10 @@ function TrackerRow({
                 <AddAccountRow
                   tracker={tracker}
                   failure={failure?.adding ? failure.text : null}
-                  onAdd={(token, values) => submit(token, values, true)}
+                  onEdit={() => {
+                    if (failure?.adding) setFailure(null);
+                  }}
+                  onAdd={(token, added) => submit(token, added, true)}
                 />
               ) : null}
             </div>
@@ -415,19 +421,18 @@ function ProjectBindings({
 
 /** What a tracker needs beside its secret, such as a Jira site and email. */
 function CredentialFieldRows({
-  tracker,
+  form,
   inputId,
   values,
   onChange,
 }: {
-  readonly tracker: IssueTrackerConnection;
+  readonly form: CredentialForm;
   readonly inputId: string;
   readonly values: Readonly<Record<string, string>>;
   readonly onChange: (values: Readonly<Record<string, string>>) => void;
 }) {
   const gt = useGT();
-  const { modes } = tracker.credential;
-  const form = issueTrackerCredentialForm(tracker.credential, values);
+  const { options } = form;
   const modeId = `${inputId}-mode`;
   const fieldRows = form.fields.map((field) => (
     <SettingsRow
@@ -448,8 +453,7 @@ function CredentialFieldRows({
       }
     />
   ));
-  if (modes === undefined) return fieldRows;
-  const options = [{ key: "", title: modes.defaultTitle }, ...modes.alternatives];
+  if (!options) return fieldRows;
   return (
     <>
       <SettingsRow
@@ -460,7 +464,7 @@ function CredentialFieldRows({
             onValueChange={(mode) => onChange({ ...values, mode: mode ?? "" })}
           >
             <SelectTrigger id={modeId} className="w-full @min-[32rem]/settings-row:w-56" size="sm">
-              <SelectValue>{options.find(({ key }) => key === form.mode)?.title}</SelectValue>
+              <SelectValue>{form.modeTitle}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
               {options.map(({ key, title }) => (
@@ -481,11 +485,13 @@ function CredentialFieldRows({
 function AddAccountRow({
   tracker,
   failure,
+  onEdit,
   onAdd,
 }: {
   readonly tracker: IssueTrackerConnection;
   readonly failure: string | null;
-  readonly onAdd: (token: string, values: Readonly<Record<string, string>>) => Promise<boolean>;
+  readonly onEdit: () => void;
+  readonly onAdd: (token: string, form: CredentialForm) => Promise<boolean>;
 }) {
   const gt = useGT();
   const [adding, setAdding] = useState(false);
@@ -509,10 +515,13 @@ function AddAccountRow({
   return (
     <>
       <CredentialFieldRows
-        tracker={tracker}
+        form={form}
         inputId={inputId}
         values={values}
-        onChange={setValues}
+        onChange={(next) => {
+          onEdit();
+          setValues(next);
+        }}
       />
       <SettingsRow
         title={<label htmlFor={inputId}>{form.label}</label>}
@@ -531,7 +540,7 @@ function AddAccountRow({
             value=""
             onCommit={(next) => {
               if (!next.trim()) return;
-              void onAdd(next.trim(), values).then((added) => {
+              void onAdd(next.trim(), form).then((added) => {
                 if (!added) return;
                 setAdding(false);
                 setValues({});

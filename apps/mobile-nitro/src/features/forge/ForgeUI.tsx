@@ -202,6 +202,7 @@ export function CommentComposer(props: {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const message = props.blocked ?? error;
   const canSend = draft.trim() !== "" && !sending && !props.blocked;
 
   const send = () => {
@@ -231,14 +232,14 @@ export function CommentComposer(props: {
         gap: 6,
       }}
     >
-      {error === null && !props.blocked ? null : (
+      {message === null ? null : (
         <Text
           fontSize={13}
           color={theme.danger}
           numberOfLines={0}
           layout={{ paddingLeft: 16, paddingRight: 16 }}
         >
-          {props.blocked ?? error}
+          {message}
         </Text>
       )}
       <LiquidGlassView
