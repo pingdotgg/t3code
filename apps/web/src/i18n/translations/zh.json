@@ -20460,6 +20460,25 @@
       }
     ]
   ],
+  "44f4b38d4af447bd": [
+    "在 ",
+    [
+      "machines",
+      "plural",
+      {
+        "other": [["machines"], " 台机器"]
+      }
+    ],
+    "上",
+    "更新 ",
+    [
+      "providers",
+      "plural",
+      {
+        "other": [["providers"], " 个提供方"]
+      }
+    ]
+  ],
   "e1d8d85e5aa14824": [
     "更新 ",
     [
