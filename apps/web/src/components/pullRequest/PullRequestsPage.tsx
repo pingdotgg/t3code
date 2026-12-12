@@ -1102,6 +1102,10 @@ export function PullRequestsPage() {
         sweptKeys = resolveSidebarSweepKeys(orderedKeys, originKey, key, canClose);
         setCloseSweepKeys(new Set(sweptKeys));
       };
+      const pointerOutsideList = (point: { x: number; y: number }) => {
+        const bounds = scrollRef.current?.getBoundingClientRect();
+        return bounds !== undefined && (point.x < bounds.left || point.x > bounds.right);
+      };
       // Only while a sweep runs: Escape ends it, ahead of any other scope that would also take it.
       const releaseEscape = registerCommands(
         {},
@@ -1125,6 +1129,15 @@ export function PullRequestsPage() {
             if (closeSensorRef.current === sensor) closeSensorRef.current = null;
             setCloseSweepKeys(new Set());
           },
+          // Leaving the list backs out of the press: show no sweep, and a release there closes nothing.
+          onMove: (point) => {
+            if (!pointerOutsideList(point)) return false;
+            targetKey = null;
+            sweptKeys = [];
+            setCloseSweepKeys(new Set());
+            return true;
+          },
+          onDrop: pointerOutsideList,
         },
         onPending: () => {},
         onStart: () => sweepTo(originKey),
