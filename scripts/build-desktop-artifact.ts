@@ -1403,13 +1403,15 @@ ${associatedDomains}
     <true/>
     <key>com.apple.security.automation.apple-events</key>
     <true/>
-    <!-- The hardened runtime denies camera and microphone to the app and every
-         child process, with no prompt, unless the app claims these. Terminals
-         and coding agents inherit the app's TCC identity, so without these a
-         command like ffmpeg or imagesnap gets silent access-denied. -->
+    <!-- The hardened runtime denies camera, microphone and contacts to the app
+         and every child process, with no prompt, unless the app claims these.
+         Terminals and coding agents inherit the app's TCC identity, so without
+         these a command like ffmpeg or imagesnap gets silent access-denied. -->
     <key>com.apple.security.device.camera</key>
     <true/>
     <key>com.apple.security.device.audio-input</key>
+    <true/>
+    <key>com.apple.security.personal-information.addressbook</key>
     <true/>
   </dict>
 </plist>
@@ -2931,6 +2933,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           "Commands you run in T3 Code may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
           "Commands you run in T3 Code may need to add events to your calendars.",
+        NSContactsUsageDescription: "Commands you run in T3 Code may need access to your contacts.",
         NSScreenCaptureUsageDescription:
           "T3 Code captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
