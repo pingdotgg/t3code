@@ -315,6 +315,57 @@ it.effect("reads a management key from its secret provider", () => {
   );
 });
 
+it.effect("automatic hub reads wait five minutes on the one-minute Performance profile", () => {
+  let reads = 0;
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.streamChanges.pipe(
+      Stream.filter((next) => next.length > 0),
+      Stream.runHead,
+    );
+    expect(reads).toBe(1);
+    yield* TestClock.adjust("4 minutes");
+    expect(reads).toBe(1);
+    yield* TestClock.adjust("1 minute");
+    expect(reads).toBe(2);
+    // A requested refresh still reads at once.
+    yield* sources.refresh;
+    expect(reads).toBe(3);
+  }).pipe(
+    Effect.provide([
+      ServerSettings.layerTest({
+        backgroundActivity: { schemaVersion: 1, profile: "performance", overrides: {} },
+        usageLimitSources: {
+          [UsageLimitSourceId.make("hub")]: {
+            kind: "cliproxy",
+            url: "https://hub.test",
+            managementKey: "management-secret",
+            enabled: true,
+          },
+        },
+      }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(true),
+      }),
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            if (new URL(request.url).pathname.endsWith("/auth-files")) reads += 1;
+            return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
+          }),
+        ),
+      ),
+      NodeCrypto.layer,
+    ]),
+  );
+});
+
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 const at = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + hours * 3_600_000));
 const spent = (id: string, hours: number): ServerProviderUsageWindow => ({

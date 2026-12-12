@@ -34,6 +34,8 @@ import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
+const AUTOMATIC_READ_INTERVAL = Duration.minutes(5);
+
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
   response: HttpClientResponse.HttpClientResponse,
@@ -340,9 +342,15 @@ export const make = Effect.gen(function* () {
     ),
     Effect.orElseSucceed(() => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
   );
+  // A hub read costs several management and upstream calls per account, so automatic reads keep
+  // the same floor as other usage reads; an open Usage view and settings edits still read at once.
   yield* Effect.forever(
     interval.pipe(
-      Effect.flatMap((wait) => Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds")),
+      Effect.flatMap((wait) =>
+        Effect.sleep(
+          Duration.isPositive(wait) ? Duration.max(wait, AUTOMATIC_READ_INTERVAL) : "60 seconds",
+        ),
+      ),
       Effect.andThen(interval),
       Effect.flatMap((current) =>
         Duration.isPositive(current)
