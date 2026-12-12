@@ -75,6 +75,7 @@ export interface ExecuteGitInput {
   readonly writesSharedConfig?: boolean;
   /** A push: the one command `RepositoryHooks` "approved-push" lets run the repository's hooks. */
   readonly pushes?: boolean;
+  readonly routine?: boolean;
 }
 
 export interface ExecuteGitResult {
