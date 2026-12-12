@@ -1,10 +1,20 @@
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts";
-import { isModelSelectionProviderEnabled } from "@t3tools/shared/serverSettings";
+import type {
+  EnvironmentId,
+  MathRenderingPreference,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t3tools/contracts";
+import {
+  isModelSelectionProviderEnabled,
+  isNewerMathRendering,
+} from "@t3tools/shared/serverSettings";
+import { Atom } from "effect/reactivity";
 import * as Struct from "effect/Struct";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
 const SHARED_SERVER_SETTING_KEYS = [
+  "mathRendering",
   "continueThreadsAfterServerUpdate",
   "sidebarAutoSettleAfterDays",
   "sidebarAutoSettleOnMerge",
@@ -17,6 +27,47 @@ const SHARED_SERVER_SETTING_KEYS = [
 ] as const satisfies ReadonlyArray<keyof ServerSettings & keyof ServerSettingsPatch>;
 
 const SHARED_KEY_SET = new Set<string>(SHARED_SERVER_SETTING_KEYS);
+
+type MathConfig = { readonly settings: Pick<ServerSettings, "mathRendering"> };
+
+export function createSharedMathRenderingAtom(
+  configs: Atom.Atom<ReadonlyMap<EnvironmentId, MathConfig>>,
+) {
+  return Atom.make((get) => {
+    let latest: MathRenderingPreference | undefined;
+    for (const config of get(configs).values()) {
+      const choice = config.settings.mathRendering;
+      if (choice && isNewerMathRendering(choice, latest)) latest = choice;
+    }
+    return latest;
+  }).pipe(Atom.withLabel("shared-math-rendering"));
+}
+
+interface LocalMathRendering {
+  readonly mathRenderingEnabled?: boolean;
+  readonly mathRenderingUpdatedAt?: number;
+}
+
+export function editMathRendering(local: LocalMathRendering, enabled: boolean, now: number) {
+  const updatedAt = Math.max(now, (local.mathRenderingUpdatedAt ?? 0) + 1);
+  return {
+    clientPatch: { mathRenderingEnabled: enabled, mathRenderingUpdatedAt: updatedAt },
+    serverPatch: { mathRendering: { enabled, updatedAt } },
+  };
+}
+
+export function incomingMathRenderingPatch(
+  local: LocalMathRendering,
+  remote: MathRenderingPreference | undefined,
+) {
+  if (!remote) return null;
+  const current = {
+    enabled: local.mathRenderingEnabled === true,
+    updatedAt: local.mathRenderingUpdatedAt ?? 0,
+  };
+  if (!isNewerMathRendering(remote, current)) return null;
+  return { mathRenderingEnabled: remote.enabled, mathRenderingUpdatedAt: remote.updatedAt };
+}
 
 export function splitSharedServerPatch(patch: ServerSettingsPatch): {
   sharedPatch: ServerSettingsPatch;

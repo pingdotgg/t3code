@@ -651,6 +651,7 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  mathRenderingUpdatedAt: Schema.optionalKey(Schema.Int),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -1451,7 +1452,15 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+const MathRenderingPreference = Schema.Struct({
+  enabled: Schema.Boolean,
+  updatedAt: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+export type MathRenderingPreference = typeof MathRenderingPreference.Type;
+
 export const ServerSettings = Schema.Struct({
+  // No shared choice yet: keep the device's existing preference until an explicit edit.
+  mathRendering: Schema.optionalKey(MathRenderingPreference),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2181,6 +2190,7 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  mathRendering: Schema.optionalKey(MathRenderingPreference),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
@@ -2568,5 +2578,6 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
+  mathRenderingUpdatedAt: Schema.optionalKey(Schema.Int),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

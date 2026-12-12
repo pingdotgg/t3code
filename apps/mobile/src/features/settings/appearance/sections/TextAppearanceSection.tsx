@@ -1,7 +1,20 @@
+import { editMathRendering } from "@t3tools/client-runtime/state/shared-settings";
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { Platform } from "react-native";
 
 import { Menu } from "../../../../components/ui/Menu";
+import { appAtomRegistry } from "../../../../state/atom-registry";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../../../state/preferences";
+import { useEnvironmentsWithScope } from "../../../../state/session";
+import { useAtomCommand } from "../../../../state/use-atom-command";
+import { useSettingsEnvironmentFilter } from "../../settings-environment-filter";
+import {
+  planMobileScopedSettingsPatch,
+  resolveMobileSettingsTargets,
+} from "../../settings-scoped-server";
+import { useSettingsWriter } from "../../useSettingsWriter";
 import type { MobileFontId, MobileMonoFontId } from "../../../../lib/fontFamilies";
 import {
   BASE_FONT_SIZE_STEP,
@@ -96,8 +109,22 @@ export function TextAppearanceSection() {
     monoFontId,
     setMonoFontId,
     mathRenderingEnabled,
-    setMathRenderingEnabled,
   } = useAppearancePreferences();
+  const { availableTargets } = useSettingsEnvironmentFilter();
+  const writable = useEnvironmentsWithScope(availableTargets, AuthSettingsWriteScope);
+  const writeSettings = useSettingsWriter();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const setMathRenderingEnabled = (enabled: boolean) => {
+    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    if (!AsyncResult.isSuccess(preferences)) return;
+    const { clientPatch, serverPatch } = editMathRendering(preferences.value, enabled, Date.now());
+    void savePreferences(clientPatch);
+    const targets = resolveMobileSettingsTargets(
+      availableTargets.filter((target) => writable.has(target.environmentId)),
+      null,
+    );
+    void writeSettings(targets, planMobileScopedSettingsPatch(targets, false, serverPatch));
+  };
 
   return (
     <SettingsSection title={gt({ context: "settings section for text size" })`Text`}>

@@ -8,6 +8,11 @@ import {
 } from "../../../lib/androidNavigationStyle";
 
 import { useAtomValue } from "@effect/atom-react";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  createSharedMathRenderingAtom,
+  incomingMathRenderingPatch,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { Atom, AsyncResult } from "effect/reactivity";
 
 import { ScopedTheme, ScopedVariables, Uniwind } from "uniwind";
@@ -28,6 +33,7 @@ import {
 } from "../../../lib/fontFamilies";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
+import { environmentServerConfigsAtom } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { Preferences } from "../../../persistence/mobile-preferences";
 import {
@@ -87,7 +93,6 @@ interface AppearancePreferencesContextValue {
   readonly setCodeFontSize: (value: number | null) => void;
   readonly setCodeWordBreak: (value: boolean) => void;
   readonly mathRenderingEnabled: boolean;
-  readonly setMathRenderingEnabled: (value: boolean) => void;
 }
 
 const AppearancePreferencesContext = createContext<AppearancePreferencesContextValue | null>(null);
@@ -195,11 +200,26 @@ function currentRuntimeState() {
  * fast-refresh disposer release the replaced module's AppState listeners.
  */
 export function installAppearanceRuntime(): () => void {
+  const sharedMath = createSharedMathRenderingAtom(environmentServerConfigsAtom);
+  const hydratedMath = Atom.make((get) =>
+    AsyncResult.isSuccess(get(mobilePreferencesAtom)) ? get(sharedMath) : undefined,
+  );
+  const unsubscribeMath = appAtomRegistry.subscribe(
+    hydratedMath,
+    (remote) => {
+      const local = storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom));
+      if (!local) return;
+      const patch = incomingMathRenderingPatch(local, remote);
+      if (patch) void runAtomCommand(appAtomRegistry, saveMobilePreferences, patch);
+    },
+    { immediate: true },
+  );
   const unsubscribeRuntime = appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, {
     immediate: true,
   });
   const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
   return () => {
+    unsubscribeMath();
     unsubscribeRuntime();
     releasePalettes();
   };
@@ -324,8 +344,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   };
 
   const mathRenderingEnabled = storedPreferences?.mathRenderingEnabled === true;
-  const setMathRenderingEnabled = (value: boolean) =>
-    updatePreferences({ mathRenderingEnabled: value });
 
   const value = useMemo(
     (): AppearancePreferencesContextValue => ({
@@ -356,7 +374,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setCodeFontSize,
       setCodeWordBreak,
       mathRenderingEnabled,
-      setMathRenderingEnabled,
     }),
     [
       appearance,
@@ -383,7 +400,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setCodeFontSize,
       setCodeWordBreak,
       mathRenderingEnabled,
-      setMathRenderingEnabled,
     ],
   );
 
