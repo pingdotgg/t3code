@@ -1,5 +1,6 @@
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
+  type OrchestrationProjectShell,
   type ProjectId,
   type ProjectTrackedFolder,
   type TaskFolder,
@@ -28,6 +29,24 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
+
+export class UntrackedRepositoryError extends Schema.TaggedError<UntrackedRepositoryError>()(
+  "UntrackedRepositoryError",
+  { cwd: Schema.String },
+) {
+  override get message() {
+    return "repositoryPath must name a Git repository this thread works in.";
+  }
+}
+
+export class MultipleRepositoriesError extends Schema.TaggedError<MultipleRepositoriesError>()(
+  "MultipleRepositoriesError",
+  { paths: Schema.Array(Schema.String) },
+) {
+  override get message() {
+    return `This project holds several Git repositories (${this.paths.join(", ")}). Pass repositoryPath to select one.`;
+  }
+}
 
 /** A tracked folder a thread works in, besides its own cwd. */
 export interface ThreadFolder {
@@ -59,6 +78,15 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    /** Pick a checkout the thread works in. A Git root stays bound to its own checkout. */
+    readonly repositoryForThread: (input: {
+      readonly project: OrchestrationProjectShell;
+      readonly worktreePath: string | null;
+      readonly repositoryPath: string | undefined;
+    }) => Effect.Effect<
+      string,
+      WorkspaceFoldersError | UntrackedRepositoryError | MultipleRepositoriesError
+    >;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -615,6 +643,31 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
+  const repositoryForThread: WorkspaceFolders["Service"]["repositoryForThread"] = Effect.fn(
+    "WorkspaceFolders.repositoryForThread",
+  )(function* ({ project, worktreePath, repositoryPath }) {
+    const own = worktreePath ?? project.workspaceRoot;
+    // A repository without a remote has no identity. Its nested repositories are still separate.
+    const repositories =
+      project.repositoryIdentity != null || (yield* exists(path.join(own, ".git")))
+        ? [own]
+        : (yield* forThread({ projectId: project.id, worktreePath })).folders.flatMap((folder) =>
+            folder.isGitRepository ? [folder.path] : [],
+          );
+    if (repositoryPath !== undefined) {
+      const requested = path.resolve(own, repositoryPath);
+      const selected = repositories.find((repo) => path.resolve(repo) === requested);
+      if (selected === undefined) return yield* new UntrackedRepositoryError({ cwd: own });
+      return selected;
+    }
+    if (repositories.length > 1) {
+      return yield* new MultipleRepositoriesError({
+        paths: repositories.map((repo) => path.relative(own, repo)),
+      });
+    }
+    return repositories[0] ?? own;
+  });
+
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
     "WorkspaceFolders.submodules",
   )(function* (input) {
@@ -674,7 +727,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return WorkspaceFolders.of({ forThread, submodules, list, scan });
+  return WorkspaceFolders.of({ forThread, repositoryForThread, submodules, list, scan });
 });
 
 export const layer = Layer.effect(WorkspaceFolders, make);

@@ -26,6 +26,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
@@ -37,11 +38,14 @@ import {
   type PullRequestTestThread,
   v2PullRequestThread,
 } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
+import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as TaskFolderStore from "../../../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -224,17 +228,33 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         Effect.die("pullRequests.detail is not mocked"),
       ...options.git,
     }),
-    Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-      forThread: () =>
-        Effect.succeed({
-          folders: (project?.trackedFolders ?? []).map((folder) => ({
-            name: folder.name,
-            path: folder.path,
-            isGitRepository: true,
-          })),
-          extraRoots: [],
-        }),
-    }),
+    WorkspaceFolders.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          Layer.mock(TaskFolderStore.TaskFolderStore)({}),
+          Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            get: () =>
+              project === null
+                ? Effect.succeedNone
+                : Effect.succeedSome({
+                    ...project,
+                    projectId: project.id,
+                    hasCustomTitle: false,
+                    defaultThreadEnvMode: null,
+                    autoPull: false,
+                    faviconPath: null,
+                    projectIcon: null,
+                    trackedFolders: project.trackedFolders ?? [],
+                    pinnedAt: null,
+                    archivedAt: null,
+                    deletedAt: null,
+                  }),
+          }),
+        ),
+      ),
+    ),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     NodeServices.layer,
     ServerSettings.layerTest({}, options.managedPolicy),
@@ -1086,81 +1106,69 @@ describe("source control tools", () => {
     }),
   );
 
+  const checkoutHarness = Effect.fn("checkoutHarness")(function* (...repositories: string[]) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-project-" });
+    for (const repository of repositories) {
+      yield* fs.makeDirectory(path.join(root, repository, ".git"), { recursive: true });
+    }
+    const opened: string[] = [];
+    const harness = yield* makeHarness({
+      project: { ...makeProject(null), workspaceRoot: root },
+      git: {
+        createPullRequest: ({ cwd, title }) =>
+          Effect.sync(() => {
+            opened.push(cwd);
+            return {
+              status: "created" as const,
+              url: "https://github.com/t3tools/t3code/pull/43",
+              number: 43,
+              baseBranch: "main",
+              headBranch: "release",
+              title,
+            };
+          }),
+      },
+    });
+    const open = (repositoryPath?: string) =>
+      harness.call("pull_request_create", {
+        title: "Release",
+        body: "Release changes.",
+        head: "release",
+        ...(repositoryPath === undefined ? {} : { repositoryPath }),
+      });
+    return { root, path, open, opened };
+  });
+
   it.effect("opens a PR from the one repository inside a project folder that is not one", () =>
     Effect.gen(function* () {
-      const opened: Array<string> = [];
-      const harness = yield* makeHarness({
-        project: {
-          ...makeProject(null),
-          trackedFolders: [{ path: "/workspace/project/site", name: "site", discovered: true }],
-        },
-        git: {
-          createPullRequest: (input) =>
-            Effect.sync(() => opened.push(input.cwd)).pipe(
-              Effect.as({
-                status: "created" as const,
-                url: "https://github.com/t3tools/t3code/pull/43",
-                number: 43,
-                baseBranch: "main",
-                headBranch: "tools",
-                title: input.title,
-              }),
-            ),
-        },
-      });
-      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
-      expect(opened).toEqual(["/workspace/project/site"]);
-    }),
+      const { root, path, open, opened } = yield* checkoutHarness("site");
+      yield* open();
+      yield* Effect.flip(open("other"));
+      expect(opened).toEqual([path.join(root, "site")]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("opens a PR from a project folder that is a repository without a remote", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-root-" });
-      yield* fs.makeDirectory(`${root}/.git`);
-      const opened: Array<string> = [];
-      const harness = yield* makeHarness({
-        project: {
-          ...makeProject(null),
-          workspaceRoot: root,
-          trackedFolders: [{ path: `${root}/site`, name: "site", discovered: true }],
-        },
-        git: {
-          createPullRequest: (input) =>
-            Effect.sync(() => opened.push(input.cwd)).pipe(
-              Effect.as({
-                status: "created" as const,
-                url: "https://github.com/t3tools/t3code/pull/43",
-                number: 43,
-                baseBranch: "main",
-                headBranch: "tools",
-                title: input.title,
-              }),
-            ),
-        },
-      });
-      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      const { root, open, opened } = yield* checkoutHarness(".", "site");
+      yield* open();
+      yield* Effect.flip(open("site"));
       expect(opened).toEqual([root]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("names the repositories when a project folder that is not one holds several", () =>
+  it.effect("selects a tracked Git repository before pushing from a multi-repo project", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        project: {
-          ...makeProject(null),
-          trackedFolders: [
-            { path: "/workspace/project/site", name: "site", discovered: true },
-            { path: "/workspace/project/api", name: "api", discovered: true },
-          ],
-        },
-        git: { createPullRequest: () => Effect.die("must not push") },
-      });
-      const error = yield* Effect.flip(
-        harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
-      );
-      expect(error.message).toContain("(site, api)");
-    }),
+      const { root, path, open, opened } = yield* checkoutHarness("site", "api");
+      const error = yield* Effect.flip(open());
+      expect(error.message).toContain("(api, site)");
+      expect(error.message).toContain("repositoryPath");
+      yield* Effect.flip(open("../other"));
+      yield* open("api");
+      expect(opened).toEqual([path.join(root, "api")]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   describe("pull_request_create and the repository's push hooks", () => {
