@@ -1019,38 +1019,52 @@ describe("DesktopBrowserHost", () => {
           }),
         }),
       );
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({
-            id: 2,
-            method: "Input.dispatchMouseEvent",
-            params: { type: "mousePressed", x: 1, y: 1 },
-            sessionId: "t3-preview-page",
+      const { webContents } = debuggee.tab;
+      // A page saves a blob without a request; a server's file comes from one.
+      const human = (url = "blob:export") => host.humanStartedDownload(webContents, url);
+      const agentSends = (id: number, method: string, type?: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { type }, sessionId: "t3-preview-page" }),
           }),
-        }),
-      );
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+        );
+      expect(human()).toBe(true);
+      yield* agentSends(2, "Input.dispatchMouseEvent", "mousePressed");
+      expect(human()).toBe(false);
 
-      // The agent's own press reaches the guest like a person's, and starts a request.
+      // The agent's own press reaches the guest like a person's; it starts an export and a poll.
       yield* settle;
       expect(debuggee.methods).toEqual(["DOM.getDocument", "Input.dispatchMouseEvent"]);
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
-      host.requestStarted(debuggee.tab.webContents, 7);
+      host.requestStarted(webContents, 7, "http://localhost/export");
+      host.requestStarted(webContents, 8, "http://localhost/poll");
       debuggee.release();
       yield* settle;
-      // A download that request becomes is the agent's, whatever the person presses meanwhile.
+      expect(human()).toBe(false);
+      // The export stays the agent's whatever the person presses while it loads.
+      clock.mockReturnValue(1_100);
       debuggee.press();
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
-      host.requestEnded(debuggee.tab.webContents, 7);
+      expect(human("http://localhost/export")).toBe(false);
+      clock.mockReturnValue(1_101);
+      host.requestEnded(webContents, 7);
+      expect(human()).toBe(false);
+
+      // The person's click sends its own request, though the agent's poll is still open.
+      clock.mockReturnValue(2_000);
       debuggee.press();
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
-      // With the agent's work done, the person's press makes the next download theirs at once.
-      clock.mockReturnValue(1_250);
+      expect(human()).toBe(true);
+      host.requestStarted(webContents, 9, "http://localhost/report");
+      // It stays theirs when the agent acts before the server answers.
+      yield* agentSends(3, "Runtime.evaluate");
+      expect(human("http://localhost/report")).toBe(true);
+      expect(human()).toBe(false);
+
+      // A press that starts nothing does not claim what the agent's command does later.
+      clock.mockReturnValue(2_500);
       debuggee.press();
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+      clock.mockReturnValue(3_000);
+      expect(human()).toBe(false);
       clock.mockRestore();
     }),
   );

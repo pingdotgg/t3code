@@ -33,8 +33,12 @@ const AGENT_INPUT_COMMAND =
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
-/** A page acts on what the agent started a moment after that ends, as when it saves a fetched export. */
-const AGENT_SETTLE_MS = 250;
+/**
+ * How soon a page acts on a press at the window, or on the reply to a request: it sends the
+ * request a click asked for, or saves the export it fetched. Later work is not that press's.
+ */
+const LOCAL_INPUT_REACH_MS = 250;
+const LOCAL_PRESS = new Set(["mouseDown", "mouseUp", "keyDown", "keyUp"]);
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 /** Page-level commands whose navigation a page can block with an unsaved-changes guard. */
@@ -152,12 +156,15 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
+  /** The last press or release at this window's guest that no agent command has followed. */
+  localInputAt: number;
+  /** Relayed input the guest has not answered; Electron reports its presses like a person's. */
+  injecting: number;
   /**
-   * The input commands and guest requests that began under `agentInputAt` and are unfinished.
-   * A download they lead to starts only once they finish, so a press meanwhile does not claim it.
+   * The guest's requests that a local press or the agent's lead sent, by Electron's id, until
+   * shortly after they end. A download is whose request it came from, whatever happens meanwhile.
    */
-  readonly agentWork: Set<unknown>;
-  agentWorkEndedAt: number;
+  readonly requests: Map<number, { url: string; readonly human: boolean; endedAt: number | null }>;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -201,8 +208,7 @@ interface AttachedTab {
     sessionId: string,
   ) => void;
   readonly onNewDocument: () => void;
-  readonly onMouse: (event: Electron.Event, mouse: Electron.MouseInputEvent) => void;
-  readonly onKey: (event: Electron.Event, input: Electron.Input) => void;
+  readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   /**
    * The server's last command that leaves the page. Electron answers a page's unsaved-changes
    * guard before the server can, so a `blocked` one keeps the server's dialog open and is sent
@@ -233,9 +239,9 @@ export class DesktopBrowserHost extends Context.Service<
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
-    readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
-    /** A request the guest sent, by the id Electron gives it until `requestEnded`. */
-    readonly requestStarted: (source: Electron.WebContents, id: number) => void;
+    readonly humanStartedDownload: (source: Electron.WebContents, url: string) => boolean;
+    /** A request the guest sent, or sent on after a redirect, by Electron's id for it. */
+    readonly requestStarted: (source: Electron.WebContents, id: number, url: string) => void;
     readonly requestEnded: (source: Electron.WebContents, id: number) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
@@ -710,10 +716,11 @@ export const make = Effect.gen(function* () {
             mayWaitOnFrame(tab.frameSessions, method, sessionId)
               ? holdFocus(tab, owner, sessionId, forward)
               : forward();
-          if (AGENT_INPUT_METHOD.test(method)) {
-            const work = {};
-            const done = () => endAgentWork(tab, work);
-            tab.agentWork.add(work);
+          if (method.startsWith("Input.")) {
+            const done = () => {
+              tab.injecting -= 1;
+            };
+            tab.injecting += 1;
             const reply = plain();
             reply.then(done, done);
             return reply;
@@ -808,20 +815,6 @@ export const make = Effect.gen(function* () {
     return relay;
   };
 
-  const endAgentWork = (tab: AttachedTab, work: unknown) => {
-    if (tab.agentWork.delete(work)) tab.agentWorkEndedAt = performance.now();
-  };
-
-  /**
-   * A press at this window's guest makes what the page does next the person's, not the agent's.
-   * Electron reports injected presses here too, always while the command that sent them is pending.
-   */
-  const localPress = (tab: AttachedTab) => {
-    if (tab.agentWork.size > 0) return;
-    if (performance.now() - tab.agentWorkEndedAt < AGENT_SETTLE_MS) return;
-    tab.agentInputAt = Number.NEGATIVE_INFINITY;
-  };
-
   // CDP supplies the path before this runs; otherwise Electron opens a Save dialog.
   const placeDownload = (
     source: Electron.WebContents,
@@ -871,8 +864,8 @@ export const make = Effect.gen(function* () {
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
-    tab.debuggee.webContents.off("before-mouse-event", tab.onMouse);
-    tab.debuggee.webContents.off("before-input-event", tab.onKey);
+    tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
+    tab.debuggee.webContents.off("before-input-event", tab.onLocalInput);
     // Input routed to a frame would wait for a detach event the tab no longer hears.
     const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
     tab.frameDetachListeners.clear();
@@ -898,8 +891,9 @@ export const make = Effect.gen(function* () {
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
-      agentWork: new Set(),
-      agentWorkEndedAt: Number.NEGATIVE_INFINITY,
+      localInputAt: Number.NEGATIVE_INFINITY,
+      injecting: 0,
+      requests: new Map(),
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -972,11 +966,10 @@ export const make = Effect.gen(function* () {
         dropFocusHolds(tab);
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
-      onMouse: (_event, mouse) => {
-        if (mouse.type === "mouseDown") localPress(tab);
-      },
-      onKey: (_event, input) => {
-        if (input.type === "keyDown") localPress(tab);
+      onLocalInput: (_event, input) => {
+        if (tab.injecting === 0 && LOCAL_PRESS.has(input.type)) {
+          tab.localInputAt = performance.now();
+        }
       },
       stopWaiting: null,
     };
@@ -985,8 +978,8 @@ export const make = Effect.gen(function* () {
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
-    debuggee.webContents.on("before-mouse-event", tab.onMouse);
-    debuggee.webContents.on("before-input-event", tab.onKey);
+    debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
+    debuggee.webContents.on("before-input-event", tab.onLocalInput);
     const announce = () => {
       emit({ type: "attached", ...key });
       const shown = shownTabs.get(id);
@@ -1081,23 +1074,49 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.value.size);
         return;
       }
-      if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
+      if (AGENT_INPUT_COMMAND.test(command.value.message)) {
+        tab.agentInputAt = performance.now();
+        tab.localInputAt = Number.NEGATIVE_INFINITY;
+      }
       relayFor(tab).receive(command.value.message);
     });
 
-  const humanStartedDownload = (source: Electron.WebContents) => {
+  const humanStartedDownload = (source: Electron.WebContents, url: string) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
+    if (tab === undefined) return false;
+    const now = performance.now();
+    const agentQuiet = now - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
+    // A page saves a blob it made after a press or after the reply to a request, whichever is latest.
+    let cause = { at: tab.localInputAt, human: true };
+    for (const request of tab.requests.values()) {
+      if (request.url === url) return request.human || agentQuiet;
+      if (request.endedAt !== null && request.endedAt > cause.at) {
+        cause = { at: request.endedAt, human: request.human };
+      }
+    }
+    return (cause.human && now - cause.at <= LOCAL_INPUT_REACH_MS) || agentQuiet;
   };
 
-  const requestStarted = (source: Electron.WebContents, id: number) => {
+  const requestStarted = (source: Electron.WebContents, id: number, url: string) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    if (tab && performance.now() - tab.agentInputAt <= AGENT_INPUT_WINDOW_MS) tab.agentWork.add(id);
+    if (!tab) return;
+    const now = performance.now();
+    for (const [ended, { endedAt }] of tab.requests) {
+      if (endedAt !== null && now - endedAt > LOCAL_INPUT_REACH_MS) tab.requests.delete(ended);
+    }
+    const request = tab.requests.get(id);
+    if (request) request.url = url;
+    else if (now - tab.localInputAt <= LOCAL_INPUT_REACH_MS) {
+      tab.requests.set(id, { url, human: true, endedAt: null });
+    } else if (now - tab.agentInputAt <= AGENT_INPUT_WINDOW_MS) {
+      tab.requests.set(id, { url, human: false, endedAt: null });
+    }
   };
 
   const requestEnded = (source: Electron.WebContents, id: number) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    if (tab) endAgentWork(tab, id);
+    const request = tab?.requests.get(id);
+    if (request) request.endedAt = performance.now();
   };
 
   const agentLedPage = (source: Electron.WebContents) => {

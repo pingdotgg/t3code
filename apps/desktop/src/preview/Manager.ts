@@ -4297,8 +4297,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
     // A download's request reaches no CDP domain, so the host hears of it here.
-    session.webRequest.onSendHeaders(({ id, webContents }) => {
-      if (webContents) browserHost.requestStarted(webContents, id);
+    session.webRequest.onSendHeaders(({ id, url, webContents }) => {
+      if (webContents) browserHost.requestStarted(webContents, id, url);
     });
     const requestEnded = ({
       id,
@@ -4312,7 +4312,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       browserHost.placeDownload(
         source,
         item,
-        browserHost.humanStartedDownload(source)
+        browserHost.humanStartedDownload(source, item.getURL())
           ? (savePath, fileName) =>
               copyToDownloads(savePath, fileName).pipe(
                 Effect.catch((error) =>
