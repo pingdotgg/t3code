@@ -37,6 +37,19 @@ export function ThreadListFilters(props: {
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
+      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Reset thread filters`}
+          className="h-8 w-8 items-center justify-center"
+          onPress={() => {
+            props.onEnvironmentChange(null);
+            props.onProjectChange(null);
+          }}
+        >
+          <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
+        </Pressable>
+      ) : null}
       <ListFilterMenu
         label={selectedEnvironment?.label ?? gt`All environments`}
         selectionIcon={selectedEnvironment?.icon}
@@ -94,19 +107,6 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Reset thread filters`}
-          className="h-8 w-8 items-center justify-center"
-          onPress={() => {
-            props.onEnvironmentChange(null);
-            props.onProjectChange(null);
-          }}
-        >
-          <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
-        </Pressable>
-      ) : null}
       {props.onToggleSelectionMode ? (
         <Chip
           label={gt({ context: "verb, enters multi-select mode for threads" })`Select`}
