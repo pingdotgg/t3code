@@ -6,7 +6,7 @@ import {
   type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -135,9 +135,9 @@ function section(options: SectionOptions = {}) {
 
 async function renderSetup(options: SectionOptions = {}) {
   const screen = await render(section(options));
-  const { container } = screen;
+  // The sign-in flow opens in a dialog, which mounts outside the rendered container.
   const button = (label: string) =>
-    [...container.querySelectorAll("button")].find(
+    [...document.querySelectorAll("button")].find(
       (element) => element.textContent === label || element.getAttribute("aria-label") === label,
     ) ?? null;
   return Object.assign(screen, {
@@ -148,9 +148,9 @@ async function renderSetup(options: SectionOptions = {}) {
       expect(target!.disabled, `${label} disabled`).toBe(false);
       await act(async () => target!.click());
     },
-    occurrences: (text: string) => (container.textContent ?? "").split(text).length - 1,
+    occurrences: (text: string) => (document.body.textContent ?? "").split(text).length - 1,
     callbackInput: () =>
-      container.querySelector<HTMLInputElement>(`[id="provider-callback-${instanceId}"]`)!,
+      document.querySelector<HTMLInputElement>(`[id="provider-callback-${instanceId}"]`)!,
   });
 }
 
@@ -187,6 +187,7 @@ describe("Antigravity setup", () => {
     resetSetup();
     const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";
     await using screen = await renderSetup();
+    await screen.click("Continue sign-in");
     await userEvent.fill(screen.callbackInput(), callbackUrl);
     await screen.click("Continue");
 
@@ -206,6 +207,9 @@ describe("Antigravity setup", () => {
         provider: { ...provider, status: "ready", auth: { status: "authenticated" } },
       }),
     );
-    expect(screen.occurrences("Signed in.")).toBe(1);
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText("Signed in.")).toBeVisible();
+    await screen.click("Done");
+    await expect.element(dialog).not.toBeInTheDocument();
   });
 });
