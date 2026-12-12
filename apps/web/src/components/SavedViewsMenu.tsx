@@ -183,7 +183,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
               ) : (
                 <BookmarkIcon aria-hidden />
               )}
-              <MenuItemLabel>{view.name}</MenuItemLabel>
+              <MenuItemLabel dir={textDirection(view.name)}>{view.name}</MenuItemLabel>
             </SharedTooltipTrigger>
           ))}
           {views.length > 0 ? <MenuSeparator /> : null}
