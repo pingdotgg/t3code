@@ -234,7 +234,7 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
 }
 
 const attempts = new Map<MessageId, number>();
-const inFlight = new Set<MessageId>();
+const inFlight = new Map<MessageId, "sending" | "retry-requested">();
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -326,7 +326,7 @@ const randomHex = (byteLength: number) =>
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
 async function deliver(chat: QueuedNewChat) {
-  inFlight.add(chat.messageId);
+  inFlight.set(chat.messageId, "sending");
   try {
     const delivered = appAtomRegistry
       .get(environmentThreadShells.threadShellsAtom)
@@ -401,7 +401,15 @@ async function deliver(chat: QueuedNewChat) {
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } finally {
+    // Retry can clear the refusal while we're saving it. Releasing the message won't wake drain.
+    const retry = inFlight.get(chat.messageId) === "retry-requested";
     inFlight.delete(chat.messageId);
+    if (retry) {
+      const next = appAtomRegistry
+        .get(launchingChatsAtom)
+        .find((entry) => entry.messageId === chat.messageId);
+      if (next) void deliver(next);
+    }
   }
 }
 
@@ -503,7 +511,12 @@ export async function enqueueNewChat(chat: QueuedNewChat): Promise<{ readonly qu
 /** Sends a refused chat again. */
 export function retryQueuedChat(messageId: MessageId): Promise<void> {
   attempts.delete(messageId);
-  return replaceChat(messageId, ({ failure: _failure, ...chat }) => chat);
+  return replaceChat(messageId, ({ failure, ...chat }) => {
+    if (failure !== undefined && inFlight.has(messageId)) {
+      inFlight.set(messageId, "retry-requested");
+    }
+    return chat;
+  });
 }
 
 /** Keeps an unsent chat from sending, e.g. while its delete is confirmed; returns the release. */
