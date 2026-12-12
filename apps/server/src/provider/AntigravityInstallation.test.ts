@@ -1212,6 +1212,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           source: "managed",
           version: previousVersion,
         });
+        yield* installation.remove();
       }),
   );
 

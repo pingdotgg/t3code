@@ -881,6 +881,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (Option.isNone(resolved)) continue;
       const realExecutablePath = resolved.value;
       if (yield* isInsideManagedDirectory(realExecutablePath)) continue;
+      // Snap apps link to the `snap` launcher, and strict confinement denies them the hidden
+      // ~/.t3 provider profile, so sessions fail with `installation_id: permission denied`.
+      if (platform === "linux" && path.basename(realExecutablePath) === "snap") continue;
       if (!isAntigravityCli(candidate, realExecutablePath)) continue;
       const probed = yield* probeExternalVersion(candidate, realExecutablePath, processEnvironment);
       if (probed === null) {
