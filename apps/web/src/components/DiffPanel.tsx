@@ -1535,7 +1535,7 @@ export default function DiffPanel({
               >
                 {threadFolderIsRepo ? (
                   <DropdownMenuRadioItem value={THREAD_FOLDER} closeOnClick>
-                    <span className="min-w-0 truncate" dir={textDirection(threadFolderName)}>
+                    <span className="block min-w-0 truncate" dir={textDirection(threadFolderName)}>
                       {threadFolderName}
                     </span>
                   </DropdownMenuRadioItem>
@@ -1546,7 +1546,7 @@ export default function DiffPanel({
                     value={repository.repositoryPath}
                     closeOnClick
                   >
-                    <span className="min-w-0 truncate" dir={textDirection(repository.name)}>
+                    <span className="block min-w-0 truncate" dir={textDirection(repository.name)}>
                       {repository.name}
                     </span>
                   </DropdownMenuRadioItem>
