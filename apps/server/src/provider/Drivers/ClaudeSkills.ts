@@ -122,27 +122,69 @@ function claudeManagedDirectory(
   return "/etc/claude-code";
 }
 
-function claudeManagedSettingsPaths(
-  path: Path.Path,
+const CLAUDE_MANAGED_CONTROL_KEYS = new Set([
+  "managedSourcesBehavior",
+  "wslInheritsWindowsSettings",
+]);
+
+const decodeRemoteManagedSettings = Schema.decodeUnknownOption(
+  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/**
+ * Claude's admin settings files, lowest precedence first. Most keys come only from `policyPaths`:
+ * the highest source present, unless that source sets `managedSourcesBehavior: "merge"`. A few
+ * keys, `env` among them, are read from every admin source regardless.
+ */
+const claudeManagedSettingsPaths = Effect.fn("claudeManagedSettingsPaths")(function* (
+  configDirPath: string,
   platform: NodeJS.Platform,
   environment: NodeJS.ProcessEnv,
-): ReadonlyArray<string> {
+): Effect.fn.Return<
+  { readonly adminPaths: ReadonlyArray<string>; readonly policyPaths: ReadonlySet<string> },
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const managedDirectory = claudeManagedDirectory(path, platform, environment);
   const programData =
     platform === "win32" ? windowsEnvironmentValue(environment, "ProgramData") : undefined;
-  return [
+  const filePaths = [
     ...(programData ? [path.join(programData, "ClaudeCode", "managed-settings.json")] : []),
     ...(managedDirectory ? [path.join(managedDirectory, "managed-settings.json")] : []),
   ];
-}
+  // Claude Code caches the organization's claude.ai-managed settings here.
+  const remotePath = path.join(configDirPath, "remote-settings.json");
+  const remote = yield* fileSystem.readFileString(remotePath).pipe(
+    // Control keys and null values don't make a source present, so file policy still applies.
+    Effect.map((contents) =>
+      Option.filter(decodeRemoteManagedSettings(contents), (settings) =>
+        Object.entries(settings).some(
+          ([key, value]) => !CLAUDE_MANAGED_CONTROL_KEYS.has(key) && value !== null,
+        ),
+      ),
+    ),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  const adminPaths = [...filePaths, remotePath];
+  if (Option.isNone(remote)) {
+    return { adminPaths, policyPaths: new Set(filePaths) };
+  }
+  return {
+    adminPaths,
+    policyPaths: new Set(
+      remote.value.managedSourcesBehavior === "merge" ? adminPaths : [remotePath],
+    ),
+  };
+});
 
 /** Claude Code settings files, lowest precedence first. */
 function claudeSettingsPaths(
   path: Path.Path,
   configDirPath: string,
   cwd: string | undefined,
-  platform: NodeJS.Platform,
-  environment: NodeJS.ProcessEnv,
+  managedPaths: Iterable<string>,
   repositoryRoot?: string,
 ): ReadonlyArray<string> {
   const root = repositoryRoot !== undefined && repositoryRoot !== cwd ? repositoryRoot : undefined;
@@ -155,7 +197,7 @@ function claudeSettingsPaths(
         ]
       : []),
     ...(root ? [path.join(root, ".claude", "settings.local.json")] : []),
-    ...claudeManagedSettingsPaths(path, platform, environment),
+    ...managedPaths,
   ];
 }
 
@@ -267,7 +309,11 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   const overridesByName = new Map<string, SkillOverride>();
   const enabledPlugins = new Map<string, boolean>();
   const managedPluginNames = new Set<string>();
-  const managedPaths = new Set(claudeManagedSettingsPaths(path, platform, environment));
+  const { adminPaths, policyPaths } = yield* claudeManagedSettingsPaths(
+    configDirPath,
+    platform,
+    environment,
+  );
   let syncedPluginsHidden = false;
   let syncedSkillsHidden = false;
   const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
@@ -278,8 +324,7 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
     path,
     configDirPath,
     cwd,
-    platform,
-    environment,
+    adminPaths,
     repositoryRoot,
   )) {
     const contents = yield* fileSystem
@@ -298,13 +343,20 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    for (const [name, value] of Object.entries(parsed?.skillOverrides ?? {})) {
+    const isAdmin = adminPaths.includes(settingsPath);
+    // Claude reads the sync switches from every admin source, everything else from the policy.
+    const appliesPolicy = !isAdmin || policyPaths.has(settingsPath);
+    for (const [name, value] of Object.entries(
+      appliesPolicy ? (parsed?.skillOverrides ?? {}) : {},
+    )) {
       overridesByName.set(name, parseSkillOverride(value));
     }
-    for (const [key, enabled] of Object.entries(parsed?.enabledPlugins ?? {})) {
+    for (const [key, enabled] of Object.entries(
+      appliesPolicy ? (parsed?.enabledPlugins ?? {}) : {},
+    )) {
       if (typeof enabled === "boolean") {
         enabledPlugins.set(key, enabled);
-        if (managedPaths.has(settingsPath) && key.includes("@")) {
+        if (isAdmin && key.includes("@")) {
           managedPluginNames.add(pluginNameKey(key.slice(0, key.indexOf("@"))));
         }
       } else {
@@ -789,13 +841,9 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
   const settingsEnv: typeof SettingsEnv.Type = {};
-  for (const settingsPath of claudeSettingsPaths(
-    path,
-    configDirPath,
-    undefined,
-    platform,
-    environment,
-  )) {
+  // Claude merges `env` per variable across every admin source, even under first-wins.
+  const { adminPaths } = yield* claudeManagedSettingsPaths(configDirPath, platform, environment);
+  for (const settingsPath of claudeSettingsPaths(path, configDirPath, undefined, adminPaths)) {
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));
