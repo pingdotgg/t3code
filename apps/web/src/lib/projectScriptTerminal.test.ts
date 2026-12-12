@@ -61,13 +61,32 @@ describe("findReusableProjectScriptTerminal", () => {
       runningTerminalIds: [],
       expected: "term-2",
     },
-  ])("$name", ({ panelTerminalIds, closingTerminalIds = [], expected, ...input }) => {
-    expect(
-      findReusableProjectScriptTerminal({
-        ...input,
-        panelTerminalIds: new Set(panelTerminalIds),
-        closingTerminalIds,
-      }),
-    ).toBe(expected);
-  });
+    {
+      name: "skips a terminal with unsubmitted text at its prompt",
+      drawerTerminalIds: ["term-1", "term-2"],
+      activeTerminalId: "term-1",
+      panelTerminalIds: [],
+      runningTerminalIds: [],
+      pendingInputTerminalIds: ["term-1"],
+      expected: "term-2",
+    },
+  ])(
+    "$name",
+    ({
+      panelTerminalIds,
+      closingTerminalIds = [],
+      pendingInputTerminalIds = [],
+      expected,
+      ...input
+    }) => {
+      expect(
+        findReusableProjectScriptTerminal({
+          ...input,
+          panelTerminalIds: new Set(panelTerminalIds),
+          closingTerminalIds,
+          pendingInputTerminalIds,
+        }),
+      ).toBe(expected);
+    },
+  );
 });

@@ -254,6 +254,9 @@ export const TerminalOpenInput = Schema.Struct({
   env: Schema.optional(TerminalEnvSchema),
   providerInstanceId: Schema.optional(ProviderInstanceId),
   stopOnSettle: Schema.optional(Schema.Boolean),
+  // Restart a live shell whose current directory is no longer `cwd`. Linux and macOS servers
+  // can read it; others leave the shell as it is.
+  restartIfMoved: Schema.optional(Schema.Boolean),
 });
 export type TerminalOpenInput = typeof TerminalOpenInput.Type;
 
@@ -389,6 +392,8 @@ export const TerminalSummary = Schema.Struct({
   exitCode: Schema.NullOr(Schema.Int),
   exitSignal: Schema.NullOr(Schema.Int),
   hasRunningSubprocess: Schema.Boolean,
+  // The shell's prompt may hold text someone typed but did not submit.
+  hasPendingInput: Schema.optional(Schema.Boolean),
   label: Schema.String.check(Schema.isMaxLength(128)),
   updatedAt: Schema.String,
 });

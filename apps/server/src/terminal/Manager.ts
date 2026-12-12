@@ -371,6 +371,7 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
+  hasPendingInput: boolean;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
@@ -595,6 +596,7 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
+    hasPendingInput: session.hasPendingInput,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -2027,6 +2029,8 @@ interface TerminalManagerOptions {
     TerminalSubprocessCheckError
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
+  /** The shell's canonical current directory, or null where the platform does not expose it. */
+  shellCwd?: (terminalPid: number) => Effect.Effect<string | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
@@ -2240,6 +2244,41 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             ...fallback,
             snapshotSucceeded: Result.isSuccess(fallback.snapshot),
           })),
+        );
+  const shellCwd =
+    options.shellCwd ??
+    ((terminalPid: number) =>
+      platform === "linux"
+        ? fileSystem.readLink(`/proc/${terminalPid}/cwd`).pipe(Effect.orElseSucceed(() => null))
+        : platform === "darwin"
+          ? processRunner
+              .run({
+                command: "lsof",
+                args: ["-a", "-w", "-p", String(terminalPid), "-d", "cwd", "-Fn"],
+                timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+                timeoutBehavior: "timedOutResult",
+              })
+              .pipe(
+                Effect.map((result) => {
+                  const line = result.stdout.split("\n").find((entry) => entry.startsWith("n"));
+                  return result.code === 0 && !result.timedOut && line ? line.slice(1) : null;
+                }),
+                Effect.orElseSucceed(() => null),
+              )
+          : Effect.succeed(null));
+  // Linux reports a deleted directory with a suffix, so it never matches the launch path.
+  const shellMoved = (session: TerminalSessionState) =>
+    session.pid === null || session.status !== "running"
+      ? Effect.succeed(false)
+      : shellCwd(session.pid).pipe(
+          Effect.flatMap((current) =>
+            current === null
+              ? Effect.succeed(false)
+              : fileSystem.realPath(session.cwd).pipe(
+                  Effect.map((launch) => current !== launch),
+                  Effect.orElseSucceed(() => false),
+                ),
+          ),
         );
   const foregroundProcessGroup =
     options.foregroundProcessGroup ??
@@ -3543,6 +3582,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             };
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
+              session.hasPendingInput = false;
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
@@ -3967,6 +4007,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
+        hasPendingInput: false,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
@@ -4013,6 +4054,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       input.worktreePath !== undefined ? (input.worktreePath ?? null) : liveSession.worktreePath;
     const launchContextChanged =
       liveSession.cwd !== input.cwd ||
+      (input.restartIfMoved === true && (yield* shellMoved(liveSession))) ||
       runtimeEnvChanged ||
       liveSession.worktreePath !== nextWorktreePath;
 
@@ -4576,8 +4618,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
     if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
-    // Every viewer's emulator answers the queries it was handed, and native mobile replies are
-    // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
+    // Every viewer's emulator answers the queries it was handed, so any write retires them; a
+    // viewer that missed them must not answer again.
     const delivered =
       viewerId === undefined
         ? undefined
@@ -4603,6 +4645,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         try: () => {
           session.inputCount += 1;
           process.write(PtyAdapter.ptyInput(data, binary));
+          // Renderers send DEC 1004 focus reports on their own; ConPTY turns that mode on.
+          const focusReport = data === "\x1b[I" || data === "\x1b[O";
+          // Keys sent while a program runs reach that program, not the shell's prompt.
+          const atPrompt = !input.reply && !focusReport && !session.hasRunningSubprocess;
+          // Enter submits the line; Ctrl+C and Ctrl+D discard it.
+          const hasPendingInput = atPrompt
+            ? !/[\r\n\x03\x04]$/.test(data)
+            : session.hasPendingInput;
+          if (hasPendingInput !== session.hasPendingInput) {
+            session.hasPendingInput = hasPendingInput;
+            enqueueMetadataChange({ type: "changed", threadId: input.threadId, terminalId });
+          }
         },
         catch: writeError,
       });

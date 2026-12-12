@@ -44,6 +44,8 @@ export declare class T3TerminalView extends View {
   dismissKeyboard(): void;
 
   setOnInput(listener?: (data: string) => void): void;
+  /** Answers the terminal sends to a shell query, such as a cursor position report. */
+  setOnReply(listener?: (data: string) => void): void;
   /** Clipboard text from a system paste (edit menu, ⌘V). */
   setOnPaste(listener?: (text: string) => void): void;
   /** The grid that fits the view, for the PTY's size. */

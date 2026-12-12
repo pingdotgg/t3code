@@ -110,6 +110,7 @@ function setup(revision: number | null) {
             }
             isRunning
             onInput={() => {}}
+            onReply={() => {}}
             onResize={() => {}}
             {...input}
           />,

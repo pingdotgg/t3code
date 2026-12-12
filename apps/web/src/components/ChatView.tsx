@@ -1263,6 +1263,9 @@ export default function ChatView(props: ChatViewProps) {
   const activeServerOrderedTerminalIds = activeThreadKnownSessions.map(
     (session) => session.target.terminalId,
   );
+  const pendingInputTerminalIds = activeThreadKnownSessions
+    .filter(({ state }) => state.summary?.hasPendingInput === true)
+    .map((session) => session.target.terminalId);
   const activeTerminalLabelsById = (() => {
     const labels = new Map<string, string>();
     for (const session of activeThreadKnownSessions) {
@@ -2305,6 +2308,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeRightPanelSurface,
     runningTerminalIds,
+    pendingInputTerminalIds,
     activeServerOrderedTerminalIds,
     activeTerminalLabelsById,
     panelTerminalIds,

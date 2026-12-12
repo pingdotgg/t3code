@@ -15,47 +15,49 @@ import { makeWithOptions } from "./Manager.ts";
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node)));
 
-const createManager = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const cwd = yield* fs.makeTempDirectoryScoped();
-  const exitListeners = new Map<number, (event: PtyExitEvent) => void>();
-  let nextPid = 9000;
-  const manager = yield* makeWithOptions({
-    logsDir: cwd,
-    maxRetainedInactiveSessions: 2,
-    processKillGraceMs: 0,
-    ptyAdapter: {
-      spawn: () =>
-        Effect.sync(() => {
-          const pid = nextPid++;
-          return {
-            pid,
-            write: () => {},
-            resize: () => {},
-            kill: () => exitListeners.get(pid)?.({ exitCode: 0, signal: null }),
-            onData: () => () => {},
-            onExit: (listener: (event: PtyExitEvent) => void) => {
-              exitListeners.set(pid, listener);
-              return () => exitListeners.delete(pid);
-            },
-          };
-        }),
-    },
-    foregroundProcessGroup: (pid) => Effect.succeed(pid),
-  }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
+const createManager = (overrides: Partial<Parameters<typeof makeWithOptions>[0]> = {}) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const exitListeners = new Map<number, (event: PtyExitEvent) => void>();
+    let nextPid = 9000;
+    const manager = yield* makeWithOptions({
+      logsDir: cwd,
+      maxRetainedInactiveSessions: 2,
+      processKillGraceMs: 0,
+      ptyAdapter: {
+        spawn: () =>
+          Effect.sync(() => {
+            const pid = nextPid++;
+            return {
+              pid,
+              write: () => {},
+              resize: () => {},
+              kill: () => exitListeners.get(pid)?.({ exitCode: 0, signal: null }),
+              onData: () => () => {},
+              onExit: (listener: (event: PtyExitEvent) => void) => {
+                exitListeners.set(pid, listener);
+                return () => exitListeners.delete(pid);
+              },
+            };
+          }),
+      },
+      foregroundProcessGroup: (pid) => Effect.succeed(pid),
+      ...overrides,
+    }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
 
-  const input = (threadId: string) => ({
-    cwd,
-    threadId: ThreadId.make(threadId),
-    terminalId: DEFAULT_TERMINAL_ID,
+    const input = (threadId: string) => ({
+      cwd,
+      threadId: ThreadId.make(threadId),
+      terminalId: DEFAULT_TERMINAL_ID,
+    });
+    return { manager, input, exitListeners, cwd };
   });
-  return { manager, input, exitListeners };
-});
 
 it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
   it.effect("recovers a stalled metadata feed with a snapshot and later changes", () =>
     Effect.gen(function* () {
-      const { manager, input } = yield* createManager;
+      const { manager, input } = yield* createManager();
       const initial = input("initial");
       const churn = input("churn");
       const marker = input("marker");
@@ -108,6 +110,61 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
       expect(snapshots).toBe(2);
       yield* Deferred.await(afterSnapshot);
       expect([...ids]).toEqual([marker.threadId, later.threadId]);
+    }),
+  );
+
+  it.effect("marks a prompt holding typed text until it is submitted or cancelled", () =>
+    Effect.gen(function* () {
+      const { manager, input } = yield* createManager();
+      const typed = input("typed");
+      const cancelled = input("cancelled");
+      const scripted = input("scripted");
+      yield* manager.open(typed);
+      yield* manager.open(cancelled);
+      yield* manager.open(scripted);
+      yield* manager.write({ ...typed, data: "c" });
+      yield* manager.write({ ...cancelled, data: "c" });
+      yield* manager.write({ ...cancelled, data: "\x03" });
+      yield* manager.write({ ...scripted, data: " pwd\r" });
+      yield* manager.write({ ...scripted, data: "\x1b[I" });
+
+      const summaries = yield* manager.listMetadata;
+      const hasPendingInput = (threadId: string) =>
+        summaries.find((summary) => summary.threadId === threadId)?.hasPendingInput;
+      expect(hasPendingInput(typed.threadId)).toBe(true);
+      expect(hasPendingInput(cancelled.threadId)).toBe(false);
+      expect(hasPendingInput(scripted.threadId)).toBe(false);
+    }),
+  );
+
+  it.effect("restarts a reused shell only when it has left its launch directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let shellCwd: string | null = null;
+      const { manager, input, cwd } = yield* createManager({
+        shellCwd: () => Effect.succeed(shellCwd),
+      });
+      const moved = input("moved");
+      const home = yield* fs.realPath(cwd);
+      const pid = Effect.map(
+        manager.listMetadata,
+        (summaries) => summaries.find((summary) => summary.threadId === moved.threadId)?.pid,
+      );
+      yield* manager.open(moved);
+      const first = yield* pid;
+
+      // A platform that cannot read the shell's cwd keeps the shell.
+      yield* manager.open({ ...moved, restartIfMoved: true });
+      expect(yield* pid).toBe(first);
+      shellCwd = `${home}/sub`;
+      yield* manager.open(moved);
+      expect(yield* pid).toBe(first);
+      yield* manager.open({ ...moved, restartIfMoved: true });
+      const restarted = yield* pid;
+      expect(restarted).not.toBe(first);
+      shellCwd = home;
+      yield* manager.open({ ...moved, restartIfMoved: true });
+      expect(yield* pid).toBe(restarted);
     }),
   );
 });

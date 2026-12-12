@@ -680,6 +680,19 @@ function ThreadTerminal(props: {
     return result._tag === "Success";
   };
 
+  const writeReply = (data: string) => {
+    if (
+      !isRunning ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope)
+    ) {
+      return;
+    }
+    void writeTerminal({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id, terminalId, data, reply: true },
+    });
+  };
+
   const pasteText = async (readText: () => Promise<string>) => {
     await pasteSession.paste({
       readText,
@@ -1019,6 +1032,7 @@ function ThreadTerminal(props: {
                       );
                   }}
                   onInput={handleInput}
+                  onReply={writeReply}
                   onPaste={(text) => handlePaste(async () => text)}
                   onResize={handleResize}
                   style={{ flex: 1 }}
