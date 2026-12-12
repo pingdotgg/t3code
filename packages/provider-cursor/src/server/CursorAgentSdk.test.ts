@@ -513,3 +513,32 @@ describe("CursorAgentSdkRunner", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 });
+
+describe("isCursorUsageLimitError", () => {
+  it("recognizes codeless Cursor usage-limit messages, usage-pricing codes, and wrapped causes", () => {
+    for (const limitError of [
+      new Error("Weekly usage limit reached. It resets in 3 days. Buy credits to keep going now."),
+      { message: "You've hit your monthly usage limit" },
+      { message: "Your spending limit has been reached." },
+      { message: "Rate limit exceeded. Please try again later." },
+      { message: "Too many requests" },
+      { message: "Enable usage-based pricing to continue.", code: "USAGE_PRICING_REQUIRED" },
+      {
+        message: "Enable usage-based pricing to continue.",
+        code: "USAGE_PRICING_REQUIRED_CHANGEABLE",
+      },
+      new Error("Run failed", {
+        cause: Object.assign(new Error("Quota"), { code: "PRO_USER_USAGE_LIMIT" }),
+      }),
+    ]) {
+      assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(limitError));
+    }
+
+    for (const nonLimitError of [
+      new Error("ENOENT: open /tmp/usage limit reached.txt"),
+      Object.assign(new Error("Usage limit reached."), { code: "internal" }),
+    ]) {
+      assert.isFalse(CursorAgentSdk.isCursorUsageLimitError(nonLimitError));
+    }
+  });
+});

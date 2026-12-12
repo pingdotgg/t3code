@@ -52,17 +52,49 @@ export function cursorSdkFailureMessage(error: CursorAgentSdkRunnerError): strin
 
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.
 const CURSOR_USAGE_LIMIT_CODE =
-  /^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$/i;
+  /^(?:resource_exhausted|rate_limited(?:_changeable)?|usage_pricing_required(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$/i;
+
+// Local SDK runs wrap ConnectError in an internal error whose code toRunError drops,
+// leaving only the backend message (for example "Weekly usage limit reached...").
+const CURSOR_USAGE_LIMIT_MESSAGE =
+  /^\s*(?:(?:your\s+)?(?:(?:daily|weekly|monthly|free|pro|plan|team|account|api|cursor|included|on-demand)\s+){0,2}(?:usage|spend(?:ing)?|rate|requests?)\s+limits?\s+(?:(?:has|have)\s+been\s+|was\s+|is\s+)?(?:reached|exceeded)|(?:you(?:'ve|\s+have)?\s+)?(?:hit|reached|exceeded)\s+(?:your|the)\s+(?:[\w-]+\s+){0,3}(?:usage|spend(?:ing)?|rate|requests?)\s+limits?|rate[\s-]limited|too many requests)\b/i;
+
+const GENERIC_CURSOR_USAGE_ERROR_CODES = new Set([
+  "",
+  "error",
+  "unknown",
+  "unspecified",
+  "custom",
+  "custom_message",
+]);
+
+function hasGenericOrNoErrorCode(code: unknown): boolean {
+  return (
+    code == null ||
+    (typeof code === "string" && GENERIC_CURSOR_USAGE_ERROR_CODES.has(code.toLowerCase()))
+  );
+}
 
 export function isCursorUsageLimitError(cause: unknown): boolean {
-  const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
-  if (typeof error !== "object" || error === null) return false;
-  const code = Reflect.get(error, "code");
-  return (
-    Reflect.get(error, "name") === "RateLimitError" ||
-    Reflect.get(error, "status") === 429 ||
-    (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code))
-  );
+  const seen = new Set<unknown>();
+  let current = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    const code = Reflect.get(current, "code");
+    const message = Reflect.get(current, "message");
+    if (
+      Reflect.get(current, "name") === "RateLimitError" ||
+      Reflect.get(current, "status") === 429 ||
+      (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code)) ||
+      (hasGenericOrNoErrorCode(code) &&
+        typeof message === "string" &&
+        CURSOR_USAGE_LIMIT_MESSAGE.test(message))
+    ) {
+      return true;
+    }
+    current = Reflect.get(current, "cause");
+  }
+  return false;
 }
 
 /**
