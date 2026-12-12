@@ -191,9 +191,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                 <SettingsRow
                   key={JSON.stringify([instanceId, name, definedBy, projectId])}
                   title={
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-                      <span className="max-w-[65%] shrink-0 truncate">{name}</span>
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+                        <span className="min-w-0 break-all">{name}</span>
+                      </span>
                       {projectId ? (
                         <span className="min-w-0 break-all text-xs text-muted-foreground">
                           {checkout?.label ?? projectId}
