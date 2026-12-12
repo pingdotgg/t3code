@@ -1,10 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   type AssistantCitation,
   type EnvironmentId,
   type MessageId,
+  type ReviewCommentContextRecord,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -14,10 +16,13 @@ import {
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useState } from "react";
-import { renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
+import { useMemo, useState } from "react";
+import { MaskedView, renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
 
+import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
+import { tokenizeCode, type HighlightedToken } from "../../lib/highlights.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -50,6 +55,7 @@ function contextAfter(suffix: string) {
 }
 
 type CitationSheetTarget =
+  | { readonly kind: "file"; readonly session: number; readonly record: ReviewCommentContextRecord }
   | {
       readonly kind: "view";
       readonly session: number;
@@ -132,9 +138,118 @@ export function openQuoteAssistantMessageSheet(input: {
   presentCitationSheet({ kind: "pick", session, ...input }, mNow(msg("Quote message")));
 }
 
+function FileQuoteLine({
+  text,
+  tokens,
+  color,
+}: {
+  readonly text: string;
+  readonly tokens: readonly HighlightedToken[] | undefined;
+  readonly color: string;
+}) {
+  const label = (
+    <Text font={monoFont} fontSize={12} color={color} numberOfLines={1} ellipsizeMode="tail">
+      {text}
+    </Text>
+  );
+  if (!tokens?.length || tokens.length > 64) return label;
+  // Nitro labels accept only strings. One label masks the token colors so native
+  // truncation still places a single ellipsis at the end of the whole line.
+  const colors = [];
+  let offset = 0;
+  for (const token of tokens) {
+    offset += token.content.length;
+    colors.push(
+      <Text
+        key={offset}
+        font={monoFont}
+        fontSize={12}
+        numberOfLines={1}
+        layout={{ flexShrink: 0 }}
+        style={{ background: token.color ?? color }}
+        color="#00000000"
+      >
+        {token.content}
+      </Text>,
+    );
+  }
+  return (
+    <MaskedView maskElement={label} layout={{ flexDirection: "row", overflow: "hidden" }}>
+      {colors}
+    </MaskedView>
+  );
+}
+
+export function FileQuoteCard({ record }: { readonly record: ReviewCommentContextRecord }) {
+  const theme = useTheme();
+  const { lines, code } = fileQuotePreview(record);
+  const language = resolveHighlightLanguage({ path: record.filePath });
+  const tokens = useMemo(
+    () => (code && language !== "text" ? tokenizeCode(code, language) : null),
+    [code, language],
+  );
+  return (
+    <Pressable
+      onPress={() =>
+        presentCitationSheet({ kind: "file", session: ++sessions, record }, record.label)
+      }
+      layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 6, paddingBottom: 6, gap: 2 }}
+      style={{ background: `${theme.userBubbleForeground}20`, cornerRadius: 8 }}
+    >
+      <Text fontSize={12} fontWeight="medium" color={theme.userBubbleForeground} numberOfLines={1}>
+        {record.label}
+      </Text>
+      <View layout={{ flexDirection: "row", gap: 12 }}>
+        <View layout={{ gap: 2 }} style={{ opacity: 0.55 }}>
+          {lines.map((line) => (
+            <Text
+              key={line.number}
+              font={monoFont}
+              fontSize={12}
+              color={theme.userBubbleForeground}
+              textAlign="end"
+            >
+              {String(line.number)}
+            </Text>
+          ))}
+        </View>
+        <View layout={{ gap: 2, flexShrink: 1 }}>
+          {lines.map((line, index) => (
+            <FileQuoteLine
+              key={line.number}
+              text={line.text}
+              color={theme.userBubbleForeground}
+              tokens={tokens?.highlightLine(index, theme.appearance)}
+            />
+          ))}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
 function CitationSheetHost() {
   const target = useAtomValue(sheetTargetAtom);
+  const theme = useTheme();
   if (target === null) return null;
+  if (target.kind === "file") {
+    return (
+      <ScrollPage
+        gap={12}
+        paddingTop={16}
+        paddingBottom={24}
+        paddingHorizontal={20}
+        background={theme.sheet}
+      >
+        <Text fontSize={13} color={theme.muted}>
+          {target.record.filePath}
+        </Text>
+        <Text font={monoFont} fontSize={13} lineHeight={19} color={theme.foreground}>
+          {target.record.diff}
+        </Text>
+      </ScrollPage>
+    );
+  }
   if (target.kind === "view") {
     return (
       <AssistantCitationSheetContent

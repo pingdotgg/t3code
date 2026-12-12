@@ -39,6 +39,7 @@ import * as PayloadSigner from "../auth/PayloadSigner.ts";
 import {
   attachmentFileExtension,
   createAttachmentId,
+  removeAttachmentFiles,
   resolveAttachmentPath,
   resolveAttachmentPathById,
   threadHtmlRenderAttachmentIds,
@@ -416,12 +417,7 @@ const make = Effect.gen(function* () {
         const path = resolveAttachmentPath({ attachmentsDir, attachment });
         return path === null
           ? Effect.void
-          : fileSystem
-              .remove(path, { force: true })
-              .pipe(
-                Effect.andThen(fileSystem.remove(`${path}.txt`, { force: true })),
-                Effect.ignore,
-              );
+          : removeAttachmentFiles(fileSystem, path).pipe(Effect.ignore);
       },
       { discard: true },
     );

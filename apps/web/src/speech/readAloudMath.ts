@@ -1,25 +1,18 @@
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { speakTex, type SpeakMath } from "@t3tools/shared/read-aloud";
-import baseRules from "speech-rule-engine/lib/mathmaps/base.json?url";
-import deRules from "speech-rule-engine/lib/mathmaps/de.json?url";
-import enRules from "speech-rule-engine/lib/mathmaps/en.json?url";
-import esRules from "speech-rule-engine/lib/mathmaps/es.json?url";
-import frRules from "speech-rule-engine/lib/mathmaps/fr.json?url";
-import koRules from "speech-rule-engine/lib/mathmaps/ko.json?url";
-import svRules from "speech-rule-engine/lib/mathmaps/sv.json?url";
 import { getClientSettings } from "../hooks/useSettings";
 import { getActiveLocale } from "../i18n/messages";
 
-// Speech Rule Engine's rules for the app's languages it covers; the rest hear English. Bundled so
-// the engine never fetches them from its CDN.
-const RULES: Record<string, string> = {
-  base: baseRules,
-  de: deRules,
-  en: enRules,
-  es: esRules,
-  fr: frRules,
-  ko: koRules,
-  sv: svRules,
+// Speech Rule Engine's rules for the app's languages it covers; the rest hear English. Bundled as
+// lazy chunks so the engine never fetches them from its CDN.
+const RULES: Record<string, () => Promise<{ default: string }>> = {
+  base: () => import("speech-rule-engine/lib/mathmaps/base.json?raw"),
+  de: () => import("speech-rule-engine/lib/mathmaps/de.json?raw"),
+  en: () => import("speech-rule-engine/lib/mathmaps/en.json?raw"),
+  es: () => import("speech-rule-engine/lib/mathmaps/es.json?raw"),
+  fr: () => import("speech-rule-engine/lib/mathmaps/fr.json?raw"),
+  ko: () => import("speech-rule-engine/lib/mathmaps/ko.json?raw"),
+  sv: () => import("speech-rule-engine/lib/mathmaps/sv.json?raw"),
 };
 
 let engine: Promise<typeof import("speech-rule-engine/mjs/common/system.js")> | null = null;
@@ -35,9 +28,9 @@ async function loadEngine(locale: string) {
         import("speech-rule-engine/mjs/common/engine.js"),
       ]);
       Engine.getInstance().setCustomLoader(async (name: string) => {
-        const url = RULES[name];
-        if (!url) throw new Error(`No math speech rules for ${name}.`);
-        return (await fetch(url)).text();
+        const load = RULES[name];
+        if (!load) throw new Error(`No math speech rules for ${name}.`);
+        return (await load()).default;
       });
       await sre.setupEngine({ locale, domain: "clearspeak", modality: "speech" });
       await sre.engineReady();
