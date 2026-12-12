@@ -123,7 +123,7 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    const detachSession = Effect.fnUntraced(function* (
+    const detachSession = Effect.fn("OrchestrationEffectExecutorV2.detachSession")(function* (
       input: Parameters<typeof providerSessions.detach>[0],
       handoffRunId?: RunId,
     ) {
