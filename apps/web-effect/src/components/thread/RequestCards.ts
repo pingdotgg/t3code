@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { feedbackRequestFailureMessage } from "@t3tools/client-runtime/feedback-request";
 import {
   linkRequestAnswerInput,
@@ -8,16 +8,30 @@ import {
   linkRequestTargetName,
   type LinkRequestItem,
 } from "@t3tools/client-runtime/link-request";
-import { secretRequestFailureMessage } from "@t3tools/client-runtime/secret-request";
 import {
+  configuredSecretSources,
+  secretRequestFailureMessage,
+  secretRequestReference,
+} from "@t3tools/client-runtime/secret-request";
+import {
+  AuthProvidersManageScope,
+  EnvironmentId,
+  SecretProviderId,
+  SecretReference,
   ThreadId,
   TurnItemId,
   type AuthMcpClientAccess,
   type SecretRequestAnswerInput,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M as Messages } from "gt-i18n";
@@ -25,6 +39,11 @@ import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import type { SecretSource } from "../../domain/settings/AgentsModel.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
+import type { SessionGrantsResult } from "../settings/connections/connectionsData.ts";
+import { SecretSourcePicker } from "../settings/SecretSourceInput.ts";
 import {
   ArrowUpRight,
   Check,
@@ -65,8 +84,13 @@ const Secret = Schema.Redacted(Schema.String);
 const SecretValues = Schema.Record(Schema.String, Secret);
 const emptySecret = Redacted.make("");
 
-const SecretCardMessage = UiSchema.TaggedEnum({
+export const SecretCardMessage = UiSchema.TaggedEnum({
   UpdatedValue: { key: Schema.String, value: Secret },
+  /** The secret provider the answer reads from, null for a typed value. */
+  PickedSource: { provider: Schema.NullOr(SecretProviderId) },
+  UpdatedReference: { value: Schema.String },
+  /** A click on the card outside its controls that ends no text selection. */
+  ClickedCard: {},
   ToggledReveal: { key: Schema.String },
   PressedSave: {},
   PressedDecline: {},
@@ -89,27 +113,42 @@ const LinkCardMessage = UiSchema.TaggedEnum({
   ...answerCases,
 });
 
-/** Saves `values`, or declines with null. The values stay `Redacted` until the request is built. */
-class AnswerSecret extends Command.Service<AnswerSecret>()("t3/thread/AnswerSecret", {
-  args: { threadId: ThreadId, turnItemId: TurnItemId, values: Schema.NullOr(SecretValues) },
+/**
+ * Saves `values`, answers with `reference`, or declines with null values. The values stay
+ * `Redacted` until the request is built.
+ */
+export class AnswerSecret extends Command.Service<AnswerSecret>()("t3/thread/AnswerSecret", {
+  args: {
+    threadId: ThreadId,
+    turnItemId: TurnItemId,
+    values: Schema.NullOr(SecretValues),
+    reference: Schema.optional(SecretReference),
+  },
   success: SecretCardMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, turnItemId, values }) =>
-        api.answerSecret({ threadId, turnItemId, answer: secretAnswer(values) }).pipe(
-          Effect.match({
-            onSuccess: () => SecretCardMessage.SucceededAnswer(),
-            onFailure: (error) =>
-              SecretCardMessage.FailedAnswer({
-                message:
-                  error._tag === "RequestAnswerError"
-                    ? secretRequestFailureMessage(error.cause)
-                    : error.message,
-              }),
-          }),
-        );
+      return ({ threadId, turnItemId, values, reference }) =>
+        api
+          .answerSecret({
+            threadId,
+            turnItemId,
+            answer:
+              reference === undefined ? secretAnswer(values) : { type: "reference", reference },
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: () => SecretCardMessage.SucceededAnswer(),
+              onFailure: (error) =>
+                SecretCardMessage.FailedAnswer({
+                  message:
+                    error._tag === "RequestAnswerError"
+                      ? secretRequestFailureMessage(error.cause)
+                      : error.message,
+                }),
+            }),
+          );
     }),
   );
 }
@@ -325,32 +364,155 @@ const hostLink = <M>(h: Html.H<M>, link: { readonly href: string; readonly host:
   });
 
 /**
+ * apps/web useSecretRequestSources: the secret providers a single-value card can read its answer
+ * from, when the server takes reference answers and this session may use them.
+ */
+export const secretRequestCardSources = (
+  config: ServerConfig | null,
+  grants: SessionGrantsResult | null,
+): ReadonlyArray<SecretSource> =>
+  config !== null &&
+  config.featureFlags?.secretProviders === true &&
+  config.secretRequestReferences === true &&
+  grantsScope(grants, AuthProvidersManageScope)
+    ? Record.collect(config.settings.secretProviders, (id, provider) => ({
+        id,
+        ...provider,
+      })).filter((source) => configuredSecretSources({ [source.id]: source }).length > 0)
+    : [];
+
+const secretCardSources = (
+  row: { readonly inputs: ReadonlyArray<unknown> },
+  queries: {
+    readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+    readonly grants: AsyncResult.AsyncResult<SessionGrantsResult, unknown>;
+  },
+): ReadonlyArray<SecretSource> =>
+  // A reference answers one value, so a card with fields is always typed.
+  row.inputs.length > 1
+    ? []
+    : secretRequestCardSources(
+        Option.getOrNull(AsyncResult.value(queries.config)),
+        Option.getOrNull(AsyncResult.value(queries.grants)),
+      );
+
+/** The picked provider as a request source, with its reference syntax and copy. */
+const pickedSource = (
+  sources: ReadonlyArray<SecretSource>,
+  provider: SecretProviderId | null,
+  m?: Messages,
+) => {
+  const source = sources.find((candidate) => candidate.id === provider);
+  return source === undefined ? undefined : configuredSecretSources({ [source.id]: source }, m)[0];
+};
+
+export const SecretFieldRef = Html.ref("SecretRequestField", "input");
+
+/** apps/web's form click: one outside the card's controls that ends no text selection. */
+const WatchCardClick = Mount.makeStream("WatchSecretCardClick", { args: {} }, (node: HTMLElement) =>
+  Stream.callback<void>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const listener = (event: MouseEvent) => {
+          if (!(event.target instanceof Element) || event.target.closest("input, button, a")) {
+            return;
+          }
+          if (node.ownerDocument.getSelection()?.isCollapsed === false) return;
+          Queue.offerUnsafe(queue, undefined);
+        };
+        node.addEventListener("click", listener);
+        return listener;
+      }),
+      (listener) => Effect.sync(() => node.removeEventListener("click", listener)),
+    ),
+  ),
+);
+
+/**
  * An agent's request for a secret. The value goes to the server's secret store, never the chat.
  * The values are `Redacted`, so the Router never writes this card's state into history.
  */
 export const SecretRequestCard = Html.component({
   name: "SecretRequestCard",
-  props: ThreadRow.cases.SecretRequest,
+  props: Schema.Struct({
+    ...ThreadRow.cases.SecretRequest.fields,
+    /** Where the card offers its secret providers; absent, the answer is always typed. */
+    environmentId: Schema.optional(EnvironmentId),
+  }),
   model: Schema.Struct({
     values: SecretValues,
     /** The fields shown as typed, each by its own eye button. */
     revealed: Schema.Array(Schema.String),
     error: Schema.NullOr(Schema.String),
+    /** The secret provider the answer reads from; null for a typed value. */
+    provider: Schema.NullOr(SecretProviderId),
+    reference: Schema.String,
   }),
   message: SecretCardMessage,
   reads: { i18n: I18n },
+  queries: {
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.pending && props.environmentId !== undefined
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
+    grants: {
+      query: GetSessionGrants,
+      args: ({ props }) =>
+        props.pending && props.environmentId !== undefined
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
+  },
 })
   .make({
-    init: () => ({ values: {}, revealed: [], error: null }),
+    init: () => ({ values: {}, revealed: [], error: null, provider: null, reference: "" }),
     update: {
       UpdatedValue: ($, { key, value }) =>
         $.evolve({ values: (v) => ({ ...v, [key]: value }), error: null }),
+      PickedSource: ($, { provider }) => $.evolve({ provider, error: null }),
+      UpdatedReference: ($, { value }) => $.evolve({ reference: value, error: null }),
+      ClickedCard: ($) => {
+        const source = pickedSource(secretCardSources($.props, $.queries), $.model.provider);
+        const empty =
+          source === undefined
+            ? $.props.inputs.findIndex(
+                (input) =>
+                  Redacted.value($.model.values[input.key] ?? emptySecret).trim().length === 0,
+              )
+            : 0;
+        return $.run(
+          HtmlCommand.focus(SecretFieldRef.at(String(Math.max(empty, 0))), () => Component.noop),
+        );
+      },
       ToggledReveal: ($, { key }) =>
         $.evolve({
           revealed: (keys) =>
             keys.includes(key) ? keys.filter((revealed) => revealed !== key) : [...keys, key],
         }),
       PressedSave: ($) => {
+        const source = pickedSource(
+          secretCardSources($.props, $.queries),
+          $.model.provider,
+          messagesFor($.reads.i18n.locale),
+        );
+        if (source !== undefined) {
+          const reference = secretRequestReference(source, $.model.reference);
+          return reference === undefined
+            ? $.evolve({ error: source.invalidReferenceMessage })
+            : $.evolve({ error: null }).run(
+                AnswerSecret.make({
+                  threadId: $.props.threadId,
+                  turnItemId: $.props.id,
+                  values: null,
+                  reference,
+                }),
+              );
+        }
         const entries = $.props.inputs.map(
           (input) =>
             [
@@ -373,7 +535,7 @@ export const SecretRequestCard = Html.component({
         $.evolve({ error: null }).run(
           AnswerSecret.make({ threadId: $.props.threadId, turnItemId: $.props.id, values: null }),
         ),
-      SucceededAnswer: ($) => $.evolve({ values: {} }),
+      SucceededAnswer: ($) => $.evolve({ values: {}, reference: "" }),
       FailedAnswer: ($, { message }) => $.evolve({ error: message }),
     },
     view: (h, model) => {
@@ -396,24 +558,52 @@ export const SecretRequestCard = Html.component({
       const errorId = `secret-request-${row.id}-error`;
       const describedBy = model.error === null ? privacyId : `${privacyId} ${errorId}`;
       const valueOf = (key: string) => Redacted.value(model.values[key] ?? emptySecret);
-      const canSave = row.inputs.every((input) => valueOf(input.key).trim().length > 0);
+      const sources = secretCardSources(row, h.queries);
+      const source = pickedSource(sources, model.provider, m);
+      const canSave =
+        source === undefined
+          ? row.inputs.every((input) => valueOf(input.key).trim().length > 0)
+          : model.reference.trim().length > 0;
       // A label written as an environment variable name is worth repeating before the value.
       const prefix = !multiple && VARIABLE_NAME.test(row.label) ? row.label : null;
+      const prefixAddon =
+        prefix !== null &&
+        InputGroup.Addon(h)
+          .class("max-w-1/2 min-w-0 shrink-0")
+          .children(
+            h.p
+              .class(
+                "min-w-0 truncate border-e border-border pe-3 font-mono text-sm text-muted-foreground",
+              )
+              .children(prefix),
+          );
+      const referenceField = (picked: NonNullable<typeof source>) =>
+        InputGroup.Root(h)
+          .key("reference")
+          .children(
+            prefixAddon,
+            InputGroup.Input(h, {
+              value: model.reference,
+              disabled: busy,
+              invalid: model.error !== null,
+              onUpdate: (value) => SecretCardMessage.UpdatedReference({ value }),
+            })
+              .ref(SecretFieldRef.at("0"))
+              .attr("id", inputId(0))
+              .attr("autocomplete", "off")
+              .attr("autocorrect", "off")
+              .attr("autocapitalize", "off")
+              .attr("spellcheck", "false")
+              .class("font-mono")
+              .attr("placeholder", picked.referencePlaceholder)
+              .attr("aria-describedby", describedBy),
+          );
       const field = (input: (typeof row.inputs)[number], index: number) => {
         const revealed = model.revealed.includes(input.key);
         const control = InputGroup.Root(h)
           .key(`field:${input.key || "value"}`)
           .children(
-            prefix !== null &&
-              InputGroup.Addon(h)
-                .class("max-w-1/2 min-w-0 shrink-0")
-                .children(
-                  h.p
-                    .class(
-                      "min-w-0 truncate border-e border-border pe-3 font-mono text-sm text-muted-foreground",
-                    )
-                    .children(prefix),
-                ),
+            prefixAddon,
             InputGroup.Input(h, {
               value: valueOf(input.key),
               disabled: busy,
@@ -421,6 +611,7 @@ export const SecretRequestCard = Html.component({
               onUpdate: (value) =>
                 SecretCardMessage.UpdatedValue({ key: input.key, value: Redacted.make(value) }),
             })
+              .ref(SecretFieldRef.at(String(index)))
               .attr("id", inputId(index))
               // A CSS-masked text field still exposes its value to screen readers.
               .attr("type", input.secret && !revealed ? "password" : "text")
@@ -469,6 +660,7 @@ export const SecretRequestCard = Html.component({
         .attr("aria-label", m(msg`Secret request: ${{ label: row.label }}`))
         .attr("data-v2-item-type", "secret_request")
         .class("flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1")
+        .onMount(WatchCardClick({}).pipe(Mount.map(() => SecretCardMessage.ClickedCard())))
         .children(
           h.div
             .class("flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5")
@@ -507,10 +699,23 @@ export const SecretRequestCard = Html.component({
               multiple &&
                 h.div.class("flex min-w-0 flex-col gap-2").children(row.inputs.map(field)),
               h.div.class("flex min-w-0 flex-wrap items-center gap-1.5").children(
+                sources.length > 0 &&
+                  SecretSourcePicker(h, {
+                    key: "source",
+                    props: {
+                      sources,
+                      label: row.label,
+                      provider: source === undefined ? null : source.id,
+                      disabled: busy,
+                    },
+                    onEmit: ({ provider }) => SecretCardMessage.PickedSource({ provider }),
+                  }),
                 !multiple &&
                   h.div
                     .class(prefix !== null ? "min-w-0 grow basis-72" : "min-w-40 flex-1")
-                    .children(row.inputs.map(field)),
+                    .children(
+                      source === undefined ? row.inputs.map(field) : referenceField(source),
+                    ),
                 // One group, so a narrow pane wraps both buttons together.
                 h.div
                   .class("ms-auto flex max-w-full flex-wrap items-center justify-end gap-1")
@@ -536,7 +741,7 @@ export const SecretRequestCard = Html.component({
         );
     },
   })
-  .pipe(Component.provide(AnswerSecret.layer));
+  .pipe(Component.provide([AnswerSecret.layer, LiveServerConfig.layer, GetSessionGrants.layer]));
 
 /** A report the agent drafted for T3 Code's maintainers; nothing is sent until the user says so. */
 export const FeedbackRequestCard = Html.component({

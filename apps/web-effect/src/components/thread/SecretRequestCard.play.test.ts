@@ -1,12 +1,27 @@
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
-import { it } from "@effect/vitest";
+import { Locator, Story } from "effect/ui/testing";
+import {
+  AuthProvidersManageScope,
+  SecretProviderId,
+  SecretProviderKind,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { HtmlCommand } from "effect/ui/html";
 
 import { underI18n } from "../../i18n/I18n.test-fixtures.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import { SecretRequestCard } from "./RequestCards.ts";
+import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import {
+  AnswerSecret,
+  SecretCardMessage,
+  SecretFieldRef,
+  SecretRequestCard,
+} from "./RequestCards.ts";
 
 const row = {
   _tag: "SecretRequest" as const,
@@ -60,4 +75,75 @@ it.effect("a finished secret request with a long name wraps, as apps/web (#53633
       )
       .toHaveAttribute("class", /wrap-anywhere/);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "a click on the secret request card focuses its first empty field, as apps/web's SecretRequestCard",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(SecretRequestCard, {
+        ...row,
+        inputs: [
+          { key: "user", label: "User", placeholder: "", secret: false },
+          { key: "pass", label: "Password", placeholder: "", secret: true },
+        ],
+      });
+      s.send(SecretCardMessage.UpdatedValue({ key: "user", value: Redacted.make("me") })).send(
+        SecretCardMessage.ClickedCard(),
+      );
+      s.expectExact(HtmlCommand.Focus)
+        .check((current) =>
+          assert.deepStrictEqual(
+            current.pending.map(({ command }) => JSON.stringify(command.args)),
+            [JSON.stringify({ ref: SecretFieldRef.at("1") })],
+          ),
+        )
+        .resolve(HtmlCommand.Focus, { found: true });
+    }),
+);
+
+it.effect(
+  "a secret request answers with a secret provider reference, as apps/web's SecretRequestCard",
+  () =>
+    Effect.gen(function* () {
+      const vault = SecretProviderId.make("work-vault");
+      const config = ServerConfigFixtures.serverConfig({
+        featureFlags: { secretProviders: true },
+        secretRequestReferences: true,
+        settings: {
+          secretProviders: {
+            [vault]: {
+              kind: SecretProviderKind.make("one_password"),
+              label: "Work vault",
+              config: { account: "my" },
+            },
+          },
+        },
+      });
+      const s = yield* Story.make(SecretRequestCard, {
+        ...row,
+        environmentId: memoryEnvironmentId,
+      });
+      s.loaded("config", config).loaded("grants", {
+        authenticated: true,
+        scopes: [AuthProvidersManageScope],
+        failed: false,
+      });
+      s.send(SecretCardMessage.PickedSource({ provider: vault }))
+        .send(SecretCardMessage.UpdatedReference({ value: "not a reference" }))
+        .send(SecretCardMessage.PressedSave());
+      assert.strictEqual(s.model.error, "Use a 1Password reference like op://vault/item/field.");
+      s.send(SecretCardMessage.UpdatedReference({ value: "op://vault/item/field" }))
+        .send(SecretCardMessage.PressedSave())
+        .expectExact(
+          AnswerSecret.make({
+            threadId: row.threadId,
+            turnItemId: row.id,
+            values: null,
+            reference: { provider: vault, reference: "op://vault/item/field" },
+          }),
+        )
+        .resolve(AnswerSecret, SecretCardMessage.SucceededAnswer());
+      assert.strictEqual(s.model.reference, "");
+    }),
 );

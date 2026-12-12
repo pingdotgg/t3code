@@ -4570,7 +4570,14 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
           ),
         );
     case "SecretRequest":
-      return SecretRequestCard(h, { props: readOnlyRequest(row, props) });
+      return SecretRequestCard(h, {
+        props: {
+          ...readOnlyRequest(row, props),
+          ...(props.environmentId === undefined || props.guestShareId !== null
+            ? {}
+            : { environmentId: props.environmentId }),
+        },
+      });
     case "FeedbackRequest":
       return FeedbackRequestCard(h, { props: { ...row, canAnswer: !props.readOnly } });
     case "LinkRequest":
