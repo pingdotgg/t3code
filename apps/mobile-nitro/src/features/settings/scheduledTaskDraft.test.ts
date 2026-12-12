@@ -14,6 +14,7 @@ import {
   changeDraftProject,
   createDraft,
   editDraft,
+  followRemoteEnabled,
   hasScheduledTaskDraftChanges,
   moveDraftToThread,
   scheduledTaskDefaultModel,
@@ -101,6 +102,42 @@ describe("scheduledTaskDraft", () => {
       threadId: null,
       checkoutPath: "/repo/wt",
     });
+  });
+
+  it("follows a remote pause only while the Enabled switch is untouched", () => {
+    const task = {
+      id: ScheduledTaskId.make("task"),
+      title: "Review issues",
+      prompt: "Review open issues",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId: projectA,
+      threadId: null,
+      threadMode: "new_thread",
+      workspaceStrategy: { type: "root" },
+      modelSelection: selection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "user",
+      creationSource: "mobile",
+      createdAt: "2026-09-17T00:00:00.000Z",
+      updatedAt: "2026-09-17T00:00:00.000Z",
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+    } satisfies ScheduledTask;
+    const paused = { ...task, enabled: false };
+    const edited = { ...editDraft(task), prompt: "Edited prompt" };
+
+    const followed = followRemoteEnabled(edited, paused);
+    expect(followed).toMatchObject({ enabled: false, prompt: "Edited prompt" });
+    expect(followRemoteEnabled(followed, task).enabled).toBe(true);
+
+    const toggledOff = { ...edited, enabled: false };
+    expect(followRemoteEnabled(toggledOff, paused)).toBe(toggledOff);
+    expect(followRemoteEnabled(toggledOff, task)).toBe(toggledOff);
   });
 
   it("keeps a default model saved as the alias of the provider's default", () => {

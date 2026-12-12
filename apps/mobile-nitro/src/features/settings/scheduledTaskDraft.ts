@@ -261,3 +261,15 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     gateScript: task.gateScript ?? "",
   };
 }
+
+// An untouched Enabled switch follows pauses and resumes made on other clients.
+export function followRemoteEnabled(
+  draft: ScheduledTaskDraft,
+  task: ScheduledTask,
+): ScheduledTaskDraft {
+  const opened = draft.task;
+  if (opened === null || draft.enabled !== opened.enabled || opened.enabled === task.enabled) {
+    return draft;
+  }
+  return { ...draft, enabled: task.enabled, task: { ...opened, enabled: task.enabled } };
+}

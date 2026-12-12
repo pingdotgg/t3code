@@ -64,6 +64,7 @@ import {
   changeDraftProject,
   createDraft,
   editDraft,
+  followRemoteEnabled,
   readScheduledTaskEditorSession,
   resolveWorktreeBranchLabel,
   scheduledTaskDefaultModel,
@@ -431,23 +432,9 @@ function ScheduledTaskEditor(props: {
   useEffect(() => {
     const existing = readScheduledTaskEditorSession();
     if (existing !== null && existing.key === sessionKey) {
-      // An untouched switch follows pauses and resumes from other clients.
-      const saved = existing.draft.task;
-      if (
-        props.task !== null &&
-        saved !== null &&
-        existing.draft.enabled === saved.enabled &&
-        saved.enabled !== props.task.enabled
-      ) {
-        setScheduledTaskEditorSession({
-          ...existing,
-          draft: {
-            ...existing.draft,
-            enabled: props.task.enabled,
-            task: { ...saved, enabled: props.task.enabled },
-          },
-        });
-      }
+      if (props.task === null) return;
+      const draft = followRemoteEnabled(existing.draft, props.task);
+      if (draft !== existing.draft) setScheduledTaskEditorSession({ ...existing, draft });
       return;
     }
     const config = appAtomRegistry.get(
