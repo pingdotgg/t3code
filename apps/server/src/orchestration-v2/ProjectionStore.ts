@@ -2162,6 +2162,33 @@ const runlessWorkActivityStatus = (
 ): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
   status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
 
+// Clients connected only to the parent cannot see the linked environment's shell.
+// Include just enough to open an outstanding request through the existing read-only relay.
+function linkedTaskRequests(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  runs?: ReadonlyArray<OrchestrationV2Run>,
+) {
+  const requests = [];
+  for (const item of items) {
+    if (
+      item.type !== "subagent" ||
+      item.status !== "waiting" ||
+      item.remoteChild?.pendingRequest === undefined
+    )
+      continue;
+    if (runs?.some((run) => run.id === item.runId && run.status === "rolled_back")) continue;
+    const { environmentId, threadId, label, pendingRequest } = item.remoteChild;
+    requests.push({
+      environmentId,
+      threadId,
+      label,
+      kind: pendingRequest,
+      title: item.title ?? item.remoteChild.title ?? label,
+    });
+  }
+  return requests.length === 0 ? {} : { linkedTaskRequests: requests };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2347,6 +2374,7 @@ export function threadShellFromProjection(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
     pendingBackgroundTasks: [...pendingBackgroundTasks],
+    ...linkedTaskRequests(projection.turnItems, runs),
     ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
       ? { runningSubagentCount }
       : {}),
@@ -2538,6 +2566,7 @@ type ShellThreadState = {
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
+  readonly linkedTaskRequests?: OrchestrationV2ThreadShell["linkedTaskRequests"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
@@ -2633,6 +2662,9 @@ function shellFromState(input: {
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
+    ...(input.state.linkedTaskRequests === undefined
+      ? {}
+      : { linkedTaskRequests: input.state.linkedTaskRequests }),
     ...(input.state.runningSubagentCount > 0 ||
     (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
       ? { runningSubagentCount: input.state.runningSubagentCount }
@@ -11973,6 +12005,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestUserAuthoredMessageAt,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
+          ...linkedTaskRequests(pendingTurnItems),
           runningSubagentCount,
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
