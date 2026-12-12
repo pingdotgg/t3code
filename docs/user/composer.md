@@ -151,7 +151,9 @@ On mobile, **Background playback** allows speech to continue while the app is in
 
 ## Voice input
 
-Dictate into the composer with the microphone button or `mod+shift+d` (web and desktop). On mobile, press and hold the microphone to switch between dictation and [recording a voice clip](./voice-input.md#send-a-voice-clip-on-mobile).
+Dictate into the composer with the microphone button or `mod+shift+d` (web and desktop). Audio stays on-device or goes only to an environment/provider you explicitly choose in **Settings → Voice**. See [Voice input](./voice-input.md) for setup, mobile dictation, and microphone priority.
+
+On mobile, press and hold the composer microphone to switch between dictation and [recording a voice clip](./voice-input.md#send-a-voice-clip-on-mobile). A recording stays on your phone until you send or transcribe it.
 
 ## Queued messages
 

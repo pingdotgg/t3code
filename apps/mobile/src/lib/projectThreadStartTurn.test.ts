@@ -19,7 +19,11 @@ describe("project thread title", () => {
     },
   ])("titles a $type-only message without changing its data", ({ text, title, ...attachment }) => {
     const uploadedAttachments = [{ ...attachment, id: "prepared-attachment", sizeBytes: 3 }];
-    const wire = serializeComposerMessageForServer(text, undefined);
+    const { attachments, ...wire } = serializeComposerMessageForServer(
+      text,
+      undefined,
+      uploadedAttachments,
+    );
     const spec = {
       projectId: ProjectId.make("project"),
       projectCwd: "/workspace",
@@ -29,7 +33,7 @@ describe("project thread title", () => {
       createdAt: "2026-09-04T00:00:00Z",
       ...wire,
       titleText: text,
-      uploadedAttachments,
+      uploadedAttachments: attachments,
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
       runtimeMode: "full-access",
       interactionMode: "default",

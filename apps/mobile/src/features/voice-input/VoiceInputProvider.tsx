@@ -117,7 +117,11 @@ export const voiceInputAtom = Atom.make((get) => {
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
   const permission = createVoiceRecordingPermission(() => {
-    void session.controller.appMovedToBackground();
+    if (session.isRecordingClip && session.controller.currentState.phase === "recording") {
+      void session.controller.stop();
+    } else {
+      void session.controller.appMovedToBackground();
+    }
   });
   const recorder = createLazyVoiceRecorder({
     getDestination: () =>

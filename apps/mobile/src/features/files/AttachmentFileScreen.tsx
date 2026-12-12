@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   clampFileAttachmentUploadBytes,
@@ -22,6 +22,8 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
+import { rootNavigationRef } from "../../lib/rootNavigation";
+import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
@@ -29,7 +31,11 @@ import { transcribeComposerRecording } from "../voice-input/composerRecording";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 
-function TranscribeRecording(props: { draftKey: string; attachmentId: string; uri: string }) {
+function TranscribeRecording(props: {
+  draftKey: string;
+  params: AttachmentFileRouteParams;
+  uri: string;
+}) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
@@ -46,7 +52,22 @@ function TranscribeRecording(props: { draftKey: string; attachmentId: string; ur
             navigation.navigate("SettingsVoice");
             return;
           }
-          transcribeComposerRecording(voice.session, props.draftKey, props.attachmentId, props.uri);
+          const { draftKey, params, uri } = props;
+          const { environmentId, threadId } = params;
+          transcribeComposerRecording(voice.session, draftKey, params.attachmentId, uri, {
+            label: params.draftLabel ?? params.name,
+            open: () => {
+              if (isNewTaskDraftKey(draftKey)) {
+                rootNavigationRef.dispatch(
+                  StackActions.push("Thread", { draft: { draftId: draftKey } }),
+                );
+              } else if (environmentId && threadId) {
+                rootNavigationRef.dispatch(
+                  StackActions.push("Thread", { environmentId, threadId }),
+                );
+              }
+            },
+          });
           navigation.goBack();
         }}
       />
@@ -62,6 +83,7 @@ export type AttachmentFileRouteParams = {
   readonly mimeType: string;
   readonly sizeBytes: string;
   readonly draftKey?: string;
+  readonly draftLabel?: string;
   readonly htmlRender?: "1";
 };
 
@@ -301,7 +323,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         }}
       />
       {draftKey && localAttachment?.type === "file" && localAttachment.nativeAudio && uri ? (
-        <TranscribeRecording draftKey={draftKey} attachmentId={params.attachmentId} uri={uri} />
+        <TranscribeRecording draftKey={draftKey} params={params} uri={uri} />
       ) : null}
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
