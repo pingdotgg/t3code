@@ -793,6 +793,33 @@ describe("composer context undo lifetime", () => {
     expect(composer.draft().value).toBe("**bold** x y z");
   });
 
+  it("rebuilds an undone select-all delete after remounting", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.show("b");
+    const selectAll = () =>
+      act(async () => {
+        const editor = composer.editor();
+        editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 });
+      });
+    await selectAll();
+    await act(async () => {
+      composer.editor().commands.deleteSelection();
+    });
+    await composer.undo();
+    await selectAll();
+
+    // Redoing that delete wakes Tiptap's clearDocument plugin of the saved editor,
+    // which the remount destroys.
+    using _timers = fakeTimers();
+    const savedEditor = composer.editor();
+    await composer.show("a", "draft-a");
+    vi.runAllTimers();
+    expect(savedEditor.isDestroyed).toBe(true);
+    await composer.show("b", "draft-b");
+    await composer.redo();
+    expect(composer.draft().value).toBe("");
+  });
+
   it("discards stale undo history and releases deleted payloads when the draft changes externally while away", async () => {
     await using composer = await mountComposer("Draft B");
     await composer.deleteDraft();
