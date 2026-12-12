@@ -9071,7 +9071,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
-      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+         created_at, updated_at, payload_json)
+        VALUES ('limit-shell:malformed-thread', ${limitThread.projectId}, 'Malformed', 'codex',
+          'full-access', 'default', ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{broken')`;
+      const wakeTrace = traceSqlStatements();
+      assert.strictEqual(
+        yield* store.getLimitRecoveryWakeAt(now).pipe(Effect.withTracer(wakeTrace.tracer)),
+        DateTime.toEpochMillis(reset),
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'limit-shell:malformed-thread'`;
+      const wakeQuery = wakeTrace.statements.find((statement) =>
+        statement.includes("$.limitRecovery.autoResume"),
+      );
+      assert.isDefined(wakeQuery);
+      const wakePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${wakeQuery}`,
+      )).map((row) => row.detail);
+      assert.include(
+        wakePlan.join("\n"),
+        "orchestration_v2_projection_threads_limit_recovery_wake_idx",
+      );
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({
         ...recoveryOptions,
