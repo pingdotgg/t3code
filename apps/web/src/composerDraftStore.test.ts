@@ -560,37 +560,88 @@ describe("composerDraftStore context persistence", () => {
       expect(draft?.previewAnnotations).toEqual([annotation]);
     }
   });
+});
+
+describe("composerDraftStore across tabs", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", createMemoryStorage());
+    return () => {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    };
+  });
+
+  async function openTab() {
+    const tab = new EventTarget();
+    vi.stubGlobal("window", tab);
+    vi.resetModules();
+    const { useComposerDraftStore } = await import("./composerDraftStore");
+    return {
+      store: useComposerDraftStore.getState(),
+      flush: () => tab.dispatchEvent(new Event("beforeunload")),
+    };
+  }
 
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
   it("keeps a draft another tab saved after this tab loaded", async () => {
-    const sharedStorage = createMemoryStorage();
-    vi.stubGlobal("localStorage", sharedStorage);
-    vi.stubGlobal("window", new EventTarget());
-    vi.useFakeTimers();
-    vi.resetModules();
-    try {
-      const thisTab = await import("./composerDraftStore");
-      vi.resetModules();
-      const otherTab = await import("./composerDraftStore");
-      const betaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("beta-new-thread"));
-      const alphaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("alpha-new-thread"));
+    const first = await openTab();
+    const other = await openTab();
+    const beta = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("beta-new-thread"));
+    const alpha = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("alpha-new-thread"));
+    other.store.setPrompt(beta, "beta draft");
+    other.flush();
+    first.store.setPrompt(alpha, "alpha draft");
+    first.flush();
 
-      otherTab.useComposerDraftStore.getState().setPrompt(betaRef, "beta draft");
-      await vi.advanceTimersByTimeAsync(300);
-      window.dispatchEvent(
-        Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
-      );
-      thisTab.useComposerDraftStore.getState().setPrompt(alphaRef, "alpha draft");
-      await vi.advanceTimersByTimeAsync(300);
+    const { store } = await openTab();
+    expect(store.getComposerDraft(beta)?.prompt).toBe("beta draft");
+    expect(store.getComposerDraft(alpha)?.prompt).toBe("alpha draft");
+  });
 
-      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
-    } finally {
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
+  it("keeps the destination draft another tab filled in before a move", async () => {
+    const alpha = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("alpha"));
+    const beta = scopeProjectRef(OTHER_TEST_ENVIRONMENT_ID, ProjectId.make("beta"));
+    const a = DraftId.make("draft-a");
+    const b = DraftId.make("draft-b");
+    const first = await openTab();
+    first.store.setProjectDraftThreadId(alpha, a);
+    first.store.setPrompt(a, "plan A");
+    first.store.setProjectDraftThreadId(beta, b);
+    first.store.setModelSelection(b, modelSelection(CODEX_DRIVER, "test"));
+    first.flush();
+
+    const other = await openTab();
+    other.store.setPrompt(b, "keep B");
+    other.flush();
+    first.store.setProjectDraftThreadId(beta, a);
+    first.flush();
+
+    const { store } = await openTab();
+    expect(store.getDraftSessionByProjectRef(beta)?.draftId).toBe(a);
+    expect(store.getComposerDraft(a)?.prompt).toBe("plan A");
+    expect(store.getDraftSession(b)).toMatchObject(beta);
+    expect(store.getComposerDraft(b)?.prompt).toBe("keep B");
+  });
+
+  it("carries an offline tab's follow-up into the sent thread", async () => {
+    const project = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("alpha"));
+    const draft = DraftId.make("draft");
+    const thread = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("sent"));
+    const sender = await openTab();
+    sender.store.setProjectDraftThreadId(project, draft, { threadId: thread.threadId });
+    sender.store.setPrompt(draft, "first message");
+    sender.flush();
+    const editor = await openTab();
+    sender.store.markDraftThreadPromoting(draft, thread);
+    sender.store.clearComposerContent(draft);
+    editor.store.setPrompt(draft, "follow-up");
+    editor.flush();
+    sender.store.finalizePromotedDraftThread(draft);
+    sender.flush();
+
+    const { store } = await openTab();
+    expect(store.getDraftSession(draft)).toBeNull();
+    expect(store.getComposerDraft(thread)?.prompt).toBe("follow-up");
   });
 });
 

@@ -143,6 +143,8 @@ interface ComposerDraftWrite {
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: ComposerDraftWrite | null = null;
+// A later action can hide why a draft changed before the debounced write.
+const automaticDraftChanges = new Map<string, "replaced" | "defaultBranch">();
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   let text: string | null | Promise<string | null>;
@@ -161,19 +163,63 @@ function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null
   }
 }
 
-function mergeDraftRecord<V>(
-  stored: Readonly<Record<string, V>> | undefined,
-  local: Readonly<Record<string, V>>,
-  baseline: Readonly<Record<string, V>>,
-): Record<string, V> {
+function mergeDraftFields<T extends object>(stored: T, local: T, baseline: T): T {
   const merged = { ...stored };
-  for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
+  for (const key in { ...baseline, ...local }) {
     if (Equal.equals(local[key], baseline[key])) continue;
-    const value = local[key];
-    if (value === undefined) delete merged[key];
-    else merged[key] = value;
+    if (local[key] === undefined) delete merged[key];
+    else merged[key] = local[key];
   }
   return merged;
+}
+
+function editedDraft(
+  draft: PersistedComposerThreadDraftState | undefined,
+  baseline: PersistedComposerThreadDraftState | undefined,
+) {
+  if (!draft || !persistedComposerDraftHasUserContent(draft)) return undefined;
+  if (baseline && Equal.equals(composerDraftContent(draft), composerDraftContent(baseline))) {
+    return undefined;
+  }
+  return draft;
+}
+
+function mergeDraftSession(
+  stored: PersistedDraftThreadState,
+  local: PersistedDraftThreadState,
+  baseline: PersistedDraftThreadState,
+  automaticBranch: boolean,
+): PersistedDraftThreadState {
+  if (Equal.equals(stored, baseline)) return local;
+  const moved = (session: PersistedDraftThreadState) =>
+    session.projectId !== baseline.projectId ||
+    session.environmentId !== baseline.environmentId ||
+    session.logicalProjectKey !== baseline.logicalProjectKey;
+  // Project, checkout and branch are one choice. A late default can't retarget a manual checkout.
+  const workspace = ({
+    threadId: _,
+    createdAt: _at,
+    promotedTo: _to,
+    ...rest
+  }: PersistedDraftThreadState) => rest;
+  const keepStoredWorkspace =
+    !moved(local) &&
+    (moved(stored) ||
+      Equal.equals(workspace(local), workspace(baseline)) ||
+      (stored.branch !== baseline.branch &&
+        (automaticBranch || (!local.worktreePath && local.branch === baseline.branch))) ||
+      (stored.worktreePath && !baseline.worktreePath && !local.worktreePath));
+  const identity =
+    local.threadId !== baseline.threadId ||
+    (stored.threadId === baseline.threadId && !Equal.equals(local.promotedTo, baseline.promotedTo))
+      ? local
+      : stored;
+  return {
+    ...(keepStoredWorkspace ? stored : local),
+    threadId: identity.threadId,
+    createdAt: local.createdAt !== baseline.createdAt ? local.createdAt : stored.createdAt,
+    promotedTo: identity.promotedTo ?? null,
+  };
 }
 
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
@@ -181,27 +227,106 @@ function mergeComposerDraftStates(
   stored: PersistedComposerDraftStoreState,
   local: PersistedComposerDraftStoreState,
   baseline: PersistedComposerDraftStoreState,
+  redirects: ComposerDraftStoreState["promotedDraftRedirects"],
 ): PersistedComposerDraftStoreState {
+  const drafts = { ...stored.draftsByThreadKey };
+  const sessions = { ...stored.draftThreadsByThreadKey };
+  const mappings = { ...stored.logicalProjectDraftThreadKeyByLogicalProjectKey };
+  const localMappings = local.logicalProjectDraftThreadKeyByLogicalProjectKey;
+  const baseMappings = baseline.logicalProjectDraftThreadKeyByLogicalProjectKey;
+  for (const [project, id] of Object.entries(localMappings)) {
+    if (baseMappings[project] !== id) mappings[project] = id;
+  }
+
+  const empty: PersistedComposerThreadDraftState = { prompt: "", attachments: [] };
+  for (const id in { ...baseline.draftsByThreadKey, ...local.draftsByThreadKey }) {
+    const before = baseline.draftsByThreadKey[id];
+    const next = local.draftsByThreadKey[id];
+    if (Equal.equals(before, next)) continue;
+    const saved = drafts[id];
+    if (Equal.equals(saved, before)) {
+      if (next) drafts[id] = next;
+      else delete drafts[id];
+    } else {
+      // A model reseed can change the same entry as an edit to the prompt.
+      const merged = mergeDraftFields(saved ?? empty, next ?? empty, before ?? empty);
+      if (Equal.equals(merged, empty)) delete drafts[id];
+      else drafts[id] = merged;
+    }
+  }
+
+  for (const id in { ...baseline.draftThreadsByThreadKey, ...local.draftThreadsByThreadKey }) {
+    const before = baseline.draftThreadsByThreadKey[id];
+    const next = local.draftThreadsByThreadKey[id];
+    const saved = sessions[id];
+    if (!before) {
+      if (next) sessions[id] = next;
+      continue;
+    }
+    if (saved && Equal.equals(before, next)) continue;
+    const previousDraft = baseline.draftsByThreadKey[id];
+    const savedDraft = stored.draftsByThreadKey?.[id];
+    const savedEdit = editedDraft(savedDraft, previousDraft);
+    if (!next) {
+      const destination = redirects[id];
+      if (automaticDraftChanges.get(id) === "replaced" && saved && savedEdit) {
+        drafts[id] = savedEdit;
+        continue;
+      }
+      delete sessions[id];
+      delete drafts[id];
+      if (!destination) continue;
+
+      const key = scopedThreadKey(destination);
+      const target = local.draftsByThreadKey[key];
+      if (editedDraft(target, previousDraft)) continue;
+      // The shell can arrive before the sender finalizes. Don't promote a stale
+      // copy of a prompt the sender already cleared.
+      const savedTarget = stored.draftsByThreadKey?.[key];
+      if (savedTarget && (!saved || persistedComposerDraftHasUserContent(savedTarget))) {
+        drafts[key] = savedTarget;
+      } else if (savedEdit || (target && persistedComposerDraftHasUserContent(target))) {
+        if (savedDraft) drafts[key] = savedDraft;
+        else delete drafts[key];
+      }
+    } else if (!saved) {
+      // This tab may still be typing when another tab replaces or sends the draft.
+      if (editedDraft(local.draftsByThreadKey[id], previousDraft)) sessions[id] = next;
+      else delete drafts[id];
+    } else {
+      sessions[id] = mergeDraftSession(
+        saved,
+        next,
+        before,
+        automaticDraftChanges.get(id) === "defaultBranch",
+      );
+      if (
+        savedEdit &&
+        (next.threadId !== before.threadId || !Equal.equals(next.promotedTo, before.promotedTo))
+      ) {
+        drafts[id] = savedEdit;
+      }
+    }
+  }
+
+  for (const [project, id] of Object.entries(mappings)) {
+    const session = sessions[id];
+    if (
+      !session ||
+      draftMappingKey(session.logicalProjectKey ?? "", session.group?.id) !== project
+    ) {
+      delete mappings[project];
+    }
+  }
+
   const pick = <K extends keyof PersistedComposerDraftStoreState>(key: K) => {
     const value = Equal.equals(local[key], baseline[key]) ? stored[key] : local[key];
     return value === undefined ? {} : { [key]: value };
   };
   return {
-    draftsByThreadKey: mergeDraftRecord(
-      stored.draftsByThreadKey,
-      local.draftsByThreadKey,
-      baseline.draftsByThreadKey,
-    ),
-    draftThreadsByThreadKey: mergeDraftRecord(
-      stored.draftThreadsByThreadKey,
-      local.draftThreadsByThreadKey,
-      baseline.draftThreadsByThreadKey,
-    ),
-    logicalProjectDraftThreadKeyByLogicalProjectKey: mergeDraftRecord(
-      stored.logicalProjectDraftThreadKeyByLogicalProjectKey,
-      local.logicalProjectDraftThreadKeyByLogicalProjectKey,
-      baseline.logicalProjectDraftThreadKeyByLogicalProjectKey,
-    ),
+    draftsByThreadKey: drafts,
+    draftThreadsByThreadKey: sessions,
+    logicalProjectDraftThreadKeyByLogicalProjectKey: mappings,
     ...pick("stickyModelSelectionByProvider"),
     ...pick("stickyOptionsByModelByProvider"),
     ...pick("stickyActiveProvider"),
@@ -212,10 +337,14 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   if (!("capturedState" in value.state)) {
     return JSON.stringify({ state: value.state, version: value.version });
   }
-  const local = partializeComposerDraftStoreState(value.state.capturedState);
+  const { capturedState } = value.state;
+  const local = partializeComposerDraftStoreState(capturedState);
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
   const stored = baseline ? readStoredComposerDraftState() : null;
-  const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
+  const merged =
+    stored && baseline
+      ? mergeComposerDraftStates(stored, local, baseline, capturedState.promotedDraftRedirects)
+      : local;
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = { text, local, merged };
   return text;
@@ -233,8 +362,10 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
     setItem: (name, text) => {
       try {
         composerDraftBaseStorage.setItem(name, text);
-        if (composerDraftPendingWrite?.text === text)
+        if (composerDraftPendingWrite?.text === text) {
           composerDraftLastWrite = composerDraftPendingWrite;
+          automaticDraftChanges.clear();
+        }
       } catch {
         // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
       }
@@ -247,6 +378,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       }
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
+      automaticDraftChanges.clear();
     },
   },
   serializeComposerDraftState,
@@ -656,6 +788,7 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     options: {
       branch?: string | null;
+      automaticBranch?: boolean;
       worktreePath?: string | null;
       projectRef?: ScopedProjectRef;
       createdAt?: string;
@@ -972,14 +1105,16 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
 }
 
 /** Keep these content fields aligned with composerDraftHasUserContent. */
-function composerDraftContent({
+function composerDraftContent<
+  T extends ComposerThreadDraftState | PersistedComposerThreadDraftState,
+>({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
   modelSelectionExplicit: _modelSelectionExplicit,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
   ...content
-}: ComposerThreadDraftState) {
+}: T) {
   return content;
 }
 
@@ -3105,6 +3240,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ) &&
               !draftThreadHasOpenPreview(previousDraftThread)
             ) {
+              automaticDraftChanges.set(previousThreadKeyForLogicalProject, "replaced");
               delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
               if (state.draftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {
                 nextDraftsByThreadKey = { ...nextDraftsByThreadKey };
@@ -3238,6 +3374,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
             if (isUnchanged) {
               return state;
+            }
+            // Auto balance can repeat a manual pick before it is saved.
+            if (options.branch !== undefined && options.branch !== existing.branch) {
+              const automatic = options.automaticBranch ?? options.environmentSelection === "auto";
+              if (automatic) automaticDraftChanges.set(threadKey, "defaultBranch");
+              else automaticDraftChanges.delete(threadKey);
             }
             const existingDraft = state.draftsByThreadKey[threadKey];
             const nextDraft =
@@ -4645,6 +4787,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+          // Another tab can receive the new thread and promote the old prompt before the debounce.
+          if (get().draftThreadsByThreadKey[threadKey]?.promotedTo)
+            composerDebouncedStorage.flush();
         },
         clearComposerPromptAndImages: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
