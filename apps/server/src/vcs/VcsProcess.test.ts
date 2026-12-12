@@ -652,6 +652,7 @@ describe("VcsProcess.run", () => {
       expect(Object.fromEntries(command?.attributes ?? [])).toEqual({
         "checkpoint.git_stage": "stage",
       });
+      expect(spans.some((span) => span.name === "VcsProcess.runUnbounded")).toBe(false);
       if (command?.status._tag !== "Ended") return yield* Effect.die("Missing Git execution span");
       expect(command.status.endTime - command.status.startTime).toBe(500_000_000n);
       expect(Exit.hasInterrupts(command.status.exit)).toBe(true);
