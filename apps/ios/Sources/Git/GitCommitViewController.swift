@@ -249,6 +249,7 @@ final class GitCommitReview: UIViewController {
     let list = List(style: .grouped)
     private var patch: UIViewController?
     let button = UIButton(configuration: .filled())
+    private let noticeArea = UIScrollView()
     private let warning = promptLabel("", style: .footnote, color: .warningInk)
     private var performAction: (() -> Void)?
 
@@ -260,7 +261,6 @@ final class GitCommitReview: UIViewController {
         addChild(content)
         view.addSubview(content.view)
         if patch == nil { list.tableView.sectionHeaderTopPadding = 0 }
-        content.view.translatesAutoresizingMaskIntoConstraints = false
         content.didMove(toParent: self)
         // The floating toolbar can cover the replacement switch when Duo unfolds.
         button.configuration?.buttonSize = .large
@@ -269,22 +269,34 @@ final class GitCommitReview: UIViewController {
         button.configuration?.titleLineBreakMode = .byWordWrapping
         button.accessibilityIdentifier = "git.review.action"
         button.addAction(UIAction { [weak self] _ in self?.performAction?() }, for: .primaryActionTriggered)
-        let actions = UIStackView(arrangedSubviews: [warning, button])
-        actions.axis = .vertical
-        actions.spacing = 8
-        actions.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(actions)
-        let safe = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            content.view.topAnchor.constraint(equalTo: safe.topAnchor),
-            content.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            content.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            content.view.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
-            actions.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-            actions.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            actions.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-        ])
+        noticeArea.contentInsetAdjustmentBehavior = .never
+        noticeArea.scrollsToTop = false
+        noticeArea.addSubview(warning)
+        view.addSubview(noticeArea)
+        view.addSubview(button)
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let safe = view.safeAreaLayoutGuide.layoutFrame
+        guard safe.width > 32, safe.height > 0 else { return }
+
+        // Lay out the approval first. An embedded reader's keyboard guide can
+        // otherwise compress the notice to zero height.
+        let width = safe.width - 32
+        let size = CGSize(width: width, height: .greatestFiniteMagnitude)
+        let height = max(44, ceil(button.sizeThatFits(size).height))
+        button.frame = CGRect(x: safe.minX + 16, y: safe.maxY - 12 - height, width: width, height: height)
+        var top = button.frame.minY
+        if !noticeArea.isHidden {
+            let full = ceil(warning.sizeThatFits(size).height)
+            let visible = min(full, max(44, floor((top - safe.minY - 16) / 4)))
+            top -= visible + 8
+            noticeArea.frame = CGRect(x: button.frame.minX, y: top, width: width, height: visible)
+            warning.frame = CGRect(x: 0, y: 0, width: width, height: full)
+            noticeArea.contentSize = warning.bounds.size
+        }
+        (patch ?? list).view.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: max(0, top - 8 - safe.minY))
     }
 
     func showStaging(_ review: GitStagingReview, target: GitDiffBookmark, destination: String,
@@ -330,7 +342,9 @@ final class GitCommitReview: UIViewController {
                    informational: Bool = false, perform: (() -> Void)? = nil) {
         warning.textColor = informational ? .secondaryLabel : .warningInk
         warning.text = notice
-        warning.isHidden = notice == nil
+        noticeArea.isHidden = notice == nil
+        noticeArea.contentOffset = .zero
+        viewIfLoaded?.setNeedsLayout()
         button.accessibilityHint = notice
         button.configuration?.title = title
         button.isEnabled = enabled

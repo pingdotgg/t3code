@@ -24,8 +24,12 @@ class FindBar: UIView, UITextFieldDelegate {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isHidden = true
-        field.placeholder = String(localized: "Find")
-        field.accessibilityLabel = field.placeholder
+        let placeholder = String(localized: "Find")
+        field.textColor = .label
+        field.backgroundColor = .secondarySystemBackground
+        field.attributedPlaceholder = NSAttributedString(
+            string: placeholder, attributes: [.foregroundColor: UIColor.label.withAlphaComponent(0.72)])
+        field.accessibilityLabel = placeholder
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.smartDashesType = .no
@@ -161,7 +165,7 @@ class FindBar: UIView, UITextFieldDelegate {
     }
 
     // Keep Replace in place while typing in either field. Both values are in Search options.
-    private func layout(for width: CGFloat) -> (stack: Bool, inline: Bool, query: CGFloat, controlsEnd: CGFloat) {
+    private func layout(for width: CGFloat) -> (stack: Bool, inline: Bool, query: CGFloat, controlsEnd: CGFloat, rows: CGFloat) {
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let buttons: CGFloat = showsPart ? 236 : 208
         let space = width - 44 - buttons
@@ -169,20 +173,23 @@ class FindBar: UIView, UITextFieldDelegate {
         let inline = replacing && !large && compact >= 160 && space - compact >= (replacement?.minimumWidth ?? 0)
         let stack = width < 390 || large || (!replacing && queryWidth > space)
         let query = inline ? compact : space
-        return (stack, inline, stack ? width : query, query + buttons)
+        let rows: CGFloat = (stack ? 2 : 1) + (replacing && !inline ? 1 : 0)
+        return (stack, inline, stack ? width : query, query + buttons, rows)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let layout = layout(for: size.width)
-        var rows: CGFloat = layout.stack ? 2 : 1
-        if replacing && !layout.inline { rows += 1 }
-        return CGSize(width: size.width, height: rowHeight * rows)
+        let rows = layout(for: size.width).rows
+        // Leave room for the match even in a short approval sheet at large text sizes.
+        let minimum = max(44, ceil(field.font?.lineHeight ?? 0))
+        let height = min(rowHeight * rows, max(minimum * rows, size.height - 64))
+        return CGSize(width: size.width, height: height)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0 else { return }
         let layout = layout(for: bounds.width)
+        let rowHeight = min(self.rowHeight, max(44, bounds.height / layout.rows))
         let available = bounds.width - 44
         let y = layout.stack ? rowHeight : 0
         expand.isHidden = !layout.stack || (!replacing && queryWidth <= layout.query)
