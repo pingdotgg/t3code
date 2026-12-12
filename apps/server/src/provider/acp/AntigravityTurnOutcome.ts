@@ -56,6 +56,7 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
+const UNAUTHENTICATED_ERROR = /(?:\bHTTP\s+401\b|"code"\s*:\s*401\b|\bUNAUTHENTICATED\b)/;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
@@ -296,6 +297,21 @@ function turnFailure(
         code: "VALIDATION_REQUIRED",
         retryable: false,
         verificationUrl: verification.metadata?.validation_url,
+      }),
+    );
+  }
+  if (
+    apiError === null
+      ? UNAUTHENTICATED_ERROR.test(text)
+      : apiError[1] === "401" || apiError[3] === "UNAUTHENTICATED"
+  ) {
+    return reusable(
+      makeProviderFailure({
+        class: "permission_error",
+        message:
+          "Antigravity rejected your credentials. Sign in again or check your credentials in Settings, then retry this turn.",
+        code: "UNAUTHENTICATED",
+        retryable: false,
       }),
     );
   }

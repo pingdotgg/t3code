@@ -276,9 +276,13 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       const waiting = yield* phase("waiting");
       return { waiting, callbackUrl: prepareCallback(waiting).toString() };
     });
+  let releases = 0;
+  const stopSessions = Effect.sync(() => {
+    releases++;
+  });
   const signInWithMethod = (methodId?: string) =>
     Effect.gen(function* () {
-      yield* auth.controller.start("owner", Effect.void, methodId, returnUrl);
+      yield* auth.controller.start("owner", stopSessions, methodId, returnUrl);
       const waiting = yield* phase("waiting");
       assert.strictEqual(waiting.interaction?.type, "browser");
       const callback = prepareCallback(waiting);
@@ -363,6 +367,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
     ),
     startRemote,
+    releases: () => releases,
     signIn: signInWithMethod(),
     changeAccount: signInWithMethod("chatgpt-change-account"),
     reconnectProfile: (clientId: string) => signInWithMethod(`chatgpt-profile:${clientId}`),
@@ -475,6 +480,7 @@ it.effect.each(["identity", "sharing"] as const)(
         else h.declineSharing();
         yield* h.changeAccount;
         yield* h.phase("failed");
+        assert.strictEqual(h.releases(), 1);
         assert.strictEqual(
           h.authorizationRequests[1]!.searchParams.get("client_id"),
           "dynamic_agent_client",
@@ -718,9 +724,12 @@ it.effect("retains identity after declined sharing but never admits inference", 
   provision(
     Effect.gen(function* () {
       const h = yield* makeHarness;
+      yield* h.signIn;
+      yield* h.phase("succeeded");
       h.declineSharing();
       yield* h.signIn;
       yield* h.phase("failed");
+      assert.strictEqual(h.releases(), 2);
       assert.isTrue(Option.isSome(yield* h.auth.read));
       const result = yield* h.auth.access.pipe(Effect.result);
       assert.strictEqual(result._tag, "Failure");

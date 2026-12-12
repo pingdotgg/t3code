@@ -349,12 +349,19 @@ it.effect("cancels the login PTY and rejects further terminal input", () =>
 it.effect("does not report authentication when post-login verification fails", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(terminalMethod, true);
-    yield* h.controller.start("owner");
+    let released = false;
+    yield* h.controller.start(
+      "owner",
+      Effect.sync(() => {
+        released = true;
+      }),
+    );
     yield* h.phase("waiting");
     h.exit(0);
     yield* h.phase("verifying");
     yield* Deferred.succeed(h.verify, undefined);
     const failed = yield* h.phase("failed");
+    assert.isTrue(released);
     assert.deepEqual(h.changed, []);
     assert.isTrue(h.killed());
     assert.strictEqual(

@@ -113,7 +113,7 @@ it.effect("cancellation rejects late consent and permits another login", () =>
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("closes admitted provider processes and blocks new ones while login is pending", () =>
+it.effect("keeps admitted provider processes and blocks new ones while login is pending", () =>
   Effect.gen(function* () {
     const { controller, started } = yield* makeHarness;
     let closed = false;
@@ -126,7 +126,7 @@ it.effect("closes admitted provider processes and blocks new ones while login is
     );
     yield* controller.start("owner");
     yield* Deferred.await(started);
-    assert.isTrue(closed);
+    assert.isFalse(closed);
     assert.isTrue(
       (yield* controller.withAccess!(Effect.void).pipe(Effect.result))._tag === "Failure",
     );
