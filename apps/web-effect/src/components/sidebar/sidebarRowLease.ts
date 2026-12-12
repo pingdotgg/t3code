@@ -20,30 +20,39 @@ import { pullRequestMatchesSearchQuery, type SidebarThread } from "./sidebarLogi
 // subscription, so only rows near the list's visible part hold one.
 const ROW_OVERSCAN_PX = 160;
 
+const makeRowLeases = () => {
+  const counts = new Map<string, number>();
+  const rows = watchedValue<ReadonlyArray<string>>([]);
+  const publish = () => rows.set([...counts.keys()]);
+  return {
+    hold: (row: string) => {
+      counts.set(row, (counts.get(row) ?? 0) + 1);
+      publish();
+    },
+    release: (row: string) => {
+      const count = (counts.get(row) ?? 0) - 1;
+      if (count > 0) counts.set(row, count);
+      else counts.delete(row);
+      publish();
+    },
+    changes: rows.changes,
+  };
+};
+
+type RowLeases = ReturnType<typeof makeRowLeases>;
+
 /**
  * The rows holding apps/web's lease, by `threadKey`. A row adds itself while near the list's
  * visible part and removes itself when it leaves or unmounts, so a row the list dropped holds
  * nothing. Counted, since a row's card and its search result can overlap while the list swaps.
  */
 export const SidebarRowLeases = Context.Reference("sidebar/SidebarRowLeases", {
-  defaultValue: () => {
-    const counts = new Map<string, number>();
-    const rows = watchedValue<ReadonlyArray<string>>([]);
-    const publish = () => rows.set([...counts.keys()]);
-    return {
-      hold: (row: string) => {
-        counts.set(row, (counts.get(row) ?? 0) + 1);
-        publish();
-      },
-      release: (row: string) => {
-        const count = (counts.get(row) ?? 0) - 1;
-        if (count > 0) counts.set(row, count);
-        else counts.delete(row);
-        publish();
-      },
-      changes: rows.changes,
-    };
-  },
+  defaultValue: makeRowLeases,
+});
+
+/** The command palette's thread rows holding the same lease, apart from the sidebar's. */
+export const PaletteRowLeases = Context.Reference("palette/PaletteRowLeases", {
+  defaultValue: makeRowLeases,
 });
 
 /**
@@ -51,6 +60,37 @@ export const SidebarRowLeases = Context.Reference("sidebar/SidebarRowLeases", {
  * visible part and the overscan, and releases it when it unmounts. Without IntersectionObserver
  * every row holds its lease.
  */
+const leaseWhileNear = (leases: RowLeases, row: string, node: HTMLElement, root: Element | null) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      let held = false;
+      const hold = (near: boolean) => {
+        if (near === held) return;
+        held = near;
+        if (near) leases.hold(row);
+        else leases.release(row);
+      };
+      if (typeof IntersectionObserver === "undefined") {
+        hold(true);
+        return () => hold(false);
+      }
+      // The overscan has to apply to the list's own scroller; a viewport-rooted margin is still
+      // clipped by it.
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) hold(entry.isIntersecting);
+        },
+        { root, rootMargin: `${ROW_OVERSCAN_PX}px 0px` },
+      );
+      observer.observe(node);
+      return () => {
+        observer.disconnect();
+        hold(false);
+      };
+    }),
+    (stop) => Effect.sync(stop),
+  );
+
 export const LeaseRowNearViewport = Mount.makeStream(
   "LeaseRowNearViewport",
   { args: { row: Schema.String } },
@@ -58,38 +98,25 @@ export const LeaseRowNearViewport = Mount.makeStream(
     Stream.callback<never>(
       Effect.fnUntraced(function* () {
         const leases = yield* SidebarRowLeases;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            let held = false;
-            const hold = (near: boolean) => {
-              if (near === held) return;
-              held = near;
-              if (near) leases.hold(row);
-              else leases.release(row);
-            };
-            if (typeof IntersectionObserver === "undefined") {
-              hold(true);
-              return () => hold(false);
-            }
-            // The overscan has to apply to the sidebar's own scroller; a viewport-rooted margin is
-            // still clipped by it.
-            const observer = new IntersectionObserver(
-              (entries) => {
-                for (const entry of entries) hold(entry.isIntersecting);
-              },
-              {
-                root: node.closest('[data-slot="scroll-area-viewport"]'),
-                rootMargin: `${ROW_OVERSCAN_PX}px 0px`,
-              },
-            );
-            observer.observe(node);
-            return () => {
-              observer.disconnect();
-              hold(false);
-            };
-          }),
-          (stop) => Effect.sync(stop),
+        yield* leaseWhileNear(
+          leases,
+          row,
+          node,
+          node.closest('[data-slot="scroll-area-viewport"]'),
         );
+      }),
+    ),
+);
+
+/** A palette thread row's lease, observed against the palette's result list. */
+export const LeasePaletteRowNearViewport = Mount.makeStream(
+  "LeasePaletteRowNearViewport",
+  { args: { row: Schema.String } },
+  (node: HTMLElement, { row }) =>
+    Stream.callback<never>(
+      Effect.fnUntraced(function* () {
+        const leases = yield* PaletteRowLeases;
+        yield* leaseWhileNear(leases, row, node, node.closest('[role="listbox"]'));
       }),
     ),
 );
@@ -120,13 +147,13 @@ export function livePullRequestArgs(
   };
 }
 
-type ConfigResults = ReadonlyArray<{
+export type ConfigResults = ReadonlyArray<{
   readonly args: { readonly environmentId: string };
   readonly result: AsyncResult.AsyncResult<unknown, unknown>;
 }>;
 
 /** apps/web's useSupportsMultiplePullRequests: the thread's machine answered with its config. */
-const supportsLinksIn = (configs: ConfigResults) => (environmentId: string) =>
+export const supportsLinksIn = (configs: ConfigResults) => (environmentId: string) =>
   configs.some(
     ({ args, result }) => args.environmentId === environmentId && AsyncResult.isSuccess(result),
   );

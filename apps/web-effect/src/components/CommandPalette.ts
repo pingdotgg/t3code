@@ -126,7 +126,20 @@ import {
   Button,
 } from "../ui/index.ts";
 import { PR_BADGE_ICONS } from "./sidebar/sidebarLinkedItems.ts";
-import { type PullRequestStatus, pullRequestStatusOf } from "./sidebar/sidebarPullRequestBadge.ts";
+import type { PullRequestStatus } from "./sidebar/sidebarPullRequestBadge.ts";
+import {
+  finalsOf,
+  leasedPullRequestArgs,
+  LeasePaletteRowNearViewport,
+  livePullRequestLookup,
+  PaletteRowLeases,
+} from "./sidebar/sidebarRowLease.ts";
+import { paletteGitStatusArgs, palettePullRequestStatuses } from "./palette/palettePullRequests.ts";
+import {
+  FinalPullRequestSummaries,
+  LivePullRequestSummary,
+} from "../queries/LivePullRequestSummary.ts";
+import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
 import { ACTIVE_ITEM_FORCED_COLORS } from "../ui/internal.ts";
 import { Shortcut as CommandShortcut } from "../ui/Command.ts";
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
@@ -430,6 +443,8 @@ export const CommandPaletteModel = Schema.Struct({
   browseAccess: Schema.NullOr(
     Schema.Struct({ environmentId: EnvironmentId, readable: Schema.Boolean }),
   ),
+  /** The thread rows near the result list's visible part, which read their pull request live. */
+  leasedRows: Schema.Array(Schema.String),
 });
 export type CommandPaletteModel = typeof CommandPaletteModel.Type;
 
@@ -528,6 +543,7 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
     ]),
   },
   ReceivedWorkspaceMoves: { environmentId: EnvironmentId, canMove: Schema.Boolean },
+  ChangedRowLeases: { rows: Schema.Array(Schema.String) },
 });
 export type CommandPaletteMessage = typeof CommandPaletteMessage.Type;
 
@@ -2024,6 +2040,7 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
 
 /** What rows draw besides their item: project icons and each thread's provider. */
 interface RowLook {
+  readonly pullRequestOf: (thread: SidebarThread) => PullRequestStatus | null;
   readonly projects: ReadonlyArray<SidebarProject>;
   readonly favicons: ProjectFaviconUrls;
   readonly configs: PaletteResults["configs"];
@@ -2239,7 +2256,7 @@ function PaletteRow(
   const pullRequest =
     item.thread === undefined || item.fuzzy !== undefined
       ? null
-      : pullRequestStatusOf(item.thread, options.m);
+      : options.look.pullRequestOf(item.thread);
   const leading = pullRequest !== null || item.status !== undefined;
   const title =
     item.fuzzy !== undefined
@@ -2272,7 +2289,11 @@ function PaletteRow(
           .draggable({ [THREAD_DRAG_TYPE]: threadKey(action.thread) }, { effectAllowed: "move" })
           .on("dragstart", () => CommandPaletteMessage.StartedThreadDrag())
       : row;
-  const button = draggableRow
+  const leased =
+    item.thread === undefined
+      ? draggableRow
+      : draggableRow.onMount(LeasePaletteRowNearViewport({ row: threadKey(item.thread.ref) }));
+  const button = leased
     .key(item.id)
     .ref(PaletteRowRef.at(item.id))
     .attr("id", `palette-item-${item.id}`)
@@ -2592,6 +2613,39 @@ const CommandPaletteDef = Html.component({
           : undefined,
       restore: false,
     },
+    // apps/web's row lease: thread rows near the list's visible part read their pull request live.
+    finalPullRequests: {
+      query: FinalPullRequestSummaries,
+      args: () => ({}),
+      restore: false,
+    },
+    livePullRequests: {
+      queryMany: LivePullRequestSummary,
+      args: ({ props, model, queries }) =>
+        props.open
+          ? leasedPullRequestArgs({
+              threads: leasableThreads(props, queries),
+              leased: new Set(model.leasedRows),
+              search: "",
+              configs: queries.configs,
+              finals: finalsOf(queries.finalPullRequests),
+            })
+          : [],
+      restore: false,
+    },
+    // And a row without its own link finds the open pull request for its branch in git status.
+    gitStatuses: {
+      queryMany: LiveVcsStatus,
+      args: ({ props, model, queries }) =>
+        props.open
+          ? paletteGitStatusArgs({
+              threads: leasableThreads(props, queries),
+              leased: new Set(model.leasedRows),
+              projects: props.projects,
+            })
+          : [],
+      restore: false,
+    },
     // The open thread's saved draft, which its prompt links carry.
     draft: {
       query: GetStoredDraft,
@@ -2603,6 +2657,15 @@ const CommandPaletteDef = Html.component({
     },
   },
 });
+
+/** The threads palette rows can show: every thread, and those found by message search. */
+const leasableThreads = (
+  props: CommandPaletteProps,
+  queries: Pick<PaletteResults, "messages" | "messagesAcross">,
+) => {
+  const found = messageSearchOf(messageResultsOf(queries)).threads;
+  return found.length === 0 ? props.threads : [...props.threads, ...found];
+};
 
 /** Where the selection moved to, kept in view: the input keeps focus, so nothing scrolls it. */
 const revealRow = (id: string | undefined) =>
@@ -2998,6 +3061,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     workspaceMoves: null,
     portForwards: [],
     forwardableEnvironments: [],
+    leasedRows: [],
     browseAccess: null,
   }),
   update: {
@@ -3472,8 +3536,20 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     },
     ReceivedWorkspaceMoves: ($, { environmentId, canMove }) =>
       $.evolve({ workspaceMoves: { environmentId, canMove } }),
+    ChangedRowLeases: ($, { rows }) => $.evolve({ leasedRows: rows }),
   },
   subscriptions: ({ props, model, queries }) => [
+    // The thread rows holding a lease, which they release as they scroll away or unmount.
+    Subscription.make(
+      "rowLeases",
+      Stream.unwrap(
+        Effect.map(PaletteRowLeases, (leases) =>
+          leases.changes.pipe(
+            Stream.map((rows) => CommandPaletteMessage.ChangedRowLeases({ rows })),
+          ),
+        ),
+      ),
+    ),
     // apps/web's settle window: once one machine answered, the order holds after a short wait
     // even while another is still answering.
     paletteSettling(model, queries) &&
@@ -3636,6 +3712,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const activeId = items[activeIndex]?.id;
         const indexById = new Map(items.map((item, index) => [item.id, index]));
         const look: RowLook = {
+          pullRequestOf: palettePullRequestStatuses({
+            projects: h.props.projects,
+            configs: h.queries.configs,
+            livePullRequestOf: livePullRequestLookup(
+              h.queries.configs,
+              finalsOf(h.queries.finalPullRequests),
+              h.queries.livePullRequests,
+            ),
+            gitStatuses: h.queries.gitStatuses,
+            m,
+          }),
           projects: h.props.projects,
           favicons: faviconsOf(h.props.projects, h.queries.favicons),
           configs: h.queries.configs,
@@ -3995,7 +4082,12 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(RestartAgentSession.layer),
   Component.provide(RunPortForward.layer),
   Component.provide([LivePreviewServers.layer, LivePreviewTabUrl.layer]),
-  Component.provide(SearchThreadMessages.layer),
+  Component.provide([
+    SearchThreadMessages.layer,
+    LivePullRequestSummary.layer,
+    FinalPullRequestSummaries.layer,
+    LiveVcsStatus.layer,
+  ]),
   Component.provide(LiveTheme.layer),
   Component.provide(LiveServerConfig.layer),
   Component.provide(LiveProjectFavicon.layer),

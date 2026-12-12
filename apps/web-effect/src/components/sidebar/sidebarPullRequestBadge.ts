@@ -1,9 +1,14 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
+  isThreadPullRequestDismissed,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
+import type {
+  PullRequestSummary,
+  ThreadPullRequestLink,
+  VcsStatusResult,
+} from "@t3tools/contracts";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -195,15 +200,51 @@ export interface PullRequestStatus {
   readonly tooltip: { readonly lead: string; readonly title: string } | null;
 }
 
+interface ShownPullRequest {
+  readonly number: number;
+  readonly url: string;
+  readonly title: string;
+  readonly state: BadgeState;
+  readonly isDraft?: boolean | undefined;
+}
+
+/**
+ * apps/web's ThreadRowLeadingStatus: the current link's snapshot, else the live summary of the
+ * pull request read without one, else an open pull request git status found for the thread's
+ * branch. A current link with nothing loaded is pending only where threads hold several links.
+ */
 export function pullRequestStatusOf(
-  thread: { readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined },
+  thread: {
+    readonly branch?: string | null | undefined;
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+    readonly pullRequest?: { readonly source?: "linked" | "branch" | undefined } | null | undefined;
+  },
   m: M,
+  input: {
+    readonly supportsLinks: boolean;
+    readonly live: PullRequestSummary | null;
+    readonly gitStatus: Pick<VcsStatusResult, "refName" | "pr"> | null;
+  },
 ): PullRequestStatus | null {
-  const current = resolveThreadCurrentPullRequestLink(thread.pullRequests ?? []);
-  if (current === null) return null;
-  const term = termOf(current.url);
-  const snapshot = current.snapshot;
-  if (snapshot === undefined || snapshot === null) {
+  const links = thread.pullRequests ?? [];
+  const current = input.supportsLinks ? resolveThreadCurrentPullRequestLink(links) : null;
+  const snapshot = current?.snapshot ?? null;
+  const branchPr = input.gitStatus?.pr ?? null;
+  const shown: ShownPullRequest | null =
+    current !== null && snapshot !== null
+      ? { ...snapshot, number: current.number, url: current.url }
+      : (input.live ??
+        (thread.pullRequest?.source !== "linked" &&
+        branchPr !== null &&
+        thread.branch != null &&
+        input.gitStatus?.refName === thread.branch &&
+        branchPr.state === "open" &&
+        !isThreadPullRequestDismissed(links, branchPr.url)
+          ? branchPr
+          : null));
+  if (shown === null) {
+    if (current === null) return null;
+    const term = termOf(current.url);
     return {
       icon: "pull-request",
       tone: "text-muted-foreground",
@@ -214,12 +255,12 @@ export function pullRequestStatusOf(
     };
   }
   const state: BadgeState =
-    snapshot.state === "open" && snapshot.isDraft ? "draft" : snapshot.state;
-  const lead = tooltipLead(state, term, current.number, m);
+    shown.state === "open" && shown.isDraft === true ? "draft" : shown.state;
+  const lead = tooltipLead(state, termOf(shown.url), shown.number, m);
   return {
     icon: STATE[state].icon,
     tone: STATE[state].tone,
-    label: m(msg`${{ tooltipLead: lead }}: ${{ title: snapshot.title }}`),
-    tooltip: { lead, title: snapshot.title },
+    label: m(msg`${{ tooltipLead: lead }}: ${{ title: shown.title }}`),
+    tooltip: { lead, title: shown.title },
   };
 }
