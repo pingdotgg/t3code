@@ -22,6 +22,7 @@ import {
 } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
+import { useClientSettings } from "./useSettings";
 
 function reportScratchFailure(title: string, error: unknown) {
   toastManager.add(
@@ -40,6 +41,8 @@ type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverCo
 export function createScratchProjectActions(input: {
   readonly environments: () => Iterable<ScratchEnvironment>;
   readonly primaryEnvironmentId: () => EnvironmentId | null;
+  /** Load-balancing weights, or null when load balancing is off. Weight 0 means "Manual only". */
+  readonly loadBalancingWeights: () => Readonly<Record<string, number>> | null;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
@@ -52,14 +55,29 @@ export function createScratchProjectActions(input: {
   };
 
   // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
+  // Machines set to "Manual only" count only when no other machine offers a scratch root.
   const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
-    const primary = input.primaryEnvironmentId();
-    if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
-    if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
-    const offering = [...input.environments()].filter(
-      (entry) => scratchWorkspaceRootFor(entry.environmentId) !== null,
+    const weights = input.loadBalancingWeights();
+    const offers = (environmentId: EnvironmentId | null): environmentId is EnvironmentId =>
+      environmentId !== null && scratchWorkspaceRootFor(environmentId) !== null;
+    const automatic = (environmentId: EnvironmentId | null) =>
+      offers(environmentId) && weights?.[environmentId] !== 0;
+    const pick = (eligible: (environmentId: EnvironmentId | null) => boolean) => {
+      const primary = input.primaryEnvironmentId();
+      if (eligible(primary)) return primary;
+      if (eligible(fallback)) return fallback;
+      const offering = [...input.environments()].filter((entry) => eligible(entry.environmentId));
+      return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
+    };
+    const automaticOffering = [...input.environments()].filter((entry) =>
+      automatic(entry.environmentId),
     );
-    return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
+    if (automaticOffering.length === 0) return pick(offers);
+    // Where a Manual-only primary or fallback would have been picked, an automatic machine takes over.
+    const manualOnlyWouldWin = offers(input.primaryEnvironmentId()) || offers(fallback);
+    return (
+      pick(automatic) ?? (manualOnlyWouldWin ? (automaticOffering[0]?.environmentId ?? null) : null)
+    );
   };
 
   const openScratchProject = async (
@@ -97,11 +115,15 @@ export function createScratchProjectActions(input: {
 export function useScratchProject() {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const loadBalancingWeights = useClientSettings((settings) =>
+    settings.loadBalancingEnabled ? settings.loadBalancingWeights : null,
+  );
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primaryEnvironmentId,
+    loadBalancingWeights: () => loadBalancingWeights,
     registry,
     handleNewThread,
   });
