@@ -917,10 +917,11 @@ function toWorkLogEntry(
 export function formatItemFullDetail(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
+  resolve: M = mFallback,
 ): string {
   if (item.type === "user_input_request" && item.questionAnswer) {
-    return getQuestionAnswerHistory(item.questionAnswer, item.questions)
-      .map(({ question, text, attachments }) =>
+    return getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve)
+      .entries.map(({ question, text, attachments }) =>
         [question, text, ...attachments.map((file) => file.name)].filter(Boolean).join("\n"),
       )
       .filter(Boolean)
@@ -948,7 +949,7 @@ export function formatItemCopyText(
     return `${item.markdown.trimEnd()}\n`;
   }
   if (item.type === "user_input_request" && item.questionAnswer) {
-    return formatItemFullDetail(row, item);
+    return formatItemFullDetail(row, item, resolve);
   }
   const summary = itemSummary(item, itemToolPresentation(item, resolve), resolve);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve);
@@ -1129,7 +1130,7 @@ function toFeedActivity(
         ? readPaths.join("\n") || null
         : item.type === "notification"
           ? item.detail?.trim() || null
-          : formatItemFullDetail(row, item),
+          : formatItemFullDetail(row, item, resolve),
   );
   const getCopyText = memoizeValue(() => {
     if (item.type === "proposed_plan") return `${item.markdown.trimEnd()}\n`;

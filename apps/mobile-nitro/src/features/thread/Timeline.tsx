@@ -39,8 +39,6 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   getQuestionAnswerHistory,
-  getQuestionAnswerPreview,
-  hasQuestionAnswer,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
@@ -936,9 +934,10 @@ function WorkRowDetail(props: {
   const answer = row.workEntry.questionAnswer;
   if (answer) {
     const questions = userInputRequestQuestions(row.projectedItem.item);
+    const { entries } = getQuestionAnswerHistory(answer, questions, m);
     return (
       <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
-        {getQuestionAnswerHistory(answer, questions).map(({ id, question, text, attachments }) => (
+        {entries.map(({ id, question, text, attachments }) => (
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
               <Text fontSize={14} color={theme.muted}>
@@ -1173,10 +1172,9 @@ const WorkRow = memo(function WorkRow(props: {
   const notifiedThreadId =
     item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   const answer = row.workEntry.questionAnswer;
-  const answerPreview =
-    answer && hasQuestionAnswer(answer)
-      ? getQuestionAnswerPreview(answer, userInputRequestQuestions(item))
-      : null;
+  const answerPreview = answer
+    ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
+    : null;
   const label =
     readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m));
   const usageLimit =

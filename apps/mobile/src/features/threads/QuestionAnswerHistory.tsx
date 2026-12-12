@@ -1,15 +1,8 @@
-import type {
-  EnvironmentId,
-  UserInputAttachmentAnswerPayload,
-  UserInputAttachments,
-} from "@t3tools/contracts";
+import type { EnvironmentId, UserInputAttachments } from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import {
-  getQuestionAnswerHistory,
-  type userInputRequestQuestions,
-} from "@t3tools/client-runtime/work-log/user-input";
+import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { useAssetUrl } from "../../state/assets";
@@ -45,26 +38,23 @@ function AnswerFile(props: {
 
 export function QuestionAnswerHistory(props: {
   environmentId: EnvironmentId;
-  answer: UserInputAttachmentAnswerPayload;
-  questions: ReturnType<typeof userInputRequestQuestions>;
+  entries: ReturnType<typeof getQuestionAnswerHistory>["entries"];
 }) {
   return (
     <View className="ms-8 gap-2 pt-1.5">
-      {getQuestionAnswerHistory(props.answer, props.questions).map(
-        ({ id, question, text, attachments }) => (
-          <View key={id} className="gap-1">
-            {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
-            {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
-            {attachments.map((attachment) => (
-              <AnswerFile
-                key={attachment.id}
-                environmentId={props.environmentId}
-                attachment={attachment}
-              />
-            ))}
-          </View>
-        ),
-      )}
+      {props.entries.map(({ id, question, text, attachments }) => (
+        <View key={id} className="gap-1">
+          {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
+          {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {attachments.map((attachment) => (
+            <AnswerFile
+              key={attachment.id}
+              environmentId={props.environmentId}
+              attachment={attachment}
+            />
+          ))}
+        </View>
+      ))}
     </View>
   );
 }
