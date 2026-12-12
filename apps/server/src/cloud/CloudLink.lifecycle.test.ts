@@ -176,6 +176,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Effect.provideService(
           ConnectReachability.ConnectReachability,
           ConnectReachability.ConnectReachability.of({
+            dnsRepairRequests: Stream.empty,
             check: Effect.die("unused"),
             latest: harness.latestReachability ?? (() => Effect.succeedNone),
           }),

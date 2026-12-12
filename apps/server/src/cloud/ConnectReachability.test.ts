@@ -221,6 +221,49 @@ const lookupFailed = (code: string) =>
   );
 
 describe("ConnectReachability DNS failures", () => {
+  it.effect("requests DNS repair only after sustained public NXDOMAIN and backs off", () =>
+    Effect.gen(function* () {
+      let dnsStatus = 3;
+      const layer = reachabilityLayer(
+        (request) =>
+          request.url.startsWith("https://1.1.1.1/dns-query")
+            ? Effect.succeed({ status: 200, body: JSON.stringify({ Status: dnsStatus }) })
+            : lookupFailed("ENOTFOUND"),
+        () => Effect.die("DNS failure must not restart cloudflared"),
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        const repairs = yield* Queue.unbounded<ConnectReachability.DnsRepairRequest>();
+        yield* reachability.dnsRepairRequests.pipe(
+          Stream.runForEach((request) => Queue.offer(repairs, request)),
+          Effect.forkScoped,
+        );
+        yield* reachability.check;
+        // A public answer or an inconclusive lookup breaks the streak.
+        for (const status of [0, 2]) {
+          dnsStatus = status;
+          yield* TestClock.adjust(Duration.minutes(5));
+          yield* reachability.check;
+          dnsStatus = 3;
+          yield* TestClock.adjust(Duration.minutes(5));
+          yield* reachability.check;
+        }
+        expect(yield* Queue.size(repairs)).toBe(0);
+        yield* TestClock.adjust(Duration.minutes(5));
+        expect(yield* Queue.take(repairs)).toEqual({
+          pid: connected.pid,
+          hostname: connected.hostname,
+        });
+        yield* TestClock.adjust(Duration.minutes(25));
+        yield* reachability.check;
+        expect(yield* Queue.size(repairs)).toBe(0);
+        yield* TestClock.adjust(Duration.minutes(5));
+        yield* reachability.check;
+        expect((yield* Queue.take(repairs)).pid).toBe(connected.pid);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   // A local "not found" cached before the relay published the record looks like a missing
   // record. Public DNS tells them apart.
   it.effect("says whether the name exists in public DNS", () =>
