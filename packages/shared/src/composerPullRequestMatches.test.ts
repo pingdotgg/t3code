@@ -111,4 +111,27 @@ describe("linked pull requests", () => {
       entry(9, "2026-01-05"),
     ]);
   });
+
+  it("matches a linked pull request by its base branch", () => {
+    const linked = composerPullRequestsFromLinks(
+      [
+        link("owner/other", 42, {
+          snapshot: {
+            ...link("owner/other", 42).snapshot!,
+            title: "Fix parser",
+            baseBranch: "release-2026",
+          },
+        }),
+      ],
+      "p1",
+    );
+    const result = withLinkedComposerPullRequestsFirst({
+      keyOf,
+      matches: [],
+      linked,
+      query: "release-2026",
+      limit: 10,
+    });
+    expect(result).toEqual(linked);
+  });
 });

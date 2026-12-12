@@ -85,6 +85,7 @@ export function withLinkedComposerPullRequestsFirst<
   Linked extends ComposerPullRequestMatch & {
     readonly title: string;
     readonly headBranch: string;
+    readonly baseBranch: string;
   },
 >(input: {
   readonly matches: ReadonlyArray<Entry>;
@@ -100,7 +101,7 @@ export function withLinkedComposerPullRequestsFirst<
     const match = matchesByKey.get(keyOf(entry));
     if (match !== undefined) return [match];
     const text = foldPullRequestCompletionSearch(
-      `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch}`,
+      `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.baseBranch}`,
     );
     return words.every((word) => text.includes(word)) ? [entry] : [];
   });
