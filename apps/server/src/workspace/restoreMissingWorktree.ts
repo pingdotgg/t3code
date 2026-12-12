@@ -481,7 +481,17 @@ export const layerThreadWorktreeRestore = Layer.effect(
       }),
       // A marker left behind would rerun setup on the retried start, so this fails instead.
       setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function* (worktreePath: string) {
-        yield* fileSystem.remove(yield* pendingSetupMarker(worktreePath), { force: true });
+        const marker = yield* pendingSetupMarker(worktreePath);
+        yield* fileSystem.remove(marker, { force: true }).pipe(
+          // A regular file in place of the setup directory means the marker cannot exist.
+          Effect.catchIf(
+            (error) =>
+              error.cause instanceof Error &&
+              "code" in error.cause &&
+              error.cause.code === "ENOTDIR",
+            () => Effect.void,
+          ),
+        );
         setupPendingInMemory.delete(path.resolve(worktreePath));
       }),
       runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(

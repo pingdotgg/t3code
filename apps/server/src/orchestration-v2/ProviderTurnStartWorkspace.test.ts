@@ -422,7 +422,6 @@ it.effect.each([
         const failed = yield* Effect.flip(restore.restore(thread));
         assert.equal(failed._tag, "WorktreeRecreateError");
       }
-      if (scenario === "setup marker write failure") yield* fs.remove(setupDir);
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
       if (scenario !== "restart") {
         // Simulate a failed Git admin directory write without relying on Unix permissions.
