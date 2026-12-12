@@ -15190,6 +15190,14 @@
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
   "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
+  "c484a6192b725afd": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
+  "733b1f24386eec96": "Nie udało się zaktualizować powiadomień",
+  "4c4d9a8e710982ea": [
+    "Twój wybór został zapisany, ale to urządzenie nie mogło połączyć się z ",
+    ["product"],
+    ". Zostanie zastosowany przy następnym otwarciu aplikacji."
+  ],
   "c582e63ceef6b938": "Skrypt warunku (opcjonalnie)",
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",

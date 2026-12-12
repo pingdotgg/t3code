@@ -14081,6 +14081,14 @@
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
   "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "652e3e4292197762": "Só quando uma thread precisar de você",
+  "c484a6192b725afd": "Aprovações, perguntas e falhas. Turnos concluídos ficam em silêncio.",
+  "733b1f24386eec96": "Não foi possível atualizar as notificações",
+  "4c4d9a8e710982ea": [
+    "Sua escolha foi salva, mas este dispositivo não conseguiu acessar o ",
+    ["product"],
+    ". Ela será aplicada na próxima vez que você abrir o app."
+  ],
   "c582e63ceef6b938": "Script de verificação (opcional)",
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
