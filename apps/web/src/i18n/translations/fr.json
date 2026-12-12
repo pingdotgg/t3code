@@ -23789,5 +23789,10 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "06a48b11c750b7b0": "Vue des différences par défaut",
+  "57d8044d716d2202": "Dernière utilisée",
+  "7bdb3af520427e1f": "Choisissez ce que le panneau des différences affiche à son ouverture.",
+  "dc9d180e96f555d9": "Rétablir la vue des différences par défaut",
+  "10cdbdf501bf252b": "non validés changements dernier tour dernière utilisée différences barre latérale"
 }

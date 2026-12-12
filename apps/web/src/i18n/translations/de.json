@@ -23752,5 +23752,10 @@
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "06a48b11c750b7b0": "Standardansicht für Diffs",
+  "57d8044d716d2202": "Zuletzt verwendet",
+  "7bdb3af520427e1f": "Wähle, was beim Öffnen des Diff-Bereichs angezeigt wird.",
+  "dc9d180e96f555d9": "Diff-Ansicht auf Standard zurücksetzen",
+  "10cdbdf501bf252b": "nicht eingecheckt Änderungen letzter Turn zuletzt verwendet Diff Seitenleiste"
 }
