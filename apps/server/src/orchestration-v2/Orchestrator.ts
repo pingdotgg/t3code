@@ -1665,9 +1665,9 @@ function startedByScheduledFreshRunPredicate(
     );
 }
 
-/** A run in a fresh-session schedule's side session: its private work stays out of handoffs. */
+/** A fresh-session schedule's own work: its run and the wakes and completions that continued it. */
 function scheduledSessionRunPredicate(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">,
 ): (run: OrchestrationV2Run) => boolean {
   // A fresh run always starts its own provider thread; wakes and completions may continue it.
   const scheduledProviderThreadIds = new Set(
@@ -1675,9 +1675,14 @@ function scheduledSessionRunPredicate(
       .filter((run) => isScheduledFreshRun(run, projection.turnItems))
       .map((run) => run.providerThreadId),
   );
+  // Only its automatic runs: older threads may hold user turns that continued the session.
   return (run) =>
     isScheduledFreshRun(run, projection.turnItems) ||
-    (run.providerThreadId !== null && scheduledProviderThreadIds.has(run.providerThreadId));
+    (run.providerThreadId !== null &&
+      scheduledProviderThreadIds.has(run.providerThreadId) &&
+      (run.delegatedCompletion !== undefined ||
+        (projection.messages.find((message) => message.id === run.userMessageId)?.createdBy ??
+          "user") !== "user"));
 }
 
 /** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
