@@ -670,14 +670,24 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
             Option.isSome(publishedSentinel) &&
             publishedSentinel.value.trim() === input.version
               ? Effect.succeed(false)
-              : Effect.fail(
-                  new PinnedRuntimeInstallError({
-                    step: "publishing the pinned runtime",
-                    cause,
-                  }),
-                ),
+              : Effect.fail(cause),
           ),
         ),
+      ),
+      // Windows briefly holds the staged t3.exe after validation runs it, or while antivirus scans it.
+      Effect.retry({
+        times: input.platform === "win32" ? 40 : 0,
+        schedule: Schedule.spaced("250 millis"),
+        while: (error) =>
+          error._tag === "PlatformError" &&
+          (error.reason._tag === "PermissionDenied" ||
+            error.reason._tag === "Busy" ||
+            error.reason._tag === "Unknown"),
+      }),
+      Effect.mapError((error) =>
+        error._tag === "PlatformError"
+          ? new PinnedRuntimeInstallError({ step: "publishing the pinned runtime", cause: error })
+          : error,
       ),
     );
     if (!published) yield* input.validate(paths);
