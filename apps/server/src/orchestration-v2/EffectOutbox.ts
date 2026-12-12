@@ -51,7 +51,7 @@ export const SubagentCascade = Context.Reference<
       readonly source: {
         readonly threadId: ThreadId;
         readonly cutoff: number;
-        readonly archiveCommandId?: CommandId | undefined;
+        readonly embeddingParentId?: ThreadId | undefined;
       };
       readonly path: ReadonlyArray<ThreadId>;
       readonly parentArchiveCommandId: CommandId;

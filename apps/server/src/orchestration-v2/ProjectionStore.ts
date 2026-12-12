@@ -8227,7 +8227,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
-    // Subagents and side chats share their parent's root, so the root index bounds the read.
     const listNestedThreadIds: ProjectionStoreV2Shape["listNestedThreadIds"] = (threadId) =>
       sql<{ readonly thread_id: string }>`
         SELECT thread_id FROM orchestration_v2_projection_threads

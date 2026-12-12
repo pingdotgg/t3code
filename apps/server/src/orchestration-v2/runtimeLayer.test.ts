@@ -97,6 +97,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
@@ -5813,6 +5814,44 @@ describe("subagent lifecycle cascade", () => {
       }
     }).pipe(Effect.provide(layerTest)),
   );
+  it.effect("drops native child offers that lost the parent lock to deletion", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const template = yield* store.getThread(native);
+      const offer = (id: ThreadId) =>
+        ingestor.ingestNormalized({
+          threadId: parent,
+          providerInstanceId: modelSelection.instanceId,
+          providerSessionId: ProviderSessionId.make("provider"),
+          event: { type: "app_thread.created", driver, appThread: { ...template, id } },
+        });
+      const first = ThreadId.make("before-delete");
+      const last = ThreadId.make("after-delete");
+      const queued = offer(last);
+      yield* offer(first);
+      yield* f.run("delete");
+      yield* queued;
+      assert.isNotNull((yield* store.getThread(first)).deletedAt);
+      assert.isNull(yield* store.findThread(last));
+    }).pipe(
+      Effect.provide(
+        ProviderEventIngestor.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerGitVcsDriverTest,
+              IdAllocator.layer,
+              layerTestProviderInstanceRegistry,
+            ),
+          ),
+          Layer.provideMerge(layerTest),
+          Layer.provide(layerServerConfig),
+          Layer.provide(NodeCrypto.layer),
+        ),
+      ),
+    ),
+  );
   it.effect("holds the deletion lock before every cascade thread lock", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -6029,16 +6068,21 @@ describe("subagent lifecycle cascade", () => {
   it.effect("restores only what a parent archive cascaded, through independent archives", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
+      const { side, child } = yield* f.sideChatWithChild();
       yield* f.run("archive", app);
       yield* f.run("unarchive", grandchild);
       yield* f.run("archive");
       yield* f.drain;
-      assert.equal(yield* f.archived(parent, app, grandchild, native), "1111");
+      assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "111111");
       yield* TestClock.adjust("8 days");
       assert.isAbove(yield* f.outbox.pruneSettled, 0);
-      yield* f.run("unarchive");
+      // Rearchive before either the direct or embedded restore reaches its children.
+      yield* f.commit("unarchive");
+      yield* f.commit("archive", parent, "archive-again");
       yield* f.drain;
-      assert.equal(yield* f.archived(parent, app, grandchild, native), "0100");
+      yield* f.run("unarchive", parent, "restore-again");
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "010000");
     }).pipe(Effect.provide(layerTest)),
   );
   it.effect("skips a superseded parent action and keeps descendant choices made after it", () =>

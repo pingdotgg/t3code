@@ -1021,7 +1021,7 @@ const layerBase: Layer.Layer<
                 threadId: effect.threadId,
                 commandType: effect.request.operation,
                 ...(effect.request.operation === "thread.archive"
-                  ? { archiveSourceCommandId: effect.commandId }
+                  ? { archiveSourceCommandId: input.commandId }
                   : {}),
               });
               if (!reserved) {

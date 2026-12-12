@@ -18707,7 +18707,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               latest,
               source.threadId,
               path,
-              source.archiveCommandId,
+              source.embeddingParentId,
               cascade.archiveReceipts,
             ).pipe(read)));
       if (!applies) return { sequence: source.cutoff, storedEvents: [] };
@@ -18745,9 +18745,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes or an open question the user can change; a recorded rejection
-          // would block the retry.
+          // A child can still be busy. Recording the refusal would consume a cascade ID on
+          // every retry, even after the delegated work ends.
           if (
+            cascadeThread !== undefined ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError"

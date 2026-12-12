@@ -272,7 +272,7 @@ export const archivedByCascade = Effect.fn("CommandReceiptStore.archivedByCascad
   latest: CommandReceiptV2 | null,
   rootThreadId: ThreadId,
   path: ReadonlyArray<ThreadId>,
-  expectedArchiveCommandId?: CommandId,
+  embeddingParentId?: ThreadId,
   cache?: Map<CommandId, CommandReceiptV2>,
 ) {
   if (latest?.commandType !== "thread.archive") return false;
@@ -301,8 +301,21 @@ export const archivedByCascade = Effect.fn("CommandReceiptStore.archivedByCascad
     depth = ancestor;
     archive = source;
   }
-  return (
-    depth === 0 &&
-    (expectedArchiveCommandId === undefined || archive.commandId === expectedArchiveCommandId)
-  );
+  if (depth !== 0) return false;
+  if (embeddingParentId === undefined) return true;
+  // A second parent archive can overtake an unfinished restore. The earlier side-chat
+  // archive still owns this descendant only if the same embedding parent took it.
+  const ownerId = archive.archiveSourceCommandId;
+  if (ownerId === undefined || ownerId === archive.commandId) return false;
+  const owner =
+    cache?.get(ownerId) ?? Option.getOrUndefined(yield* receipts.getByCommandId(ownerId));
+  if (
+    owner?.status !== "accepted" ||
+    owner.commandType !== "thread.archive" ||
+    owner.threadId !== embeddingParentId ||
+    owner.resultSequence !== archive.resultSequence
+  )
+    return false;
+  cache?.set(ownerId, owner);
+  return true;
 });

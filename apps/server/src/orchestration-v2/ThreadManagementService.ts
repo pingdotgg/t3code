@@ -2173,7 +2173,7 @@ const make = Effect.gen(function* () {
       const source = {
         threadId: receipt.threadId,
         cutoff: sideChat?.cutoff ?? receipt.resultSequence,
-        archiveCommandId: sideChat?.archiveCommandId,
+        embeddingParentId: sideChat?.parentThreadId,
       };
       // Only immutable accepted ancestors are shared within this walk. Every target's
       // current lifecycle receipt is still read under its own lock.
@@ -2272,6 +2272,23 @@ const make = Effect.gen(function* () {
               )
             )
               return;
+            if (path.length === 0 && current.lineage.sideChat) {
+              // An inline change with no eligible children writes an event but no cascade receipt.
+              const archiving = input.operation === "thread.archive";
+              if (archiving !== (current.archivedAt !== null)) return;
+              const throughSequence = yield* orchestrator.getThreadEventSequence(thread.id);
+              if (throughSequence > receipt.resultSequence) {
+                const reversed = yield* orchestrator
+                  .streamStoredEventsFrom({
+                    threadId: thread.id,
+                    afterSequence: receipt.resultSequence,
+                    throughSequence,
+                    eventType: archiving ? "thread.unarchived" : "thread.archived",
+                  })
+                  .pipe(Stream.runHead);
+                if (Option.isSome(reversed)) return;
+              }
+            }
             const archiveCommandId =
               input.operation === "thread.archive" &&
               latest?.commandType === "thread.archive" &&

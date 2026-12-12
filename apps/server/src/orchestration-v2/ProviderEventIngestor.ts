@@ -603,6 +603,15 @@ export const layer: Layer.Layer<
               const offered = input.event.appThread;
               const existing = yield* projections.findThread(offered.id);
               if (
+                existing === null &&
+                offered.lineage.relationshipToParent === "subagent" &&
+                offered.lineage.parentThreadId !== null
+              ) {
+                // A queued creation can acquire the parent's lock after deletion commits.
+                const parent = yield* projections.findThread(offered.lineage.parentThreadId);
+                if (!parent || parent.deletedAt !== null) return [];
+              }
+              if (
                 existing !== null &&
                 (input.event.createOnly === true ||
                   (existing.title === offered.title &&
