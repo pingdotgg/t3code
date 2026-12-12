@@ -1529,6 +1529,7 @@ export function VoiceSettingsPanel() {
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
+          devicePreference
           title={gt`Transcribe with`}
           description={
             destination.environmentId && chosenUnsupported

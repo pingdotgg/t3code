@@ -33,9 +33,15 @@ const REPLAY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   authMethodId: "replay",
 });
 
-function layerAcpRegistryProviderAdapterRegistryReplay(
+export function layerAcpRegistryProviderAdapterRegistryReplay(
   transcript: AcpReplayTranscript,
-  options: { readonly replayGate?: ProviderReplayGate } = {},
+  options: {
+    readonly replayGate?: ProviderReplayGate;
+    /** The server always supplies these; the adapter follows ACP v2 work state only with them. */
+    readonly continuationRequests?: Parameters<
+      typeof makeAcpRegistryAdapterV2
+    >[0]["continuationRequests"];
+  } = {},
 ) {
   const layerHost = TestProviderHost.layer().pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -61,6 +67,9 @@ function layerAcpRegistryProviderAdapterRegistryReplay(
         settings: REPLAY_SETTINGS,
         environment: {},
         selfInvocation: yield* resolveSelfInvocation(),
+        ...(options.continuationRequests === undefined
+          ? {}
+          : { continuationRequests: options.continuationRequests }),
         makeRuntime: makeAcpReplayRuntime({
           transcript,
           statusPath,

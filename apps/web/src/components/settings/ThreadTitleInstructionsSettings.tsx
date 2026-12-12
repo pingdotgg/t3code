@@ -39,6 +39,7 @@ export function ThreadTitleInstructionsSettings() {
       <div className="mt-3 max-w-2xl pb-3.5">
         <Textarea
           key={`${scopeKey}:${mixed}:${settings.threadTitleInstructions}`}
+          dir="auto"
           aria-label={gt`Thread title instructions`}
           onChange={() => {
             edited.current = true;

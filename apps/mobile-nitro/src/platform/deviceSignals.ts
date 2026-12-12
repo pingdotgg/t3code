@@ -28,7 +28,11 @@ export function onAppStateChange(listener: Listener<string>): () => void {
     t3Platform().setAppStateListener((state) => {
       // Once per change, however many subscribers there are.
       if (state !== "inactive") markPerf(`app:${state}`);
-      for (const each of appStateListeners) each(state);
+      // Refreshing an atom can synchronously replace its listener during dispatch.
+      const snapshot = [...appStateListeners];
+      for (const each of snapshot) {
+        if (appStateListeners.has(each)) each(state);
+      }
     });
   }
   appStateListeners.add(listener);
