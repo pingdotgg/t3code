@@ -345,7 +345,7 @@ function render(
     out += edited.core + edited.sep;
     m += consumed;
   }
-  return decode.useItn ? formatClockText(out) : out;
+  return decode.useItn ? formatClockText(out, terms) : out;
 }
 
 /**

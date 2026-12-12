@@ -1,7 +1,8 @@
 import { endsSentence, isAmountWord, MERIDIEMS, norm, TIME_LEADS } from "./itn.ts";
+import type { ProtectedTerms } from "./safety.ts";
 import { trimEndChars, whitespaceWords } from "./text.ts";
 
-// Clock times in the rendered line: "at 2.30" is "at 2:30", anchored "at 1830" is "at 18:30",
+// Clock times in the rendered line: "meet at 2.30" is "meet at 2:30", "1830 UTC" is "18:30 UTC",
 // and "from 18 to 20, 30" is "from 18:00 to 20:30". Versions, prices, years and ports keep theirs.
 
 const CLOCK_DOT = /^([("'[]*)(\p{Nd}{1,2})\.([0-5]\p{Nd})(am|pm)?([,.?!;:)"'\]]*)$/iu;
@@ -142,9 +143,10 @@ function militaryTime(word: string, anchored: boolean) {
     : undefined;
 }
 
-function clockTimes(words: string[]) {
+function clockTimes(words: string[], terms: ProtectedTerms) {
   const read = [...words];
   read.forEach((word, at) => {
+    if (terms.contains(word)) return;
     let lead = read[at - 1] ?? "";
     let beforeLead = read[at - 2] ?? "";
     if (lead !== "" && endsSentence(lead)) {
@@ -153,15 +155,23 @@ function clockTimes(words: string[]) {
     }
     const next = read[at + 1] ?? "";
     const following = read[at + 2] ?? "";
-    // Either endpoint can have a time lead in "from 1830 until 1840".
-    if (/^[0-9]{4}$/.test(norm(word))) {
-      const startsRange = RANGE_WORDS.includes(norm(next)) && /^[0-9]{4}$/.test(norm(following));
-      const endsRange = RANGE_WORDS.includes(norm(lead)) && /^[0-9]{4}$/.test(norm(beforeLead));
-      if (startsRange && !timeAnchor(read[at + 3] ?? "", read[at + 4] ?? "")) return;
-      if (endsRange && !timeAnchor(next, following)) return;
-    }
+    // A preposition alone also introduces addresses, years, multipliers and versions.
+    const anchored =
+      timeAnchor(next, following) ||
+      (RANGE_WORDS.includes(norm(next)) &&
+        /^[0-9]{4}$/.test(norm(following)) &&
+        timeAnchor(read[at + 3] ?? "", read[at + 4] ?? ""));
+    const meeting = norm(beforeLead) === "meet" && norm(lead) === "at" && next === "";
+    if (
+      !anchored &&
+      !meeting &&
+      !MERIDIEMS.includes(norm(next)) &&
+      norm(next) !== "o'clock" &&
+      !/\d(?:am|pm)\b/i.test(word)
+    )
+      return;
     const military = timeContext(beforeLead, lead, next, following)
-      ? militaryTime(word, timeAnchor(next, following))
+      ? militaryTime(word, anchored)
       : undefined;
     const written = military ?? clockTime(beforeLead, lead, word, read.slice(at + 1, at + 4));
     if (written !== undefined) words[at] = written;
@@ -173,11 +183,11 @@ const smallInt = (text: string) =>
   /^\+?[0-9]+$/.test(text) && Number(text) <= 255 ? Number(text) : undefined;
 
 /** Formats clock times while preserving every untouched byte of whitespace. */
-export function formatClockText(text: string): string {
+export function formatClockText(text: string, terms: ProtectedTerms): string {
   const raw = whitespaceWords(text);
   const rawWords = raw.map(({ word }) => word);
   const words = [...rawWords];
-  clockTimes(words);
+  clockTimes(words, terms);
   for (let i = 0; i + 3 < rawWords.length;) {
     const first = rawWords[i]!;
     const h1 = smallInt(first);
@@ -200,6 +210,7 @@ export function formatClockText(text: string): string {
       mm !== undefined &&
       mm <= 55 &&
       mm % 5 === 0 &&
+      !rawWords.slice(i, i + 4).some((word) => terms.contains(word)) &&
       !endsSentence(lead) &&
       timeContext(before, lead, next, following)
     ) {

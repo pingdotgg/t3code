@@ -232,16 +232,24 @@ export async function loadCleanupTagger(
   const prefixFor = (asr: Asr) =>
     config.prefixTokens ? [prefixIds.get(`<asr:${asr}>`)!, prefixIds.get("<style:prose>")!] : [];
 
+  const startupDeadline = Date.now() + 30_000;
+  const startupTimer = setTimeout(
+    () => stop(new Error("cleanup worker startup timed out")),
+    30_000,
+  );
   try {
     await ready.promise;
     // A first run warms the graph so the first dictation meets its deadline.
     await scoreLine(
       encodeLine(modelWords(atomize("Warm up the cleanup model.")), prefixFor("qwen3")),
-      Date.now() + 30_000,
+      startupDeadline,
     );
   } catch (error) {
-    await dispose();
+    // A stuck native initializer can also delay termination. Release the waiting callers now.
+    void dispose().catch(() => undefined);
     throw error;
+  } finally {
+    clearTimeout(startupTimer);
   }
 
   return {
