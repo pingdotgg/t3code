@@ -436,6 +436,7 @@ export function usePendingThreadRequests(input: {
           providerAnswers[question.id] = projectPendingUserInputAnswer(
             answers[question.id],
             answerContextRecords(draft, threadDraft),
+            new Set(question.options.map((option) => option.value ?? option.label.trim())),
           );
         }
         const attachments = draft ? [...draft.images, ...draft.files] : [];

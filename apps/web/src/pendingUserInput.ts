@@ -53,6 +53,7 @@ export function answerContextRecords(
 export function projectPendingUserInputAnswer(
   answer: unknown,
   records: ReadonlyArray<AnswerContextRecord>,
+  optionValues: ReadonlySet<string> = new Set(),
 ) {
   if (records.length === 0) return answer;
   const recordsById = new Map(records.map((record) => [record.contextId, record]));
@@ -66,9 +67,9 @@ export function projectPendingUserInputAnswer(
     });
   if (typeof answer === "string") return project(answer);
   if (!Array.isArray(answer)) return answer;
-  // A multi-select's typed note follows its options; option values come back unchanged.
+  // A multi-select's typed note follows its options; adapters match option values exactly.
   const projected = answer.map((entry: unknown) =>
-    typeof entry === "string" ? project(entry) : entry,
+    typeof entry === "string" && !optionValues.has(entry) ? project(entry) : entry,
   );
   return projected.every((entry, index) => entry === answer[index]) ? answer : projected;
 }

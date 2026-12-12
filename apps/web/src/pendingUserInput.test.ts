@@ -70,6 +70,19 @@ describe("projectPendingUserInputAnswer", () => {
     const options = [" first\t", "second"];
     expect(projectPendingUserInputAnswer(options, [record])).toBe(options);
     expect(projectPendingUserInputAnswer("  Edited answer\n", [record])).toBe("  Edited answer\n");
+
+    const chip = formatInlineContextReference({
+      kind: record.kind,
+      contextId: record.contextId,
+      label: record.label,
+    });
+    const [option, note] = projectPendingUserInputAnswer(
+      [`Use ${chip}`, `Note ${chip}`],
+      [record],
+      new Set([`Use ${chip}`]),
+    ) as string[];
+    expect(option).toBe(`Use ${chip}`);
+    expect(note).not.toBe(`Note ${chip}`);
   });
 });
 
