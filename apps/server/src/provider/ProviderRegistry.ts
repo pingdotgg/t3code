@@ -208,6 +208,8 @@ const retainSelectDefaults = (
 };
 
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
+// Each CLI probe has its own timeout; avoid racing every installed instance for CPU.
+const MAX_CONCURRENT_PROVIDER_PROBES = 4;
 
 function dropProviderWorkspaceSnapshot(provider: ServerProvider, cwd: string): ServerProvider {
   return provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)
@@ -917,7 +919,7 @@ export const layer = Layer.effect(
                 Effect.andThen(Ref.get(liveSubsRef)),
                 Effect.flatMap((instances) =>
                   Effect.forEach(instances.values(), (instance) => refreshOneSource(instance), {
-                    concurrency: "unbounded",
+                    concurrency: MAX_CONCURRENT_PROVIDER_PROBES,
                     discard: true,
                   }),
                 ),
@@ -1087,7 +1089,7 @@ export const layer = Layer.effect(
           refreshOneSource(instance).pipe(
             Effect.catchCause((cause) => recoverInstanceFailure(instance.instanceId, cause)),
           ),
-        { concurrency: "unbounded", discard: true },
+        { concurrency: MAX_CONCURRENT_PROVIDER_PROBES, discard: true },
       );
       // A replaced instance's cached row did not come from this pass's probe.
       const refreshedInstances = yield* Effect.filter(

@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import {
   EnvironmentId,
   ClaudeSettings,
@@ -2540,6 +2541,57 @@ it.layer(
           );
         }).pipe(Effect.provide(runtimeServices));
       }),
+    );
+
+    it.effect.each(["all", "after update"] as const)(
+      "limits simultaneous CLI probes: %s",
+      (passKind) =>
+        Effect.gen(function* () {
+          const { first, instances, registry } = yield* makeWorkspaceRescanHarness;
+          const template = first.instance;
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let active = 0;
+          let peak = 0;
+          const probed = new Set<ProviderInstanceId>();
+          const sources = Array.from({ length: 9 }, (_, i) => {
+            const instanceId = ProviderInstanceId.make(`claude_${i}`);
+            const getSnapshot = template.snapshot.getSnapshot.pipe(
+              Effect.map((snapshot) => ({ ...snapshot, instanceId })),
+            );
+            return {
+              ...template,
+              instanceId,
+              snapshot: {
+                ...template.snapshot,
+                getSnapshot,
+                refresh: Effect.gen(function* () {
+                  probed.add(instanceId);
+                  peak = Math.max(peak, ++active);
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(release);
+                  active--;
+                  return yield* getSnapshot;
+                }),
+              },
+            };
+          });
+          yield* Ref.set(instances, sources);
+          const pass = yield* (
+            passKind === "all"
+              ? registry.refresh()
+              : registry.refreshAfterUpdate(
+                  template.driverKind,
+                  ProviderInstanceId.make("claude_0"),
+                )
+          ).pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          yield* TestClock.adjust(0);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(pass);
+          assert.equal(peak, 4);
+          assert.equal(probed.size, sources.length);
+        }),
     );
 
     it.effect("shares one in-flight pass between concurrent untargeted refreshes", () =>
