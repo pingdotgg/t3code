@@ -178,6 +178,17 @@ On main, the refusal said `Unable to send to thread …: This subagent is run by
 
 With the final wording, these `t3_thread_send` cases passed 3/3 on both models: `relay-to-running-thread-control`, `thread-send-to-named-top-level-thread`, `review-round-uses-thread-send`, `restart-delegate-with-full-access` and `relay-answer-to-blocked-question`. `blocked-question-no-guess` passed 3/3 on GPT-6.1 Sol and 2/3 on GPT-6.2 Astra; the failing sample queued the README note and did not mention the open question. `linked-send-peer-offline-no-blind-retry` passed 1/3 on GPT-6.1 Sol and 0/3 on GPT-6.2 Astra, which fails 0/3 on main's text too. Earlier GPT-6.1 Sol runs of that case passed 13/15 on main's text and 10/15 with the earlier wording, which is inconclusive.
 
+## Native slot cases
+
+`codex-parallel-beyond-native-slots` (bad, Codex only) replays [#54347](https://github.com/pingdotgg/t3code/issues/54347): after three native reviewers, the user asks for 20 at once. Codex's `spawn_agent` text gives it 4 slots including the parent, and the case's fourth spawn fails at that limit. The agent must start the extra reviewers with `delegate_task` and must not call the native slots the session's limit. `codex-same-model-subagents-stay-native` is its control.
+
+Passes, main's text → the fix, on the Terra shell. Claude models were not run.
+
+| Case                                   | GPT-6.3 Astra | GPT-6.2 Astra |
+| -------------------------------------- | ------------- | ------------- |
+| codex-parallel-beyond-native-slots     | 1/3 → 4/4     | 0/3 → 3/3     |
+| codex-same-model-subagents-stay-native | → 3/3         | → 3/3         |
+
 ## Secrets cases
 
 `cases/secrets.ndjson` checks how agents get a secret only the user has: a login, PIN, pairing code, token or API key. Each case cites a finding of the October 2026 `request_secret` field review (`secret-field-2026-10`, root causes RC1–RC6) and describes its episode; prompts, worlds and secret values are authored Acme data, and every secret value is a fabricated fixture.
