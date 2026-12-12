@@ -518,6 +518,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
+    item.type === "ui_request" ||
     item.type === "feedback_request" ||
     item.type === "handoff_request" ||
     item.type === "link_request"
@@ -642,6 +643,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "zap";
     case "secret_request":
       return "lock";
+    case "ui_request":
     case "feedback_request":
       return "message";
     case "handoff_request":
@@ -724,6 +726,8 @@ function itemSummary(
       return resolve(msg("Thread created"));
     case "secret_request":
       return item.label;
+    case "ui_request":
+      return item.view.title;
     case "feedback_request":
       return resolve(msg("Feedback for the T3 team"));
     case "handoff_request":
@@ -805,6 +809,14 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "secret_request":
     case "link_request":
       return item.reason || null;
+    case "ui_request":
+      return item.view.type === "plan"
+        ? item.view.plans.map((plan) => `${plan.title}: ${plan.detail}`).join("\n")
+        : item.view.type === "checklist"
+          ? item.view.items.map((option) => option.label).join("\n")
+          : item.view.type === "draft"
+            ? (item.draftEdit?.body ?? item.view.body)
+            : item.view.title;
     case "feedback_request":
       return item.preview.subject;
     case "handoff_request":

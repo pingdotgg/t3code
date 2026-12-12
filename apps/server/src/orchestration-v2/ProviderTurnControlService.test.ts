@@ -157,6 +157,7 @@ function layerProjectionStore(
       getThreadWorktreePaths: () => Effect.die("unused getThreadWorktreePaths"),
       getThreadProjection: () => Effect.die("control effects must not load transcript"),
       getTurnStartContext: () => Effect.die("unused"),
+      getLastEditedDraft: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),
       getProviderSwitchHistory: () => Effect.die("unused"),
       getInheritedBackgroundTurnItems: () => Effect.die("unused"),

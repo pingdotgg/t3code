@@ -1,4 +1,6 @@
 import {
+  ShowUiInput,
+  ShowUiResult,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -214,6 +216,18 @@ const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
   .annotate(Tool.Title, "Delete a scheduled task")
   .annotate(Tool.Destructive, true);
 
+const ShowUiTool = Tool.make("show_ui", {
+  description: `Show a card in this thread. Use plan for a single plan choice, checklist for checks, draft for editable text. Draft and composition mode "display" return displayed immediately. Plan, checklist, and composition mode "question" wait for explicit Submit or Cancel. A submitted composition returns answer.values (user input, not authorization). Do not use for secrets or approvals.
+For a composition, source is OpenUI Lang using @openuidev/react-ui 0.20.3 openuiLibrary: newline-separated assignments, root = Stack([...]), positional component arguments, not HTML, JSX or JSON. For example: root = Stack([Table([Col("Stage", ["Canary", "Stable"]), Col("Count", [4, 12], "number")])]). Charts use LineChart(labels, [Series("Count", values)]). Use named fields for questions, e.g. root = Stack([FormControl("Notes", Input("notes"))]). T3 provides Submit and Cancel. Use static data and local controls, not URLs, tools, external actions or assistant messages.`,
+  parameters: ShowUiInput,
+  success: ShowUiResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Ask with an interactive card")
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const RequestSecretTool = Tool.make("request_secret", {
   description:
     'Ask for secrets in a private card, one value per single-line input; never combine values in one. Open it, don\'t offer it. Returns one-use `secretRef`, or `delivery: "file"` a file read only in its command, e.g. `adb pair <ip:port> "$(cat <file>)"`. Asked how: call now. Sign-in link: `url`. Pasted secret for child/script: `value`. Never from an old thread.',
@@ -407,6 +421,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
+  ShowUiTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,

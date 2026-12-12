@@ -7,6 +7,12 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Predicate from "effect/Predicate";
 import { PI_ANTHROPIC_FAST_MODE_MODELS } from "./mcpExtensionSource.ts";
 
+import {
+  PI_SERVICE_TIER_PROVIDER_DEFINITIONS,
+  piServiceTierProviderForModel,
+  type PiServiceTierName,
+} from "./serviceTier.ts";
+
 // xhigh/max require per-model thinkingLevelMap opt-in; global advertising makes set_thinking_level fail.
 const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
@@ -36,10 +42,11 @@ export const PI_STANDARD_SERVICE_TIER = "default";
 export function piModelCapabilities(
   model: unknown,
   defaultThinkingLevel: unknown,
+  piServiceTierInstalled = false,
 ): ModelCapabilities {
   const optionDescriptors = [
     thinkingDescriptor(model, defaultThinkingLevel),
-    serviceTierDescriptor(model),
+    serviceTierDescriptor(model, piServiceTierInstalled),
   ].filter(Predicate.isNotUndefined);
   return optionDescriptors.length === 0
     ? EMPTY_PI_MODEL_CAPABILITIES
@@ -66,8 +73,36 @@ function thinkingDescriptor(
 }
 
 // Pi has no service tier concept; provider extensions advertise `serviceTiers` on a model.
-// T3's injected extension sends the chosen id as `service_tier`, or Anthropic's Fast as `speed`.
-function serviceTierDescriptor(model: unknown): ProviderOptionDescriptor | undefined {
+// T3's injected extension sends the chosen id as `service_tier`, or Anthropic's Fast as
+// `speed`. When pi-service-tier is installed, its provider catalog owns the choices.
+function serviceTierDescriptor(
+  model: unknown,
+  piServiceTierInstalled: boolean,
+): ProviderOptionDescriptor | undefined {
+  if (piServiceTierInstalled) {
+    const provider = piServiceTierProviderForModel(model);
+    if (provider !== undefined) {
+      const labels: Record<PiServiceTierName, string> = {
+        flex: "Flex",
+        priority: "Fast",
+        standard: "Standard (explicit)",
+        ultrafast: "Ultrafast",
+      };
+      const options = PI_SERVICE_TIER_PROVIDER_DEFINITIONS[provider].tiers.map(
+        (serviceTier): ProviderOptionChoice => ({
+          id: serviceTier.name,
+          label: labels[serviceTier.name],
+        }),
+      );
+      return {
+        id: "serviceTier",
+        label: "Service Tier",
+        type: "select",
+        options: [{ id: PI_STANDARD_SERVICE_TIER, label: "Standard", isDefault: true }, ...options],
+        currentValue: PI_STANDARD_SERVICE_TIER,
+      };
+    }
+  }
   const tiers =
     recordField(model, "serviceTiers") ??
     (recordField(model, "api") === "anthropic-messages" &&

@@ -197,6 +197,7 @@ import * as SourceControlSignIn from "../src/sourceControl/SourceControlSignIn.t
 import * as StorageCleanup from "../src/storageCleanup.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
+import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
 import * as TriageService from "../src/triage/TriageService.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
@@ -1314,6 +1315,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
         Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
         Layer.mock(TriageService.TriageService)({}),
+        Layer.mock(TextGeneration.TextGeneration)({}),
         Layer.mock(TextGenerators.TextGenerators)({}),
         Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
         Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),

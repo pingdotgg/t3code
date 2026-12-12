@@ -1,0 +1,22 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-snippet-title-naming] {
+    background: linear-gradient(
+      105deg,
+      var(--muted-foreground) 35%,
+      var(--foreground) 50%,
+      var(--muted-foreground) 65%
+    );
+    background-size: 220% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: snippet-title-sweep 1.3s linear infinite;
+  }
+  @keyframes snippet-title-sweep {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0% 0;
+    }
+  }
+}

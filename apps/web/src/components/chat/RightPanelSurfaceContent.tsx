@@ -25,6 +25,7 @@ import {
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { SnippetBoxPanel } from "./SnippetBoxPanel";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
@@ -290,6 +291,10 @@ export function RightPanelSurfaceContent(props: {
           }
           onClose={() => onCloseSurface(surface)}
         />
+      );
+    case "snippets":
+      return (
+        <SnippetBoxPanel threadRef={threadRef} composerDraftTarget={props.composerDraftTarget} />
       );
     case "device":
       return (

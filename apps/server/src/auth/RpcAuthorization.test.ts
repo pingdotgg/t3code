@@ -61,6 +61,12 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("reserves card answers and draft edits for sessions that can operate the thread", () => {
+    for (const method of [WS_METHODS.uiAnswerRequest, WS_METHODS.uiEditDraft]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverPrepareTriage)).toBe(
       AuthOrchestrationOperateScope,

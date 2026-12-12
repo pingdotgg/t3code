@@ -418,11 +418,19 @@ function sessionScopedArtifactThreadId(
     case "runtime_request.updated":
       return event.runtimeRequest.providerTurnId === null ? event.threadId : undefined;
     case "node.updated":
-      return event.node.runId === null && event.node.runtimeRequestId !== null
+      return event.node.runId === null &&
+        (event.node.runtimeRequestId !== null ||
+          (event.sessionScoped === true &&
+            event.node.providerTurnId === null &&
+            event.node.kind === "system"))
         ? event.node.threadId
         : undefined;
     case "turn_item.updated":
-      if (event.turnItem.type === "command_execution")
+      if (
+        event.turnItem.type === "command_execution" ||
+        event.turnItem.type === "system_notice" ||
+        event.turnItem.type === "error"
+      )
         return event.sessionScoped === true ? event.turnItem.threadId : undefined;
       return event.turnItem.runId === null &&
         (event.turnItem.type === "approval_request" || event.turnItem.type === "user_input_request")
@@ -1049,6 +1057,7 @@ export const layerWithOptions = (
           ...providerSession,
           status: releaseStatusFor(input.reason),
           ...(providerSession.extensionStatuses === undefined ? {} : { extensionStatuses: [] }),
+          ...(providerSession.extensionWidgets === undefined ? {} : { extensionWidgets: [] }),
           updatedAt: now,
           lastError:
             input.reason === "runtime_error" ? (input.detail ?? "Provider runtime failed.") : null,

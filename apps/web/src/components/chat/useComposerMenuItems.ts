@@ -315,6 +315,13 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        {
+          id: "slash:timer",
+          type: "slash-command",
+          command: "timer",
+          label: "/timer",
+          description: gt`Set, check, or clear a time budget (e.g. /timer 10m, /timer clear)`,
+        },
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const slashMenuSkills = getProviderSkillsForSlashMenu(
         selectedProviderSkills,

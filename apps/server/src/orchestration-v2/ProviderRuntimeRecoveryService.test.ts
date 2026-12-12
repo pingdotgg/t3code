@@ -760,6 +760,7 @@ it.effect(
           providerInstanceId: ProviderInstanceId.make("codex"),
           status: "ready",
           extensionStatuses: [{ key: "watch", text: "Watching" }],
+          extensionWidgets: [{ key: "ssh-active", lines: ["SSH prod"] }],
         },
       ],
       providerThreads: [
@@ -882,6 +883,12 @@ it.effect(
       assert.deepEqual(
         stoppedSession?.type === "provider-session.updated"
           ? stoppedSession.payload.extensionStatuses
+          : undefined,
+        [],
+      );
+      assert.deepEqual(
+        stoppedSession?.type === "provider-session.updated"
+          ? stoppedSession.payload.extensionWidgets
           : undefined,
         [],
       );

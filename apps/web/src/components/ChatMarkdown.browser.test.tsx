@@ -1,8 +1,16 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
-import { type ReactElement } from "react";
+import * as DateTime from "effect/DateTime";
+import { createContext, use, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -12,6 +20,8 @@ import "../index.css";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { newMessageId } from "../lib/utils";
+import { PlanCardScope } from "./chat/planCardScope";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
@@ -96,11 +106,13 @@ vi.mock(import("../state/filesystem"), async (original) => {
         : actual.useFilesystemReadAccess(environmentId)) as never,
   };
 });
+const PlanTestItems = createContext<readonly OrchestrationV2ProjectedTurnItem[]>([]);
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    useTimelineVisibleTurnItems: () => use(PlanTestItems),
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
@@ -483,6 +495,139 @@ it("reuses the parse of a remounted message that has stable extensions", async (
     <ChatMarkdown cwd="/tmp/project" text="Cached text" extensions={{ userMessage: true }} />,
   );
   expect(parses()).toBe(2);
+});
+
+function planFixture(repeat = false) {
+  setup();
+  const threadId = ThreadId.make("plan-card-test-thread");
+  const send = vi
+    .fn<(text: string, submission: { key: string; threadId: ThreadId }) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  const scope = {
+    thread: { environmentId: EnvironmentId.make("test"), threadId },
+    messageId: newMessageId(),
+    send,
+  };
+  const spec = {
+    id: "release",
+    title: "Choose a rollout",
+    plans: [
+      { id: "pilot", title: "Pilot", detail: "One team" },
+      { id: "launch", title: "Launch", detail: "All teams" },
+    ],
+  };
+  const fence = ["```t3-plan-v1", JSON.stringify(spec), "```"].join("\n");
+  const message = (items: readonly OrchestrationV2ProjectedTurnItem[] = []) => (
+    <PlanTestItems value={items}>
+      <PlanCardScope value={scope}>
+        <ChatMarkdown cwd={undefined} text={repeat ? `${fence}\n\n${fence}` : fence} />
+      </PlanCardScope>
+    </PlanTestItems>
+  );
+  const committed = (key: string, text: string): OrchestrationV2ProjectedTurnItem => {
+    const id = TurnItemId.make("committed");
+    const at = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+    return {
+      position: 0,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: id,
+      item: {
+        id,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        type: "user_message",
+        messageId: MessageId.make(key),
+        text,
+        attachments: [],
+        inputIntent: "turn_start",
+        createdBy: "user",
+        creationSource: "web",
+      },
+    };
+  };
+  return { send, message, committed };
+}
+
+it("restores private plan edits but shows the committed choice after a lost acknowledgement and retry", async () => {
+  const { send, message, committed } = planFixture();
+  send.mockRejectedValueOnce(new Error("Acknowledgement lost"));
+  {
+    await using screen = await render(message());
+    await screen.getByRole("radio", { name: /Pilot/ }).click();
+    await screen.getByRole("textbox").fill("First team only");
+    expect(send).not.toHaveBeenCalled();
+  }
+  await using screen = await render(message());
+  await expect.element(screen.getByRole("radio", { name: /Pilot/ })).toBeChecked();
+  await expect.element(screen.getByRole("textbox")).toHaveValue("First team only");
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Acknowledgement lost");
+  await screen.getByRole("radio", { name: /Launch/ }).click();
+  await screen.getByRole("textbox").fill("Everyone");
+  await screen.getByRole("button", { name: "Send" }).click();
+  const [text, submission] = send.mock.calls[0]!;
+  expect(text).toBe("Plan choice: Pilot\n\nNote: First team only");
+  expect(send.mock.calls[1]).toEqual(["Plan choice: Launch\n\nNote: Everyone", submission]);
+  await expect.element(screen.getByRole("button", { name: "Done" })).not.toBeInTheDocument();
+  await using otherTab = await render(message());
+  await expect.element(otherTab.getByRole("radio", { name: /Launch/ })).toBeChecked();
+  const items = [committed(submission.key, text)];
+  await screen.rerender(message(items));
+  await expect.element(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+  await expect.element(screen.getByRole("radio", { name: /Pilot/ })).toBeChecked();
+  await expect.element(screen.getByRole("textbox")).toHaveValue("First team only");
+  await otherTab.rerender(message(items));
+  await expect.element(otherTab.getByRole("textbox")).toHaveValue("First team only");
+  await expect.element(otherTab.getByRole("radio", { name: /Pilot/ })).toBeChecked();
+  await expect.element(otherTab.getByRole("button", { name: "Done" })).toBeDisabled();
+});
+
+it("keeps repeated plan IDs independent on remount and send", async () => {
+  const { send, message } = planFixture(true);
+  {
+    await using screen = await render(message());
+    await screen.getByRole("radio", { name: /Pilot/ }).nth(0).click();
+    await screen
+      .getByRole("radio", { name: /Launch/ })
+      .nth(1)
+      .click();
+  }
+  await using screen = await render(message());
+  await expect.element(screen.getByRole("radio", { name: /Pilot/ }).nth(0)).toBeChecked();
+  await expect.element(screen.getByRole("radio", { name: /Launch/ }).nth(1)).toBeChecked();
+  await screen.getByRole("button", { name: "Send" }).nth(0).click();
+  await screen.getByRole("button", { name: "Send", exact: true }).click();
+  expect(send.mock.calls[0]![1].key).not.toBe(send.mock.calls[1]![1].key);
+});
+
+it("sends plan choices when local storage is unavailable", async () => {
+  const { send, message, committed } = planFixture();
+  using _read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("Storage blocked");
+  });
+  using _write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Quota exceeded");
+  });
+  await using screen = await render(message());
+  await screen.getByRole("radio", { name: /Launch/ }).click();
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert").query()).toBeNull();
+  const [text, submission] = send.mock.calls[0]!;
+  await screen.rerender(message([committed(submission.key, text)]));
+  await expect.element(screen.getByRole("button", { name: "Done" })).toBeDisabled();
 });
 
 describe("Markdown fence previews", () => {

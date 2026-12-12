@@ -163,15 +163,29 @@ const cancelledItem = (
   item: OrchestrationV2ThreadProjection["turnItems"][number],
   now: DateTime.Utc,
 ): OrchestrationV2ThreadProjection["turnItems"][number] =>
-  item.type === "secret_request" && item.secretStatus === "pending"
-    ? { ...item, status: "cancelled", secretStatus: "cancelled", completedAt: now, updatedAt: now }
-    : {
+  item.type === "ui_request" && item.result === null
+    ? {
         ...item,
-        ...("streaming" in item ? { streaming: false } : {}),
         status: "cancelled",
+        result: { status: "cancelled" },
         completedAt: now,
         updatedAt: now,
-      };
+      }
+    : item.type === "secret_request" && item.secretStatus === "pending"
+      ? {
+          ...item,
+          status: "cancelled",
+          secretStatus: "cancelled",
+          completedAt: now,
+          updatedAt: now,
+        }
+      : {
+          ...item,
+          ...("streaming" in item ? { streaming: false } : {}),
+          status: "cancelled",
+          completedAt: now,
+          updatedAt: now,
+        };
 
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -969,7 +983,9 @@ export const make = Effect.gen(function* () {
       for (const session of projection.providerSessions.filter(
         (candidate) =>
           (candidate.status !== "stopped" && candidate.status !== "error") ||
-          (candidate.status === "error" && (candidate.extensionStatuses?.length ?? 0) > 0),
+          (candidate.status === "error" &&
+            ((candidate.extensionStatuses?.length ?? 0) > 0 ||
+              (candidate.extensionWidgets?.length ?? 0) > 0)),
       )) {
         events.push({
           id: yield* allocateEventId(),
@@ -982,6 +998,7 @@ export const make = Effect.gen(function* () {
             ...session,
             status: session.status === "error" ? "error" : "stopped",
             ...(session.extensionStatuses === undefined ? {} : { extensionStatuses: [] }),
+            ...(session.extensionWidgets === undefined ? {} : { extensionWidgets: [] }),
             updatedAt: now,
             lastError: session.status === "error" ? session.lastError : null,
           },

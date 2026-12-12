@@ -14,6 +14,7 @@ import { InlineButton } from "../ui/button";
 import { SidebarMenuItem } from "../ui/sidebar";
 
 const SHORT_SUMMARY = {
+  Reviewed: (_: { count: number }) => msg("Reviewed,"),
   Settled: ({ count }: { count: number }) =>
     msg`${plural(
       { count },
@@ -58,7 +59,7 @@ const SHORT_SUMMARY = {
 
 /** Fills the free space in the sidebar footer's utility row, so it never moves or covers the list. */
 export function SidebarThreadUndoNotice() {
-  const notice = useThreadUndoNotice((state) => state.notice);
+  const notice = useThreadUndoNotice((state) => (state.notice?.inlineKey ? null : state.notice));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const m = useMessages();
   // Short enough to fit beside the utility icons; screen readers hear the full summary.

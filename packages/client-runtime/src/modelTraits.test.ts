@@ -1,4 +1,4 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts";
+import { ProviderInstanceId, type ProviderOptionDescriptor } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildTraitsTriggerDisplay, getDescriptorStringValue } from "./modelTraits.ts";
@@ -31,5 +31,37 @@ describe("buildTraitsTriggerDisplay", () => {
       }).label,
     ).toBe(input.label);
     expect(getDescriptorStringValue(descriptor)).toBe(input.value);
+  });
+
+  it("uses provider-reported service-tier truth when the thread has no explicit selection", () => {
+    const descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = {
+      id: "serviceTier",
+      label: "Service Tier",
+      type: "select",
+      options: [
+        { id: "default", label: "Standard", isDefault: true },
+        { id: "priority", label: "Fast" },
+        { id: "ultrafast", label: "Ultrafast" },
+      ],
+      currentValue: "default",
+    };
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("pi"),
+      model: "openai-codex/gpt-5.6-luna",
+      options: [],
+    };
+
+    expect(
+      buildTraitsTriggerDisplay({
+        descriptors: [descriptor],
+        primarySelectDescriptorId: null,
+        ultrathinkPromptControlled: false,
+        modelSelection,
+        reportedModelSelection: {
+          ...modelSelection,
+          options: [{ id: "serviceTier", value: "priority" }],
+        },
+      }),
+    ).toMatchObject({ label: "Fast", speedLabel: "Fast" });
   });
 });

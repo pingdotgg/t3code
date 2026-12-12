@@ -258,6 +258,12 @@ import {
   GuestShareCreateInput,
   GuestShareCreateResult,
 } from "./guestShare.ts";
+import {
+  ThreadTimerMutateInput,
+  ThreadTimerMutateResult,
+  ThreadTimerRpcError,
+  ThreadTimerSnapshot,
+} from "./threadTimer.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
@@ -495,6 +501,8 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import { ShowUiDraftEditInput } from "./showUiDraft.ts";
+import { ShowUiAnswerInput } from "./showUi.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -536,6 +544,7 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
+  threadsGenerateSnippetTitle: "threads.generateSnippetTitle",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -714,8 +723,12 @@ export const WS_METHODS = {
   goalWatchdogGet: "goalWatchdog.get",
   goalWatchdogSet: "goalWatchdog.set",
   goalWatchdogSubscribe: "goalWatchdog.subscribe",
+  uiEditDraft: "ui.editDraft",
+  uiAnswerRequest: "ui.answerRequest",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
+  threadTimerSubscribe: "threadTimer.subscribe",
+  threadTimerMutate: "threadTimer.mutate",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
@@ -1847,6 +1860,16 @@ export const ThreadWorkspaceDestination = Schema.Union([
 ]);
 export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
 
+const WsThreadsGenerateSnippetTitleRpc = Rpc.make(WS_METHODS.threadsGenerateSnippetTitle, {
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+    heading: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  }),
+  success: Schema.Struct({ title: TrimmedNonEmptyString }),
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
   payload: Schema.Struct({
     threadId: ThreadId,
@@ -2702,10 +2725,33 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const WsThreadTimerSubscribeRpc = Rpc.make(WS_METHODS.threadTimerSubscribe, {
+  payload: Schema.Struct({}),
+  success: ThreadTimerSnapshot,
+  error: Schema.Union([ThreadTimerRpcError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsThreadTimerMutateRpc = Rpc.make(WS_METHODS.threadTimerMutate, {
+  payload: ThreadTimerMutateInput,
+  success: ThreadTimerMutateResult,
+  error: Schema.Union([ThreadTimerRpcError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
+});
+
+const WsUiEditDraftRpc = Rpc.make(WS_METHODS.uiEditDraft, {
+  payload: ShowUiDraftEditInput,
+  error: Schema.Union([OrchestrationV2DispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsUiAnswerRequestRpc = Rpc.make(WS_METHODS.uiAnswerRequest, {
+  payload: ShowUiAnswerInput,
+  error: Schema.Union([OrchestrationV2DispatchCommandError, EnvironmentAuthorizationError]),
 });
 
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
@@ -2862,11 +2908,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
+  WsThreadTimerSubscribeRpc,
+  WsThreadTimerMutateRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
+  WsUiEditDraftRpc,
+  WsUiAnswerRequestRpc,
   WsSecretsAnswerRequestRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
@@ -2930,6 +2980,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
+  WsThreadsGenerateSnippetTitleRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,

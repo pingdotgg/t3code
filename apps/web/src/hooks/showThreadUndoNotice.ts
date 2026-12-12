@@ -16,22 +16,26 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 
 type UndoOptions = {
-  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
+  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded" | "Reviewed";
   undo: () => Promise<AtomCommandResult<unknown, unknown>>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
+  inlineKey?: string | undefined;
   commit?: () => void;
 };
 
 type UndoNotice = {
   action: UndoOptions["action"];
   count: number;
+  inlineKey: string | undefined;
+  countdown: ReturnType<typeof createUndoCountdown> | undefined;
   undo: () => Promise<void>;
 };
 
 export const useThreadUndoNotice = create<{ notice: UndoNotice | null }>(() => ({ notice: null }));
 
 const SUMMARY = {
+  Reviewed: (_: { count: number }) => msg("Draft review saved"),
   Settled: ({ count }: { count: number }) =>
     msg`Settled ${plural(
       { count },
@@ -75,6 +79,7 @@ const SUMMARY = {
 } satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
 const UNDONE = {
+  Reviewed: (_: { count: number }) => msg("Draft review undone"),
   Settled: ({ count }: { count: number }) =>
     msg`Undid settle of ${plural(
       { count },
@@ -148,6 +153,33 @@ function setNotice(notice: UndoNotice | null) {
   }
 }
 
+export const DRAFT_UNDO_MS = 5_000;
+function createUndoCountdown(expire: () => void) {
+  let remaining = DRAFT_UNDO_MS;
+  let finished = false;
+  let started = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(expire, remaining);
+  const left = () =>
+    timer === undefined ? remaining : Math.max(0, remaining - (performance.now() - started));
+  return {
+    left,
+    pause() {
+      remaining = left();
+      clearTimeout(timer);
+      timer = undefined;
+    },
+    finish() {
+      finished = true;
+      clearTimeout(timer);
+    },
+    resume() {
+      if (finished || timer !== undefined) return;
+      started = performance.now();
+      timer = setTimeout(expire, remaining);
+    },
+  };
+}
+const clocks = new WeakMap<UndoOptions, ReturnType<typeof createUndoCountdown>>();
 let liveUndos: UndoOptions[] = [];
 let expiry: ReturnType<typeof setTimeout> | undefined;
 // A new notice owns mod+z even inside a text field, until the user presses
@@ -157,7 +189,10 @@ let shortcutClaimed = false;
 function refreshNotice() {
   const stale = liveUndos.filter(({ claim }) => !claim.isCurrent());
   liveUndos = liveUndos.filter((entry) => !stale.includes(entry));
-  for (const entry of stale) entry.commit?.();
+  for (const entry of stale) {
+    clocks.get(entry)?.finish();
+    entry.commit?.();
+  }
   const latest = liveUndos.at(-1);
   if (!latest) {
     clearTimeout(expiry);
@@ -167,17 +202,22 @@ function refreshNotice() {
   const group: UndoOptions[] = [];
   for (let index = liveUndos.length - 1; index >= 0; index--) {
     const entry = liveUndos[index]!;
-    if (entry.action !== latest.action) break;
+    if (entry.action !== latest.action || entry.inlineKey !== latest.inlineKey) break;
     group.push(entry);
   }
   setNotice({
     action: latest.action,
     count: group.length,
+    inlineKey: latest.inlineKey,
+    countdown: clocks.get(latest),
     undo: async () => {
       const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
       liveUndos = liveUndos.filter((entry) => !group.includes(entry));
       // Claim before awaiting to prevent repeated actions restoring a group twice.
-      for (const entry of current) entry.claim.finish();
+      for (const entry of current) {
+        clocks.get(entry)?.finish();
+        entry.claim.finish();
+      }
       refreshNotice();
       let undone = 0;
       await Promise.all(
@@ -232,13 +272,19 @@ export function releaseThreadUndoShortcut() {
 /** Shows one compact confirmation for the currently undoable thread actions. */
 export function showThreadUndoNotice(options: UndoOptions) {
   if (!options.claim.isCurrent()) return;
+  if (options.inlineKey)
+    clocks.set(
+      options,
+      createUndoCountdown(() => options.claim.finish()),
+    );
   liveUndos.push(options);
   shortcutClaimed = true;
   refreshNotice();
+  if (options.inlineKey) return;
   clearTimeout(expiry);
   expiry = setTimeout(() => {
-    const expired = liveUndos;
-    liveUndos = [];
+    const expired = liveUndos.filter((entry) => !entry.inlineKey);
+    liveUndos = liveUndos.filter((entry) => entry.inlineKey);
     for (const { claim, commit } of expired) {
       claim.finish();
       commit?.();

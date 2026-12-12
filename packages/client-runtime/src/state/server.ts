@@ -2201,6 +2201,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:goal-watchdog:live",
       tag: WS_METHODS.goalWatchdogSubscribe,
     }),
+    threadTimerLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:thread-timer:live",
+      tag: WS_METHODS.threadTimerSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2584,6 +2588,12 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    mutateThreadTimer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:thread-timer:mutate",
+      tag: WS_METHODS.threadTimerMutate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     deleteScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:delete",
       tag: WS_METHODS.scheduledTasksDelete,
@@ -2643,6 +2653,24 @@ export function createServerEnvironmentAtoms<R, E>(
     answerSecretRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secrets:answer-request",
       tag: WS_METHODS.secretsAnswerRequest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
+    }),
+    answerUiRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui:answer-request",
+      tag: WS_METHODS.uiAnswerRequest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
+    }),
+    editUiDraft: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui:edit-draft",
+      tag: WS_METHODS.uiEditDraft,
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>

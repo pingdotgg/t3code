@@ -1,5 +1,6 @@
 // Pi frames are LF-delimited with trailing CR stripped; readline also splits U+2028/U+2029 and corrupts them.
 import * as Clock from "effect/Clock";
+import * as NodeUtil from "node:util";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -175,6 +176,25 @@ function summarizePiError(error: unknown): string {
     : text;
 }
 
+const PI_STDERR_TAIL_CHARS = 4_096;
+const PI_STDERR_DETAIL_CHARS = 1_200;
+
+function redactPiStderr(text: string): string {
+  const withoutControlCharacters = NodeUtil.stripVTControlCharacters(text).replace(
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,
+    " ",
+  );
+  return withoutControlCharacters
+    .replace(/\b(Bearer\s+)[^\s]+/gi, "$1[redacted]")
+    .replace(
+      /\b(api[_-]?key|authorization|token|secret|password|passwd)(\s*[=:]\s*)[^\s]+/gi,
+      "$1$2[redacted]",
+    )
+    .replace(/\b(sk|xox[baprs]|gh[pousr]|github_pat|npm)_[A-Za-z0-9_-]{8,}\b/g, "[redacted]")
+    .trim()
+    .slice(-PI_STDERR_DETAIL_CHARS);
+}
+
 // Pi 0.84+ may exit 1 during import without any protocol output.
 function describePiStdoutClosure(exitCode: number | undefined): string {
   if (exitCode === undefined || !Number.isFinite(exitCode)) {
@@ -299,6 +319,8 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const outgoing = yield* Queue.unbounded<Uint8Array, PiRpcError>();
   const transportDown = yield* Deferred.make<never, PiRpcError>();
   const exitDeferred = yield* Deferred.make<number, PiRpcError>();
+  const stderrDone = yield* Deferred.make<void>();
+  let stderrTail = "";
   let nextRequestId = 0;
 
   const failTransport = Effect.fn("PiRpc.failTransport")(function* (error: PiRpcError) {
@@ -397,12 +419,22 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
               Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
               Effect.orElseSucceed(() => Option.none<number>()),
             );
+        yield* Deferred.await(stderrDone).pipe(
+          Effect.timeoutOption(Duration.millis(100)),
+          Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+          Effect.ignore,
+        );
+        const stderrDetail = redactPiStderr(stderrTail);
+        const closureDetail = describePiStdoutClosure(
+          Option.isSome(maybeExitCode) ? maybeExitCode.value : undefined,
+        );
         return yield* failTransport(
           new PiRpcError({
             operation: "read",
-            detail: describePiStdoutClosure(
-              Option.isSome(maybeExitCode) ? maybeExitCode.value : undefined,
-            ),
+            detail:
+              stderrDetail.length === 0
+                ? closureDetail
+                : `${closureDetail}; stderr: ${stderrDetail}`,
           }),
         );
       }),
@@ -413,11 +445,15 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
-      chunk.trim().length === 0
-        ? Effect.void
-        : // Log stderr length only; unbounded text may contain credentials or prompts.
-          Effect.logDebug("pi stderr", { stderrLength: chunk.length }),
+      Effect.gen(function* () {
+        stderrTail = `${stderrTail}${chunk}`.slice(-PI_STDERR_TAIL_CHARS);
+        if (chunk.trim().length > 0) {
+          // Log stderr length only; unbounded text may contain credentials or prompts.
+          yield* Effect.logDebug("pi stderr", { stderrLength: chunk.length });
+        }
+      }),
     ),
+    Effect.ensuring(Deferred.succeed(stderrDone, undefined).pipe(Effect.ignore)),
     Effect.ignore,
     Effect.forkIn(scope),
   );

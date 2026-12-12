@@ -864,6 +864,14 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
+  readonly getLastEditedDraft: (input: {
+    readonly threadId: ThreadId;
+    readonly fromRunOrdinal: number;
+    readonly throughRunOrdinal: number;
+  }) => Effect.Effect<
+    { readonly title: string; readonly body: string } | null,
+    ProjectionStoreReadError
+  >;
   readonly getTurnStartHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -2026,7 +2034,12 @@ function pendingRuntimeRequestSummary(
 function secretRequestAsPendingInput(
   item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
-  if ((item?.type !== "secret_request" && item?.type !== "link_request") || item.nodeId === null)
+  if (
+    (item?.type !== "ui_request" &&
+      item?.type !== "secret_request" &&
+      item?.type !== "link_request") ||
+    item.nodeId === null
+  )
     return null;
   return {
     id: RuntimeRequestId.make(item.id),
@@ -2052,7 +2065,9 @@ const waitsOnUser = (
   (item.type === "link_request" &&
     linkCardStillAsks(item, latestUserAuthoredMessageAt) &&
     linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
-  (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
+  ((item.type === "ui_request" || item.type === "secret_request") &&
+    item.runId !== null &&
+    liveRunIds.has(item.runId));
 
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
@@ -2761,6 +2776,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly hasAttachments?: boolean;
       readonly toolName?: string | null;
       readonly hasQuestionAnswer?: boolean;
+      readonly displayedUi?: boolean;
       readonly isWorkspacePreparation?: boolean;
       readonly isWorkflowSubagent?: boolean;
     };
@@ -4153,6 +4169,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly assistant_has_attachments: number;
               readonly is_workflow_subagent: number;
               readonly tool_name: string | null;
+              readonly displayed_ui: number;
               readonly has_question_answer: number;
               readonly is_workspace_preparation: number;
             }>`
@@ -4163,7 +4180,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${boundAssistantFoldTextSql(sql`base.assistant_raw_text`)} AS assistant_text,
                 base.assistant_phase, base.assistant_delivery, base.assistant_streaming,
                 base.assistant_has_attachments, base.is_workflow_subagent,
-                base.tool_name, base.has_question_answer, base.is_workspace_preparation
+                base.tool_name, base.displayed_ui, base.has_question_answer, base.is_workspace_preparation
               FROM (
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
                   item.ordinal, item.inline_work_output AS persistent_output,
@@ -4178,6 +4195,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
                   CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
+                  CASE WHEN item.type = 'ui_request' AND json_extract(item.payload_json, '$.result.status') = 'displayed' THEN 1 ELSE 0 END AS displayed_ui,
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
                   CASE WHEN item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation
                 FROM json_each(${encodeIdList(completedRunIds)}) AS wanted
@@ -4243,6 +4261,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ...(row.assistant_has_attachments === 1 ? { hasAttachments: true } : {}),
                   ...(row.is_workflow_subagent === 1 ? { isWorkflowSubagent: true } : {}),
                   ...(row.tool_name === null ? {} : { toolName: row.tool_name }),
+                  ...(row.displayed_ui === 1 ? { displayedUi: true } : {}),
                   ...(row.has_question_answer === 1 ? { hasQuestionAnswer: true } : {}),
                   ...(row.is_workspace_preparation === 1 ? { isWorkspacePreparation: true } : {}),
                 },
@@ -6344,7 +6363,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_provider_sessions AS sessions
                 WHERE sessions.status NOT IN ('stopped', 'error')
                   OR (sessions.status = 'error' AND CASE WHEN json_valid(sessions.payload_json)
-                    THEN json_array_length(sessions.payload_json, '$.extensionStatuses') > 0
+                    THEN (json_array_length(sessions.payload_json, '$.extensionStatuses') > 0 OR json_array_length(sessions.payload_json, '$.extensionWidgets') > 0)
                     ELSE 0 END)
                 UNION
                 -- A detach drops the binding but keeps the session's status.
@@ -6693,6 +6712,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
+    const getLastEditedDraft: ProjectionStoreV2Shape["getLastEditedDraft"] = Effect.fn(
+      "ProjectionStore.getLastEditedDraft",
+    )(function* ({ threadId, fromRunOrdinal, throughRunOrdinal }) {
+      const rows = yield* sql<{ title: string; body: string }>`
+        SELECT json_extract(i.payload_json, '$.view.title') AS title,
+               json_extract(i.payload_json, '$.draftEdit.body') AS body
+        FROM orchestration_v2_projection_turn_items AS i
+        JOIN orchestration_v2_projection_runs AS r ON r.run_id = i.run_id AND r.thread_id = i.thread_id
+        WHERE i.thread_id = ${threadId} AND i.type = 'ui_request'
+          AND json_extract(i.payload_json, '$.view.type') = 'draft'
+          AND json_type(i.payload_json, '$.draftEdit.body') = 'text'
+          AND r.status <> 'rolled_back' AND r.ordinal BETWEEN ${fromRunOrdinal} AND ${throughRunOrdinal}
+          AND (NOT coalesce(json_extract(r.payload_json, '$.freshContext'), 0) OR NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items p WHERE p.run_id = r.run_id
+              AND p.type = 'user_message' AND json_extract(p.payload_json, '$.scheduledTaskId') IS NOT NULL
+          ))
+        ORDER BY i.updated_at DESC, i.ordinal DESC, i.turn_item_id DESC LIMIT 1
+      `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+      return rows[0] ?? null;
+    });
+
     const getTurnStartHistory: ProjectionStoreV2Shape["getTurnStartHistory"] = Effect.fn(
       "ProjectionStore.getTurnStartHistory",
     )(
@@ -6979,7 +7019,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND (
                     session.status NOT IN ('stopped', 'error')
                     OR (session.status = 'error' AND CASE WHEN json_valid(session.payload_json)
-                      THEN json_array_length(session.payload_json, '$.extensionStatuses') > 0
+                      THEN (json_array_length(session.payload_json, '$.extensionStatuses') > 0 OR json_array_length(session.payload_json, '$.extensionWidgets') > 0)
                       ELSE 0 END)
                     OR session.provider_session_id IN (
                       SELECT provider_thread.provider_session_id
@@ -8696,6 +8736,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly assistant_has_attachments: number;
           readonly is_workflow_subagent: number;
           readonly tool_name: string | null;
+          readonly displayed_ui: number;
           readonly has_question_answer: number;
           readonly is_workspace_preparation: number;
         }>`
@@ -8710,7 +8751,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           base.assistant_has_attachments,
           base.is_workflow_subagent,
           base.tool_name,
-          base.has_question_answer,
+          base.displayed_ui, base.has_question_answer,
           base.is_workspace_preparation
         FROM (
           SELECT
@@ -8724,6 +8765,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
             ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
             CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
+            CASE WHEN item.type = 'ui_request' AND json_extract(item.payload_json, '$.result.status') = 'displayed' THEN 1 ELSE 0 END AS displayed_ui,
             CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
             CASE WHEN item.type = 'command_execution' AND json_extract(item.payload_json, '$.input') = 'Preparing workspace' THEN 1 ELSE 0 END AS is_workspace_preparation
           FROM json_each(${encodedRuns}) AS wanted
@@ -8751,6 +8793,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ...(row.assistant_has_attachments === 1 ? { hasAttachments: true } : {}),
             ...(row.is_workflow_subagent === 1 ? { isWorkflowSubagent: true } : {}),
             ...(row.tool_name === null ? {} : { toolName: row.tool_name }),
+            ...(row.displayed_ui === 1 ? { displayedUi: true } : {}),
             ...(row.has_question_answer === 1 ? { hasQuestionAnswer: true } : {}),
             ...(row.is_workspace_preparation === 1 ? { isWorkspacePreparation: true } : {}),
           });
@@ -10605,7 +10648,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND r.status IN ('preparing', 'starting', 'running', 'waiting')
                   AND secret.thread_id = t.thread_id AND secret.run_id = r.run_id
                   AND secret.status IN ('pending', 'running', 'waiting')
-                  AND secret.type = 'secret_request' AND secret.status = 'waiting'
+                  AND secret.type IN ('secret_request','ui_request') AND secret.status = 'waiting'
                 ORDER BY secret.updated_at DESC, secret.turn_item_id DESC
                 LIMIT 1
               ) AS pending_secret_request_payload_json,
@@ -12251,6 +12294,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
+      getLastEditedDraft: readOnReader(getLastEditedDraft),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
       getProviderSwitchHistory: readOnReader(getProviderSwitchHistory),
       getInheritedBackgroundTurnItems: readOnReader(getInheritedBackgroundTurnItems),

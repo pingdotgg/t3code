@@ -31,6 +31,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+import { ThreadDetailsTimer } from "./ThreadDetailsTimer";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
@@ -350,6 +351,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 </ThreadDetailsControl>
               </div>
             </div>
+
+            {!props.draftId ? (
+              <ThreadDetailsTimer environmentId={props.environmentId} threadId={props.threadId} />
+            ) : null}
 
             <Menu
               open={menuPosition !== null}

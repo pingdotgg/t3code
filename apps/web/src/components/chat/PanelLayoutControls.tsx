@@ -25,6 +25,7 @@ const THREAD_PANEL_HEADER_INSET_PX = 12;
 export interface PanelLayoutControlsProps {
   showChatCodeshape?: boolean;
   showThreadPanelControl?: boolean;
+  paneLeadingControl?: ReactNode;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
   terminalAvailable: boolean;
@@ -46,6 +47,7 @@ export interface PanelLayoutControlsProps {
 export const PanelLayoutControls = memo(function PanelLayoutControls({
   showChatCodeshape,
   showThreadPanelControl = true,
+  paneLeadingControl,
   showTerminalControl = true,
   showRightPanelControl = true,
   terminalAvailable,
@@ -102,6 +104,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     >
       {showThreadPanelControl && showChatCodeshape ? <CodeshapeToggleButton scope="chat" /> : null}
       {showThreadPanelControl ? threadPanelControl : null}
+      {paneLeadingControl}
       {showTerminalControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}

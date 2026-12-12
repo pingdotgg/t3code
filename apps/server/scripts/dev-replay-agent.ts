@@ -44,6 +44,9 @@ const FIXTURES = "../src/orchestration-v2/testkit/fixtures";
 // Use acpRegistry transcripts: vendor transcripts carry state in frames this agent drops.
 export const SCENARIOS = [
   { id: "showcase", name: "Showcase", file: "./dev-replay/showcase_transcript.ndjson" },
+  { id: "show-ui-plan", name: "Live plan request" },
+  { id: "show-ui-checklist", name: "Live checklist request" },
+  { id: "plan-card", name: "Plan comparison", file: "./dev-replay/plan_card_transcript.ndjson" },
   {
     id: "todo-list",
     name: "Plan and reads",
@@ -185,6 +188,7 @@ function runAgent(): void {
     const cached = turnsByScenario.get(scenarioId);
     if (cached !== undefined) return cached;
     const scenario = SCENARIOS.find((candidate) => candidate.id === scenarioId) ?? SCENARIOS[0];
+    if (!("file" in scenario)) throw new Error(`No transcript for ${scenarioId}`);
     const turns = parseReplayTurns(
       NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"),
     );
@@ -194,7 +198,13 @@ function runAgent(): void {
 
   const sessions = new Map<
     string,
-    { cwd: string; model: string; promptCount: number; cancel: (() => void) | undefined }
+    {
+      mcpServers: unknown;
+      cwd: string;
+      model: string;
+      promptCount: number;
+      cancel: (() => void) | undefined;
+    }
   >();
   const pendingAgentRequests = new Map<string, (result: unknown) => void>();
   let nextAgentRequestId = 1;
@@ -299,7 +309,13 @@ function runAgent(): void {
         const sessionId =
           message.method === "session/load" ? String(params.sessionId) : NodeCrypto.randomUUID();
         const cwd = typeof params.cwd === "string" ? params.cwd : process.cwd();
-        sessions.set(sessionId, { cwd, model: SCENARIOS[0].id, promptCount: 0, cancel: undefined });
+        sessions.set(sessionId, {
+          mcpServers: params.mcpServers,
+          cwd,
+          model: SCENARIOS[0].id,
+          promptCount: 0,
+          cancel: undefined,
+        });
         return {
           ...(message.method === "session/new" ? { sessionId } : {}),
           models: {
@@ -328,6 +344,65 @@ function runAgent(): void {
         const sessionId = String(params.sessionId);
         const session = sessions.get(sessionId);
         if (session === undefined) throw new Error(`Unknown session ${sessionId}`);
+        // A receipt is emitted only at the receiving ACP boundary, never by a card click.
+        if (
+          session.model === "plan-card" &&
+          Array.isArray(params.prompt) &&
+          params.prompt.some(
+            (block) =>
+              block?.type === "text" &&
+              typeof block.text === "string" &&
+              /(?:^|\n)Plan choice: /.test(block.text),
+          )
+        ) {
+          send({
+            method: "session/update",
+            params: {
+              sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Replay received the plan choice." },
+              },
+            },
+          });
+          return { stopReason: "end_turn" };
+        }
+        if (session.model === "show-ui-plan" || session.model === "show-ui-checklist") {
+          const controller = new AbortController();
+          session.cancel = () => controller.abort();
+          const say = (text: string) =>
+            send({
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  messageId: NodeCrypto.randomUUID(),
+                  content: { type: "text", text },
+                },
+              },
+            });
+          try {
+            const { askShowUi } = await import("./dev-replay/show-ui.ts");
+            const isPlan = session.model === "show-ui-plan";
+            say(
+              isPlan
+                ? "Let's choose how to release the new onboarding flow."
+                : "Let's check which release preparations are complete.",
+            );
+            const outcome = await askShowUi(
+              isPlan ? "plan" : "checklist",
+              session.mcpServers,
+              controller.signal,
+            );
+            if (!controller.signal.aborted) say(`Replay received show_ui: ${outcome}`);
+          } catch (error) {
+            if (!controller.signal.aborted) throw error;
+          } finally {
+            session.cancel = undefined;
+          }
+          return { stopReason: controller.signal.aborted ? "cancelled" : "end_turn" };
+        }
         const turns = loadTurns(session.model);
         const turn = turns[session.promptCount % Math.max(turns.length, 1)];
         session.promptCount += 1;
