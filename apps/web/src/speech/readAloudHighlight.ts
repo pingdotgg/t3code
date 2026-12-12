@@ -44,6 +44,9 @@ let highlights: {
   readonly word: Highlight;
   readonly hover: Highlight;
 } | null = null;
+let subscribed = false;
+// The one root whose cursor hover set, so idle pointer moves write no styles.
+let pointerRoot: HTMLElement | null = null;
 let scroller: HTMLElement | null = null;
 let userScrolledAt: number | null = null;
 let hoveredAt: number | null = null;
@@ -104,6 +107,24 @@ export function returnToReadAloud() {
 const supported = () =>
   typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
 
+function ensureHighlights() {
+  if (highlights || !supported()) return highlights;
+  highlights = { block: new Highlight(), word: new Highlight(), hover: new Highlight() };
+  // Thread find paints over read aloud where they overlap.
+  highlights.block.priority = -2;
+  highlights.word.priority = -1;
+  CSS.highlights.set(BLOCK_HIGHLIGHT, highlights.block);
+  CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
+  CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
+  return highlights;
+}
+
+function releasePointer() {
+  if (!pointerRoot) return;
+  pointerRoot.style.cursor = "";
+  pointerRoot = null;
+}
+
 /**
  * A ref for the element that renders message `id`'s markdown. Rows mount and unmount as the
  * timeline virtualizes, so the highlight is painted again whenever the row returns.
@@ -111,22 +132,17 @@ const supported = () =>
 export function readAloudHighlightRoot(id: string) {
   return (element: HTMLElement | null) => {
     if (!element || !supported()) return;
-    if (!highlights) {
-      highlights = { block: new Highlight(), word: new Highlight(), hover: new Highlight() };
-      // Thread find paints over read aloud where they overlap.
-      highlights.block.priority = -2;
-      highlights.word.priority = -1;
-      CSS.highlights.set(BLOCK_HIGHLIGHT, highlights.block);
-      CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
-      CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
+    if (!subscribed) {
+      subscribed = true;
       readAloudController.subscribeHighlight(paint);
       readAloudController.subscribe(markReading);
       markReading();
     }
     roots.set(id, element);
-    paint();
+    if (readAloudController.getHighlight() !== null) paint();
     return () => {
       if (roots.get(id) === element) roots.delete(id);
+      if (pointerRoot === element) releasePointer();
     };
   };
 }
@@ -164,24 +180,25 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
 /** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
 function markReading() {
   const { status } = readAloudController.getSnapshot();
-  document.documentElement.toggleAttribute(
-    HIGHLIGHT_MARKER,
-    status !== "idle" && status !== "error",
-  );
+  const active = status !== "idle" && status !== "error";
+  document.documentElement.toggleAttribute(HIGHLIGHT_MARKER, active);
+  if (!active) releasePointer();
 }
 
 function paint() {
-  if (!highlights) return;
   const highlight = readAloudController.getHighlight();
-  highlights.block.clear();
-  highlights.word.clear();
+  const activeHighlights = highlight ? ensureHighlights() : highlights;
+  if (!activeHighlights) return;
+  activeHighlights.block.clear();
+  activeHighlights.word.clear();
   for (const element of tinted) delete element.dataset.readAloud;
   tinted = [];
   if (!highlight) {
     readingId = null;
     alignedBlock = null;
     readingRange = null;
-    highlights.hover.clear();
+    activeHighlights.hover.clear();
+    releasePointer();
     watchScroller(null);
     measureAway();
     return;
@@ -227,9 +244,9 @@ function paint() {
     const nested = found?.text && block.querySelector(SPEECH_BLOCK_SELECTOR);
     if (nested) blockRange.setEndBefore(nested);
   }
-  addAroundMath(highlights.block, blockRange);
+  addAroundMath(activeHighlights.block, blockRange);
   const wordRange = word ? range(text, word.start, word.end) : null;
-  if (wordRange) highlights.word.add(wordRange);
+  if (wordRange) activeHighlights.word.add(wordRange);
   const formulaRange = formula && document.createRange();
   if (formula && formulaRange) {
     tint(formula, "word");
@@ -384,20 +401,25 @@ function caretAt(x: number, y: number) {
 
 /** While message `id` is read aloud, marks the word under the pointer as one a click reads from. */
 export function hoverReadAloudWord(id: string, event: MouseEvent) {
-  if (!highlights) return;
+  if (!readAloudController.isReading(id)) return clearReadAloudHover();
+  const activeHighlights = ensureHighlights();
+  if (!activeHighlights) return;
   const word = wordAtPoint(id, event);
-  highlights.hover.clear();
-  if (word) highlights.hover.add(word);
+  if (activeHighlights.hover.size > 0) activeHighlights.hover.clear();
+  if (word) activeHighlights.hover.add(word);
   hoveredAt = word ? performance.now() : null;
-  const root = roots.get(id);
-  if (root) root.style.cursor = word ? "pointer" : "";
+  const root = word ? roots.get(id) : undefined;
+  if (root === pointerRoot) return;
+  releasePointer();
+  if (!root) return;
+  root.style.cursor = "pointer";
+  pointerRoot = root;
 }
 
-export function clearReadAloudHover(id: string) {
-  highlights?.hover.clear();
+export function clearReadAloudHover() {
+  if (highlights && highlights.hover.size > 0) highlights.hover.clear();
   hoveredAt = null;
-  const root = roots.get(id);
-  if (root) root.style.cursor = "";
+  releasePointer();
 }
 
 /**
