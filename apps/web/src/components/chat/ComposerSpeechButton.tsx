@@ -109,8 +109,11 @@ type SpeechControlsProps = {
 function ComposerMicButton({
   audioInput,
   onStart,
+  onPrewarm,
   shortcutLabel,
-}: Pick<SpeechControlsProps, "onStart" | "shortcutLabel"> & { audioInput: AudioInput }) {
+}: Pick<SpeechControlsProps, "onStart" | "onPrewarm" | "shortcutLabel"> & {
+  audioInput: AudioInput;
+}) {
   const gt = useGT();
   const mac = isMacPlatform(navigator.platform);
   const modifier = mac ? "⌘" : "Ctrl";
@@ -134,6 +137,8 @@ function ComposerMicButton({
                 variant="ghost"
                 aria-label={recordByDefault ? gt`Record audio` : gt`Start voice input`}
                 onPointerDown={keepFocus}
+                onPointerEnter={recordByDefault ? undefined : onPrewarm}
+                onFocus={recordByDefault ? undefined : onPrewarm}
                 onKeyDown={(event) => {
                   if (event.key === "ArrowDown") {
                     event.preventDefault();
@@ -163,7 +168,13 @@ function ComposerMicButton({
       >
         {recordByDefault ? <AudioLinesIcon /> : <MicIcon />}
       </SharedTooltipTrigger>
-      <MenuPopup anchor={anchor} side="top" align="end" {...composerFloatingLayerProps}>
+      <MenuPopup
+        anchor={anchor}
+        side="top"
+        align="end"
+        finalFocus={(closeType) => closeType === "keyboard"}
+        {...composerFloatingLayerProps}
+      >
         <MenuItem onClick={onStart}>
           <MicIcon />
           {gt`Dictate text`}
@@ -200,6 +211,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       <ComposerMicButton
         audioInput={props.audioInput}
         onStart={props.onStart}
+        onPrewarm={props.onPrewarm}
         shortcutLabel={props.shortcutLabel}
       />
     );
