@@ -388,7 +388,8 @@ function flattenOpenCodeModels(
         continue;
       }
 
-      const subProvider = nonEmptyTrimmed(provider.name);
+      const providerLabel = nonEmptyTrimmed(provider.name);
+      const subProvider = providerLabel === model.id ? provider.id : providerLabel;
       const released = Date.parse(model.release_date);
       entries.push({
         model: {
@@ -530,12 +531,19 @@ export interface OpenCode2Model extends OpenCodeRelease {
   readonly variants: ReadonlyArray<{ readonly id: string }>;
 }
 
-// Sub-provider names distinguish overlapping catalog entries.
+// Sub-provider names distinguish overlapping catalog entries. A provider name that
+// echoes the model itself labels the model, not its provider, so fall back to the id.
 function subProviderLabelFor(input: {
   readonly providerID: string;
   readonly providerName?: string;
+  readonly id?: string;
+  readonly name?: string;
 }): string | undefined {
-  const label = nonEmptyTrimmed(input.providerName) ?? input.providerID;
+  const providerLabel = nonEmptyTrimmed(input.providerName);
+  const label =
+    providerLabel === undefined || providerLabel === input.id || providerLabel === input.name
+      ? input.providerID
+      : providerLabel;
   return label.toLowerCase() === OPENCODE_PRESENTATION.displayName.toLowerCase()
     ? undefined
     : label;

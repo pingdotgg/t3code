@@ -25,6 +25,7 @@ import {
   checkOpenCodeProviderStatus,
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
+  openCode2ProviderModels,
   type OpenCode2Model,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
@@ -789,6 +790,38 @@ const model = (id: string): OpenCode2Model => ({
   id,
   name: id,
   variants: [],
+});
+
+it("labels a model by its provider when the provider name echoes the model", () => {
+  {
+    const models = openCode2ProviderModels({ customModels: [] }, [
+      {
+        providerID: "opencode-go",
+        id: "muse-ember-1.1-free",
+        name: "Muse Ember 1.1 Free",
+        providerName: "muse-ember-1.1-free",
+        variants: [],
+      },
+      {
+        providerID: "opencode-go",
+        id: "other-model",
+        name: "Other Model",
+        providerName: "OpenCode Go",
+        variants: [],
+      },
+      {
+        providerID: "opencode",
+        id: "muse-ember-1.1-free",
+        name: "Muse Ember 1.1 Free",
+        providerName: "OpenCode",
+        variants: [],
+      },
+    ]);
+    const labelBySlug = new Map(models.map((entry) => [entry.slug, entry.subProvider]));
+    NodeAssert.equal(labelBySlug.get("opencode-go/muse-ember-1.1-free"), "opencode-go");
+    NodeAssert.equal(labelBySlug.get("opencode-go/other-model"), "OpenCode Go");
+    NodeAssert.equal(labelBySlug.get("opencode/muse-ember-1.1-free"), undefined);
+  }
 });
 
 it.effect("publishes the catalog OpenCode lists after its startup snapshot had settled", () =>
