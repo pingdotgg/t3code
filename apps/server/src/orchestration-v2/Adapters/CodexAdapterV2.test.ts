@@ -1466,7 +1466,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"],
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
-    models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    models?: ReadonlyArray<ServerProviderModel>,
     backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
     attachmentsDir?: string,
   ) =>
@@ -1532,7 +1532,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         environment: {},
         clientFactory,
         ...(onUsageLimits ? { onUsageLimits } : {}),
-        ...(models ? { models } : {}),
+        ...(models
+          ? {
+              snapshot: Effect.succeed({
+                models,
+                version: null,
+                auth: { status: "unknown" as const },
+                status: "ready" as const,
+              }),
+            }
+          : {}),
         digest: yield* Digest.Digest,
         fileSystem,
         idAllocator,
@@ -3982,7 +3991,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           Effect.sync(() => {
             if (method === "item/completed" || method === "turn/completed") wireOrder.push(method);
           }),
-        Effect.succeed<ReadonlyArray<ServerProviderModel>>([
+        [
           {
             slug: modelSelection.model,
             name: modelSelection.model,
@@ -4002,7 +4011,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               ],
             },
           },
-        ]),
+        ],
       );
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("test"),
@@ -4663,7 +4672,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           undefined,
           undefined,
           undefined,
-          Effect.succeed<ReadonlyArray<ServerProviderModel>>([
+          [
             {
               slug: CODEX_TEST_MODEL_SELECTION.model,
               name: CODEX_TEST_MODEL_SELECTION.model,
@@ -4684,7 +4693,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 ],
               },
             },
-          ]),
+          ],
         );
         const threadStart = requests.get("thread/start") as {
           readonly config?: Record<string, unknown>;

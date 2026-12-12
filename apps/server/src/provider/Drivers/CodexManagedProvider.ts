@@ -27,6 +27,7 @@ import { CodexInstallationError, type CodexExecutable } from "../CodexInstallati
 import { ProviderDriverError } from "../Errors.ts";
 import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
+  appendCustomCodexModels,
   checkCodexProviderStatus,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
@@ -229,9 +230,22 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               operation: "models",
               detail: "The ChatGPT connection changed while checking Codex. Retry.",
             });
-          const models = yield* chatGptModels(credentials.accessToken, draft.models).pipe(
-            Effect.provideService(HttpClient.HttpClient, http),
-          );
+          const available = yield* chatGptModels(
+            credentials.accessToken,
+            draft.models,
+            draft.version ?? executable.value.version,
+          ).pipe(Effect.provideService(HttpClient.HttpClient, http));
+          const models = appendCustomCodexModels(available, config.customModels);
+          if (draft.status === "ready" && models.length === 0) {
+            return {
+              ...draft,
+              models,
+              status: "warning" as const,
+              modelsIncomplete: false,
+              message:
+                "No models are available for this ChatGPT account and Codex CLI. Update Codex or check your account.",
+            };
+          }
           return { ...draft, models };
         }),
       ),
@@ -337,10 +351,10 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const resolveRuntime = runtime.auth.controller.withAccess!(runtime.resolve);
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
-  const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
   const orchestrationAdapter = yield* createCodexAdapterV2(input, {
     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-    models,
+    snapshot: snapshot.getSnapshot,
+    refreshSnapshot: snapshot.refresh,
     resolveRuntime: runtime.resolve,
   }).pipe(
     Effect.mapError(
