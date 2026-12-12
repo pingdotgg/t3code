@@ -32,7 +32,6 @@ import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { addReviewComment } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -40,8 +39,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { addReviewCommentOrAlert } from "../review/addReviewCommentOrAlert.ts";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
   isSameReviewCommentSelectionScope,
@@ -389,13 +388,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   };
   const quoteSelection = () => {
     if (activeTarget === null) return;
-    if (!addReviewComment(threadRef, activeTarget, "")) {
-      alert(
-        m(msg("Too many context items")),
-        m(msg("Remove some context from the draft and try again.")),
-      );
-      return;
-    }
+    if (!addReviewCommentOrAlert(threadRef, activeTarget, "")) return;
     clearSelection();
     setQuotedCount((count) => count + 1);
   };

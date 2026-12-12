@@ -107,6 +107,7 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
+import { queuedRunEdits } from "../../state/queuedRunEdits.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
 import { environmentProjects, environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import {
@@ -653,7 +654,12 @@ export function Composer(props: {
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
-      records: readComposerDraft(composerKey).records,
+      // An open queued edit's own chips resolve from its message, read from the store because
+      // the edit begins just before its text loads. The draft's records stay the user's.
+      records: [
+        ...readComposerDraft(composerKey).records,
+        ...(queuedRunEdits.get(composerKey)?.context?.records ?? []),
+      ],
       skillLabels,
       modelLabels,
       theme,
@@ -793,7 +799,7 @@ export function Composer(props: {
     draft.trim() !== "" ||
     attachments.length > 0 ||
     keptAttachments.length > 0 ||
-    (queuedEdit === null && reviewCommentCount > 0);
+    reviewCommentCount > 0;
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendOpen =
     !workspaceBlocked &&
@@ -938,8 +944,16 @@ export function Composer(props: {
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
     if (queuedEdit !== null) {
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
-      if (failure === null) clearDraft();
+      const { failure, closed } = await saveQueuedRunEdit(
+        props.threadRef,
+        text,
+        references,
+        records,
+      );
+      if (closed) {
+        clearDraft();
+        restoreDraft(queuedEdit.draft.text, queuedEdit.draft.records);
+      }
       settle(failure, false);
       return;
     }
@@ -1370,7 +1384,8 @@ export function Composer(props: {
             onPress={() => {
               if (savingEdit) return;
               endQueuedRunEdit(props.threadRef);
-              replaceDraft("");
+              clearDraft();
+              restoreDraft(queuedEdit.draft.text, queuedEdit.draft.records);
               clearDraftAttachments(composerKey, environmentId);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}

@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  makeQueuedRunEditStore,
-  makeQueuedRunsAtom,
-} from "@t3tools/client-runtime/queued-run-edit";
+import { makeQueuedRunsAtom } from "@t3tools/client-runtime/queued-run-edit";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -19,7 +16,6 @@ import {
   type EnvironmentId,
   MessageId,
   type ModelSelection,
-  type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
@@ -31,12 +27,15 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
+import { readComposerDraft } from "./composerDrafts.ts";
+import { type QueuedRunEdit, queuedRunEditKey, queuedRunEdits } from "./queuedRunEdits.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { appendReviewCommentReferences, restoreReviewComments } from "./reviewComments.ts";
 import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-const threadKey = (ref: ThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+const threadKey = queuedRunEditKey;
 
 /** What the composer offers while a thread works or waits: Stop, Steer, Resume and the queue. */
 export interface ThreadRunControls {
@@ -157,21 +156,6 @@ export function reorderQueuedRun(ref: ThreadRef, runId: RunId, beforeRunId: RunI
   });
 }
 
-export interface QueuedRunEdit {
-  readonly runId: RunId;
-  readonly messageId: MessageId;
-  readonly originalText: string;
-  readonly existingAttachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: OrchestrationMessageContext | undefined;
-  readonly modelSelection: ModelSelection;
-  readonly followsThreadSelection: boolean;
-}
-
-const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
-  registry: appAtomRegistry,
-  label: "nitro-queued-run-edits",
-});
-
 const NO_EDIT = Atom.make<QueuedRunEdit | null>(null);
 const editAtomFamily = Atom.family((key: string) =>
   Atom.make((get) => get(queuedRunEdits.atom)[key] ?? null),
@@ -188,19 +172,35 @@ export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
 
-/** Opens a queued message in the composer; the edit ends by itself if the run starts. */
-export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
-  queuedRunEdits.begin(threadKey(ref), edit, {
-    runs: makeQueuedRunsAtom({
-      threadId: ref.threadId,
-      snapshot: threadEnvironment.snapshotAtom(ref.environmentId),
-      detailStatus: environmentThreadDetails.statusAtom(ref),
-      runs: Atom.make(
-        (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
-      ),
-    }),
-    onRunLeftQueue: () => {},
-  });
+/**
+ * Opens a queued message in the composer; the edit ends by itself if the run starts. Its text
+ * then stays in the composer as the thread's draft, so the comments added to it follow.
+ */
+export function beginQueuedRunEdit(
+  ref: ThreadRef,
+  edit: Omit<QueuedRunEdit, "reviewComments" | "draft">,
+) {
+  const key = threadKey(ref);
+  queuedRunEdits.begin(
+    key,
+    {
+      ...edit,
+      reviewComments: [],
+      // Editing another message next keeps the draft the first edit set aside.
+      draft: queuedRunEdits.get(key)?.draft ?? readComposerDraft(key),
+    },
+    {
+      runs: makeQueuedRunsAtom({
+        threadId: ref.threadId,
+        snapshot: threadEnvironment.snapshotAtom(ref.environmentId),
+        detailStatus: environmentThreadDetails.statusAtom(ref),
+        runs: Atom.make(
+          (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
+        ),
+      }),
+      onRunLeftQueue: (_, left) => restoreReviewComments(ref, left.reviewComments),
+    },
+  );
 }
 
 export function endQueuedRunEdit(ref: ThreadRef) {
@@ -219,25 +219,32 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
 
 /**
  * Saves the composer's text over the queued message, its kept attachments followed by `added`,
- * with the mentions the composer sent; resolves an error to show, or null.
+ * with the mentions the composer sent and the comments added while editing. Resolves an error to
+ * show, or null, and whether this save closed the edit: false when the edit was ended or another
+ * was opened meanwhile, so the composer's text is no longer this edit's to clear.
  */
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
   text: string,
   added: ReadonlyArray<ChatAttachment>,
   addedRecords: ReadonlyArray<ComposerContextRecord>,
-): Promise<string | null> {
+): Promise<{ readonly failure: string | null; readonly closed: boolean }> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
-  if (edit === null) return null;
+  if (edit === null) return { failure: null, closed: false };
   const attachments = [...edit.existingAttachments, ...added];
-  if (text.trim().length === 0 && attachments.length === 0) {
-    return mNow(msg("A queued message cannot be left empty."));
+  const body = appendReviewCommentReferences(trimMessageText(text), edit.reviewComments);
+  const records = [...addedRecords, ...edit.reviewComments.map((comment) => comment.record)];
+  if (body.length === 0 && attachments.length === 0) {
+    return { failure: mNow(msg("A queued message cannot be left empty.")), closed: false };
   }
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-    return mNow(
-      msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
-    );
+    return {
+      failure: mNow(
+        msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
+      ),
+      closed: false,
+    };
   }
   // The composer draft holds only the chips added while editing; the message keeps its own.
   const keptRecords = (edit.context?.records ?? []).filter(
@@ -246,25 +253,25 @@ export async function saveQueuedRunEdit(
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
   const finish = queuedRunEdits.startSave(key);
-  if (finish === null) return null;
+  if (finish === null) return { failure: null, closed: false };
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
-      text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
+      text: restoreAttachmentOnlyBootstrapPrompt(body, attachments.length > 0),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
       edit: {
         messageId: edit.messageId,
         attachments,
-        ...(addedRecords.length === 0
+        ...(records.length === 0
           ? {}
           : {
               context: {
                 version: 1,
                 records: [
                   ...new Map(
-                    [...keptRecords, ...addedRecords].map(
+                    [...keptRecords, ...records].map(
                       (record) => [record.contextId, record] as const,
                     ),
                   ).values(),
@@ -274,11 +281,11 @@ export async function saveQueuedRunEdit(
       },
     },
   });
-  if (result._tag === "Success") {
-    finish(true);
-    return null;
-  }
-  return finish(false)
-    ? mNow(msg("It may have already started. Your edit is still in the composer."))
-    : null;
+  if (result._tag === "Success") return { failure: null, closed: finish(true) };
+  return {
+    failure: finish(false)
+      ? mNow(msg("It may have already started. Your edit is still in the composer."))
+      : null,
+    closed: false,
+  };
 }

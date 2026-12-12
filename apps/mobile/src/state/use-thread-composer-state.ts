@@ -169,13 +169,22 @@ function setKeepFullHistory(threadKey: string, keep: boolean) {
 
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
 
+/** Adds to the draft the composer shows: the open queued edit's, else the thread's. */
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly draft: UpgradedLegacyContext;
   readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
 }): boolean {
-  const threadKey = scopedThreadKey(input.environmentId, input.threadId);
+  // A save already read the edit's draft and clears it on success, so an addition would be lost.
+  if (isQueuedRunEditSaving(scopedThreadKey(input.environmentId, input.threadId))) {
+    Dialog.alert(m(msg("Could not add quote")), m(msg("Try again.")));
+    return false;
+  }
+  const threadKey = activeComposerDraftKey({
+    environmentId: input.environmentId,
+    id: input.threadId,
+  });
   if (
     !insertComposerDraftContext(
       threadKey,
@@ -227,9 +236,13 @@ export function useThreadDraftForThread(input: {
     input.environmentId && input.threadId
       ? scopedThreadKey(input.environmentId, input.threadId)
       : null;
-  const draft = useComposerDraft(threadKey);
+  const edit = useQueuedRunEdit(threadKey);
+  const draftKey =
+    threadKey === null || edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+  const draft = useComposerDraft(draftKey);
 
   return {
+    draftKey,
     draftMessage: draft.text,
     draftContext: draft.context,
     draftAttachments: draft.attachments,
