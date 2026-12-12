@@ -2475,6 +2475,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         expectedText: "(authentication_failed)",
       },
       {
+        label: "a read-only deploy key",
+        sshMessage: "ERROR: The key you are authenticating with has been marked as read only.",
+        args: ["push", "origin", "HEAD:refs/heads/probe"],
+        expectedReason: "authentication_failed" as const,
+        expectedText: "(authentication_failed)",
+      },
+      {
         label: "an untrusted host key",
         sshMessage: "Host key verification failed.",
         expectedReason: "host_key_unverified" as const,
@@ -2482,7 +2489,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       },
     ])(
       "names $label rather than an unreachable remote",
-      ({ sshMessage, expectedReason, expectedText }) =>
+      ({ sshMessage, args = ["fetch", "origin"], expectedReason, expectedText }) =>
         Effect.gen(function* () {
           const parent = yield* makeTmpDir();
           const pathService = yield* Path.Path;
@@ -2504,7 +2511,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             .execute({
               operation: "GitVcsDriver.test.sshRefusal",
               cwd,
-              args: ["fetch", "origin"],
+              args,
               env: { LC_ALL: "C", GIT_SSH_COMMAND: fakeSsh },
             })
             .pipe(Effect.flip);
