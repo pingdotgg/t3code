@@ -49,6 +49,18 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
+class SudoCommandError extends Schema.TaggedError<SudoCommandError>()("SudoCommandError", {
+  command: Schema.String,
+  exitCode: Schema.NullOr(Schema.Number),
+  stderr: Schema.String,
+}) {
+  override get message(): string {
+    const detail = this.stderr.trim();
+    return `Command ${this.command} exited with code ${this.exitCode}${detail ? `: ${detail}` : ""}`;
+  }
+}
+const isSudoCommandError = Schema.is(SudoCommandError);
+
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
 // quoting, PATH sanitizing) and runs it asynchronously instead.
@@ -80,7 +92,7 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     child.once("close", (status) => {
       if (status === 0) return resolve();
       updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
+      reject(new SudoCommandError({ command: cmd, exitCode: status, stderr }));
     });
   });
 };
@@ -112,6 +124,11 @@ const installDebInBackground = async (
   try {
     await runWithSudoInBackground(updater, install!).catch((error) => {
       if (install![0] !== "dpkg") throw error;
+      // dpkg exits 0-2; 126/127 come from pkexec (dismissed, not authorized) or the shell,
+      // so dpkg never ran and apt-get would only prompt again and relaunch the old version.
+      if (isSudoCommandError(error) && (error.exitCode === 126 || error.exitCode === 127)) {
+        throw error;
+      }
       updater._logger.warn(String(error instanceof Error ? error.message : error));
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
