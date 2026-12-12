@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -219,7 +220,7 @@ function ProviderAccount(props: {
                 ? m(msg("Not installed"))
                 : m(msg("Not signed in"));
   const methods = state?.methods ?? [];
-  const name = provider.displayName ?? provider.driver;
+  const name = resolveProviderInstanceDisplayName(provider);
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
   const signOut = async () => {
     const choice = await showAlert(

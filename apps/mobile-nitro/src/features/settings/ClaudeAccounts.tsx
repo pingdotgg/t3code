@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -74,7 +75,7 @@ export function ClaudeAccount(props: {
   const { run, pending, error } = useProviderInstanceMutation(environment);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
-  const name = provider.displayName ?? "Claude";
+  const name = resolveProviderInstanceDisplayName(provider);
   const status = !provider.enabled
     ? m(msg("Turned off"))
     : provider.auth.status === "authenticated"

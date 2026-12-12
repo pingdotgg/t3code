@@ -62,7 +62,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
-import { ProviderIcon } from "../../components/ProviderIcon";
+import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -156,6 +156,7 @@ function ProviderHeader(props: {
   readonly icon?: ReactNode;
   readonly driver?: string | undefined;
   readonly iconUrl?: string | undefined;
+  readonly badge?: ModelOption["providerBadge"];
   readonly label: string;
   /** A backend inside a provider's section, such as one of fx's: no icon. */
   readonly nested?: boolean;
@@ -171,6 +172,16 @@ function ProviderHeader(props: {
     <>
       {props.nested ? null : props.icon !== undefined ? (
         props.icon
+      ) : props.badge?.showBadge ? (
+        <ProviderInstanceIcon
+          iconUrl={props.iconUrl}
+          provider={props.driver}
+          displayName={props.badge.displayName}
+          accentColor={props.badge.accentColor}
+          showBadge
+          surfaceClassName="border-sheet-solid"
+          size={15}
+        />
       ) : (
         <ProviderIcon iconUrl={props.iconUrl} provider={props.driver} size={15} />
       )}
@@ -751,6 +762,7 @@ type ThreadSettingsProviderCatalog = {
   readonly key: string;
   readonly driver: string | undefined;
   readonly iconUrl: string | undefined;
+  readonly badge?: ModelOption["providerBadge"];
   readonly label: string;
   readonly collapsible: boolean;
   readonly collapsed: boolean;
@@ -865,6 +877,7 @@ function ThreadSettingsProviderListHeader(props: {
       collapsed={props.provider.collapsed}
       driver={props.provider.driver}
       iconUrl={props.provider.iconUrl}
+      badge={props.provider.badge}
       label={props.provider.label}
       modelCount={props.provider.modelCount}
       onToggle={onToggle}
@@ -1038,6 +1051,7 @@ function buildThreadSettingsCatalogItems(
         key: group.providerKey,
         driver,
         iconUrl: group.models[0]?.providerIconUrl,
+        badge: group.models[0]?.providerBadge,
         label: group.providerLabel,
         collapsible,
         collapsed,
@@ -1511,7 +1525,7 @@ function ThreadSettingsModelsScreen() {
         optionsVersion={[
           session.favoritesOnly,
           session.providerFilter,
-          session.providerGroups.map((group) => group.providerKey),
+          session.providerGroups.map((group) => `${group.providerKey}:${group.providerLabel}`),
           session.showLegacy,
           session.hasLegacyModels,
         ]}

@@ -332,6 +332,51 @@ describe("mobile model options", () => {
       expect(buildModelOptions(configWith(settings), null, undefined, projectId)).toEqual([]);
     });
   });
+
+  it("distinguishes multiple instances of the same driver in provider labels and badges", () => {
+    const config = {
+      providers: [
+        {
+          instanceId: "antigravity",
+          driver: "antigravity",
+          displayName: "Antigravity",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+          ],
+        },
+        {
+          instanceId: "antigravity-2",
+          driver: "antigravity",
+          displayName: "Antigravity",
+          accentColor: "#3b82f6",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+
+    const options = buildModelOptions(config, null, undefined, null);
+
+    expect(options[0]?.providerLabel).toBe("Antigravity");
+    expect(options[0]?.providerBadge).toEqual({ displayName: "Antigravity", showBadge: true });
+    expect(options[1]?.providerLabel).toBe("Antigravity 2");
+    expect(options[1]?.providerBadge).toEqual({
+      displayName: "Antigravity 2",
+      accentColor: "#3b82f6",
+      showBadge: true,
+    });
+    expect(groupByProvider(options).map((group) => group.providerLabel)).toEqual([
+      "Antigravity",
+      "Antigravity 2",
+    ]);
+  });
 });
 
 describe("synchronized mobile model visibility", () => {
