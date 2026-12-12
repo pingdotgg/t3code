@@ -1,5 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Relaunch runs synchronously inside electron-updater's install too.
-import * as NodeChildProcess from "node:child_process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -272,6 +270,7 @@ export const makeRelaunch = Effect.gen(function* () {
     const execPath = options.execPath ?? currentExecPath;
     // The AppImage mount goes away with this process, so start the AppImage itself.
     const fromAppImage = APPIMAGE && APPDIR && execPath.startsWith(`${APPDIR}/`);
+    const NodeChildProcess = process.getBuiltinModule("node:child_process");
     const child = NodeChildProcess.spawn(
       "bash",
       [
