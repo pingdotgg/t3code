@@ -303,6 +303,8 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   /** Holds the script's inbound frames at labels the test releases. */
   readonly replayGate?: ProviderReplayGate;
   readonly testHooks?: Parameters<typeof makeKiroAdapterV2>[0]["testHooks"];
+  /** The threshold read from the user's Kiro `cli.json`. */
+  readonly autoCompactionThreshold?: number;
   /** Wraps the runtime's `session/cancel` send. */
   readonly wrapCancel?: (
     send: AcpSessionRuntime.AcpSessionRuntime["Service"]["cancel"],
@@ -369,6 +371,9 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
         ),
       ),
     ...(input.testHooks === undefined ? {} : { testHooks: input.testHooks }),
+    ...(input.autoCompactionThreshold === undefined
+      ? {}
+      : { autoCompactionThreshold: () => Effect.succeed(input.autoCompactionThreshold) }),
   });
   // Held frames must not outlive a failed drive and wedge teardown.
   yield* Effect.addFinalizer(() => Effect.sync(() => input.replayGate?.releaseAll()));
@@ -476,9 +481,10 @@ const terminalStatus = (events: ReadonlyArray<ProviderAdapterV2Event>) => {
 };
 
 describe("KiroAdapterV2", () => {
-  it.effect("opens a session and refuses compaction on a deployment with no Kiro extensions", () =>
+  it.effect("opens a session without Kiro extensions and sends no compaction threshold", () =>
     runKiroScript({
       scenario: "no-extensions",
+      autoCompactionThreshold: 35,
       frames: [
         outbound("initialize"),
         answer("initialize", KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS),
@@ -505,6 +511,33 @@ describe("KiroAdapterV2", () => {
             ProviderCompactionUnsupportedError,
           );
         }),
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("sends the user's cli.json compaction threshold within Kiro's advertised range", () =>
+    runKiroScript({
+      scenario: "compaction-threshold",
+      autoCompactionThreshold: 35,
+      frames: [
+        outbound("initialize"),
+        answer("initialize", {
+          ...KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS,
+          agentCapabilities: {
+            ...KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS.agentCapabilities,
+            // Advertised by a live Kiro 3.7.1; the 2.33.1 replay fixtures predate it.
+            _meta: { kiro: { autoCompactionThreshold: { min: 0, max: 80, default: 80 } } },
+          },
+        }),
+        outbound("session/new", {
+          cwd: "<workspace>",
+          mcpServers: "<any>",
+          _meta: {
+            kiro: { settings: { compaction: { enabled: true, autoCompactionThreshold: 35 } } },
+          },
+        }),
+        answer("session/new", sessionSetup([modeOption])),
+      ],
+      drive: () => Effect.void,
     }).pipe(Effect.provide(testLayer)),
   );
 
