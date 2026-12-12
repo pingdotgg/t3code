@@ -136,15 +136,15 @@ export const make = Effect.gen(function* () {
         return next;
       }
 
-      const attempt = (previous?.attempt ?? 0) + 1;
-      const proposedRetryAt =
-        input.retryAt !== undefined && input.retryAt > now
-          ? input.retryAt
-          : now + fallbackCooldownMs(attempt);
+      // Interactive reads can bypass a pause. Only a later reset from the host should extend it.
+      const paused = previous !== undefined && previous.retryAt > now;
+      const attempt = paused ? previous.attempt : (previous?.attempt ?? 0) + 1;
       const retryAt =
-        previous !== undefined && previous.retryAt > now
-          ? Math.max(previous.retryAt, proposedRetryAt)
-          : proposedRetryAt;
+        input.retryAt !== undefined && input.retryAt > now
+          ? Math.max(input.retryAt, previous?.retryAt ?? now)
+          : paused
+            ? previous.retryAt
+            : now + fallbackCooldownMs(attempt);
       const next = new Map(current);
       next.set(key, {
         attempt,
