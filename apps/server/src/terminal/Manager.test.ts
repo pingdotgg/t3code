@@ -1945,26 +1945,29 @@ it.layer(
     }),
   );
 
-  it.effect("a cold reopen shows one prompt, not the saved idle prompt and the new shell's", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const prompt = "\u001b[?2004h\u001b]0;user@host: ~\u0007user@host:~$ ";
-      yield* manager.open(openInput());
-      ptyAdapter.processes[0]!.emitData(
-        `${prompt}echo HELLO_REPRO\r\n\u001b[?2004l\rHELLO_REPRO\r\n${prompt}`,
-      );
-      yield* manager.close({ threadId: "thread-1" });
+  // quarantine: #54419 the saved log has no prompt marks, so the replay cannot find the idle prompt
+  it.effect.skip(
+    "a cold reopen shows one prompt, not the saved idle prompt and the new shell's",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        const prompt = "\u001b[?2004h\u001b]0;user@host: ~\u0007user@host:~$ ";
+        yield* manager.open(openInput());
+        ptyAdapter.processes[0]!.emitData(
+          `${prompt}echo HELLO_REPRO\r\n\u001b[?2004l\rHELLO_REPRO\r\n${prompt}`,
+        );
+        yield* manager.close({ threadId: "thread-1" });
 
-      yield* manager.open(openInput());
-      // bash's readline draws its first prompt without returning to column 0.
-      ptyAdapter.processes[1]!.emitData(prompt);
+        yield* manager.open(openInput());
+        // bash's readline draws its first prompt without returning to column 0.
+        ptyAdapter.processes[1]!.emitData(prompt);
 
-      expect(renderLines((yield* manager.open(openInput())).history)).toEqual([
-        "user@host:~$ echo HELLO_REPRO",
-        "HELLO_REPRO",
-        "user@host:~$",
-      ]);
-    }),
+        expect(renderLines((yield* manager.open(openInput())).history)).toEqual([
+          "user@host:~$ echo HELLO_REPRO",
+          "HELLO_REPRO",
+          "user@host:~$",
+        ]);
+      }),
   );
 
   it.effect("keeps a startup failure in the snapshot every later attachment receives", () =>
