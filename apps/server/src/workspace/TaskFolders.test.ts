@@ -299,6 +299,40 @@ it.live.each([{ projectIsRepository: true }])(
     ),
 );
 
+it.live("treats a plain project root with only a partial .git directory as not a repository", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      yield* fileSystem.makeDirectory(path.join(shop, ".git", "info"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(shop, ".git", "info", "exclude"),
+        "# tool-managed exclusions\n",
+      );
+      const api = yield* repository("shop/api");
+      const web = yield* repository("web");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api, web);
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const request = { cwd: shop, refName: "main", newRefName: "feature", path: null };
+
+      const created = yield* taskFolders.createForProjectFolder(request, {
+        projectCommands: "permitted",
+      });
+
+      const taskFolder = yield* taskFolders.find(created!.worktree.path);
+      assert.equal(taskFolder!.projectIsWorktree, false);
+      assert.sameMembers(
+        taskFolder!.repositories.map((entry) => entry.repositoryPath),
+        [api, web],
+      );
+      for (const worktree of taskFolder!.repositories.map((entry) => entry.worktreePath)) {
+        assert.equal(yield* run(worktree, "symbolic-ref", "--short", "HEAD"), "feature");
+      }
+    }),
+  ),
+);
+
 it.live("puts a clone the project ignores inside the project's worktree", () =>
   withState((state) =>
     Effect.gen(function* () {

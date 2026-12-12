@@ -444,7 +444,19 @@ const make = Effect.gen(function* () {
 
   const exists = (target: string) =>
     fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
-  const isRepository = (folder: string) => exists(path.join(folder, ".git"));
+  const isRepository = Effect.fnUntraced(function* (folder: string) {
+    const gitPath = path.join(folder, ".git");
+    if (!(yield* exists(gitPath))) return false;
+    // A linked worktree or submodule has .git as a file naming its Git directory.
+    const isFile = (yield* fileSystem.stat(gitPath).pipe(Effect.option)).pipe(
+      Option.exists((info) => info.type === "File"),
+    );
+    if (isFile) return true;
+    // A directory counts only when Git can resolve HEAD in it: another tool may
+    // leave a partial .git (e.g. only info/exclude) in a plain folder, and Git
+    // itself reports not_a_repository there.
+    return yield* exists(path.join(gitPath, "HEAD"));
+  });
   const occupied = Effect.fnUntraced(function* (target: string) {
     if (!(yield* exists(target))) return false;
     const isDirectory = (yield* fileSystem.stat(target).pipe(Effect.option)).pipe(
