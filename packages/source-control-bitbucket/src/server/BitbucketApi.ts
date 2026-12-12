@@ -406,6 +406,9 @@ function nonEmpty(value: string | undefined): Option.Option<string> {
 
 function normalizeChangeRequestId(reference: string): string {
   const trimmed = reference.trim().replace(/^#/, "");
+  const url = URL.parse(trimmed);
+  const link = url ? definition.parseChangeRequestUrl(url) : null;
+  if (link) return String(link.number);
   const urlMatch = /(?:pull-requests|pullrequests|pull-request|pull|pr)\/(\d+)(?:\D.*)?$/i.exec(
     trimmed,
   );

@@ -260,6 +260,21 @@ it.effect.each([false, true])("honors PR URL repositories, context=%s", (withCon
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("reads the PR number from the URL route when the workspace ends in pr", () => {
+  const { execute, layer } = makeLayer({ response: () => Response.json(bitbucketPullRequest) });
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    yield* bitbucket.getPullRequest({
+      cwd: "/repo",
+      reference: "https://bitbucket.org/my-pr/123/pull-requests/42",
+    });
+    assert.strictEqual(
+      execute.mock.calls[0]?.[0].url,
+      "https://api.test.local/2.0/repositories/my-pr/123/pullrequests/42",
+    );
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("adds a fork remote with the protocol of the URL origin fetches from", () => {
   // `git remote -v` shows origin's SSH `insteadOf` rewrite; config holds HTTPS, then an SSH push URL.
   const { git, layer } = makeLayer({
