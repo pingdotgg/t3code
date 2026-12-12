@@ -28,6 +28,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -767,11 +768,11 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
     for (const ref of refs) yield* command(repo, ["update-ref", ref, "HEAD"]);
     return refs;
   });
-  const listRefs = () =>
+  const listRefs = (cwd = repo) =>
     git
       .execute({
         operation: "cleanup-test.list-checkpoints",
-        cwd: repo,
+        cwd,
         args: ["for-each-ref", "--format=%(refname)", "refs/t3/"],
         maxOutputBytes: 16 * 1024 * 1024,
       })
@@ -808,6 +809,63 @@ describe("checkpoint ref cleanup", () => {
         // A deleted thread's capture index goes with its refs; a live thread keeps its own.
         expect(yield* fs.exists(captureIndexOf(deleted.at(-1)!))).toBe(false);
         expect(yield* fs.exists(captureIndexOf(active.at(-1)!))).toBe(true);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("prunes a removed task checkout's scope only in its tracked repository", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, fs, repo, worktree, command, addThread, listRefs } =
+          yield* checkpointCleanupFixture();
+        const rootRefs = yield* addThread("deleted", { deleted: true });
+        const repositoryPath = `${repo}/dist/api`;
+        const cwd = `${worktree}/dist/api`;
+        yield* command(repo, ["clone", "--no-hardlinks", repo, repositoryPath]);
+        yield* command(repositoryPath, ["worktree", "add", "-b", "feature", cwd]);
+        const scopeId = CheckpointScopeId.make("scope:deleted:api");
+        yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
+          scope_id: scopeId,
+          thread_id: "deleted",
+          node_id: "node:deleted",
+          kind: "manual",
+          ordinal_within_parent: 1,
+          advances_app_run_count: 0,
+          created_at: DateTime.formatIso(at(0)),
+          payload_json: JSON.stringify({ cwd, repositoryPath }),
+        })}`;
+        const checkpointRef = yield* checkpointRefForScopeOrdinal({
+          scopeId,
+          ordinalWithinScope: 1,
+        });
+        const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+          Effect.provide(Layer.merge(VcsProcess.layer, NodeCrypto.layer)),
+        );
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+        expect(yield* listRefs(repositoryPath)).toEqual([checkpointRef]);
+        const indexes = CheckpointCaptureIndex.storeRoot(
+          yield* Path.Path,
+          `${repositoryPath}/.git`,
+        );
+        expect(yield* fs.readDirectory(indexes)).toHaveLength(1);
+        // Matching names in the other repository do not establish ownership.
+        const otherIndex = `${CheckpointCaptureIndex.scopeDirectoryPrefix(rootRefs[0]!.slice(0, -1))}cwd`;
+        yield* fs.makeDirectory(`${indexes}/${otherIndex}`);
+        for (const ref of rootRefs) yield* command(cwd, ["update-ref", ref, "HEAD"]);
+        yield* command(repo, ["update-ref", checkpointRef, "HEAD"]);
+        yield* command(repositoryPath, ["worktree", "remove", cwd]);
+        yield* command(repo, ["worktree", "remove", worktree]);
+
+        yield* service.runNow;
+        expect({
+          tracked: yield* listRefs(repositoryPath),
+          indexes: yield* fs.readDirectory(indexes),
+          project: yield* listRefs(),
+        }).toEqual({
+          tracked: rootRefs.toSorted(),
+          indexes: [otherIndex],
+          project: [checkpointRef],
+        });
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
