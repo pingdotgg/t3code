@@ -246,6 +246,13 @@ export function RevertConfirmHost(props: {
           checkpoint,
           taskFolder: taskFolderQuery.data?.taskFolder,
         });
+  // Settled: offer only the chat rewind and say why, instead of a dead "Revert files too".
+  const noFileRestore =
+    fileRestore !== null || props.projection === null || taskFolderQuery.isPending
+      ? null
+      : props.worktreePath === null
+        ? "not-worktree"
+        : "no-snapshot";
   const confirm = (restoreFiles: boolean) => {
     if (pending === null || (restoreFiles && fileRestore === null)) return;
     closeThreadOverlay(revertConfirmAtom);
@@ -264,7 +271,17 @@ export function RevertConfirmHost(props: {
             <T>Edit from here?</T>
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {fileRestore === "repositories" ? (
+            {noFileRestore === "not-worktree" ? (
+              <T>
+                Rewind chat to before this message. Your prompt and attachments return to the
+                composer. Files stay as they are: only worktree threads can restore files.
+              </T>
+            ) : noFileRestore === "no-snapshot" ? (
+              <T>
+                Rewind chat to before this message. Your prompt and attachments return to the
+                composer. Files stay as they are: this message has no file snapshot to restore.
+              </T>
+            ) : fileRestore === "repositories" ? (
               <T>
                 Rewind chat to before this message. Your prompt and attachments return to the
                 composer. “Revert repositories too” also undoes your own edits in this thread’s
@@ -282,17 +299,19 @@ export function RevertConfirmHost(props: {
           <AlertDialogClose render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          <Button
-            variant="destructive-outline"
-            disabled={fileRestore === null}
-            onClick={() => confirm(true)}
-          >
-            {fileRestore === "repositories" ? (
-              <T>Revert repositories too</T>
-            ) : (
-              <T>Revert files too</T>
-            )}
-          </Button>
+          {noFileRestore === null ? (
+            <Button
+              variant="destructive-outline"
+              disabled={fileRestore === null}
+              onClick={() => confirm(true)}
+            >
+              {fileRestore === "repositories" ? (
+                <T>Revert repositories too</T>
+              ) : (
+                <T>Revert files too</T>
+              )}
+            </Button>
+          ) : null}
           <Button onClick={() => confirm(false)}>
             <T>Revert and keep changes</T>
           </Button>

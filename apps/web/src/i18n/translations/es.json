@@ -9507,6 +9507,8 @@
   "2ce5b965862599cc": "Tienes cambios sin commit. Pasarán a la otra rama, o bloquearán el cambio si hay conflictos.",
   "c4280e2f9ff0e319": "Cambiar de rama",
   "2369e92930d2d529": "¿Editar desde aquí?",
+  "ed95db34c3ecd1c5": "Vuelve atrás en el chat hasta antes de este mensaje. Tu prompt y tus adjuntos vuelven al cuadro de mensaje. Los archivos se quedan como están: solo los hilos en un worktree pueden restaurar archivos.",
+  "b57f81dfcee797e3": "Vuelve atrás en el chat hasta antes de este mensaje. Tu prompt y tus adjuntos vuelven al cuadro de mensaje. Los archivos se quedan como están: este mensaje no tiene una instantánea de archivos que restaurar.",
   "987f9aa263ef7cfd": "Vuelve atrás en el chat hasta antes de este mensaje. Tu prompt y tus adjuntos vuelven al cuadro de mensaje. «Revertir también los repositorios» también deshace tus propias ediciones en los worktrees de repositorio de este hilo. Los archivos de la propia carpeta del proyecto se quedan como están.",
   "2028c02df18f2ccd": "Vuelve atrás en el chat hasta antes de este mensaje. Tu prompt y tus adjuntos vuelven al cuadro de mensaje. «Revertir también los archivos» también deshace tus propias ediciones.",
   "cf29d70fe35f9529": "Revertir también los repositorios",

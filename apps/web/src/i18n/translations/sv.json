@@ -9463,6 +9463,8 @@
   "2ce5b965862599cc": "Du har ändringar som inte är committade. De följer med till den andra grenen eller blockerar bytet om de är i konflikt.",
   "c4280e2f9ff0e319": "Byt gren",
   "2369e92930d2d529": "Redigera härifrån?",
+  "ed95db34c3ecd1c5": "Spola tillbaka chatten till före det här meddelandet. Din prompt och dina bilagor kommer tillbaka till inmatningsfältet. Filerna lämnas som de är: bara trådar i ett worktree kan återställa filer.",
+  "b57f81dfcee797e3": "Spola tillbaka chatten till före det här meddelandet. Din prompt och dina bilagor kommer tillbaka till inmatningsfältet. Filerna lämnas som de är: det här meddelandet har ingen filögonblicksbild att återställa.",
   "987f9aa263ef7cfd": "Spola tillbaka chatten till före det här meddelandet. Din prompt och dina bilagor kommer tillbaka till inmatningsfältet. ”Återställ även repon” ångrar också dina egna ändringar i trådens repo-worktrees. Filer i själva projektmappen lämnas som de är.",
   "2028c02df18f2ccd": "Spola tillbaka chatten till före det här meddelandet. Din prompt och dina bilagor kommer tillbaka till inmatningsfältet. ”Återställ även filer” ångrar också dina egna ändringar.",
   "cf29d70fe35f9529": "Återställ även repon",

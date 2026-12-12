@@ -9569,6 +9569,8 @@
   "2ce5b965862599cc": "Vous avez des modifications non commitées. Elles seront reportées sur l’autre branche, ou bloqueront le changement en cas de conflit.",
   "c4280e2f9ff0e319": "Changer de branche",
   "2369e92930d2d529": "Modifier à partir d’ici ?",
+  "ed95db34c3ecd1c5": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. Les fichiers restent tels quels : seuls les fils dans un worktree peuvent restaurer des fichiers.",
+  "b57f81dfcee797e3": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. Les fichiers restent tels quels : ce message n’a aucun instantané de fichiers à restaurer.",
   "987f9aa263ef7cfd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les dépôts » annule également vos propres modifications dans les worktrees de dépôt de ce fil. Les fichiers du dossier du projet lui-même restent tels quels.",
   "2028c02df18f2ccd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les fichiers » annule également vos propres modifications.",
   "cf29d70fe35f9529": "Annuler aussi les dépôts",

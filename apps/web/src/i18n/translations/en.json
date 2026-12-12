@@ -9364,6 +9364,8 @@
   "2ce5b965862599cc": "You have uncommitted changes. They'll carry over to the other branch, or block the switch if they conflict.",
   "c4280e2f9ff0e319": "Switch branch",
   "2369e92930d2d529": "Edit from here?",
+  "ed95db34c3ecd1c5": "Rewind chat to before this message. Your prompt and attachments return to the composer. Files stay as they are: only worktree threads can restore files.",
+  "b57f81dfcee797e3": "Rewind chat to before this message. Your prompt and attachments return to the composer. Files stay as they are: this message has no file snapshot to restore.",
   "987f9aa263ef7cfd": "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert repositories too” also undoes your own edits in this thread’s repository worktrees. Files in the project folder itself stay as they are.",
   "2028c02df18f2ccd": "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert files too” also undoes your own edits.",
   "cf29d70fe35f9529": "Revert repositories too",

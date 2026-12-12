@@ -9547,6 +9547,8 @@
   "2ce5b965862599cc": "Você tem alterações sem commit. Elas vão junto para o outro branch ou bloqueiam a troca se houver conflito.",
   "c4280e2f9ff0e319": "Trocar de branch",
   "2369e92930d2d529": "Editar a partir daqui?",
+  "ed95db34c3ecd1c5": "Volta o chat para antes desta mensagem. Seu prompt e seus anexos voltam para o editor de mensagens. Os arquivos ficam como estão: só threads em um worktree podem restaurar arquivos.",
+  "b57f81dfcee797e3": "Volta o chat para antes desta mensagem. Seu prompt e seus anexos voltam para o editor de mensagens. Os arquivos ficam como estão: esta mensagem não tem um snapshot de arquivos para restaurar.",
   "987f9aa263ef7cfd": "Volta o chat para antes desta mensagem. Seu prompt e seus anexos voltam para o editor de mensagens. “Reverter repositórios também” desfaz também suas próprias edições nos worktrees de repositório desta thread. Os arquivos na própria pasta do projeto permanecem como estão.",
   "2028c02df18f2ccd": "Volta o chat para antes desta mensagem. Seu prompt e seus anexos voltam para o editor de mensagens. “Reverter arquivos também” desfaz também suas próprias edições.",
   "cf29d70fe35f9529": "Reverter repositórios também",

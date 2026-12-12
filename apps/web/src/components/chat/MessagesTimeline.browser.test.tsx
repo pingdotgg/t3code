@@ -329,7 +329,12 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   const edits = screen.getByRole("button", { name: "Edit from here" });
   await expect.element(edits.nth(1)).toBeEnabled();
   await edits.first().click();
-  await expect.element(page.getByRole("button", { name: "Revert files too" })).toBeDisabled();
+  await expect
+    .element(page.getByText("this message has no file snapshot to restore", { exact: false }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Revert files too" }))
+    .not.toBeInTheDocument();
   await page.getByRole("button", { name: "Revert and keep changes" }).click();
   expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), false);
 });
