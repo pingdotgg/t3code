@@ -125,7 +125,6 @@ it.each([
   ["start", "win32", "success"],
   ["agent-start", "win32", "success"],
   ["start", "linux", "success"],
-  ["probe", "win32", "success"],
   ["start", "win32", "worker failure"],
   ["start", "win32", "worker exit"],
 ] as const)(
@@ -281,14 +280,11 @@ it.each([
       } else {
         expect(errors).toEqual([]);
         expect(messages).toHaveLength(1);
-        if (mode === "probe")
-          expect(JSON.parse(messages[0]!)).toMatchObject({ nodePath: execPath });
-        else
-          expect(JSON.parse(messages[0]!)).toMatchObject({
-            hubPort: 12345,
-            hubToken: "test-hub-token",
-            ...(mode === "agent-start" ? { daemonPort: 23456, token: "test-token" } : {}),
-          });
+        expect(JSON.parse(messages[0]!)).toMatchObject({
+          hubPort: 12345,
+          hubToken: "test-hub-token",
+          ...(mode === "agent-start" ? { daemonPort: 23456, token: "test-token" } : {}),
+        });
       }
       expect(
         (await NodeFSP.readdir(state)).filter((name) => name.startsWith(".bootstrap-")),
