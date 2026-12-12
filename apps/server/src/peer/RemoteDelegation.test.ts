@@ -14,7 +14,9 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
+  RuntimeRequestId,
   type Project,
   type RepositoryIdentity,
   RunId,
@@ -318,13 +320,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
                 ],
             providerTurns: [
               ...(model === null ? [] : [{ runAttemptId: "attempt:box", ordinal: 1, model }]),
-              ...(blockedOn === null ? [] : [{ id: "provider-turn:box", status: "running" }]),
+              ...(blockedOn === null
+                ? []
+                : [{ id: "provider-turn:box", runAttemptId: "attempt:box", status: "running" }]),
             ] as never,
             runtimeRequests: (blockedOn === null
               ? []
               : [
                   {
                     id: "request:box",
+                    createdAt: DateTime.makeUnsafe(0),
                     status: "pending",
                     kind: blockedOn === "question" ? "user_input" : "command",
                     responseCapability: { type: "live" },
@@ -861,10 +866,8 @@ const makeLaptop = (
                 const forwarding = yield* PeerForwarding.PeerForwarding;
                 return {
                   ...forwarding,
-                  readThread: (scope, environmentId, input) =>
-                    forwarding
-                      .readThread(scope, environmentId, input)
-                      .pipe(Effect.tap(() => afterRead(input))),
+                  readThread: (...args) =>
+                    forwarding.readThread(...args).pipe(Effect.tap(() => afterRead(args[2]))),
                 } satisfies PeerForwarding.PeerForwarding["Service"];
               }),
             ).pipe(Layer.provide(PeerForwarding.layer)),
@@ -1192,7 +1195,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
 
       // A thread there that waits on a person needs an answer, not a wake, so a wait on its
       // task ends at once. What blocks it is named with the environment and thread it is
-      // answered in: a question by its id, an approval only counted, with no request made up.
+      // answered in. Approval metadata does not give the parent permission to approve.
       for (const blockedOn of ["question", "approval"] as const) {
         yield* Ref.set(thread.blockedOn, blockedOn);
         const blocked = yield* delegateToBox(a, "wait");
@@ -1201,7 +1204,10 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
           status: "waiting",
           waitTimedOut: false,
           hasPendingQuestion: blockedOn === "question",
-          pendingApproval: null,
+          pendingApproval:
+            blockedOn === "approval"
+              ? { requestId: "request:box", kind: "command", runId: boxRunId }
+              : null,
           remoteChild: {
             environmentId: box.environmentId,
             threadId: delegated.remoteChild.threadId,
@@ -2653,6 +2659,86 @@ it.effect(
           active: runs.find((run) => run.id === activeId)?.status,
           newerHeld: runs.filter((run) => run.ordinal > active.ordinal && run.queueHeld).length,
         }).toEqual({ active: "interrupted", newerHeld: 50 });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a live linked request reaches only its parent task and clears when answered", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(true, true);
+      const run = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs.find(
+        (candidate) => candidate.status === "starting",
+      )!;
+      const now = yield* DateTime.now;
+      for (const status of ["pending", "resolved"] as const) {
+        const afterSequence = yield* a.threads.getThreadEventSequence(parentThreadId);
+        yield* a.sink.write({
+          commandId: CommandId.make(`command:peer-approval:${status}`),
+          events: [
+            {
+              id: EventId.make(`event:peer-approval:${status}`),
+              type: "runtime-request.updated",
+              threadId: remoteThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: RuntimeRequestId.make("request:box-live"),
+                nodeId: run.rootNodeId!,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "command",
+                status,
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: ProviderSessionId.make("session:box"),
+                },
+                createdAt: now,
+                resolvedAt: status === "resolved" ? now : null,
+              },
+            },
+          ],
+        });
+        const change = yield* a.threads
+          .streamStoredEventsFrom({
+            threadId: parentThreadId,
+            afterSequence,
+            eventType: "subagent.updated",
+          })
+          .pipe(Stream.runHead);
+        expect(Option.getOrThrow(change).event.payload).toMatchObject({
+          id: started,
+          status: status === "pending" ? "waiting" : "running",
+        });
+        const shell = yield* a.threads.getThreadShell(parentThreadId);
+        expect(
+          shell?.linkedTaskRequests?.map(({ threadId, kind }) => [threadId, kind]) ?? [],
+        ).toEqual(status === "pending" ? [[remoteThreadId, "approval"]] : []);
+      }
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "task_cancel leaves a sibling on the same linked thread runnable without waking for the cancelled task",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, started, queued, remoteThreadId } = yield* followUpsBehindEachOther(true, true);
+        const request = { taskId: started, clientRequestId: "cancel-active" };
+        yield* a.call("task_cancel", request);
+        yield* a.call("task_cancel", request);
+        const { subagents } = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const sibling = subagents.find((task) => task.id === queued);
+        const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+        expect(runs.find((run) => run.id === sibling?.remoteChild?.runId)?.queueHeld ?? false).toBe(
+          false,
+        );
+        expect(sibling?.result).toBeNull();
+        expect(subagents.find((task) => task.id === started)).toMatchObject({
+          status: "cancelled",
+          completionDelivery: { state: "disposed" },
+        });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

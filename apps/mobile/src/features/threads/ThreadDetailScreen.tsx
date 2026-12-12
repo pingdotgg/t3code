@@ -243,7 +243,7 @@ import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
-import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
@@ -481,6 +481,7 @@ function ThreadDetailBody(
   if (sidebarSearchActive && composerOwnsKeyboard) setComposerOwnsKeyboard(false);
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
+  const openLinkedRead = useOpenLinkedThreadRead();
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
@@ -989,7 +990,15 @@ function ThreadDetailBody(
           : gt`Open question from ${{ title: childInput.title }}`,
         onPress: () => {
           Keyboard.dismiss();
-          openLinkedThread({ environmentId: childInput.environmentId, threadId: childInput.id });
+          const target = { environmentId: childInput.environmentId, threadId: childInput.id };
+          const linked = childInput.linked;
+          if (linked) {
+            openLinkedRead(
+              target,
+              { viaEnvironmentId: linked.parent.environmentId, label: linked.label },
+              childInput.title,
+            );
+          } else openLinkedThread(target);
         },
       };
     }

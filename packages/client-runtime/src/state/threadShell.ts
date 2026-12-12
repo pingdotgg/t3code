@@ -250,6 +250,9 @@ export function pendingSubagentRequestsByThread(
     }
   };
   for (const child of threads) {
+    for (const request of child.linkedTaskRequests ?? []) {
+      flag(child.id, request.kind, new Set());
+    }
     const parentId = child.lineage.parentThreadId;
     if (child.lineage.sideChat === true) {
       const request = sideChatRequest(child);
@@ -284,8 +287,16 @@ const sameRequests = (
   left.size === right.size &&
   [...right].every(([threadId, request]) => left.get(threadId) === request);
 
+export type ChildThreadInput = Pick<
+  EnvironmentThreadShell,
+  "environmentId" | "id" | "title" | "hasPendingApprovals"
+> & {
+  readonly lineage: Pick<EnvironmentThreadShell["lineage"], "sideChat">;
+  readonly linked?: { readonly parent: ScopedThreadRef; readonly label: string };
+};
+
 export function childThreadInputsTitle(
-  children: ReadonlyArray<Pick<EnvironmentThreadShell, "hasPendingApprovals" | "lineage">>,
+  children: ReadonlyArray<Pick<ChildThreadInput, "hasPendingApprovals" | "lineage">>,
   resolve: M = mFallback,
 ): string {
   const approvals = children.filter((child) => child.hasPendingApprovals).length;
@@ -711,7 +722,12 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   const hasChildThreadInputsAtom = Atom.make((get) => {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      if (get(environmentThreadsAtom(environmentId)).some(asksParent)) return true;
+      if (
+        get(environmentThreadsAtom(environmentId)).some(
+          (thread) => thread.linkedTaskRequests !== undefined || asksParent(thread),
+        )
+      )
+        return true;
     }
     return false;
   }).pipe(Atom.withLabel("environment-has-child-thread-inputs"));
@@ -720,12 +736,16 @@ export function createEnvironmentThreadShellAtoms(input: {
   // shell summaries, without subscribing to every child transcript. A task
   // delegated to a linked environment is a child too, with its own subagents.
   const childThreadInputsAtomFamily = Atom.family((key: string) => {
-    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+    let previous: ReadonlyArray<ChildThreadInput> = [];
     return Atom.make((get) => {
       if (!get(hasChildThreadInputsAtom)) {
         if (previous.length !== 0) previous = [];
         return previous;
       }
+      const linked = new Map<
+        string,
+        NonNullable<OrchestrationV2ThreadShell["linkedTaskRequests"]>
+      >();
       const children = new Map<
         string,
         Array<{ environmentId: EnvironmentId; thread: OrchestrationV2ThreadShell }>
@@ -741,6 +761,12 @@ export function createEnvironmentThreadShellAtoms(input: {
       };
       for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
         for (const thread of get(environmentThreadsAtom(environmentId))) {
+          if (thread.linkedTaskRequests !== undefined) {
+            linked.set(
+              threadKey({ environmentId, threadId: thread.id }),
+              thread.linkedTaskRequests,
+            );
+          }
           const parent = thread.lineage.parentThreadId;
           if (
             parent !== null &&
@@ -754,7 +780,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       }
       const seen = new Set<string>([key]);
       const pending = [key];
-      const next: EnvironmentThreadShell[] = [];
+      const next: ChildThreadInput[] = [];
       for (const parent of pending) {
         for (const { environmentId, thread } of children.get(parent) ?? []) {
           const childKey = threadKey({ environmentId, threadId: thread.id });
@@ -773,6 +799,23 @@ export function createEnvironmentThreadShellAtoms(input: {
           }
         }
       }
+      // Prefer a directly connected child. A client paired only to the parent opens the
+      // linked read view, where it can connect to answer.
+      for (const parent of pending) {
+        for (const request of linked.get(parent) ?? []) {
+          const childKey = threadKey(request);
+          if (seen.has(childKey)) continue;
+          seen.add(childKey);
+          next.push({
+            environmentId: request.environmentId,
+            id: request.threadId,
+            title: `${request.label} · ${request.title}`,
+            lineage: {},
+            hasPendingApprovals: request.kind === "approval",
+            linked: { parent: parseThreadKey(parent), label: request.label },
+          });
+        }
+      }
       // Indicators read only ids, titles and the request kind, so other shell
       // updates keep the old array.
       if (
@@ -782,7 +825,8 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.environmentId === next[index]?.environmentId &&
             thread.id === next[index]?.id &&
             thread.title === next[index]?.title &&
-            thread.hasPendingApprovals === next[index]?.hasPendingApprovals,
+            thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
+            sameData(thread.linked, next[index]?.linked),
         )
       ) {
         return previous;

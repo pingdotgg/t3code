@@ -1102,6 +1102,9 @@ export type OrchestrationV2SubagentWorkflow = typeof OrchestrationV2SubagentWork
  */
 const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
 
+export const LinkedTaskRequest = Schema.Literals(["user_input", "approval"]);
+export type LinkedTaskRequest = typeof LinkedTaskRequest.Type;
+
 /**
  * Where an app-owned task runs when it runs in a linked environment instead
  * of in a child thread here: that environment and the ordinary thread it runs
@@ -1113,6 +1116,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   label: Schema.String,
   /** The title it launched with there; absent on tasks recorded before it was kept. */
   title: Schema.optional(Schema.String),
+  /** Only the kind crosses into the parent timeline. Answers stay on the linked thread. */
+  pendingRequest: Schema.optional(LinkedTaskRequest),
   /** The run there that carries the task; absent on tasks recorded before it was kept. */
   runId: Schema.optional(RunId),
   /**
@@ -2690,6 +2695,17 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   ),
   /** Active subagents currently running on this thread, including during an active run. Absent when 0 with no pending subagent tasks, or from older servers. */
   runningSubagentCount: Schema.optional(NonNegativeInt),
+  linkedTaskRequests: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        threadId: ThreadId,
+        label: Schema.String,
+        title: Schema.String,
+        kind: LinkedTaskRequest,
+      }),
+    ),
+  ),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2782,6 +2798,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   ),
   pendingBackgroundTasks: Schema.optionalKey(Schema.Array(OrchestrationV2PendingBackgroundTask)),
   runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
+  linkedTaskRequests: OrchestrationV2ThreadShell.fields.linkedTaskRequests,
   providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   goal: OrchestrationV2ThreadShell.fields.goal,
   itemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.itemCount),
@@ -4396,9 +4413,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     /** Its run there is queued: the task is pending until `delegated_task.remote.start`. */
     queued: Schema.optional(Schema.Boolean),
   }),
-  /** The queued run there of a pending remote task started: the task runs. */
+  /** The linked run started or its request for input changed. */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.start"),
+    pendingRequest: Schema.optional(LinkedTaskRequest),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,

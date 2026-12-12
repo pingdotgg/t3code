@@ -11861,12 +11861,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.stopCount ?? 0) !== (task.remoteChild?.stopCount ?? 0)
     )
       return;
+    const { pendingRequest: _pendingRequest, ...child } = task.remoteChild!;
     const remoteChild =
       command.stoppedThere !== undefined
-        ? { ...task.remoteChild!, stoppedThere: true }
+        ? { ...child, stoppedThere: true }
         : command.stopScope === undefined
-          ? task.remoteChild
-          : { ...task.remoteChild!, stopScope: command.stopScope };
+          ? child
+          : { ...child, stopScope: command.stopScope };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
@@ -11976,6 +11977,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...item,
+          remoteChild,
           status: command.status,
           result: command.result,
           completedAt: now,
@@ -11985,7 +11987,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
-  /** Runs a pending remote task: the queued run there that carries it started. */
+  /** Report a linked run starting, blocking or resuming on its parent. */
   const dispatchRemoteDelegatedTaskStart = Effect.fn(
     "orchestrationV2.dispatch.remoteDelegatedTaskStart",
   )(function* (
@@ -12012,16 +12014,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         candidate.id === command.taskId &&
         candidate.origin === "app_owned" &&
         candidate.remoteChild !== undefined &&
-        candidate.status === "pending" &&
         candidate.result === null,
     );
-    if (task === undefined) {
+    if (task?.remoteChild === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Delegated task ${command.taskId} is not a pending remote task of thread ${command.parentThreadId}.`,
+        cause: `Delegated task ${command.taskId} is not an open remote task of thread ${command.parentThreadId}.`,
       });
     }
+    const status = command.pendingRequest === undefined ? "running" : "waiting";
+    const remoteChild = { ...task.remoteChild, pendingRequest: command.pendingRequest };
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     yield* emitEvent({
@@ -12031,7 +12034,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nodeId: task.id,
       driver: task.driver,
       occurredAt: now,
-      payload: { ...task, status: "running", updatedAt: now },
+      payload: { ...task, remoteChild, status, updatedAt: now },
     });
     const node = parentProjection.nodes.find((candidate) => candidate.id === task.id);
     if (node !== undefined) {
@@ -12042,7 +12045,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: node.id,
         driver: task.driver,
         occurredAt: now,
-        payload: { ...node, status: "running" },
+        payload: { ...node, status },
       });
     }
     const item = parentProjection.turnItems.find(
@@ -12056,7 +12059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
         driver: task.driver,
         occurredAt: now,
-        payload: { ...item, status: "running", updatedAt: now } as OrchestrationV2TurnItem,
+        payload: { ...item, remoteChild, status, updatedAt: now } as OrchestrationV2TurnItem,
       });
     }
   });

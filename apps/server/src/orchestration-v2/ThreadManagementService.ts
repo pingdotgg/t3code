@@ -21,6 +21,7 @@ import {
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
+  type LinkedTaskRequest,
   type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
@@ -191,6 +192,7 @@ export interface ThreadManagementSendResult {
 }
 
 export interface ThreadManagementWaitInput {
+  readonly whileRequest?: LinkedTaskRequest | null;
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly runId?: RunId;
@@ -209,6 +211,7 @@ export interface ThreadManagementWaitInput {
 }
 
 export interface ThreadManagementWaitResult {
+  readonly pendingRequest?: LinkedTaskRequest | null;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
@@ -1315,6 +1318,26 @@ const make = Effect.gen(function* () {
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const current = yield* outcome(runs);
+      if (input.whileRequest !== undefined && !isTerminalRunStatus(current.run.status)) {
+        // Only the active run owns the thread's request. A queued sibling keeps waiting.
+        const shell = yield* orchestrator
+          .getThreadShell(input.threadId)
+          .pipe(Effect.mapError(loadError));
+        const request =
+          shell?.activeRunId === current.run.id ||
+          (shell?.activeRunId === null && current.run.status === "waiting")
+            ? shell.pendingRuntimeRequest
+            : null;
+        const pendingRequest: LinkedTaskRequest | null =
+          request == null || request.kind === "auth_refresh" || request.blocking === false
+            ? null
+            : request.kind === "user_input"
+              ? "user_input"
+              : "approval";
+        if (pendingRequest !== input.whileRequest) {
+          return { ...current, settled: true, resultRun: undefined, pendingRequest };
+        }
+      }
       if (!current.settled || !untilDelegatedWorkSettled) {
         return { ...current, resultRun: undefined };
       }
@@ -1329,6 +1352,7 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       run: current.run,
       timedOut: !current.settled,
+      ...("pendingRequest" in current ? { pendingRequest: current.pendingRequest } : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     const initial = yield* evaluate(runs);
@@ -1342,6 +1366,7 @@ const make = Effect.gen(function* () {
           [
             "run.updated",
             "thread.deleted",
+            ...(input.whileRequest !== undefined ? (["runtime-request.updated"] as const) : []),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.

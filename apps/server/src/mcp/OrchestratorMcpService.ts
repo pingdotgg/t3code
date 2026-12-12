@@ -1177,6 +1177,13 @@ function threadDetail(
   firstPage: boolean,
 ): OrchestratorMcpThreadDetail {
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
+  const activeRunId = detailActiveRunId(shell, projection);
+  const pendingApproval = projection.runtimeRequests.find(
+    (request) =>
+      request.status === "pending" &&
+      request.responseCapability.type === "live" &&
+      isApprovalRequestKind(request.kind),
+  );
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
@@ -1188,7 +1195,7 @@ function threadDetail(
     creationSource: projection.thread.creationSource,
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
-    activeRunId: detailActiveRunId(shell, projection),
+    activeRunId,
     providerInstanceId: projection.thread.modelSelection.instanceId,
     model: projection.thread.modelSelection.model,
     runtimeMode: projection.thread.runtimeMode,
@@ -1224,6 +1231,15 @@ function threadDetail(
     pendingRequestCount: projection.runtimeRequests.filter(
       (request) => request.status === "pending",
     ).length,
+    ...(pendingApproval && activeRunId !== null && isApprovalRequestKind(pendingApproval.kind)
+      ? {
+          pendingApproval: {
+            requestId: pendingApproval.id,
+            kind: pendingApproval.kind,
+            runId: activeRunId,
+          },
+        }
+      : {}),
     ...(pendingQuestionRequestIds.length === 0 ? {} : { pendingQuestionRequestIds }),
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
@@ -2474,8 +2490,7 @@ const make = Effect.gen(function* () {
         ? {}
         : {
             // What blocks it is answered in the environment it runs in, which this names with
-            // its thread: `t3_pending_request` there takes a question's id. An approval is the
-            // user's to give there, so it is counted and no request of it is made up here.
+            // its thread: `t3_pending_request` there takes a question's id. Only a user can approve.
             remoteChild:
               blockedThere === null
                 ? task.remoteChild
@@ -2506,7 +2521,7 @@ const make = Effect.gen(function* () {
       latestTerminalSummary: terminal ? task.result : null,
       latestTerminalResultContextTransferId: null,
       hasPendingQuestion: (blockedThere?.pendingQuestionRequestIds.length ?? 0) > 0,
-      pendingApproval: null,
+      pendingApproval: blockedThere?.pendingApproval ?? null,
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
     // As for a task here: a wake follows only a running task that waits on no one and whose
@@ -4187,6 +4202,7 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           timeoutMs,
+          ...(input.whileRequest === undefined ? {} : { whileRequest: input.whileRequest }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })
@@ -4227,6 +4243,7 @@ const make = Effect.gen(function* () {
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
+        ...(result.pendingRequest === undefined ? {} : { pendingRequest: result.pendingRequest }),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}

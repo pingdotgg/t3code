@@ -38,6 +38,7 @@ import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
   ThreadGroup,
+  LinkedTaskRequest,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
@@ -267,6 +268,12 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+const PendingApproval = Schema.Struct({
+  requestId: RuntimeRequestId,
+  kind: ProviderRequestKind,
+  runId: RunId,
+});
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
@@ -279,8 +286,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
       label: Schema.String,
       /**
        * What the thread there waits on a person for, as `t3_thread_read` there reports it;
-       * set only while it blocks this task, which ends a wait. An approval names no request:
-       * it is answered there.
+       * set only while it blocks this task. Approvals must be answered there.
        */
       pendingRequestCount: Schema.optional(NonNegativeInt),
       pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
@@ -309,9 +315,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description:
       "A question blocks the child and ends a wait. Answer via `t3_pending_request` on `childThreadId`, or the user does.",
   }),
-  pendingApproval: Schema.NullOr(
-    Schema.Struct({ requestId: RuntimeRequestId, kind: ProviderRequestKind, runId: RunId }),
-  ).annotate({
+  pendingApproval: Schema.NullOr(PendingApproval).annotate({
     description: "Oldest pending approval, or null. Ends a wait. Grants no approval rights.",
   }),
   waitTimedOut: Schema.Boolean.annotate({
@@ -558,6 +562,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   runCount: NonNegativeInt,
   itemCount: NonNegativeInt,
   pendingRequestCount: NonNegativeInt,
+  pendingApproval: Schema.optional(PendingApproval),
   /** Live questions the active turn waits on; answer them with `t3_pending_request`. Absent when none. */
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   archived: Schema.Boolean,
@@ -661,6 +666,12 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
+  whileRequest: Schema.optional(
+    Schema.NullOr(LinkedTaskRequest).annotate({
+      description:
+        "Also return when the run's request changes. Pass null to wait for a question or approval.",
+    }),
+  ),
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   runId: Schema.optional(RunId),
@@ -683,6 +694,7 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
 export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInput.Type;
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
+  pendingRequest: Schema.optional(Schema.NullOr(LinkedTaskRequest)),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,
