@@ -89,7 +89,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private(set) var task: Task<Void, Never>?
     private var highlights: Task<Void, Never>?
     private var reviewTask: Task<Void, Never>?
-    private var files: [GitPatch] = []
+    private var files: [GitPatch] = [] {
+        didSet { columns.usesReadingWindow = files.reduce(0) { $0 + $1.lines.count } > 256 }
+    }
     private var revision = 0
     private lazy var fonts = lineFonts()
     private var selectionPrompt: String?
@@ -802,6 +804,54 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
 // One horizontal gesture moves all code rows. The table keeps vertical scrolling,
 // file headers, line numbers and comment controls in their original positions.
 final class DiffColumns: CodeColumns {
+    var usesReadingWindow = false
+
+    // UIKit can create a cell for every row when a client requests the accessibility
+    // tree. A single generated patch can contain over 80,000 lines.
+    override var accessibilityElements: [Any]? {
+        get {
+            guard usesReadingWindow else { return super.accessibilityElements }
+            var elements: [UIView] = []
+            let viewport = table.bounds.inset(by: table.adjustedContentInset)
+            var section: Int?
+            var top = viewport.minY
+            for path in table.indexPathsForVisibleRows ?? [] {
+                if path.section != section {
+                    section = path.section
+                    top = viewport.minY
+                    if let header = table.headerView(forSection: path.section), header.frame.intersects(viewport) {
+                        elements.append(header)
+                        top = max(top, header.frame.maxY)
+                    }
+                }
+                if let cell = table.cellForRow(at: path), cell.frame.maxY > top, cell.frame.minY < viewport.maxY {
+                    elements.append(cell)
+                }
+            }
+            return elements
+        }
+        set { super.accessibilityElements = newValue }
+    }
+
+    func revealNeighbors(of cell: GitLineCell) {
+        guard usesReadingWindow, !table.isTracking, !table.isDecelerating,
+              let path = table.indexPath(for: cell) else { return }
+        let viewport = table.bounds.inset(by: table.adjustedContentInset)
+        let top = max(viewport.minY, table.headerView(forSection: path.section)?.frame.maxY ?? viewport.minY)
+        let rows = accessibilityElements?.compactMap { $0 as? GitLineCell }
+        let space = viewport.height / 3
+        let distance: CGFloat
+        if rows?.first === cell && viewport.minY > 0 {
+            distance = max(-viewport.minY, cell.frame.minY - top - space)
+        } else if rows?.last === cell && viewport.maxY < table.contentSize.height {
+            distance = min(table.contentSize.height - viewport.maxY, cell.frame.maxY - viewport.maxY + space)
+        } else { return }
+        guard abs(distance) > 0.5 else { return }
+        table.anchor = nil
+        table.contentOffset.y += distance
+        UIAccessibility.post(notification: .layoutChanged, argument: cell)
+    }
+
     private final class Table: ReadingTableView {
         override func reloadData() {
             anchor = nil
@@ -823,7 +873,7 @@ final class DiffColumns: CodeColumns {
         }
     }
 
-    let table: UITableView = Table()
+    let table: ReadingTableView = Table()
     private(set) var wraps = ReadingPreferences().wrapsCode
     private var previousX: CGFloat = 0
 
@@ -900,6 +950,20 @@ final class GitLineCell: UITableViewCell {
     private var revision = 0
     private var indent = 0
     private(set) var needsHighlight = false
+
+    override func accessibilityElementDidBecomeFocused() {
+        super.accessibilityElementDidBecomeFocused()
+        columns?.revealNeighbors(of: self)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let columns, columns.usesReadingWindow else { return super.accessibilityActivate() }
+        let table = columns.table
+        guard table.isUserInteractionEnabled, accessibilityTraits.contains(.button), let path = table.indexPath(for: self),
+              let delegate = table.delegate else { return false }
+        delegate.tableView?(table, didSelectRowAt: path)
+        return true
+    }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
