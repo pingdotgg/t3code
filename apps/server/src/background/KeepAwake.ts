@@ -146,13 +146,54 @@ const retryWithBackoff =
       Effect.retry(backoff),
     );
 
-class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
+const PERMANENT_INHIBITOR_DENIAL =
+  /failed to inhibit:\s*(access denied|permission denied|not authorized|interactive authentication required)/i;
+
+export function isPermanentInhibitorDenial(
+  exitCode: number,
+  stderr: string,
+  wasHeld: boolean,
+): boolean {
+  return !wasHeld && exitCode !== 0 && PERMANENT_INHIBITOR_DENIAL.test(stderr);
+}
+
+export class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
   { exitCode: Schema.Number, stderr: Schema.String },
 ) {
   override get message(): string {
     return `sleep inhibitor exited with code ${this.exitCode}${this.stderr ? `: ${this.stderr}` : ""}`;
   }
+}
+
+export class KeepAwakeInhibitorDenied extends Schema.TaggedError<KeepAwakeInhibitorDenied>()(
+  "KeepAwakeInhibitorDenied",
+  { exitCode: Schema.Number, stderr: Schema.String },
+) {
+  override get message(): string {
+    return `sleep inhibitor denied by host (code ${this.exitCode})${this.stderr ? `: ${this.stderr}` : ""}`;
+  }
+}
+
+export function holdInhibitor<E, R>(
+  holdOnce: Effect.Effect<void, KeepAwakeInhibitorExited | KeepAwakeInhibitorDenied | E, R>,
+  denied: Ref.Ref<boolean>,
+): Effect.Effect<void, never, R> {
+  return Effect.gen(function* () {
+    if (yield* Ref.get(denied)) return;
+    yield* holdOnce.pipe(
+      Effect.tapCause((cause) =>
+        Effect.logWarning("keep-awake sleep inhibitor stopped", { cause }),
+      ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- transient exits retry with capped backoff; permanent host denials stop immediately
+      Effect.retry({
+        schedule: backoff,
+        while: (error) => !(error instanceof KeepAwakeInhibitorDenied),
+      }),
+      Effect.catchTag("KeepAwakeInhibitorDenied", () => Ref.set(denied, true)),
+      Effect.ignore,
+    );
+  });
 }
 
 // An active run, or a pull request watch with checks running (or unanswered after a push), which
@@ -276,16 +317,22 @@ export const layer = Layer.effectDiscard(
         ),
         Effect.forkScoped,
       );
-      const exitCode = yield* child.exitCode;
+      const exitCode = Number(yield* child.exitCode);
+      const stderrText = (yield* Fiber.join(stderr)).trim();
+      const wasHeld = yield* Ref.get(held);
+      if (isPermanentInhibitorDenial(exitCode, stderrText, wasHeld)) {
+        return yield* new KeepAwakeInhibitorDenied({
+          exitCode,
+          stderr: stderrText,
+        });
+      }
       return yield* new KeepAwakeInhibitorExited({
-        exitCode: Number(exitCode),
-        stderr: (yield* Fiber.join(stderr)).trim(),
+        exitCode,
+        stderr: stderrText,
       });
     }).pipe(Effect.scoped);
-    const hold = holdOnce.pipe(
-      retryWithBackoff("keep-awake sleep inhibitor stopped"),
-      Effect.ignore,
-    );
+    const denied = yield* Ref.make(false);
+    const hold = holdInhibitor(holdOnce, denied);
 
     yield* forkParked(
       holdWhileWanted(
