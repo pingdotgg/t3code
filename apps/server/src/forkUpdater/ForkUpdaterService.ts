@@ -142,11 +142,8 @@ const make = Effect.gen(function* () {
 
     return {
       enabled: true,
-      phase:
-        config.stagedUpdaterVersion !== 1 && (aheadCount > 0 || upstreamCount > 0)
-          ? "ready"
-          : "idle",
-      ...(config.stagedUpdaterVersion === 1 ? { repoDir: repoRoot } : {}),
+      phase: !config.stagedUpdaterPath && (aheadCount > 0 || upstreamCount > 0) ? "ready" : "idle",
+      ...(config.stagedUpdaterPath ? { repoDir: repoRoot } : {}),
       branch: "fork/live",
       runningSha: config.builtSha,
       headSha,
@@ -248,7 +245,7 @@ const make = Effect.gen(function* () {
     const config = yield* readConfig();
     const current = yield* Ref.get(stateRef);
     const now = yield* Clock.currentTimeMillis;
-    if (config?.stagedUpdaterVersion === 1) {
+    if (config?.stagedUpdaterPath) {
       yield* refreshUpstream(config, now);
       return yield* publishIfChanged(yield* staged(config, yield* stateForConfig(config)), current);
     }
@@ -385,7 +382,7 @@ const make = Effect.gen(function* () {
   ) {
     const current = yield* Ref.get(stateRef);
     const config = yield* readConfig();
-    if (config?.stagedUpdaterVersion === 1) {
+    if (config?.stagedUpdaterPath) {
       return yield* publishIfChanged(
         yield* staged(config, yield* stateForConfig(config), input),
         current,

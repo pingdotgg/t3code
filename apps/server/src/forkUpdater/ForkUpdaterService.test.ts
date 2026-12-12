@@ -175,19 +175,18 @@ describe("ForkUpdaterService", () => {
       Effect.gen(function* () {
         const fixture = yield* makeGitRepoFixture();
         const fs = yield* FileSystem.FileSystem;
-        const launcher = `${fixture.root}/launcher with spaces`;
+        const launcher = `${fixture.root}/with spaces/update.sh`;
         const path = `${fixture.root}/snapshot.json`;
+        yield* fs.makeDirectory(`${fixture.root}/with spaces`);
         yield* fs.writeFileString(launcher, "");
-        yield* fs.makeDirectory(`${fixture.root}/logs`);
+        yield* fs.makeDirectory(`${fixture.root}/with spaces/logs`);
         yield* fs.writeFileString(
           fixture.configPath,
           JSON.stringify({
             repoDir: fixture.root,
             builtSha: fixture.initialSha,
             branches: { main: fixture.initialSha },
-            rebuildCommand: "never",
-            stagedUpdaterVersion: 1,
-            stagedUpdaterPath: launcher,
+            rebuildCommand: `${launcher} --local --restart`,
           }),
         );
         yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
@@ -228,7 +227,7 @@ describe("ForkUpdaterService", () => {
           ).toString("hex");
           assert.equal(first.options.env?.T3_FORK_EXPECTED_CANDIDATE, candidate);
           const runId = "run-1";
-          const logPath = `${fixture.root}/logs/${runId}.log`;
+          const logPath = `${fixture.root}/with spaces/logs/${runId}.log`;
           const base = {
             runId,
             candidate,
@@ -268,8 +267,8 @@ describe("ForkUpdaterService", () => {
           yield* fs.symlink(`${fixture.root}/file.txt`, logPath);
           assert.isUndefined((yield* service.check()).staged?.logTail);
           yield* fs.remove(logPath);
-          yield* fs.rename(`${fixture.root}/logs`, `${fixture.root}/other`);
-          yield* fs.symlink(`${fixture.root}/other`, `${fixture.root}/logs`);
+          yield* fs.rename(`${fixture.root}/with spaces/logs`, `${fixture.root}/other`);
+          yield* fs.symlink(`${fixture.root}/other`, `${fixture.root}/with spaces/logs`);
           yield* fs.writeFileString(`${fixture.root}/other/${runId}.log`, "outside");
           assert.isUndefined((yield* service.check()).staged?.logTail);
           yield* service.restart({ stagedAction: "install", runId });
@@ -328,7 +327,6 @@ describe("ForkUpdaterService", () => {
           builtSha: fixture.initialSha,
           branches: { main: fixture.initialSha },
           rebuildCommand: "never",
-          stagedUpdaterVersion: 1,
           stagedUpdaterPath: `${fixture.root}/unused`,
         }),
       );

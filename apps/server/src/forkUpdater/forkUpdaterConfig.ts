@@ -5,7 +5,6 @@ import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export const ForkUpdaterConfig = Schema.Struct({
-  stagedUpdaterVersion: Schema.optional(Schema.Number),
   stagedUpdaterPath: Schema.optional(Schema.String),
   repoDir: Schema.String,
   rebuildCommand: Schema.String,
@@ -27,6 +26,13 @@ export const readForkUpdaterConfig = Effect.fn("forkUpdaterConfig.readForkUpdate
     const configPath = environment.T3_FORK_UPDATER_CONFIG ?? `${home}/.t3/fork-updater.json`;
     const raw = yield* fileSystem.readFileString(configPath).pipe(Effect.option);
     if (Option.isNone(raw)) return null;
-    return yield* decodeForkUpdaterConfig(raw.value).pipe(Effect.orElseSucceed(() => null));
+    const config = yield* decodeForkUpdaterConfig(raw.value).pipe(Effect.orElseSucceed(() => null));
+    if (!config || config.stagedUpdaterPath !== undefined) return config;
+    // Earlier Beta installs recorded the launcher only in this exact command format.
+    // Extract the executable as data; never evaluate the command to discover its path.
+    const launcher = /^(\/[^\r\n]*\/update\.sh) --local --restart$/.exec(
+      config.rebuildCommand,
+    )?.[1];
+    return launcher ? { ...config, stagedUpdaterPath: launcher } : config;
   },
 );
