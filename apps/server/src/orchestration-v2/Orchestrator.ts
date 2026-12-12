@@ -181,6 +181,7 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import {
+  decideFullGuestMessage,
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
@@ -457,9 +458,27 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
-type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
-  | RunInterruptCommand;
+/**
+ * A full-access guest acting through share `shareId`. Only GuestShareService sets it, after the
+ * guest's session check; no wire schema carries it, so a client cannot claim it. Dispatch checks
+ * the share again under the thread lock.
+ */
+export interface GuestActor {
+  readonly shareId: GuestShareId;
+}
+/** A full-access guest's message. Its words ride here, not in `text`, so intake never parses them. */
+export interface GuestMessageActor extends GuestActor {
+  readonly guestMessageId: GuestMessageId;
+  readonly text: string;
+}
+type GuestActed<Type extends OrchestrationV2Command["type"], Actor> = Extract<
+  OrchestrationV2Command,
+  { readonly type: Type }
+> & { readonly guestActor?: Actor };
+export type DispatchCommand =
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | RunInterruptCommand
+  | GuestActed<"message.dispatch", GuestMessageActor>;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -4793,6 +4812,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const now = yield* DateTime.now;
     const decided = decideGuestMessageSend({ thread, guestMessageId, now });
+    if (Result.isFailure(decided)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: decided.failure,
+      });
+    }
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.guest-share-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: decided.success.thread,
+    });
+    return decided.success;
+  });
+
+  /** A full-access guest's message: recorded as sent on the share in the same commit as the send. */
+  const emitFullGuestMessage = Effect.fn("orchestrationV2.dispatch.fullGuestMessage")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    actor: GuestMessageActor,
+    thread: OrchestrationV2AppThread,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const now = yield* DateTime.now;
+    const decided = decideFullGuestMessage({
+      thread,
+      shareId: actor.shareId,
+      guestMessageId: actor.guestMessageId,
+      text: actor.text,
+      attachments: command.attachments,
+      now,
+    });
     if (Result.isFailure(decided)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -18106,9 +18161,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
-          command.guestMessageId === undefined
-            ? undefined
-            : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
+          command.guestActor !== undefined
+            ? yield* emitFullGuestMessage(command, command.guestActor, thread, events)
+            : command.guestMessageId === undefined
+              ? undefined
+              : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
         const dispatched =
           guestSend === undefined
             ? withoutGuestAttribution(command)
