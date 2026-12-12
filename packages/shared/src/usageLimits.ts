@@ -1,10 +1,12 @@
 import {
+  defaultInstanceIdForDriver,
   type EnvironmentId,
   type ModelSelection,
   type ServerSettings,
   type ProjectId,
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
+  ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
@@ -179,10 +181,34 @@ export type LimitPresentations = ReadonlyMap<
     readonly entry: { readonly target: { readonly label: string } };
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
+      readonly settings?: Pick<ServerSettings, "providerInstances"> | undefined;
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
     } | null;
   }
 >;
+
+function orderAntigravityLimitProviders(
+  providers: readonly ServerProvider[],
+  settings: Pick<ServerSettings, "providerInstances"> | undefined,
+): readonly ServerProvider[] {
+  if (!settings) return providers;
+
+  const profileOrder = new Map(
+    Object.keys(settings.providerInstances).map((id, index) => [id, index]),
+  );
+  // Provider Settings lists the built-in profile first, even when it was configured later.
+  profileOrder.set(defaultInstanceIdForDriver(ProviderDriverKind.make("antigravity")), -1);
+  const rank = (provider: ServerProvider) =>
+    profileOrder.get(provider.instanceId) ?? profileOrder.size;
+  const antigravity = providers
+    .filter((provider) => provider.driver === "antigravity")
+    .sort((left, right) => rank(left) - rank(right))
+    .values();
+
+  return providers.map((provider) =>
+    provider.driver === "antigravity" ? (antigravity.next().value ?? provider) : provider,
+  );
+}
 
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
@@ -431,7 +457,12 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const resolveKey = limitAccountKeyResolver(presentations);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    const config = presentation.serverConfig;
+    const providers = orderAntigravityLimitProviders(
+      providersWithLimits(config?.providers ?? []),
+      config?.settings,
+    );
+    for (const provider of providers) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
@@ -660,6 +691,10 @@ export function collectLimitPools(
     else byDriver.set(account.driver, [account]);
   }
   return [...byDriver].map(([driver, members]) => {
+    // Keep profile columns fixed while poolWindows orders the reset timeline by time.
+    if (driver === "antigravity") {
+      return { driver, accounts: members, windows: poolWindows(members, now) };
+    }
     const orderWindow = members
       .flatMap((account) => account.limits.windows)
       .sort((left, right) => compareUsageWindows(driver, left, right))[0];

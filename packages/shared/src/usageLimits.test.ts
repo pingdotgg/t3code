@@ -973,6 +973,70 @@ describe("pooled account columns", () => {
     expect(accounts).toEqual(snapshot);
   });
 
+  it("keeps Antigravity's five-hour columns in profile order when quotas refresh", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const environmentId = EnvironmentId.make("local");
+    const profiles = [
+      ["B", "antigravity_b"],
+      ["1", "antigravity_stu"],
+      ["2", "antigravity_stu2"],
+      ["3", "antigravity_stu3"],
+      ["A", "antigravity"],
+    ] as const;
+    const settings = {
+      providerInstances: Object.fromEntries(profiles.map(([, id]) => [id, { driver }])),
+    };
+    const families = [
+      ["gemini-5h", "Gemini Models · 5-hour"],
+      ["3p-5h", "Claude and GPT models · 5-hour"],
+    ] as const;
+
+    for (const refreshed of [false, true]) {
+      const providers = [...profiles].reverse().map(([profile, id], index) => {
+        const resetMinute = refreshed ? index : (index + 1) % profiles.length;
+        return provider({
+          driver,
+          instanceId: ProviderInstanceId.make(id),
+          displayName: profile,
+          usageLimits: {
+            checkedAt: refreshed ? "2026-09-03T12:00:00.000Z" : "2026-09-03T11:00:00.000Z",
+            windows: families.map(([id, label]) => ({
+              ...window,
+              id,
+              label,
+              resetsAt: `2026-09-03T14:0${resetMinute}:00.000Z`,
+            })),
+          },
+        });
+      });
+      const [pool] = collectLimitPools(
+        collectLimitAccounts(
+          new Map([
+            [
+              environmentId,
+              {
+                entry: { target: { label: "Local" } },
+                serverConfig: { providers, settings },
+              },
+            ],
+          ]),
+        ),
+        now,
+      );
+      expect(pool?.windows.map(({ id }) => id)).toEqual(families.map(([id]) => id));
+      for (const limits of pool!.windows) {
+        expect(limits.columns.map(({ account }) => account.displayName)).toEqual([
+          "A",
+          "B",
+          "1",
+          "2",
+          "3",
+        ]);
+        expect(limits.resets[0]?.member.account.displayName).toBe(refreshed ? "A" : "B");
+      }
+    }
+  });
+
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
     const firstId = unnamed ? "alpha" : "gemini";
     const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
