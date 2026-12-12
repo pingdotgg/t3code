@@ -278,6 +278,91 @@ it.effect.each(
   ),
 );
 
+it.effect("refuses a permission mode change that would detach an active turn", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:mode-active-turn");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-mode-active-turn"),
+      threadId,
+      projectId: ProjectId.make("project:mode-active-turn"),
+      title: "Mode change",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("mode-active-turn:session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: ProviderSessionId.make("session:mode-active-turn"),
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: {
+          ...CodexProviderCapabilitiesV2,
+          sessions: {
+            ...CodexProviderCapabilitiesV2.sessions,
+            supportsRuntimeModeSwitchInSession: false,
+          },
+        },
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("mode-active-turn:run"),
+      type: "run.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: RunId.make("run:mode-active-turn"),
+        threadId,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection,
+        providerThreadId: ProviderThreadId.make("provider-thread:mode-active-turn"),
+        userMessageId: MessageId.make("message:mode-active-turn"),
+        rootNodeId: NodeId.make("node:mode-active-turn"),
+        activeAttemptId: RunAttemptId.make("attempt:mode-active-turn"),
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    const before = yield* projections.getThreadProjection(threadId);
+    const commandId = CommandId.make("mode-active-turn");
+    const outcome = yield* orchestrator
+      .dispatch({
+        type: "thread.runtime-mode.set",
+        commandId,
+        threadId,
+        runtimeMode: "approval-required",
+      })
+      .pipe(Effect.result);
+    assert.ok(Result.isFailure(outcome));
+    assert.instanceOf(outcome.failure, Orchestrator.OrchestratorDispatchError);
+    assert.deepEqual(yield* projections.getThreadProjection(threadId), before);
+    assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
 it.effect(
   "records approval feedback and targets only its runtime request without dispatching a parent turn",
   () =>

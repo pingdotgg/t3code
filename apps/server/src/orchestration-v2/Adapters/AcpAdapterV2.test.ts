@@ -8274,6 +8274,12 @@ describe("AcpAdapterV2", () => {
         >();
       const callbacks = yield* Queue.unbounded<void>();
       let reportForegroundWork: AcpAdapterV2ExtensionContext["reportForegroundWork"] | undefined;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let createTerminal: Parameters<RuntimeService["handleCreateTerminal"]>[0] | undefined;
+      let killTerminal: Parameters<RuntimeService["handleTerminalKill"]>[0] | undefined;
+      let waitForTerminalExit:
+        | Parameters<RuntimeService["handleTerminalWaitForExit"]>[0]
+        | undefined;
       const instanceId = ProviderInstanceId.make("acp-test-wire-retention");
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
@@ -8299,9 +8305,22 @@ describe("AcpAdapterV2", () => {
                   yield* Queue.offer(prompts, response);
                   return yield* Deferred.await(response);
                 }),
+              handleCreateTerminal: (handler) =>
+                Effect.sync(() => {
+                  createTerminal = handler;
+                }).pipe(Effect.andThen(runtime.handleCreateTerminal(handler))),
+              handleTerminalKill: (handler) =>
+                Effect.sync(() => {
+                  killTerminal = handler;
+                }).pipe(Effect.andThen(runtime.handleTerminalKill(handler))),
+              handleTerminalWaitForExit: (handler) =>
+                Effect.sync(() => {
+                  waitForTerminalExit = handler;
+                }).pipe(Effect.andThen(runtime.handleTerminalWaitForExit(handler))),
             }),
           }),
         },
+        clientTerminals: {},
         testHooks: {
           afterPromptCallback: () => Queue.offer(callbacks, undefined).pipe(Effect.asVoid),
         },
@@ -8337,8 +8356,26 @@ describe("AcpAdapterV2", () => {
       assert.isFalse(yield* pendingWork);
       yield* runtime.startTurn(turnInput(1));
       const firstPrompt = yield* Queue.take(prompts);
+      assert.isFalse(yield* pendingWork, "the handoff caller is foreground work");
+      assert.isDefined(createTerminal);
+      const terminalRef = { sessionId: "mock-session-1" };
+      const { terminalId } = yield* createTerminal!(
+        { ...terminalRef, command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] },
+        { requestId: "wire-retention-terminal-create", method: "terminal/create" },
+      );
+      assert.isTrue(yield* pendingWork, "a handoff must not kill the prompt's running terminal");
+      yield* killTerminal!(
+        { ...terminalRef, terminalId },
+        { requestId: "wire-retention-terminal-kill", method: "terminal/kill" },
+      );
+      yield* waitForTerminalExit!(
+        { ...terminalRef, terminalId },
+        { requestId: "wire-retention-terminal-wait", method: "terminal/wait_for_exit" },
+      );
+      assert.isFalse(yield* pendingWork, "an exited terminal no longer blocks handoff");
       assert.isDefined(reportForegroundWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });
+      assert.isFalse(yield* pendingWork, "reported foreground work must not block handoff");
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "idle" });
       assert.equal((yield* terminal).status, "completed");
       assert.isTrue(yield* pendingWork, "foreground idle must retain the outstanding wire call");
@@ -8350,6 +8387,7 @@ describe("AcpAdapterV2", () => {
 
       yield* runtime.startTurn(turnInput(2));
       const secondPrompt = yield* Queue.take(prompts);
+      assert.isTrue(yield* pendingWork, "the first prompt still outlives its turn");
       yield* Deferred.fail(
         secondPrompt,
         new EffectAcpErrors.AcpRequestError({ code: -32603, errorMessage: "Prompt rejected" }),
