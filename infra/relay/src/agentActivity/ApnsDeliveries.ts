@@ -136,7 +136,6 @@ export class ApnsDeliveryTransientError extends Schema.TaggedError<ApnsDeliveryT
     kind: RelayDeliveryKindSchema,
     sourceJobId: Schema.String,
     apnsStatus: Schema.Number,
-    apnsReason: Schema.NullOr(Schema.String),
     apnsId: Schema.NullOr(Schema.String),
   },
 ) {
@@ -808,7 +807,6 @@ const make = Effect.gen(function* () {
         kind: input.kind,
         sourceJobId: input.sourceJobId,
         apnsStatus: result.status,
-        apnsReason: result.reason ?? null,
         apnsId: result.apnsId,
       });
     }
@@ -966,7 +964,6 @@ const make = Effect.gen(function* () {
         kind: "push_notification",
         sourceJobId: input.sourceJobId,
         apnsStatus: result.status,
-        apnsReason: result.reason ?? null,
         apnsId: result.apnsId,
       });
     }
@@ -1090,11 +1087,11 @@ const make = Effect.gen(function* () {
         ? JSON.stringify([job.value.payload.target.userId, job.value.payload.target.deviceId])
         : "";
     });
-    // Finish other devices before surfacing failures so their in-flight sends aren't cancelled.
+    // Keep each device's jobs in order, but let one job's failure neither cancel nor skip the others.
     yield* Effect.validate(
       Object.values(groups),
       (group) =>
-        Effect.forEach(
+        Effect.validate(
           group,
           (message) =>
             processSignedJob(message.body).pipe(
@@ -1106,7 +1103,7 @@ const make = Effect.gen(function* () {
           { discard: true },
         ),
       { concurrency: 10, discard: true },
-    );
+    ).pipe(Effect.mapError(Arr.flatten));
   });
 
   return ApnsDeliveries.of({

@@ -1137,16 +1137,14 @@ describe("ApnsDeliveries", () => {
   });
 
   it.effect(
-    "acks succeeded devices in a batch while leaving transiently failed messages unacked",
+    "keeps sending a device's later jobs after one fails transiently and acks only those that succeed",
     () =>
       Effect.gen(function* () {
         const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
         const acked: Array<string> = [];
-        const devices = [
-          { ...target, push_token: "flaky-token" },
-          { ...target, device_id: "device-2", push_token: "healthy-token" },
-        ];
-        const jobs = yield* Effect.forEach(devices, (device, i) =>
+        const device = { ...target, push_token: "apns-device-token" };
+        let apnsCalls = 0;
+        const jobs = yield* Effect.forEach([0, 1], (i) =>
           signApnsDeliveryJob({
             secret: signingConfig.apnsDeliveryJobSigningSecret,
             payload: makeApnsDeliveryJobPayload({
@@ -1186,13 +1184,13 @@ describe("ApnsDeliveries", () => {
           Effect.provide(
             layerFor({
               attempts,
-              currentTargets: devices,
+              currentTargets: [device],
               config: signingConfig,
               execute: (request) =>
-                Effect.succeed(
+                Effect.sync(() =>
                   HttpClientResponse.fromWeb(
                     request,
-                    request.url.endsWith("/flaky-token")
+                    (apnsCalls += 1) === 1
                       ? Response.json({ reason: "ServiceUnavailable" }, { status: 503 })
                       : new Response("", { status: 200 }),
                   ),
