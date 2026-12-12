@@ -6,7 +6,7 @@ import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { refSearchMatches } from "@t3tools/shared/git";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "../../lib/haptics";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
