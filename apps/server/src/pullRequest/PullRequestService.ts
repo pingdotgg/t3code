@@ -1035,6 +1035,7 @@ export const make = Effect.gen(function* () {
   const projectTopologySignature = (project: OrchestrationProjectShell) =>
     JSON.stringify([
       project.id,
+      project.archivedAt != null,
       project.workspaceRoot,
       (project.trackedFolders ?? []).map((folder) => folder.path).toSorted(),
     ]);
@@ -1113,7 +1114,9 @@ export const make = Effect.gen(function* () {
       ),
     );
     const withIdentities = yield* Effect.forEach(
-      rawShells,
+      filter.projectId === undefined && filter.projectIds === undefined
+        ? rawShells.filter((project) => project.archivedAt == null)
+        : rawShells,
       (project) =>
         project.repositoryIdentity != null
           ? Effect.succeed(project)
