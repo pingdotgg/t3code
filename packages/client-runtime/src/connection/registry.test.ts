@@ -1896,11 +1896,27 @@ describe("EnvironmentRegistry routes", () => {
     }),
   );
 
-  it.effect("re-pairing the same address replaces that route rather than adding another", () =>
+  it.effect("re-pairing an address replaces its route and the routes borrowing its token", () =>
     Effect.gen(function* () {
+      const tailnetOrigin = "https://desk.tail1234.ts.net";
+      const learnedId = `learned:${LAN_TARGET.environmentId}:${tailnetOrigin}@${LAN_TARGET.connectionId}`;
       const harness = yield* makeHarness(
-        [LAN_TARGET, RELAY_TARGET],
-        [LAN_PROFILE],
+        [
+          LAN_TARGET,
+          new BearerConnectionTarget({ ...LAN_TARGET, connectionId: learnedId }),
+          RELAY_TARGET,
+        ],
+        [
+          LAN_PROFILE,
+          new BearerConnectionProfile({
+            ...LAN_PROFILE,
+            connectionId: learnedId,
+            httpBaseUrl: `${tailnetOrigin}/`,
+            wsBaseUrl: "wss://desk.tail1234.ts.net/",
+            learned: true,
+            network: "tailscale",
+          }),
+        ],
         [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
       );
       yield* Effect.gen(function* () {

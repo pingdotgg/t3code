@@ -354,6 +354,9 @@ export function mergeLearnedRoutes(input: {
     }
     if (url === null || !reported.has(normalized(url)) || known.has(normalized(url))) return [];
     if (sendsTokenInClear(saved, route, tailscaleOrigins.has(normalized(url)))) return [];
+    // Older re-pairs left routes borrowing a token no saved route holds; learn them again below.
+    const credentialId = credentialConnectionId(connectionRouteId(route.target));
+    if (!saved.some((other) => connectionRouteId(other.target) === credentialId)) return [];
     known.add(normalized(url));
     return [withNetwork(route, tailscaleOrigins.has(normalized(url)))];
   });

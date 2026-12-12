@@ -304,6 +304,23 @@ describe("learned routes", () => {
     expect(ids(routesAfterRemoving(overLan, "relay"))).toHaveLength(2);
   });
 
+  it("learns an address again over the live token when the token it borrowed was re-paired", () => {
+    const tailnetOrigin = "https://desk.tail1234.ts.net";
+    const orphan = learned(`learned:${ENVIRONMENT_ID}:${tailnetOrigin}@lan`, `${tailnetOrigin}/`);
+    const repaired = direct("lan-again", "http://192.168.1.10:3773/");
+    const routes = mergeLearnedRoutes({
+      entry: entryWithRoutes(relayOnly, [repaired, orphan, RELAY]),
+      activeRoute: repaired,
+      reported: [{ kind: "tailnet", httpBaseUrl: `${tailnetOrigin}/` }],
+      allowInsecure: true,
+    });
+    expect(ids(routes)).toEqual([
+      "lan-again",
+      `learned:${ENVIRONMENT_ID}:${tailnetOrigin}@lan-again`,
+      "relay",
+    ]);
+  });
+
   it("keeps pull request routing trust when a route is learned", () => {
     const learned = mergeLearnedRoutes({
       entry: relayOnly,

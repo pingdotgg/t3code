@@ -644,11 +644,13 @@ export const make = Effect.gen(function* () {
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
-          const routes = existing.filter(
-            (existing) =>
-              existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(incoming.target),
-          );
+          const replacedId =
+            sameAddress === undefined ? undefined : connectionRouteId(sameAddress.target);
+          // Routes that borrowed the replaced route's token would keep sending it.
+          const routes =
+            replacedId === undefined || replacedId === connectionRouteId(incoming.target)
+              ? existing
+              : routesAfterRemoving(existing, replacedId);
           const next = withRoutes(previous, upsertRoute(routes, incoming));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");
