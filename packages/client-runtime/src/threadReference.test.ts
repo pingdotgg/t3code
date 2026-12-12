@@ -1,4 +1,9 @@
-import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  EnvironmentId,
+  ThreadId,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   decodeComposerContextFragment,
   encodeComposerContextFragment,
@@ -109,5 +114,19 @@ describe("threadsChipCopyTarget", () => {
       ].join("\n"),
       records: pasted!.records,
     });
+  });
+
+  it("caps clipboard fragment records at the contract limit while keeping every plain-text link", () => {
+    const many = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS + 1 }, (_, index) => ({
+      threadRef: {
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: ThreadId.make(`thread-${index}`),
+      },
+      title: `Thread ${index}`,
+    }));
+    const target = threadsChipCopyTarget(many)!;
+    expect(target.value.split("\n")).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS + 1);
+    const decoded = decodeComposerContextFragment(encodeComposerContextFragment(target.fragment!));
+    expect(decoded?.records).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS);
   });
 });

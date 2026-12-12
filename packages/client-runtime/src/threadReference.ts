@@ -1,8 +1,9 @@
-import type {
-  ComposerContextClipboardFragment,
-  ScopedThreadRef,
-  ThreadContextRecord,
-  ThreadPullRequestLink,
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextClipboardFragment,
+  type ScopedThreadRef,
+  type ThreadContextRecord,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
   threadContextRecord,
@@ -98,7 +99,7 @@ export function threadsChipCopyTarget(
     fragment: {
       version: 1,
       source: { environmentId: first.threadRef.environmentId },
-      records,
+      records: records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
     },
     clipboardTarget: "threads",
     successTitle: resolve(
