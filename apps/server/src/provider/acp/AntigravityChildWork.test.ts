@@ -243,6 +243,26 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
+  it.effect(
+    "starts the steps at the child's work when the runtime echoes the launch as a user step",
+    () =>
+      Effect.gen(function* () {
+        const [envelope, ...work] = transcriptLines;
+        const echo = { step_index: 1, type: "USER_INPUT", status: "DONE", content: LAUNCH.prompt };
+        const shifted = work.map((step) => ({ ...step, step_index: step.step_index + 1 }));
+        const { profile } = yield* makeProfile({
+          steps: autoApproved,
+          transcript: [envelope, echo, ...shifted].map((line) => JSON.stringify(line)).join("\n"),
+        });
+        const [child] = yield* read(profile, `${ROOT}:1`);
+        expect(child?.steps?.map((step) => step.text ?? step.toolCalls[0]?.name)).toEqual([
+          "view_file",
+          "2: child read marker 4242",
+          "marker 4242 found",
+        ]);
+      }),
+  );
+
   it.effect("matches a permission-prompt call by its launch text, only when unique", () =>
     Effect.gen(function* () {
       const other = { role: "Test Runner", prompt: "Run the tests" };
@@ -890,6 +910,66 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(yield* pending()).toBe(false);
       }),
   );
+
+  // Fixtures are inferred from the report (a `step:1:user` duplicate of the launch prompt) and the
+  // legacy step-0 shape; the reporter's live transcript was not available.
+  it("drops one echo of the launch prompt at the start of an intact transcript, and nothing else", () => {
+    const prompt = "Read README.md\nand report the marker";
+    const envelope = {
+      step_index: 0,
+      type: "SYSTEM_MESSAGE",
+      content: `The following is a <SYSTEM_MESSAGE>...\n\n<SYSTEM_MESSAGE>\n[Message] sender=root content=${prompt}\n</SYSTEM_MESSAGE>`,
+    };
+    const delivered = (index: number, text = prompt) => ({
+      step_index: index,
+      type: "SYSTEM_MESSAGE",
+      content: `<SYSTEM_MESSAGE>\n[Message] sender=root content=${text}\n</SYSTEM_MESSAGE>`,
+    });
+    const userInput = (index: number, content = prompt) => ({
+      step_index: index,
+      type: "USER_INPUT",
+      content,
+    });
+    const work = (index: number) => ({
+      step_index: index,
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      content: `reply ${index}`,
+    });
+    const userTexts = (steps: ReadonlyArray<object>, launchPrompt = prompt) =>
+      transcriptToSubagentEntries(steps.map((step) => JSON.stringify(step)).join("\n"), {
+        prompt: launchPrompt,
+      }).flatMap((entry) => (entry.kind === "user_message" ? [entry.text] : []));
+
+    // The echo goes: a user message or delivered message after the envelope, whitespace and CRLF aside.
+    expect(
+      userTexts([
+        envelope,
+        userInput(1, `\r\n  ${prompt.replaceAll("\n", "\r\n")}  \r\n`),
+        work(2),
+      ]),
+    ).toEqual([]);
+    const preamble = { step_index: 0, type: "SYSTEM_MESSAGE", content: "Preparing child" };
+    expect(userTexts([preamble, delivered(1), work(2)])).toEqual([]);
+    expect(userTexts([userInput(0), work(1)])).toEqual([]);
+    expect(userTexts([{ step_index: 0, type: "CHECKPOINT" }, userInput(1), work(2)])).toEqual([]);
+
+    // Anything else stays visible.
+    const different = `Also: ${prompt}`;
+    expect(userTexts([envelope, userInput(1, different), work(2)])).toEqual([different]);
+    expect(userTexts([envelope, delivered(1), work(2)])).toEqual([prompt]);
+    // Only one echo goes; a repeat follow-up stays, and so does one after real work.
+    expect(userTexts([envelope, userInput(1), userInput(2), work(3)])).toEqual([prompt]);
+    expect(userTexts([envelope, work(1), userInput(2)])).toEqual([prompt]);
+    expect(userTexts([userInput(0, "Hold on"), userInput(1), work(2)])).toEqual([
+      "Hold on",
+      prompt,
+    ]);
+    // A tail clipped past step 0 may start anywhere, so its first step cannot be called the launch.
+    expect(userTexts([userInput(1), work(2)])).toEqual([prompt]);
+    // Without a known prompt only the legacy step-0 envelope is dropped.
+    expect(userTexts([envelope, userInput(1), work(2)], "")).toEqual([prompt]);
+  });
 
   it("maps Antigravity child transcript steps into standard thinking, tool, user, assistant, and error entries", () => {
     const transcript = [

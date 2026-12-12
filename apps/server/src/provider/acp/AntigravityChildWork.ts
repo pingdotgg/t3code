@@ -746,6 +746,55 @@ function transcriptToolCallToAcpState(input: {
   };
 }
 
+const normalizeLaunchText = (text: string) => text.replace(/\r\n/gu, "\n").trim();
+
+const decodeTranscript = (contents: string): ReadonlyArray<TranscriptStep> =>
+  contents.split("\n").flatMap((line) => {
+    const decoded = decodeTranscriptLine(line);
+    return Option.isSome(decoded) ? [decoded.value] : [];
+  });
+
+/**
+ * Hides the launch envelope and at most one exact prompt echo at the start of an intact transcript.
+ */
+function launchEchoSteps(
+  steps: ReadonlyArray<TranscriptStep>,
+  launchPrompt: string,
+): ReadonlySet<TranscriptStep> {
+  const echoes = new Set<TranscriptStep>();
+  const first = steps[0];
+  if (first?.step_index !== 0) return echoes;
+  const envelope =
+    first.type === "SYSTEM_MESSAGE" &&
+    (launchPrompt === "" || first.content?.includes(launchPrompt) === true);
+  if (envelope) echoes.add(first);
+  if (launchPrompt === "") return echoes;
+  const wanted = normalizeLaunchText(launchPrompt);
+  const restates = (step: TranscriptStep) => {
+    const text =
+      step.type === "USER_INPUT"
+        ? step.content
+        : step.type === "SYSTEM_MESSAGE"
+          ? extractDeliveredSystemMessage(step.content)
+          : undefined;
+    return text !== undefined && normalizeLaunchText(text) === wanted;
+  };
+  if (!envelope && restates(first)) {
+    echoes.add(first);
+    return echoes;
+  }
+  const next = steps[1];
+  if (next?.step_index !== 1) return echoes;
+  // A second delivered message can be a real follow-up even before the child starts working.
+  const firstAllowsEcho =
+    first.type === "CHECKPOINT" ||
+    (first.type === "SYSTEM_MESSAGE" &&
+      ((envelope && next.type === "USER_INPUT") ||
+        extractDeliveredSystemMessage(first.content) === undefined));
+  if (firstAllowsEcho && restates(next)) echoes.add(next);
+  return echoes;
+}
+
 /**
  * Projects an Antigravity child conversation's `transcript.jsonl` into standard ACP subagent
  * timeline entries (thinking, typed tool calls paired with their results, follow-up user messages,
@@ -762,14 +811,12 @@ export function transcriptToSubagentEntries(
     readonly truncated?: boolean | undefined;
   },
 ): ReadonlyArray<AcpSubagentTranscriptEntry> {
-  const steps = contents.split("\n").flatMap((line) => {
-    const decoded = decodeTranscriptLine(line);
-    return Option.isSome(decoded) ? [decoded.value] : [];
-  });
+  const steps = decodeTranscript(contents);
   const prefix = options.childPrefix ?? "";
   const label = options.childLabel?.trim() || undefined;
   const finalize = options.finalize === true;
   const launchPrompt = options.prompt.trim();
+  const echoes = launchEchoSteps(steps, launchPrompt);
   const entries: Array<AcpSubagentTranscriptEntry> = [];
   let headCutOff = options.truncated === true;
 
@@ -777,7 +824,7 @@ export function transcriptToSubagentEntries(
     const step = steps[index]!;
     const createdAt = parseTranscriptTimestamp(step.created_at);
 
-    if (step.type === "CHECKPOINT") continue;
+    if (step.type === "CHECKPOINT" || echoes.has(step)) continue;
 
     // Results at the head of a tail belong to a planner step that was cut off, so a failed one
     // is that step's failed tool call and not an error of its own.
@@ -785,12 +832,6 @@ export function transcriptToSubagentEntries(
     headCutOff = false;
 
     if (step.type === "SYSTEM_MESSAGE") {
-      if (
-        step.step_index === 0 &&
-        (launchPrompt === "" || step.content?.includes(launchPrompt) === true)
-      ) {
-        continue;
-      }
       const delivered = extractDeliveredSystemMessage(step.content);
       if (delivered !== undefined) {
         entries.push({
@@ -928,38 +969,31 @@ const toolArguments = (args: unknown) =>
 const capText = (value: string, limit: number) =>
   value.length <= limit ? value : `${value.slice(0, limit)}…`;
 
-/** Skips the runtime's opening envelope around the launch prompt the view already shows. */
+/** Skips the steps that only repeat the launch prompt the view already shows. */
 function transcriptSteps(
   contents: string,
   prompt: string,
 ): ReadonlyArray<OrchestrationV2NativeChildStep> {
+  const steps = decodeTranscript(contents);
   const launchPrompt = prompt.trim();
-  return contents.split("\n").flatMap((line) =>
-    Option.match(decodeTranscriptLine(line), {
-      onNone: () => [],
-      onSome: (step) =>
-        step.step_index === 0 &&
-        step.type === "SYSTEM_MESSAGE" &&
-        launchPrompt !== "" &&
-        step.content?.includes(launchPrompt) === true
-          ? []
-          : [
-              {
-                index: step.step_index,
-                type: step.type,
-                status: step.status ?? null,
-                text:
-                  step.content !== undefined || step.error !== undefined
-                    ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
-                    : null,
-                toolCalls: (step.tool_calls ?? []).map((call) => ({
-                  name: call.name,
-                  input: capText(JSON.stringify(toolArguments(call.args)), TOOL_INPUT_CAP),
-                })),
-              },
-            ],
-    }),
-  );
+  // An unknown prompt has never hidden the envelope here, so it still shows.
+  const echoes =
+    launchPrompt === "" ? new Set<TranscriptStep>() : launchEchoSteps(steps, launchPrompt);
+  return steps
+    .filter((step) => !echoes.has(step))
+    .map((step) => ({
+      index: step.step_index,
+      type: step.type,
+      status: step.status ?? null,
+      text:
+        step.content !== undefined || step.error !== undefined
+          ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
+          : null,
+      toolCalls: (step.tool_calls ?? []).map((call) => ({
+        name: call.name,
+        input: capText(JSON.stringify(toolArguments(call.args)), TOOL_INPUT_CAP),
+      })),
+    }));
 }
 
 /** Reads the tail of the transcript at the named child's own unlinked profile path. */
