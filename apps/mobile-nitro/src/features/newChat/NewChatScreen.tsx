@@ -33,6 +33,7 @@ import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -149,6 +150,20 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
+  const cloneDone = clone !== null && clone !== "pending" && clone.phase === "done";
+  const refreshClonedRefs = useEffectEvent(() => {
+    if (environmentId === null || !project?.workspaceRoot) return;
+    void runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.refreshLocalStatusForPicker,
+      { environmentId, input: { cwd: project.workspaceRoot } },
+      { reportFailure: false },
+    );
+  });
+  // Refs listed while the project was cloning are empty, so reload them once the clone finishes.
+  useEffect(() => {
+    if (cloneDone) refreshClonedRefs();
+  }, [cloneDone]);
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
   // The model chip and picker read the draft's project for its default model.
