@@ -1399,6 +1399,16 @@ describe("formatSandboxDisplayLabel", () => {
           hasUserContent: true,
         },
         {
+          draftId: "draft-waiting-auth",
+          environmentId: macEnv,
+          sandboxTarget: { mode: "existing", sandboxName: "dev-box" },
+          branch: null,
+          createdAt: "2026-12-07T11:00:00.000Z",
+          promotedTo: null,
+          prompt: "",
+          hasUserContent: false,
+        },
+        {
           draftId: "draft-dispatching",
           environmentId: macEnv,
           sandboxTarget: { mode: "new" },
@@ -1420,6 +1430,16 @@ describe("formatSandboxDisplayLabel", () => {
       ],
       activeDispatches: new Map([
         [
+          "draft-waiting-auth",
+          {
+            phase: "waiting_auth",
+            sandboxName: "dev-box",
+            stageLabel: "Waiting for Antigravity sign-in in dev-box…",
+            queuedPromptPreview: "Auth prompt",
+            authRequest: { providerName: "Antigravity" },
+          },
+        ],
+        [
           "draft-dispatching",
           {
             phase: "ensuring",
@@ -1439,6 +1459,7 @@ describe("formatSandboxDisplayLabel", () => {
       })),
     ).toEqual([
       { key: `${devBoxEnv}:running-box`, status: "running", title: "Thread running-box" },
+      { key: "draft:draft-waiting-auth", status: "waiting_auth", title: "Auth prompt" },
       { key: `${devBoxEnv}:active-older`, status: "active", title: "Thread active-older" },
       { key: "draft:draft-dispatching", status: "draft", title: "Queued prompt" },
       { key: "draft:draft-targeted", status: "draft", title: "Draft targeting dev-box" },

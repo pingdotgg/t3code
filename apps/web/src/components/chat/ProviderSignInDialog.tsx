@@ -32,6 +32,7 @@ export interface ProviderSignInRequest {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
+  readonly providerName?: string | undefined;
   readonly queuedPrompt: boolean;
 }
 

@@ -33,6 +33,7 @@ import {
   GitBranchIcon,
   GlobeIcon,
   LoaderCircleIcon,
+  LogInIcon,
   MessageSquareIcon,
   MoonIcon,
   PlayIcon,
@@ -85,6 +86,7 @@ import { serverEnvironment } from "~/state/server";
 import { environmentShell } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "~/threadRoutes";
+import { usePendingChatProviderSignIns } from "../chat/providerSignInStore";
 import { useActiveSandboxDispatches } from "../chat/sandboxDispatchStore";
 import {
   rankSandboxesForProject,
@@ -323,6 +325,11 @@ function SandboxCard({
                         aria-hidden="true"
                         className="size-1.75 shrink-0 rounded-full bg-primary motion-safe:animate-status-pulse"
                       />
+                    ) : chat.status === "waiting_auth" ? (
+                      <LogInIcon
+                        className="size-3 shrink-0 text-info-foreground"
+                        aria-hidden="true"
+                      />
                     ) : chat.status === "active" ? (
                       <span
                         aria-hidden="true"
@@ -340,7 +347,11 @@ function SandboxCard({
                       />
                     )}
                     <span className="truncate font-medium text-foreground">{chat.title}</span>
-                    {chat.status === "draft" ? (
+                    {chat.status === "waiting_auth" ? (
+                      <Badge size="sm" variant="info">
+                        <T>Sign in</T>
+                      </Badge>
+                    ) : chat.status === "draft" ? (
                       <Badge size="sm" variant="outline">
                         <T>Draft</T>
                       </Badge>
@@ -764,6 +775,7 @@ export function SandboxesPage({
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftsByThreadKey = useComposerDraftStore((store) => store.draftsByThreadKey);
   const activeDispatches = useActiveSandboxDispatches();
+  const pendingSignIns = usePendingChatProviderSignIns();
   const [expandedChatSandboxes, setExpandedChatSandboxes] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -884,6 +896,7 @@ export function SandboxesPage({
         threads: threadShells,
         drafts: draftChats,
         activeDispatches,
+        pendingSignIns,
       }),
     );
   }

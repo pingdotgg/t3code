@@ -425,6 +425,10 @@ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { providerNeedsSignInBeforeSend } from "./chat/providerSignIn.logic";
 import {
+  type PendingChatProviderSignIn,
+  setPendingChatProviderSignIn,
+} from "./chat/providerSignInStore";
+import {
   providerSignInBannerItem,
   ProviderSignInDialog,
   type ProviderSignInRequest,
@@ -638,6 +642,27 @@ function createPromptHistoryReader(input: {
           : null,
     };
   };
+}
+
+function clearPendingChatSignInStore(ownerKeyRef: { current: string | null }): void {
+  const ownerKey = ownerKeyRef.current;
+  if (ownerKey !== null) {
+    ownerKeyRef.current = null;
+    setPendingChatProviderSignIn(ownerKey, null);
+  }
+}
+
+function registerPendingChatSignInStore(
+  ownerKeyRef: { current: string | null },
+  ownerKey: string,
+  entry: PendingChatProviderSignIn,
+): void {
+  const previousOwnerKey = ownerKeyRef.current;
+  if (previousOwnerKey !== null && previousOwnerKey !== ownerKey) {
+    setPendingChatProviderSignIn(previousOwnerKey, null);
+  }
+  ownerKeyRef.current = ownerKey;
+  setPendingChatProviderSignIn(ownerKey, entry);
 }
 
 export default function ChatView(props: ChatViewProps) {
@@ -3243,12 +3268,18 @@ export default function ChatView(props: ChatViewProps) {
     readonly providerName: string;
   } | null>(null);
   const chatSignInAbortRef = useRef<AbortController | null>(null);
+  const chatSignInOwnerKeyRef = useRef<string | null>(null);
+  const chatSignInOwnerKey =
+    typeof baseComposerDraftTarget === "string"
+      ? baseComposerDraftTarget
+      : scopedThreadKey(baseComposerDraftTarget);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending sign-in waiter on unmount or environment switch
   useEffect(
     () => () => {
       const controller = chatSignInAbortRef.current;
       chatSignInAbortRef.current = null;
       controller?.abort();
+      clearPendingChatSignInStore(chatSignInOwnerKeyRef);
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- cancels in-flight sign-in wait when switching environments as well as on unmount
     [environmentId],
@@ -3257,6 +3288,7 @@ export default function ChatView(props: ChatViewProps) {
     const controller = chatSignInAbortRef.current;
     chatSignInAbortRef.current = null;
     controller?.abort();
+    clearPendingChatSignInStore(chatSignInOwnerKeyRef);
     setPendingChatSignIn(null);
   });
   const ensureProviderSignedIn = useStableCallback(
@@ -3275,8 +3307,16 @@ export default function ChatView(props: ChatViewProps) {
           environmentId,
           environmentLabel,
           instanceId: provider.instanceId,
+          providerName,
           queuedPrompt: true,
         },
+      });
+      registerPendingChatSignInStore(chatSignInOwnerKeyRef, chatSignInOwnerKey, {
+        environmentId,
+        environmentLabel,
+        instanceId: provider.instanceId,
+        providerName,
+        queuedPrompt: true,
       });
       let signedInProvider: ServerProvider | null = null;
       try {
@@ -3290,6 +3330,7 @@ export default function ChatView(props: ChatViewProps) {
       }
       if (chatSignInAbortRef.current === controller) {
         chatSignInAbortRef.current = null;
+        clearPendingChatSignInStore(chatSignInOwnerKeyRef);
         setPendingChatSignIn(null);
       }
       return signedInProvider;
@@ -3850,6 +3891,7 @@ export default function ChatView(props: ChatViewProps) {
         chatSignInAbortRef.current?.abort();
         const controller = new AbortController();
         chatSignInAbortRef.current = controller;
+        clearPendingChatSignInStore(chatSignInOwnerKeyRef);
         const environmentLabel = environmentById.get(environmentId)?.label ?? environmentId;
         const providerName =
           targetProvider?.displayName?.trim() ||
@@ -3861,6 +3903,7 @@ export default function ChatView(props: ChatViewProps) {
             environmentId,
             environmentLabel,
             instanceId: targetInstanceId,
+            providerName,
             queuedPrompt: false,
           },
         });

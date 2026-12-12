@@ -3,6 +3,8 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
+import { setPendingChatProviderSignIn } from "../components/chat/providerSignInStore";
+import { abortSandboxDispatch } from "../components/chat/sandboxDispatchStore";
 import {
   type ComposerThreadTarget,
   composerDraftHasUserContent,
@@ -49,6 +51,8 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   cancelPreparingComposerImages(composerTargetKey(target));
   cancelPreparingComposerImages(key);
   if (discardsSession) {
+    abortSandboxDispatch(key);
+    setPendingChatProviderSignIn(key, null);
     store.clearDraftThread(target);
   } else {
     store.clearComposerContent(target);

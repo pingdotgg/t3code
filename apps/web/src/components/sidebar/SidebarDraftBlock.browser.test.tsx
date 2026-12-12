@@ -1,11 +1,24 @@
+import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Profiler } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { setPendingChatProviderSignIn } from "../chat/providerSignInStore";
+import {
+  IDLE_SANDBOX_DISPATCH_STATE,
+  updateSandboxDispatchState,
+} from "../chat/sandboxDispatchStore";
 import { SidebarDraftBlock, useSidebarDrafts } from "./SidebarDraftBlock";
 import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "./sidebarRowLayout";
 
@@ -133,4 +146,125 @@ it("lays a right-to-left project name out right to left above the draft preview"
   });
 
   await expect.element(screen.getByText(projectName)).toHaveAttribute("dir", "rtl");
+});
+
+it("flags drafts awaiting provider sign-in distinctly from regular unsent drafts", async () => {
+  const initial = useComposerDraftStore.getState();
+  using _store = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
+  };
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
+
+  const environmentId = EnvironmentId.make("draft-auth-environment");
+  const projectRef = scopeProjectRef(environmentId, ProjectId.make("draft-auth-project"));
+  const sandboxDraftId = DraftId.make("draft-auth-sandbox");
+  const directDraftId = DraftId.make("draft-auth-direct");
+
+  using _sandboxCleanup = {
+    [Symbol.dispose]: () => updateSandboxDispatchState(sandboxDraftId, IDLE_SANDBOX_DISPATCH_STATE),
+  };
+  using _directCleanup = {
+    [Symbol.dispose]: () => setPendingChatProviderSignIn(directDraftId, null),
+  };
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ul>
+        <DraftBlock />
+      </ul>
+    </RegistryContext.Provider>,
+  );
+
+  await act(() => {
+    initial.setProjectDraftThreadId(projectRef, sandboxDraftId, {
+      threadId: ThreadId.make("draft-auth-sandbox-thread"),
+    });
+    initial.setDraftSandboxTarget(sandboxDraftId, { mode: "existing", sandboxName: "dev-box" });
+    updateSandboxDispatchState(sandboxDraftId, {
+      ...IDLE_SANDBOX_DISPATCH_STATE,
+      phase: "waiting_auth",
+      mode: "existing",
+      stageLabel: "Waiting for Antigravity sign-in in dev-box…",
+      sandboxName: "dev-box",
+      hasQueuedPrompt: true,
+      queuedPromptPreview: "Fix login",
+      authRequest: {
+        environmentId,
+        environmentLabel: "dev-box",
+        instanceId: ProviderInstanceId.make("antigravity"),
+        providerName: "Antigravity",
+        queuedPrompt: true,
+      },
+    });
+  });
+
+  const row = screen.getByTestId("sidebar-draft-row");
+  const signInBadge = screen.getByTestId("sidebar-draft-sign-in-badge");
+  const sandboxBadge = screen.getByTestId("sidebar-sandbox-badge");
+  await expect.element(row).toHaveAttribute("data-draft-status", "awaiting-sign-in");
+  await expect.element(signInBadge).toHaveTextContent("Sign in");
+  await expect.element(row).toHaveAccessibleName("Fix login, Waiting for Antigravity sign-in");
+  await expect.element(sandboxBadge).not.toHaveAttribute("data-sandbox-status", "waking");
+
+  await act(() => {
+    updateSandboxDispatchState(sandboxDraftId, IDLE_SANDBOX_DISPATCH_STATE);
+    initial.setPrompt(sandboxDraftId, "Fix login");
+  });
+  await expect.element(row).not.toHaveAttribute("data-draft-status", "awaiting-sign-in");
+  await expect.element(signInBadge).not.toBeInTheDocument();
+  await expect.element(row).toHaveAccessibleName("Fix login, Unsent draft");
+
+  await act(() => {
+    initial.clearDraftThread(sandboxDraftId);
+    initial.setProjectDraftThreadId(projectRef, directDraftId, {
+      threadId: ThreadId.make("draft-auth-direct-thread"),
+    });
+  });
+
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ul>
+        <DraftBlock routeDraftId={directDraftId} />
+      </ul>
+    </RegistryContext.Provider>,
+  );
+  await act(() => {
+    initial.setPrompt(directDraftId, "Ask Antigravity");
+  });
+  await expect.element(row).not.toBeInTheDocument();
+
+  await act(() => {
+    setPendingChatProviderSignIn(directDraftId, {
+      environmentId,
+      environmentLabel: "This computer",
+      instanceId: ProviderInstanceId.make("antigravity"),
+      providerName: "Antigravity",
+      queuedPrompt: true,
+    });
+  });
+  await expect.element(row).toHaveAttribute("data-draft-status", "awaiting-sign-in");
+  await expect.element(signInBadge).toHaveTextContent("Sign in");
+  await expect
+    .element(row)
+    .toHaveAccessibleName("Ask Antigravity, Waiting for Antigravity sign-in");
+
+  await act(() => {
+    setPendingChatProviderSignIn(directDraftId, null);
+  });
+  await expect.element(row).not.toBeInTheDocument();
+
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ul>
+        <DraftBlock />
+      </ul>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(row).not.toHaveAttribute("data-draft-status", "awaiting-sign-in");
+  await expect.element(signInBadge).not.toBeInTheDocument();
+  await expect.element(row).toHaveAccessibleName("Ask Antigravity, Unsent draft");
 });

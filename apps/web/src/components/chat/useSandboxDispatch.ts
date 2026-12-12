@@ -16,6 +16,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
+  PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -555,7 +556,10 @@ async function dispatchPreparedPromptToSandbox(input: {
     providerNeedingSignIn !== null &&
     readEnvironmentScope(prepared.environmentId, AuthProvidersManageScope)
   ) {
-    const providerLabel = providerNeedingSignIn.displayName ?? providerNeedingSignIn.driver;
+    const providerLabel =
+      providerNeedingSignIn.displayName?.trim() ||
+      PROVIDER_DISPLAY_NAMES[providerNeedingSignIn.driver] ||
+      String(providerNeedingSignIn.instanceId);
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "waiting_auth",
@@ -569,6 +573,7 @@ async function dispatchPreparedPromptToSandbox(input: {
         environmentId: prepared.environmentId,
         environmentLabel: prepared.sandboxName,
         instanceId: providerNeedingSignIn.instanceId,
+        providerName: providerLabel,
         queuedPrompt: true,
       },
     }));
@@ -1359,7 +1364,10 @@ async function dispatchWakePromptToExistingThread(input: {
     providerNeedingSignIn !== null &&
     readEnvironmentScope(sandboxEnvironmentId, AuthProvidersManageScope)
   ) {
-    const providerLabel = providerNeedingSignIn.displayName ?? providerNeedingSignIn.driver;
+    const providerLabel =
+      providerNeedingSignIn.displayName?.trim() ||
+      PROVIDER_DISPLAY_NAMES[providerNeedingSignIn.driver] ||
+      String(providerNeedingSignIn.instanceId);
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "waiting_auth",
@@ -1373,6 +1381,7 @@ async function dispatchWakePromptToExistingThread(input: {
         environmentId: sandboxEnvironmentId,
         environmentLabel: sandboxName,
         instanceId: providerNeedingSignIn.instanceId,
+        providerName: providerLabel,
         queuedPrompt: true,
       },
     }));

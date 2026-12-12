@@ -5,7 +5,7 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { SquarePenIcon, XIcon } from "lucide-react";
+import { LogInIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   memo,
   useState,
@@ -39,13 +39,19 @@ import {
   sandboxBadgeClassName,
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
+import { Badge } from "../ui/badge";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { usePendingChatProviderSignIns } from "../chat/providerSignInStore";
 import {
   isSandboxDispatchActive,
   isSandboxDispatchBusy,
   useActiveSandboxDispatches,
 } from "../chat/sandboxDispatchStore";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
+
+const draftAwaitingSignInSurfaceClassName =
+  "bg-info/6 hover:bg-info/10 ring-1 ring-inset ring-info/25";
+const draftSignInIconClassName = "size-3 shrink-0 text-info-foreground";
 
 /**
  * As tall as a thread card with something for every item on the layout, but never shorter than the
@@ -138,6 +144,9 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
   dispatchPreview?: string | null | undefined;
+  awaitingSignIn?: boolean | undefined;
+  awaitingSignInProvider?: string | null | undefined;
+  awaitingSignInSandbox?: string | null | undefined;
   sandboxIndicator?:
     | {
         readonly isSandbox: boolean;
@@ -197,9 +206,23 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
                 other: part`${{ count: attachmentCount }} attachments`,
               },
             )}`;
+  const awaitingSignInProvider = props.awaitingSignInProvider?.trim() || null;
+  const awaitingSignInSandbox = props.awaitingSignInSandbox?.trim() || null;
+  const awaitingSignInStatusLabel = props.awaitingSignIn
+    ? awaitingSignInProvider
+      ? gt`Waiting for ${{ provider: awaitingSignInProvider }} sign-in`
+      : gt`Waiting for sign-in`
+    : null;
+  const awaitingSignInTooltipLabel = props.awaitingSignIn
+    ? awaitingSignInSandbox
+      ? awaitingSignInProvider
+        ? gt`Waiting for ${{ provider: awaitingSignInProvider }} sign-in in ${{ sandbox: awaitingSignInSandbox }}`
+        : gt`Waiting for sign-in in ${{ sandbox: awaitingSignInSandbox }}`
+      : awaitingSignInStatusLabel
+    : null;
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
-    statusLabel: gt`Unsent draft`,
+    statusLabel: awaitingSignInStatusLabel ?? gt`Unsent draft`,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -253,9 +276,16 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         aria-label={accessibility.label}
         aria-current={accessibility.current}
         data-testid="sidebar-draft-row"
+        data-draft-status={props.awaitingSignIn ? "awaiting-sign-in" : undefined}
         className={cn(
           "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          props.isActive ? "bg-sidebar-row-active" : draftSurfaceClassName,
+          props.isActive
+            ? props.awaitingSignIn
+              ? "bg-sidebar-row-active ring-1 ring-inset ring-info/30"
+              : "bg-sidebar-row-active"
+            : props.awaitingSignIn
+              ? draftAwaitingSignInSurfaceClassName
+              : draftSurfaceClassName,
         )}
         onClick={handleActivate}
         onContextMenu={handleContextMenu}
@@ -266,7 +296,11 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           style={{ "--sidebar-card-height": props.cardHeight } as CSSProperties}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <SquarePenIcon aria-hidden className={draftPenClassName} />
+            {props.awaitingSignIn ? (
+              <LogInIcon aria-hidden className={draftSignInIconClassName} />
+            ) : (
+              <SquarePenIcon aria-hidden className={draftPenClassName} />
+            )}
             {props.project ? (
               <ProjectFavicon
                 project={props.project}
@@ -299,27 +333,56 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             ) : null}
             <span
               className={cn(
-                "ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end",
+                "ml-auto flex h-5 shrink-0 items-center justify-end",
+                !props.awaitingSignIn && "min-w-5",
                 props.jumpLabel && JUMP_HINT_SLOT_CLASS_NAME,
               )}
             >
-              <SharedTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={gt`Discard draft`}
-                    onClick={handleDiscard}
-                    className="pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
+              <span className="relative flex items-center gap-1">
+                {props.awaitingSignIn && awaitingSignInTooltipLabel ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <span
+                        role="status"
+                        aria-label={awaitingSignInTooltipLabel}
+                        data-testid="sidebar-draft-sign-in-badge"
+                        className="inline-flex shrink-0 items-center"
+                      />
+                    }
+                    side="top"
+                    label={awaitingSignInTooltipLabel}
                   >
-                    <XIcon className="size-3" />
-                  </button>
-                }
-                label={
-                  <>
-                    <T>Discard draft</T>
-                  </>
-                }
-              />
+                    <Badge size="sm" variant="info">
+                      <T>Sign in</T>
+                    </Badge>
+                  </SharedTooltipTrigger>
+                ) : null}
+                <span
+                  className={cn(
+                    "flex items-center",
+                    props.awaitingSignIn &&
+                      "pointer-events-none absolute inset-y-0 right-0 opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:static group-hover/sidebar-row:opacity-100",
+                  )}
+                >
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Discard draft`}
+                        onClick={handleDiscard}
+                        className="pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
+                      >
+                        <XIcon className="size-3" />
+                      </button>
+                    }
+                    label={
+                      <>
+                        <T>Discard draft</T>
+                      </>
+                    }
+                  />
+                </span>
+              </span>
               {props.jumpLabel ? <JumpHintBadge label={props.jumpLabel} /> : null}
             </span>
           </div>
@@ -364,6 +427,7 @@ export function useSidebarDrafts(
   const routeDraftComposer =
     frozenRoute.routeDraftId === routeDraftId ? frozenRoute.composer : null;
   const activeDispatches = useActiveSandboxDispatches();
+  const pendingSignIns = usePendingChatProviderSignIns();
   const draftIds = useComposerDraftStore(
     useShallow((store) => {
       const listed: [string, DraftSessionState][] = [];
@@ -376,9 +440,11 @@ export function useSidebarDrafts(
           continue;
         }
         const hasActiveDispatch = isSandboxDispatchActive(activeDispatches.get(draftKey));
+        const hasPendingSignIn = pendingSignIns.get(draftKey)?.queuedPrompt === true;
         // Composer edits stay frozen while open; terminals come and go live.
         const isListed =
           hasActiveDispatch ||
+          hasPendingSignIn ||
           draftTerminalLabel(session, terminalLabels) !== null ||
           (draftKey === routeDraftId
             ? routeDraftComposer !== null
@@ -414,6 +480,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   ) => void;
 }) {
   const activeDispatches = useActiveSandboxDispatches();
+  const pendingSignIns = usePendingChatProviderSignIns();
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
@@ -448,15 +515,38 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
           sleepStateBySandboxName: props.sandboxSleepStateBySandboxName,
         });
         const activeDispatch = activeDispatches.get(draftId) ?? null;
-        const isDispatchBusy =
-          activeDispatch !== null && isSandboxDispatchBusy(activeDispatch.phase);
-        const sandboxIndicator = isDispatchBusy
+        const pendingSignIn = pendingSignIns.get(draftId) ?? null;
+        const isDispatchWaitingAuth = activeDispatch?.phase === "waiting_auth";
+        const isDispatchInProgress =
+          activeDispatch !== null &&
+          isSandboxDispatchBusy(activeDispatch.phase) &&
+          !isDispatchWaitingAuth;
+        const awaitingSignIn = isDispatchWaitingAuth || pendingSignIn?.queuedPrompt === true;
+        const awaitingSignInProvider = isDispatchWaitingAuth
+          ? (activeDispatch.authRequest?.providerName ?? null)
+          : pendingSignIn?.queuedPrompt === true
+            ? pendingSignIn.providerName
+            : null;
+        const awaitingSignInSandbox = isDispatchWaitingAuth
+          ? (activeDispatch.sandboxName ??
+            activeDispatch.authRequest?.environmentLabel ??
+            baseSandboxIndicator.label)
+          : pendingSignIn?.queuedPrompt === true && baseSandboxIndicator.isSandbox
+            ? baseSandboxIndicator.label
+            : null;
+        const sandboxIndicator = isDispatchInProgress
           ? {
               isSandbox: true,
               label: activeDispatch.sandboxName ?? baseSandboxIndicator.label,
               sleepState: "waking" as const,
             }
-          : baseSandboxIndicator;
+          : isDispatchWaitingAuth
+            ? {
+                isSandbox: true,
+                label: activeDispatch.sandboxName ?? baseSandboxIndicator.label,
+                sleepState: null,
+              }
+            : baseSandboxIndicator;
         const dispatchPreview =
           activeDispatch && activeDispatch.phase !== "idle"
             ? (activeDispatch.queuedPromptPreview ?? (activeDispatch.stageLabel || null))
@@ -473,6 +563,9 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             }
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
             dispatchPreview={dispatchPreview}
+            awaitingSignIn={awaitingSignIn}
+            awaitingSignInProvider={awaitingSignInProvider}
+            awaitingSignInSandbox={awaitingSignInSandbox}
             sandboxIndicator={sandboxIndicator}
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}

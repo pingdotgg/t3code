@@ -754,7 +754,12 @@ export function enrichProviderModelsFromPeers<P extends ServerProvider>(input: {
   return changed ? next : input.providers;
 }
 
-export type SandboxConnectedChatStatus = "running" | "active" | "draft" | "settled";
+export type SandboxConnectedChatStatus =
+  | "running"
+  | "waiting_auth"
+  | "active"
+  | "draft"
+  | "settled";
 
 export interface SandboxConnectedChat {
   readonly kind: "thread" | "draft";
@@ -804,13 +809,25 @@ export interface SandboxConnectedChatDispatchLike {
   readonly sandboxName: string | null;
   readonly stageLabel: string;
   readonly queuedPromptPreview: string | null;
+  readonly authRequest?:
+    | {
+        readonly providerName?: string | null | undefined;
+      }
+    | null
+    | undefined;
+}
+
+export interface SandboxConnectedChatPendingSignInLike {
+  readonly providerName?: string | null | undefined;
+  readonly queuedPrompt: boolean;
 }
 
 const CONNECTED_CHAT_STATUS_ORDER: Record<SandboxConnectedChatStatus, number> = {
   running: 0,
-  active: 1,
-  draft: 2,
-  settled: 3,
+  waiting_auth: 1,
+  active: 2,
+  draft: 3,
+  settled: 4,
 };
 
 function isConnectedChatThreadRunning(
@@ -852,6 +869,7 @@ export function collectConnectedChatsForSandbox(input: {
   readonly threads: ReadonlyArray<SandboxConnectedChatThreadLike>;
   readonly drafts?: ReadonlyArray<SandboxConnectedChatDraftLike>;
   readonly activeDispatches?: ReadonlyMap<string, SandboxConnectedChatDispatchLike>;
+  readonly pendingSignIns?: ReadonlyMap<string, SandboxConnectedChatPendingSignInLike>;
 }): ReadonlyArray<SandboxConnectedChat> {
   const matchedEnvIds = new Set(
     findMatchingSandboxEnvironmentIds({
@@ -870,14 +888,21 @@ export function collectConnectedChatsForSandbox(input: {
     if (thread.lineage?.relationshipToParent === "subagent") continue;
     if (!matchedEnvIds.has(thread.environmentId)) continue;
 
+    const threadKey = `${thread.environmentId}:${thread.id}`;
+    const dispatch = input.activeDispatches?.get(threadKey);
+    const pendingSignIn = input.pendingSignIns?.get(threadKey);
+    const isWaitingAuth =
+      dispatch?.phase === "waiting_auth" || pendingSignIn?.queuedPrompt === true;
     const status: SandboxConnectedChatStatus = isConnectedChatThreadRunning(thread)
       ? "running"
-      : thread.settledOverride === "settled"
-        ? "settled"
-        : "active";
+      : isWaitingAuth
+        ? "waiting_auth"
+        : thread.settledOverride === "settled"
+          ? "settled"
+          : "active";
     chats.push({
       kind: "thread",
-      key: `${thread.environmentId}:${thread.id}`,
+      key: threadKey,
       title: thread.title,
       status,
       environmentId: thread.environmentId,
@@ -890,7 +915,10 @@ export function collectConnectedChatsForSandbox(input: {
   for (const draft of input.drafts ?? []) {
     if (draft.promotedTo != null) continue;
     const dispatch = input.activeDispatches?.get(draft.draftId);
+    const pendingSignIn = input.pendingSignIns?.get(draft.draftId);
     const hasActiveDispatch = dispatch !== undefined && dispatch.phase !== "idle";
+    const isWaitingAuth =
+      dispatch?.phase === "waiting_auth" || pendingSignIn?.queuedPrompt === true;
     const matchesEnv = matchedEnvIds.has(draft.environmentId);
     const matchesTarget =
       draft.sandboxTarget?.mode === "existing" &&
@@ -899,13 +927,13 @@ export function collectConnectedChatsForSandbox(input: {
       hasActiveDispatch && formatSandboxDisplayLabel(dispatch.sandboxName) === input.sandbox.name;
 
     if (!matchesEnv && !matchesTarget && !matchesDispatch) continue;
-    if (!draft.hasUserContent && !hasActiveDispatch && !matchesTarget) continue;
+    if (!draft.hasUserContent && !hasActiveDispatch && !isWaitingAuth && !matchesTarget) continue;
 
     chats.push({
       kind: "draft",
       key: `draft:${draft.draftId}`,
       title: summarizeDraftChatTitle(draft, hasActiveDispatch ? dispatch : undefined),
-      status: "draft",
+      status: isWaitingAuth ? "waiting_auth" : "draft",
       environmentId: draft.environmentId,
       draftId: draft.draftId,
       branch: draft.branch,

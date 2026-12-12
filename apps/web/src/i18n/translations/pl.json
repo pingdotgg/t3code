@@ -25657,5 +25657,7 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "6811326418bac110": ["Oczekiwanie na logowanie do ", ["provider"], " w ", ["sandbox"]],
+  "5759f168a260f355": ["Oczekiwanie na logowanie w ", ["sandbox"]]
 }

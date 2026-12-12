@@ -234,3 +234,17 @@ export function useSandboxDispatchState(ownerKey: string): SandboxDispatchState 
 export function useActiveSandboxDispatches(): ReadonlyMap<string, SandboxDispatchState> {
   return useAtomValue(sandboxDispatchStatesAtom);
 }
+
+export function abortSandboxDispatch(ownerKey: string): void {
+  const entry = dispatchEntriesByOwnerKey.get(ownerKey);
+  if (entry) {
+    const controller = entry.controller;
+    entry.controller = null;
+    entry.inFlight = false;
+    entry.launchInFlight = false;
+    entry.queuedPayload = null;
+    entry.queuedWakePayload = null;
+    controller?.abort();
+  }
+  updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
+}

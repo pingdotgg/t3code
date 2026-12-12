@@ -24101,5 +24101,7 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "6811326418bac110": ["Warte auf ", ["provider"], "-Anmeldung in ", ["sandbox"]],
+  "5759f168a260f355": ["Warte auf Anmeldung in ", ["sandbox"]]
 }

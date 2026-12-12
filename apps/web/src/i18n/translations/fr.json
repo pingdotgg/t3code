@@ -24135,5 +24135,7 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "6811326418bac110": ["En attente de la connexion à ", ["provider"], " dans ", ["sandbox"]],
+  "5759f168a260f355": ["En attente de la connexion dans ", ["sandbox"]]
 }
