@@ -1076,6 +1076,7 @@ function IssueTrackerProjectsSection(props: {
         key={project.id}
         icon="folder"
         title={project.title}
+        subtitle={project.workspaceRoot}
         detail={
           value.length === 0
             ? m(msg("Not bound"))
