@@ -19148,7 +19148,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           stored.event.payload.status === "running",
       ),
       Stream.runForEach(
-        Effect.fn("Orchestrator.deliverDeferredSteers")(
+        Effect.fn("Orchestrator.deliverDeferredSteers", { attributes: routineSpan })(
           function* (stored) {
             if (stored.event.type !== "provider-turn.updated") return;
             const threadId = stored.event.threadId;
