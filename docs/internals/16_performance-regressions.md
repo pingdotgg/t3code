@@ -10,6 +10,7 @@ One benchmark per surface, a CI gate on wire size, and a startup profiler:
 | Wire transfer (RX+TX)  | `vp run report:wire`              | [`scripts/metrics/wire`](../../scripts/metrics/wire)                         |
 | Thread payload budgets | CI (`thread-transfer-report.yml`) | [`apps/server/integration`](../../apps/server/integration) `TransferBudget*` |
 | Cold start             | `vp run profile:startup`          | [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs)           |
+| Delegation at scale    | `vp run report:orchestration`     | [`scripts/metrics/orchestration`](../../scripts/metrics/orchestration)       |
 
 Each benchmark takes `run`, `ab <checkoutA> <checkoutB>` and `compare`, and `--help` says what
 each case measures. Isolated runs on a loaded machine say nothing: compare refs with `ab` on one
@@ -76,6 +77,16 @@ Anthropic API and the real `claude` CLI:
   and full runs. `--help` says which scenario to trust for what.
 - Test macOS, Windows, and Linux with `--no-agent-scope`: Linux systemd agent scopes mask
   per-process polling paths that other platforms run.
+
+## Delegation at scale
+
+`report:orchestration` has one parent thread delegate 10 to 1000 child tasks over the real MCP
+endpoint, then stops some and all of them. Its agents are scripted, so no model is called:
+
+- Each child is its own agent process, so the child agent is a bash script of a few MB; a node
+  agent costs about 50 MB, which puts 1000 children out of reach of one machine.
+- `task_status` on a finished task marks its result delivered, which drops that task's completion
+  wake. The harness reads only open tasks until the wakes it counts have run.
 
 ## Client switch metrics
 

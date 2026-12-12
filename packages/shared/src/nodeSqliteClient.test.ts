@@ -380,6 +380,23 @@ it.effect("lets the writer commit while a read-only transaction is open", () =>
   ),
 );
 
+it.effect("ends each read-only transaction before the reader's next one begins", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const readTwice = sql
+        .withTransaction(Effect.all([countEntries(sql), countEntries(sql)]))
+        .pipe(SqliteClient.readOnly);
+      assert.deepEqual(yield* readTwice, [1, 1]);
+      // An empty one never reaches the worker, and must not leave a BEGIN for the next read.
+      yield* sql.withTransaction(Effect.void).pipe(SqliteClient.readOnly);
+      yield* sql`INSERT INTO entries VALUES ('second')`;
+      // A snapshot the last COMMIT failed to end would still count one entry.
+      assert.deepEqual(yield* readTwice, [2, 2]);
+      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 2);
+    }),
+  ),
+);
+
 it.effect("serves another read while a read-only transaction is open", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {

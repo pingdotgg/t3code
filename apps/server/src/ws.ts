@@ -215,6 +215,7 @@ import {
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   omitProjectionCheckpointFilesForWire,
+  omitRunDelegatedCompletionForWire,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
   threadStreamEventItem,
@@ -1420,7 +1421,8 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     // Replay, snapshot, and live tail share one encoder and deduper: each must see every delivered record.
     // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
     const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
-      const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+      const withoutCohorts = Stream.map(stream, omitRunDelegatedCompletionForWire);
+      const withDeltas = textDeltas ? withLiveTextDeltas(withoutCohorts) : withoutCohorts;
       const compacted = compactItemBodies
         ? Stream.map(withDeltas, compactThreadStreamItemForWire)
         : withDeltas;
@@ -2689,24 +2691,27 @@ export const layerWsRpc = (
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
-          Effect.annotateCurrentSpan({
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) => {
+          const threadId =
+            command.type === "thread.fork" || command.type === "thread.merge_back"
+              ? command.targetThreadId
+              : command.type === "delegated_task.request" ||
+                  command.type === "delegated_task.wake-policy" ||
+                  command.type === "delegated_task.completion-delivery.acknowledge" ||
+                  command.type === "delegated_task.completion-delivery.dispose" ||
+                  command.type === "thread.created.record"
+                ? command.parentThreadId
+                : command.threadId;
+          return Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,
             "orchestration_v2.command_type": command.type,
-            "orchestration_v2.thread_id":
-              command.type === "thread.fork" || command.type === "thread.merge_back"
-                ? command.targetThreadId
-                : command.type === "delegated_task.request" ||
-                    command.type === "delegated_task.wake-policy" ||
-                    command.type === "delegated_task.completion-delivery.acknowledge" ||
-                    command.type === "delegated_task.completion-delivery.dispose" ||
-                    command.type === "thread.created.record"
-                  ? command.parentThreadId
-                  : command.threadId,
+            "orchestration_v2.thread_id": threadId,
             ...(command.type === "thread.fork" || command.type === "thread.merge_back"
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
+            // A person is waiting on this thread: its work goes ahead of other threads' backlog.
+            Effect.andThen(orchestrationEngine.prioritizeThread(threadId)),
             Effect.andThen(
               startup
                 .enqueueCommand(
@@ -2744,7 +2749,8 @@ export const layerWsRpc = (
                   }),
                 ),
             ),
-          ),
+          );
+        },
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread(input),

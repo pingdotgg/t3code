@@ -345,6 +345,30 @@ export function compactThreadStreamItemForWire(
   }
 }
 
+const runItemsWithoutDelegatedCompletion = new WeakMap<
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2ThreadStreamItem
+>();
+
+/**
+ * A delegating run's `delegatedCompletion` is rewritten on every child result and lists every task
+ * delivered so far, so each update grows with the fan-out. No client reads it.
+ */
+export function omitRunDelegatedCompletionForWire(
+  item: OrchestrationV2ThreadStreamItem,
+): OrchestrationV2ThreadStreamItem {
+  if (item.kind !== "event") return item;
+  const { event } = item;
+  if (event.type !== "run.created" && event.type !== "run.updated") return item;
+  if (event.payload.delegatedCompletion === undefined) return item;
+  const cached = runItemsWithoutDelegatedCompletion.get(item);
+  if (cached !== undefined) return cached;
+  const { delegatedCompletion: _delegatedCompletion, ...payload } = event.payload;
+  const next = { ...item, event: { ...event, payload } };
+  runItemsWithoutDelegatedCompletion.set(item, next);
+  return next;
+}
+
 function truncateDetail(
   value: string | undefined,
   maxBytes = MAX_DETAIL_STRING_BYTES,

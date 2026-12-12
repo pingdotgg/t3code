@@ -131,6 +131,14 @@ const PULL_REQUEST_SEARCH = tool(
   "pull-request",
 );
 
+// `task_cancel` with `list`, and with `taskIds` or `all`.
+const TASK_LIST = tool(["List", "Listing", "Listed", "delegated tasks"], "task-status");
+
+const TASK_CANCEL_MANY = tool(
+  ["Cancel", "Canceling", "Requested cancellation of", "delegated tasks"],
+  "task-cancel",
+);
+
 const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
@@ -561,6 +569,9 @@ export function resolveT3McpToolDefinition(
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
   if (name === "t3_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  if (name === "task_cancel" && fields?.list === true) return TASK_LIST;
+  if (name === "task_cancel" && (fields?.taskIds !== undefined || fields?.all !== undefined))
+    return TASK_CANCEL_MANY;
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(T3_MCP_TOOLS, actionTool)

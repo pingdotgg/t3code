@@ -374,7 +374,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
     | undefined;
   let nextRequestId = 0;
-  // Materialize nested savepoints with the next statement; empty jobs need no worker round trip.
+  // Materialize nested savepoints, and a reader's BEGIN, with the next statement; empty jobs need
+  // no worker round trip.
   const pendingSavepoints: string[] = [];
   // A replacement writer would lose the pragmas callers set on it, such as foreign_keys.
   let writerStopped: string | undefined;
@@ -445,7 +446,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     worker.on("error", (cause) => stop(`${label} failed: ${cause.message}`));
     worker.on("exit", (code) => stop(`${label} exited with code ${code}`));
 
-    const request = (input: WorkerRequest) =>
+    // `detached` resumes once the request is posted: the worker runs a connection's requests in
+    // order, so whoever takes the connection next is queued behind it anyway.
+    const request = (input: WorkerRequest, detached = false) =>
       Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
         // A COMMIT that never reached a writer must fail; only its ROLLBACK is moot.
         const endsTransaction = readOnly
@@ -464,12 +467,14 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             endsTransaction,
             received,
             rows: [],
-            resume: (reply) =>
-              resume(
-                "rows" in reply
-                  ? Effect.succeed(reply.rows)
-                  : Effect.fail(failedWith(reply.error, reply.error.operation)),
-              ),
+            resume: detached
+              ? () => {}
+              : (reply) =>
+                  resume(
+                    "rows" in reply
+                      ? Effect.succeed(reply.rows)
+                      : Effect.fail(failedWith(reply.error, reply.error.operation)),
+                  ),
           });
           if (pending.size === 1) worker.ref();
           const cached = input.cached && !hasLargeBinding(input.params);
@@ -491,6 +496,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
+          if (detached) resume(Effect.succeed([]));
         });
         // A posted write runs to the end, as it did on the event loop; the caller and its lock
         // must not move on while the worker is still applying it. Reads stay cancellable.
@@ -527,14 +533,21 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
               return Effect.succeed([]);
             }
           }
-          if (statement === "COMMIT" || statement === "ROLLBACK") pendingSavepoints.length = 0;
-          return request({
-            sql: statement,
-            params: params ?? [],
-            cached: false,
-            values: false,
-            raw: false,
-          });
+          if (readOnly && statement === "BEGIN") {
+            pendingSavepoints.push(statement);
+            return Effect.succeed([]);
+          }
+          if (statement === "COMMIT" || statement === "ROLLBACK") {
+            // A read transaction that ran no statement never began.
+            const begun = !(readOnly && pendingSavepoints.includes("BEGIN"));
+            pendingSavepoints.length = 0;
+            if (!begun) return Effect.succeed([]);
+          }
+          return request(
+            { sql: statement, params: params ?? [], cached: false, values: false, raw: false },
+            // Ending a read snapshot changes nothing, and stopping its worker ends it too.
+            readOnly && statement === "COMMIT",
+          );
         });
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },

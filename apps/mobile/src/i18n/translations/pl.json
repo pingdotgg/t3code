@@ -9536,6 +9536,34 @@
       }
     ]
   ],
+  "0a9147dafdb6ee71": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono listę zadań oddelegowanych",
+        "declined": "Odrzucono wyświetlanie listy zadań oddelegowanych",
+        "failed": "Nie udało się wyświetlić listy zadań oddelegowanych",
+        "inProgress": "Wyświetlanie listy zadań oddelegowanych",
+        "other": "Wyświetlanie listy zadań oddelegowanych",
+        "stopped": "Zatrzymano wyświetlanie listy zadań oddelegowanych"
+      }
+    ]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zażądano anulowania zadań oddelegowanych",
+        "declined": "Odrzucono żądanie anulowania zadań oddelegowanych",
+        "failed": "Nie udało się anulować zadań oddelegowanych",
+        "inProgress": "Anulowanie zadań oddelegowanych",
+        "other": "Anulowanie zadań oddelegowanych",
+        "stopped": "Zatrzymano anulowanie zadań oddelegowanych"
+      }
+    ]
+  ],
   "f4488cf0f532e8d7": [
     [
       "status",
@@ -10912,6 +10940,8 @@
   "11cedd35683a1ec6": "Deleguj zadanie potomne",
   "0c5899baa4bdea45": "Pobierz status delegowanego zadania",
   "0d9ec0d04adbe50c": "Anuluj delegowane zadanie",
+  "753d3f38ab7130b4": "Wyświetl listę zadań oddelegowanych",
+  "9294f2a7b3d25ff9": "Anuluj zadania oddelegowane",
   "60c9501df6c4b923": "Zaplanuj zadanie",
   "d68199399de71451": "Wyświetl listę zaplanowanych zadań",
   "40c8e225eed10ca7": "Zaktualizuj zaplanowane zadanie",

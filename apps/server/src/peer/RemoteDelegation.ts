@@ -113,9 +113,8 @@ export class RemoteDelegation extends Context.Service<
       sent: OrchestratorMcpThreadSendResult,
     ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
     /**
-     * Stops the task's thread there, then completes it here as cancelled. A
-     * task that already has its result keeps it; its thread there is still
-     * stopped, as cancelling a local task stops follow-up work on its child.
+     * Bulk calls interrupt only the selected run, with a deadline on the peer call.
+     * A single-task cancel also stops later work on the same thread.
      */
     readonly cancel: (
       scope: ThreadScope,
@@ -123,6 +122,7 @@ export class RemoteDelegation extends Context.Service<
       input: {
         readonly reason?: string | undefined;
         readonly clientRequestId?: string | undefined;
+        readonly selection?: "batch";
       },
     ) => Effect.Effect<OrchestratorMcpTaskCancelResult, OrchestratorMcpFailure>;
     /**
@@ -629,6 +629,20 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.asVoid);
 
+  const stopRunThere = (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    runId: RunId,
+    key: string,
+    reason?: string,
+  ) =>
+    forwarding.interruptThread(scope, remote.environmentId, {
+      threadId: remote.threadId,
+      runId,
+      ...(reason === undefined ? {} : { reason }),
+      clientRequestId: `${key}:${remote.threadId}`,
+    });
+
   /**
    * Stops the task there. A follow-up whose run there is still queued shares the thread with
    * other runs, so only that run is cancelled, as is one too old to be listed that is not the
@@ -658,14 +672,7 @@ const make = Effect.gen(function* () {
         ),
         Effect.flatMap((runScoped) =>
           runScoped
-            ? forwarding
-                .interruptThread(scope, remote.environmentId, {
-                  threadId: remote.threadId,
-                  runId,
-                  ...(reason === undefined ? {} : { reason }),
-                  clientRequestId: `${key}:${remote.threadId}`,
-                })
-                .pipe(Effect.asVoid)
+            ? stopRunThere(scope, remote, runId, key, reason).pipe(Effect.asVoid)
             : stopThere(scope, remote, key, reason),
         ),
       );
@@ -1066,6 +1073,46 @@ const make = Effect.gen(function* () {
       const key = `cancel:${encodeURIComponent(scope.requestNamespace)}:${
         input.clientRequestId ?? (yield* random.uuidV4())
       }`;
+      if (input.selection === "batch") {
+        if (task.result !== null) return { taskId: task.id, status: terminalStatus(task.status) };
+        const scoped = yield* links.resolve(remote.environmentId).pipe(
+          Effect.map(
+            (peer) =>
+              peer.capabilities.runScopedThreadWait === true &&
+              peer.capabilities.waitIncludesSelfSends === true,
+          ),
+          Effect.orElseSucceed(() => false),
+        );
+        if (remote.runId === undefined || !scoped) {
+          return yield* new OrchestratorMcpFailure({
+            code: "task_not_cancellable",
+            message: "The linked task does not support a run-specific stop.",
+          });
+        }
+        const stopped = yield* stopRunThere(there, remote, remote.runId, key, reason);
+        // The original turn can end before a restart or its delegates. Leave the follower
+        // in charge of the result, including when the stop could not be confirmed.
+        const settled = yield* forwarding.waitForThread(there, remote.environmentId, {
+          threadId: remote.threadId,
+          runId: remote.runId,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 1_000,
+        });
+        if (settled.timedOut || settled.resultRun === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "task_not_cancellable",
+            message:
+              "The linked task may still have work running. Check its status before retrying.",
+          });
+        }
+        return {
+          taskId: task.id,
+          status:
+            stopped.status === "interrupt_requested"
+              ? "cancel_requested"
+              : terminalStatus(settled.resultRun.status),
+        } satisfies OrchestratorMcpTaskCancelResult;
+      }
       if (task.result !== null) {
         // Best effort: the result stands whether or not the stop gets there.
         yield* stopThere(there, remote, key, reason).pipe(

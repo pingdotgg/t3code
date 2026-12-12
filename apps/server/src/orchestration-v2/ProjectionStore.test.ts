@@ -2419,6 +2419,11 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     subagentNames(yield* store.getThreadRecords(threadId, ["subagents"])),
     subagents.map(([name]) => name).toSorted(),
   );
+  const promptless = yield* store.getThreadRecords(threadId, ["subagents"], {
+    omitSubagentPrompts: true,
+  });
+  assert.deepEqual(subagentNames(promptless), subagents.map(([name]) => name).toSorted());
+  assert.deepEqual([...new Set(promptless.subagents.map((subagent) => subagent.prompt))], [""]);
   // A command about one settled task keeps it, and reads only its node and turn item.
   const deliveredId = NodeId.make("node:settled-subagents:delivered");
   const forTask = yield* store.getThreadRecords(threadId, ["subagents", "nodes", "turnItems"], {

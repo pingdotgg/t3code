@@ -2450,6 +2450,94 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
   );
 
+  it.effect("claims a prioritized thread's effects ahead of older backlog, in thread order", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "priority-worker";
+      const commandId = CommandId.make("command:foundation-priority");
+      const parent = ThreadId.make("thread:foundation-priority:parent");
+      const effect = (id: string, threadId: ThreadId) => ({
+        id: `effect:foundation-priority:${id}`,
+        commandId,
+        threadId,
+        request: { type: "terminal.cleanup" as const },
+      });
+      const claim = Effect.map(outbox.claimNext({ workerId }), (claimed) =>
+        Option.getOrUndefined(claimed)?.id.replace("effect:foundation-priority:", ""),
+      );
+      yield* outbox.enqueue([
+        effect("child-1", ThreadId.make("thread:foundation-priority:child-1")),
+        effect("child-2", ThreadId.make("thread:foundation-priority:child-2")),
+      ]);
+      yield* TestClock.adjust("1 second");
+      yield* outbox.enqueue([effect("parent-1", parent), effect("parent-2", parent)]);
+      yield* outbox.prioritizeThread(parent);
+
+      assert.equal(yield* claim, "parent-1");
+      // The thread's next effect still waits for the one running; the backlog fills the slot.
+      assert.equal(yield* claim, "child-1");
+      // A restart blocked by its own running effect must not suspend priority elsewhere.
+      yield* outbox.enqueue([
+        {
+          ...effect("restart", ThreadId.make("thread:foundation-priority:child-1")),
+          request: { type: "provider-runtime.continue", sourceRunId: RunId.make("run:priority") },
+        },
+      ]);
+      yield* outbox.succeed({ effectId: "effect:foundation-priority:parent-1", workerId });
+      assert.equal(yield* claim, "parent-2");
+      yield* outbox.succeed({ effectId: "effect:foundation-priority:parent-2", workerId });
+
+      // Priority lapses when nobody acts on the thread again.
+      yield* TestClock.adjust("2 minutes");
+      yield* outbox.enqueue([effect("parent-3", parent)]);
+      assert.equal(yield* claim, "child-2");
+      assert.equal(yield* claim, "parent-3");
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
+  );
+
+  it.effect("claims the oldest effect after eight prioritized claims in a row", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "priority-streak-worker";
+      const commandId = CommandId.make("command:foundation-priority-streak");
+      const thread = (name: string) => ThreadId.make(`thread:foundation-priority-streak:${name}`);
+      const effect = (name: string) => ({
+        id: `effect:foundation-priority-streak:${name}`,
+        commandId,
+        threadId: thread(name),
+        request: { type: "terminal.cleanup" as const },
+      });
+      const hot = Array.from({ length: 10 }, (_, index) => `hot-${index}`);
+      yield* outbox.enqueue([effect("backlog")]);
+      yield* TestClock.adjust("1 second");
+      yield* outbox.enqueue(hot.map(effect));
+      yield* Effect.forEach(hot, (name) => outbox.prioritizeThread(thread(name)));
+
+      // Workers queued behind a busy writer must not all take the last prioritized slot.
+      const sql = yield* SqlClient.SqlClient;
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writer = yield* sql
+        .withTransaction(
+          Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(held);
+      const claims = yield* Effect.forEach(
+        hot.slice(0, 9),
+        () =>
+          Effect.map(outbox.claimNext({ workerId }), (next) =>
+            Option.getOrUndefined(next)?.id.replace("effect:foundation-priority-streak:", ""),
+          ),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(writer);
+      assert.sameMembers(yield* Fiber.join(claims), [...hot.slice(0, 8), "backlog"]);
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("runs distinct threads concurrently while serializing effects within a thread", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;

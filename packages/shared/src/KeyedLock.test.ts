@@ -139,4 +139,128 @@ describe("KeyedLock", () => {
       assert.isTrue(yield* Ref.get(finalized));
     }),
   );
+
+  describe("makePriority", () => {
+    const holdKey = (lock: KeyedLock.PriorityKeyedLock<string>) =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const holder = yield* lock
+          .withLock(
+            "key",
+            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        return { holder, release: Deferred.succeed(release, undefined) };
+      });
+
+    it.effect("lets a foreground waiter pass queued background work, never the holder", () =>
+      Effect.gen(function* () {
+        const lock = yield* KeyedLock.makePriority<string>();
+        const events = yield* Ref.make<ReadonlyArray<string>>([]);
+        const record = (event: string) => Ref.update(events, (current) => [...current, event]);
+        const { holder, release } = yield* holdKey(lock);
+
+        const syncs = yield* Effect.forEach(["sync:1", "sync:2", "sync:3"], (event) =>
+          lock.withBackgroundLock("key", record(event)).pipe(Effect.forkChild),
+        );
+        yield* Effect.yieldNow;
+        assert.isUndefined(yield* lock.tryWithLock("key", record("busy").pipe(Effect.as(true))));
+        assert.isTrue(yield* lock.tryWithLock("sibling", Effect.succeed(true)));
+        const user = yield* lock.withLock("key", record("user")).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(yield* Ref.get(events), []);
+
+        yield* release;
+        yield* Fiber.joinAll([holder, user, ...syncs]);
+        assert.deepStrictEqual(yield* Ref.get(events), ["user", "sync:1", "sync:2", "sync:3"]);
+        assert.deepStrictEqual(yield* lock.activeKeys, []);
+      }),
+    );
+
+    it.effect("keeps background work in the order it queued", () =>
+      Effect.gen(function* () {
+        const lock = yield* KeyedLock.makePriority<string>();
+        const events = yield* Ref.make<ReadonlyArray<string>>([]);
+        const record = (event: string) => Ref.update(events, (current) => [...current, event]);
+        const { holder, release } = yield* holdKey(lock);
+
+        const first = yield* lock
+          .withBackgroundLock("key", record("child:1"))
+          .pipe(Effect.forkChild);
+        const user = yield* lock.withLock("key", record("user")).pipe(Effect.forkChild);
+        const second = yield* lock
+          .withBackgroundLock("key", record("child:2"))
+          .pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+
+        yield* release;
+        yield* Fiber.joinAll([holder, first, user, second]);
+        assert.deepStrictEqual(yield* Ref.get(events), ["user", "child:1", "child:2"]);
+      }),
+    );
+
+    it.effect("drains background work while foreground work keeps arriving", () =>
+      Effect.gen(function* () {
+        const lock = yield* KeyedLock.makePriority<string>();
+        const events = yield* Ref.make<ReadonlyArray<string>>([]);
+        const record = (event: string) => Ref.update(events, (current) => [...current, event]);
+        const { holder, release } = yield* holdKey(lock);
+        const lastUser = yield* Deferred.make<void>();
+
+        const syncs = yield* Effect.forEach(["sync:1", "sync:2"], (event) =>
+          lock.withBackgroundLock("key", record(event)).pipe(Effect.forkChild),
+        );
+        // Each user command queues another before it releases, so foreground never runs dry.
+        const user = (index: number): Effect.Effect<void> =>
+          lock.withLock(
+            "key",
+            record(`user:${index}`).pipe(
+              Effect.andThen(
+                index < 20
+                  ? user(index + 1).pipe(Effect.forkDetach, Effect.asVoid)
+                  : Deferred.succeed(lastUser, undefined),
+              ),
+              Effect.andThen(Effect.yieldNow),
+            ),
+          );
+        yield* user(1).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+
+        yield* release;
+        yield* Fiber.joinAll([holder, ...syncs]);
+        yield* Deferred.await(lastUser);
+        // Background gets a turn after every eight foreground ones.
+        const users = (from: number, to: number) =>
+          Array.from({ length: to - from + 1 }, (_, offset) => `user:${from + offset}`);
+        assert.deepStrictEqual(yield* Ref.get(events), [
+          ...users(1, 8),
+          "sync:1",
+          ...users(9, 16),
+          "sync:2",
+          ...users(17, 20),
+        ]);
+      }),
+    );
+
+    it.effect("hands the lock on when a waiter is interrupted", () =>
+      Effect.gen(function* () {
+        const lock = yield* KeyedLock.makePriority<string>();
+        const events = yield* Ref.make<ReadonlyArray<string>>([]);
+        const record = (event: string) => Ref.update(events, (current) => [...current, event]);
+        const { holder, release } = yield* holdKey(lock);
+
+        const abandoned = yield* lock.withLock("key", record("abandoned")).pipe(Effect.forkChild);
+        const sync = yield* lock.withBackgroundLock("key", record("sync")).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(abandoned);
+
+        yield* release;
+        yield* Fiber.joinAll([holder, sync]);
+        assert.deepStrictEqual(yield* Ref.get(events), ["sync"]);
+        assert.deepStrictEqual(yield* lock.activeKeys, []);
+      }),
+    );
+  });
 });

@@ -4407,6 +4407,34 @@
       }
     ]
   ],
+  "0a9147dafdb6ee71": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tâches déléguées listées",
+        "declined": "Refus de lister les tâches déléguées",
+        "failed": "Impossible de lister les tâches déléguées",
+        "inProgress": "Liste des tâches déléguées",
+        "other": "Liste des tâches déléguées",
+        "stopped": "Arrêt de la liste des tâches déléguées"
+      }
+    ]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Annulation de tâches déléguées demandée",
+        "declined": "Refus d’annuler des tâches déléguées",
+        "failed": "Impossible d’annuler des tâches déléguées",
+        "inProgress": "Annulation de tâches déléguées",
+        "other": "Annulation de tâches déléguées",
+        "stopped": "Arrêt de l’annulation de tâches déléguées"
+      }
+    ]
+  ],
   "f4488cf0f532e8d7": [
     [
       "status",
@@ -5802,6 +5830,8 @@
   "11cedd35683a1ec6": "Déléguer une tâche enfant",
   "0c5899baa4bdea45": "Récupérer le statut d’une tâche déléguée",
   "0d9ec0d04adbe50c": "Annuler une tâche déléguée",
+  "753d3f38ab7130b4": "Lister les tâches déléguées",
+  "9294f2a7b3d25ff9": "Annuler des tâches déléguées",
   "60c9501df6c4b923": "Planifier une tâche",
   "d68199399de71451": "Lister les tâches planifiées",
   "40c8e225eed10ca7": "Mettre à jour une tâche planifiée",

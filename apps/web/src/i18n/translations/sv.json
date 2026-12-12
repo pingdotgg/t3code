@@ -4349,6 +4349,34 @@
       }
     ]
   ],
+  "0a9147dafdb6ee71": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade delegerade uppgifter",
+        "declined": "Avböjde att lista delegerade uppgifter",
+        "failed": "Kunde inte lista delegerade uppgifter",
+        "inProgress": "Listar delegerade uppgifter",
+        "other": "Listar delegerade uppgifter",
+        "stopped": "Slutade lista delegerade uppgifter"
+      }
+    ]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Begärde avbrytande av delegerade uppgifter",
+        "declined": "Avböjde att avbryta delegerade uppgifter",
+        "failed": "Kunde inte avbryta delegerade uppgifter",
+        "inProgress": "Avbryter delegerade uppgifter",
+        "other": "Avbryter delegerade uppgifter",
+        "stopped": "Slutade avbryta delegerade uppgifter"
+      }
+    ]
+  ],
   "f4488cf0f532e8d7": [
     [
       "status",
@@ -5744,6 +5772,8 @@
   "11cedd35683a1ec6": "Delegera en underuppgift",
   "0c5899baa4bdea45": "Hämta status för delegerad uppgift",
   "0d9ec0d04adbe50c": "Avbryt en delegerad uppgift",
+  "753d3f38ab7130b4": "Lista delegerade uppgifter",
+  "9294f2a7b3d25ff9": "Avbryt delegerade uppgifter",
   "60c9501df6c4b923": "Schemalägg en uppgift",
   "d68199399de71451": "Lista schemalagda uppgifter",
   "40c8e225eed10ca7": "Uppdatera en schemalagd uppgift",
