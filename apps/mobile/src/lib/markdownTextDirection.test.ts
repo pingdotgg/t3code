@@ -27,4 +27,9 @@ describe("markdownWithTextDirection", () => {
       `\`\`\`\nconst a = 'مرحبا';\n\`\`\`\n\n- [ ] ${RLM}npm تشغيل الأوامر من المجلد الرئيسي`,
     );
   });
+
+  it("leaves formulas out of the count when math renders", () => {
+    const markdown = "السرعة تساوي $\\text{distance over time}$";
+    expect(markdownWithTextDirection(markdown, true)).toBe(markdown);
+  });
 });

@@ -33,11 +33,12 @@ const BLOCK_TAGS = new Set([
   "ul",
 ]);
 
-function proseText(node: HastNode): string {
+const isMath = (node: HastNode) => node.properties?.dataMarkdownMath !== undefined;
+
+function proseText(node: HastNode, skipMath: boolean): string {
   if (node.type === "text") return node.value ?? "";
-  // A formula's SVG text is math, not words, like inline code.
-  if (node.tagName === "code" || node.properties?.dataMarkdownMath !== undefined) return " ";
-  const text = (node.children ?? []).map(proseText).join("");
+  if (node.tagName === "code" || (skipMath && isMath(node))) return " ";
+  const text = (node.children ?? []).map((child) => proseText(child, skipMath)).join("");
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
@@ -69,15 +70,19 @@ function blockTextDirections(tree: HastNode) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
-    const script = scriptOf(block);
-    // A block that is only a formula keeps the direction of the formula's own text.
-    const dir = script === "rtl" ? (textDirection(proseText(block)) ?? script) : script;
+    // A formula's words vote only when the block has no other words.
+    const dir = directionOf(block, true) ?? directionOf(block, false);
     if (dir) block.properties = { ...block.properties, dir };
   }
 }
 
+function directionOf(block: HastNode, skipMath: boolean) {
+  const script = scriptOf(block, skipMath);
+  return script === "rtl" ? textDirection(proseText(block, skipMath)) : script;
+}
+
 /** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */
-function scriptOf(node: HastNode): "rtl" | "ltr" | undefined {
+function scriptOf(node: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
   let found: "ltr" | undefined;
   const visit = (current: HastNode): boolean => {
     if (current.type === "text") {
@@ -86,7 +91,7 @@ function scriptOf(node: HastNode): "rtl" | "ltr" | undefined {
       if (!found && LETTER.test(value)) found = "ltr";
       return false;
     }
-    if (current.tagName === "code") return false;
+    if (current.tagName === "code" || (skipMath && isMath(current))) return false;
     return (current.children ?? []).some(visit);
   };
   return visit(node) ? "rtl" : found;

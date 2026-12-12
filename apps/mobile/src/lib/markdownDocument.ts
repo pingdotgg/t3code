@@ -13,6 +13,7 @@ import {
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -716,11 +717,12 @@ export function markdownWithFileEmbeds(
 
 const DIRECTION_MARK = { ltr: "‎", rtl: "‏" } as const;
 
-function proseText(node: MarkdownNode): string {
+function proseText(node: MarkdownNode, skipMath: boolean): string {
   if (node.type === "text") return node.value;
   if (node.type === "inlineCode" || node.type === "code") return " ";
+  if (node.type === "inlineMath" || node.type === "math") return skipMath ? " " : node.value;
   if (!("children" in node)) return "";
-  const text = node.children.map(proseText).join("");
+  const text = node.children.map((child) => proseText(child, skipMath)).join("");
   return node.type === "paragraph" || node.type === "heading" || node.type === "tableCell"
     ? ` ${text} `
     : text;
@@ -752,7 +754,7 @@ function firstLeafOffset(node: MarkdownNode): number | undefined {
  * `rehypeTextDirection`, each top-level block follows the majority of its words, and a
  * paragraph whose first letter disagrees gets a direction mark that the renderer reads first.
  */
-export function markdownWithTextDirection(markdown: string): string {
+export function markdownWithTextDirection(markdown: string, math = false): string {
   // The parser decodes numeric character references, which can spell right-to-left letters.
   if (
     !hasRightToLeftLetter(markdown) &&
@@ -761,9 +763,12 @@ export function markdownWithTextDirection(markdown: string): string {
     return markdown;
   }
   const edits: MarkdownEdit[] = [];
-  for (const block of parse(markdown).children) {
+  const root = math ? parseMarkdownWithMath(markdown) : parse(markdown);
+  for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
-    const direction = textDirection(proseText(block));
+    // A formula's words vote only when the block has no other words.
+    const direction =
+      textDirection(proseText(block, true)) ?? textDirection(proseText(block, false));
     if (!direction) continue;
     const mark = (node: MarkdownNode) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {

@@ -510,5 +510,6 @@ describe("wordsHast text direction", () => {
     expect(wordsHtml("السرعة تساوي $\\text{distance over time}$", math)).toMatch(/^<p dir="rtl">/);
     expect(wordsHtml("Speed is $\\text{المسافة على الزمن}$", math)).toMatch(/^<p dir="ltr">/);
     expect(wordsHtml("$\\text{المسافة على الزمن}$", math)).toMatch(/^<p dir="rtl">/);
+    expect(wordsHtml("10 - 3 = 7؟", math)).toMatch(/^<p>/);
   });
 });
