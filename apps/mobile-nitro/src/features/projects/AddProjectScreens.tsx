@@ -65,6 +65,7 @@ import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
+import { threadOutboxAtom } from "../../state/threadOutbox.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -731,7 +732,22 @@ export function AddProjectDestinationScreen() {
     dismissKeyboard();
     setError(null);
     const finishHandoff = async (projectId: ProjectId) => {
-      if (!handoff) return;
+      if (!handoff || !navigation.isFocused()) return;
+      if (
+        appAtomRegistry
+          .get(threadOutboxAtom)
+          .some(
+            (entry) =>
+              entry.environmentId === handoff.environmentId && entry.threadId === handoff.threadId,
+          )
+      ) {
+        setError(
+          mNow(
+            msg("A message is still waiting to send from this device. Send or discard it first."),
+          ),
+        );
+        return;
+      }
       const result = await runAtomCommand(
         appAtomRegistry,
         threadHandoffEnvironment.start,
@@ -748,7 +764,7 @@ export function AddProjectDestinationScreen() {
       );
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
         if (handoff.turnItemId === undefined) navigation.goBack();
       }
@@ -870,7 +886,17 @@ export function AddProjectDestinationScreen() {
             onChange={onTextChanged}
           />
           <Button
-            label={submitting ? m(msg("Starting clone…")) : m(msg("Clone project"))}
+            label={
+              clonedProject
+                ? submitting
+                  ? m(msg("Moving…"))
+                  : m(msg("Move"))
+                : submitting
+                  ? m(msg("Starting clone…"))
+                  : handoff
+                    ? m(msg("Add project and move"))
+                    : m(msg("Clone project"))
+            }
             tone="primary"
             fullWidth
             disabled={!canClone || submitting}

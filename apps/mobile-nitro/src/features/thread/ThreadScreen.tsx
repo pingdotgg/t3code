@@ -705,8 +705,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     canMoveThreads &&
     shell !== null &&
     !isProviderSubagent &&
-    shell.handoff?.state !== "departed" &&
-    shell.handoff?.state !== "departing";
+    shell.archivedAt === null &&
+    threadCanStartHandoff(shell.handoff);
 
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
@@ -748,7 +748,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
 
-  // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
@@ -813,7 +812,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             id: "thread-handoff",
             title: m(msg("Continue on another machine")),
             icon: "arrow.up.right",
-            disabled: !threadRuntimeCanArchive(shell.runtime),
             onPress: () => navigation.push("ThreadHandoff", threadRef),
           },
         ]

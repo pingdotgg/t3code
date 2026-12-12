@@ -197,15 +197,16 @@ describe("linkableMachines", () => {
       connect: new Map([[box.environmentId, discovered(box.environmentId, "Box")]]),
     });
     expect(listed?.urls).toEqual(["https://environment-box.t3.example"]);
-    // Until discovery has found it, there is no address to offer.
+    // A move can use the live session before discovery has run.
     expect(
       linkableMachines({
         environments: [here, box],
         threadEnvironmentId: here.environmentId,
         links: [],
         connect: new Map(),
+        activeRelayUrls: new Map([[box.environmentId, "https://live.t3.example"]]),
       })[0]?.urls,
-    ).toEqual([]);
+    ).toEqual(["https://live.t3.example"]);
   });
 
   it("offers machines only on T3 Connect after the saved ones, at their Connect address", () => {

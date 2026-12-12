@@ -27,8 +27,6 @@ const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
 const MAX_SUBMODULE_DEPTH = 16;
 
 const LFS_POINTER_MAX_BYTES = 1024;
-// 250 SHA-256 ids are about 16,000 characters, well under Windows' 32,767-character command line.
-const LFS_GREP_BATCH = 250;
 
 const NON_INTERACTIVE_ENV: NodeJS.ProcessEnv = {
   GCM_INTERACTIVE: "never",
@@ -120,7 +118,7 @@ export class HandoffBranchCheckedOutError extends Schema.TaggedError<HandoffBran
   }
 }
 
-/** The branch here has commits the handed-off work lacks. */
+/** A carried subagent branch here has commits the handed-off work lacks. */
 export class HandoffBranchDivergedError extends Schema.TaggedError<HandoffBranchDivergedError>()(
   "HandoffBranchDivergedError",
   { branch: Schema.String },
@@ -747,31 +745,30 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /**
-   * The blobs in `tree` that are Git LFS pointers. Pointer files are under 1024 bytes (the
-   * spec's limit, and git-lfs's own cutoff), so only blobs that small are read: grepping the
-   * whole tree costs seconds of CPU and gigabytes of memory on a repository with large binaries.
-   */
+  // Keep SHA-256 arguments under the command line limit, especially Windows' 32,767 characters.
+  const grepBatch = hostPlatform === "win32" ? 250 : 1_500;
+
   const lfsPointerBlobs = Effect.fn("HandoffGit.lfsPointerBlobs")(function* (
     repoRoot: string,
-    tree: string,
+    trees: ReadonlyArray<string>,
   ) {
-    const candidates = new Set<string>();
-    yield* streamNullRecords(
+    // Walk the trees together so Git visits shared blobs once, without following commit history.
+    // Pointer files are under 1024 bytes. Filter the roots too, or grep would read whole trees.
+    const blobs: string[] = [];
+    yield* revList(
       repoRoot,
-      ["ls-tree", "-r", "-l", "-z", "--full-tree", tree],
-      (entry) => {
-        const tab = entry.indexOf("\t");
-        if (tab === -1) return;
-        const [, type, oid, size] = entry.slice(0, tab).split(/ +/);
-        if (type === "blob" && oid !== undefined && Number(size) < LFS_POINTER_MAX_BYTES) {
-          candidates.add(oid);
-        }
-      },
+      [
+        "--objects",
+        "--no-object-names",
+        "--filter-provided-objects",
+        "--filter=object:type=blob",
+        `--filter=blob:limit=${LFS_POINTER_MAX_BYTES}`,
+        ...trees.map((tree) => `${tree}^{tree}`),
+      ],
+      (blob) => blobs.push(blob),
     );
-    const blobs = [...candidates];
     const pointers = new Set<string>();
-    for (let start = 0; start < blobs.length; start += LFS_GREP_BATCH) {
+    for (let start = 0; start < blobs.length; start += grepBatch) {
       const lfs = yield* git(
         repoRoot,
         [
@@ -786,7 +783,7 @@ const make = Effect.gen(function* () {
           "^oid sha256:[0-9a-f]{64}\r?$",
           "-e",
           "^size [0-9]+\r?$",
-          ...blobs.slice(start, start + LFS_GREP_BATCH),
+          ...blobs.slice(start, start + grepBatch),
           "--",
         ],
         { allowNonZeroExit: true },
@@ -806,7 +803,7 @@ const make = Effect.gen(function* () {
 
   /** A submodule is cloned there under its own LFS settings, which a move does not vet. */
   const requireNoLfsPointers = (repoRoot: string, tree: string) =>
-    lfsPointerBlobs(repoRoot, tree).pipe(
+    lfsPointerBlobs(repoRoot, [tree]).pipe(
       Effect.flatMap((pointers) =>
         pointers.size === 0
           ? Effect.void
@@ -842,10 +839,7 @@ const make = Effect.gen(function* () {
     trees: ReadonlyArray<string>,
     checkout?: { readonly index: string; readonly working: string },
   ) {
-    const pointers = new Set<string>();
-    for (const tree of new Set(trees)) {
-      for (const oid of yield* lfsPointerBlobs(topLevel, tree)) pointers.add(oid);
-    }
+    const pointers = yield* lfsPointerBlobs(topLevel, trees);
     if (pointers.size === 0) return false;
 
     // Pull hydrates the index. An unstaged rename would recreate the old path and leave
@@ -2151,9 +2145,8 @@ const make = Effect.gen(function* () {
       const branch = yield* repoLocks.withLock(
         resolvedCommonDir,
         Effect.gen(function* () {
-          // A returning subagent branch follows the same fast-forward and rollback rules
-          // as the thread's own branch. The thread's branch stays with a checkout that already
-          // has it, whatever its commit there, and the moved work arrives detached.
+          // A thread can arrive detached when its branch is taken or has local commits.
+          // Subagent work needs its named branch because it has no checkout of its own.
           let targetBranch = input.branch;
           const branches = [
             ...extras,
@@ -2190,6 +2183,10 @@ const make = Effect.gen(function* () {
               previous === null ||
               (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
             if (!canAdvance) {
+              if (name === targetBranch) {
+                targetBranch = null;
+                continue;
+              }
               return yield* new HandoffBranchDivergedError({ branch: name });
             }
             // Register undo only for a successful compare-and-swap. A later change wins.

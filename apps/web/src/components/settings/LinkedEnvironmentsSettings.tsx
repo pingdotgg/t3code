@@ -289,12 +289,15 @@ export function LinkEnvironmentDialog({
   environmentId,
   open,
   onOpenChange,
+  onLinkedForMove,
   trigger = null,
   prefill,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** A move needs a writable link and should select the linked machine when the dialog closes. */
+  readonly onLinkedForMove?: (environmentId: EnvironmentId) => void;
   readonly trigger?: ReactNode;
   readonly prefill?: LinkEnvironmentPrefill;
 }) {
@@ -556,6 +559,7 @@ export function LinkEnvironmentDialog({
           back.detail ?? linkBatchFailureLabel(back.failure, m),
         );
       }
+      onLinkedForMove?.(result.value.environmentId);
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       linkFailureToast(gt`Could not link the environment`, squashAtomCommandFailure(result));
@@ -696,7 +700,12 @@ export function LinkEnvironmentDialog({
                 ) : null}
               </label>
             )}
-            <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+            <LinkAccessPicker
+              value={access}
+              onChange={setAccess}
+              disabled={busy}
+              forWriting={onLinkedForMove !== undefined}
+            />
             {machine === null || source === null ? null : backOffer.kind === "offered" ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox

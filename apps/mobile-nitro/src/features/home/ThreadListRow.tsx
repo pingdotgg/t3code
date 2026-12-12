@@ -1342,8 +1342,8 @@ function ThreadListRowView(props: ThreadRowData) {
     const canContinueElsewhere =
       handoffPermitted &&
       offersLinkedEnvironments(config) &&
-      thread.handoff?.state !== "departed" &&
-      thread.handoff?.state !== "departing";
+      thread.archivedAt === null &&
+      threadCanStartHandoff(thread.handoff);
     const snoozeEntries = resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [];
     const menu = threadRowMenu({
       thread,
@@ -1913,7 +1913,6 @@ function threadRowMenu(input: {
             id: "continue-elsewhere",
             title: m(msg("Continue on another machine")),
             image: "arrow.up.right",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
           },
         ]
       : []),

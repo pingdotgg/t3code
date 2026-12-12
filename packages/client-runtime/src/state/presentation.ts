@@ -10,7 +10,11 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import {
   connectionCatalogDisplayUrl,
   presentConnectionState,
@@ -107,6 +111,24 @@ export interface EnvironmentPresentationWithProviders extends Omit<
   "serverConfig"
 > {
   readonly serverConfig: ServerConfig | null;
+}
+
+/** A connected T3 Connect machine can supply its address without another round of discovery. */
+export function createActiveRelayUrlsAtom(
+  presentations: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>,
+  prepared: (id: EnvironmentId) => Atom.Atom<Option.Option<PreparedConnection>>,
+) {
+  return Atom.make((get) => {
+    const urls = new Map<EnvironmentId, string>();
+    for (const [id, { entry, connection }] of get(presentations)) {
+      if (connection.phase !== "connected" || !hasRelayRoute(entry)) continue;
+      const active = Option.getOrNull(get(prepared(id)));
+      if (active?.target._tag === "RelayConnectionTarget" && active.environmentId === id) {
+        urls.set(id, active.httpBaseUrl);
+      }
+    }
+    return urls;
+  }).pipe(Atom.withLabel("environment-active-relay-urls"));
 }
 
 export function createEnvironmentPresentationAtoms<E>(input: {

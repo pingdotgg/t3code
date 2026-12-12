@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
+import { HANDOFF_PHASES, handoffProgress } from "@t3tools/client-runtime/handoff-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -7,7 +8,7 @@ import {
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 
@@ -78,6 +79,7 @@ function AdoptMovedThread(props: {
  */
 export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThreadShell }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
   const openLinkedRead = useOpenLinkedThreadRead();
@@ -165,14 +167,18 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
 
   const title =
     handoff.state === "pending"
-      ? gt`Moving to ${{ machine }} when this turn ends`
+      ? gt`Moving to ${{ machine }} when work finishes`
       : handoff.state === "departing"
-        ? gt`Moving to ${{ machine }}…`
+        ? gt`Moving to ${{ machine }}`
         : handoff.state === "departed"
           ? connection.state.phase === "connecting"
             ? gt`Connecting to ${{ machine }}…`
             : gt`This thread continues on ${{ machine }}`
           : gt`Could not move to ${{ machine }}`;
+  const step =
+    handoff.state === "departing"
+      ? HANDOFF_PHASES.findIndex((phase) => phase === handoff.phase)
+      : -1;
   const detail =
     handoff.state === "pending"
       ? gt`Sending a message keeps it here instead.`
@@ -180,7 +186,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         ? gt`This copy is read-only.`
         : handoff.state === "failed"
           ? handoff.lastError
-          : null;
+          : handoffProgress(handoff, m);
 
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
@@ -192,7 +198,24 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
       >
         {title}
       </Text>
-      {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
+      <View className="flex-row items-center gap-2">
+        {step >= 0 ? (
+          <View className="flex-row gap-1">
+            {HANDOFF_PHASES.map((phase, index) => (
+              <View
+                key={phase}
+                className={cn(
+                  "h-1 w-5 rounded-sm",
+                  index <= step ? "bg-primary" : "bg-subtle-strong",
+                )}
+              />
+            ))}
+          </View>
+        ) : null}
+        <Text accessibilityLiveRegion="polite" className="shrink text-sm text-foreground-secondary">
+          {detail}
+        </Text>
+      </View>
       {handoff.state === "pending" ? (
         <Button
           label={gt`Keep it here`}

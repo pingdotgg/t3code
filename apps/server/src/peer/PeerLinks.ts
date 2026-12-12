@@ -31,6 +31,8 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -111,6 +113,9 @@ export class PeerLinks extends Context.Service<
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
+    /** Stored links, without asking any machine to answer. */
+    readonly stored: Effect.Effect<ReadonlyArray<PeerLink>, PeerLinkError>;
+    readonly watchStored: Stream.Stream<ReadonlyArray<PeerLink>, PeerLinkError>;
     /** The unexpired links' names, from what is stored, without asking any peer. */
     readonly names: Effect.Effect<ReadonlyArray<PeerLinkName>, PeerLinkError>;
     /** The stored link, without asking the peer whether it answers. */
@@ -253,6 +258,8 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
+  const revision = yield* SubscriptionRef.make(0);
+  const linksChanged = SubscriptionRef.update(revision, (n) => n + 1);
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -621,6 +628,7 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.catch(failStorage));
       return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
+    yield* linksChanged;
     // Linking again replaces the old token. A racing link may leave its own
     // behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
@@ -659,8 +667,21 @@ const make = Effect.gen(function* () {
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
 
+  const decodeLinks = (rows: ReadonlyArray<PeerLinkRow>) => Effect.forEach(rows, toLink);
+  const storedLinks = readRows.pipe(Effect.flatMap(decodeLinks));
+  // The CLI writes through a separate process. While a picker is open, check the local rows
+  // too. Only a new link or a replacement rotates its secret, never a reachability update.
+  const watchStored = SubscriptionRef.changes(revision).pipe(
+    Stream.merge(Stream.tick("3 seconds").pipe(Stream.drop(1))),
+    Stream.mapEffect(() => readRows),
+    Stream.changesWith(
+      (a, b) => a.length === b.length && a.every((row, i) => row.secret_name === b[i]?.secret_name),
+    ),
+    Stream.mapEffect(decodeLinks),
+  );
+
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const links = yield* storedLinks;
     const now = yield* DateTime.now;
     if (disabled !== undefined) {
       return links.map((link) => ({
@@ -675,7 +696,7 @@ const make = Effect.gen(function* () {
   });
 
   const names: PeerLinks["Service"]["names"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const links = yield* storedLinks;
     const now = yield* DateTime.now;
     return links.flatMap((link) =>
       DateTime.isGreaterThan(link.expiresAt, now)
@@ -729,6 +750,7 @@ const make = Effect.gen(function* () {
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
         RETURNING secret_name, urls_json
       `.pipe(Effect.catch(failStorage));
+      if (deleted.length > 0) yield* linksChanged;
       let endedThere = false;
       for (const row of deleted) {
         // Unreadable only skips the revocation; the secret is still removed below.
@@ -863,6 +885,8 @@ const make = Effect.gen(function* () {
     link,
     linkUnlessLinked,
     list,
+    stored: storedLinks,
+    watchStored,
     names,
     get,
     unlink,

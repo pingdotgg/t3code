@@ -11,12 +11,14 @@ import { environmentPresentations } from "./presentation";
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
 /** Whether `environmentId` offers links and this client may move its threads over one. */
-export const canMoveThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+export const canMoveThreadsAtom = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make(
     (get) =>
+      environmentId !== null &&
       offersLinkedEnvironments(
         get(environmentPresentations.serverConfigsAtom).get(environmentId),
-      ) && get(threadHandoffEnvironment.start.permissionAtom(environmentId)),
+      ) &&
+      get(threadHandoffEnvironment.start.permissionAtom(environmentId)),
   ).pipe(Atom.withLabel(`thread-handoff:available:${environmentId}`)),
 );
 
