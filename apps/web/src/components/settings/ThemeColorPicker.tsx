@@ -174,7 +174,7 @@ function ThemeColorPickerPanel({
           </p>
         </div>
         <span
-          className="size-7 shrink-0 rounded-full shadow-sm"
+          className="size-7 shrink-0 rounded-full shadow-sm forced-color-adjust-none"
           style={{ backgroundColor: currentColor }}
         />
       </div>
@@ -198,7 +198,7 @@ function ThemeColorPickerPanel({
             </span>
             <span className="flex min-w-0 items-center gap-2 rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <span
-                className="size-3.5 shrink-0 rounded-full"
+                className="size-3.5 shrink-0 rounded-full forced-color-adjust-none"
                 style={{ backgroundColor: currentColor }}
               />
               <input
@@ -302,7 +302,7 @@ function ThemeColorPicker({
                 type="button"
               >
                 <span
-                  className="absolute inset-0 rounded-full shadow-sm"
+                  className="absolute inset-0 rounded-full shadow-sm forced-color-adjust-none"
                   style={{ backgroundColor: value }}
                 />
               </button>
