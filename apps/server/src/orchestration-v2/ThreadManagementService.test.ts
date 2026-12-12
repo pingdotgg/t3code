@@ -1224,58 +1224,157 @@ it.effect.each([
   }),
 );
 
-// The agent reads a message steered in after it asked to settle and ends on a question.
-it.effect.each(["steer"] as const)(
-  "settleAfterRun keeps the thread open after a %s read once the settle was requested",
-  (inputIntent) =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("project:thread-management:settle-after-steer");
-      const threadId = ThreadId.make("thread:thread-management:settle-after-steer");
-      const runId = RunId.make("run:thread-management:settle-after-steer");
-      yield* TestClock.adjust(Duration.millis(60_000));
-      const dispatched: Array<string> = [];
-      const layerTest = ThreadManagementService.layer.pipe(
-        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-        Layer.provide(
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            getThreadEventSequence: () => Effect.succeed(0),
-            restartContinuationPending: () => Effect.succeed(false),
-            streamStoredEventsFrom: () => Stream.empty,
-            getThreadRecords: () =>
-              Effect.succeed({
-                thread: { id: threadId, projectId, deletedAt: null },
-                runs: [{ id: runId, ordinal: 1, status: "completed", userMessageId: "original" }],
-                messages: [
-                  { id: "original", runId, role: "user" },
-                  { id: "steered", runId, role: "user" },
-                ],
-                turnItems: [
-                  {
-                    runId,
-                    type: "user_message",
-                    inputIntent,
-                    status: "completed",
-                    createdAt: "1970-01-01T00:01:30.000Z",
-                    completedAt: "1970-01-01T00:01:30.000Z",
-                  },
-                ],
-              } as unknown as OrchestrationV2ThreadProjection),
-            dispatch: (command) =>
-              Effect.sync(() => {
-                dispatched.push(command.type);
-                return { sequence: 1, storedEvents: [] } as never;
-              }),
-          }),
-        ),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(layerReceiptsTest),
-      );
-      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
-        Effect.provide(layerTest),
-      );
-      yield* service.settleAfterRun({ projectId, threadId, runId });
-      expect(dispatched).toEqual([]);
-    }),
+// Only a completed steer read at or after the settle request keeps the thread active.
+it.effect.each([
+  {
+    name: "keeps the thread open after a steer read once settle was requested",
+    status: "completed" as const,
+    completedAt: "1970-01-01T00:01:30.000Z",
+    settles: false,
+  },
+  {
+    name: "settles when a steer after the settle request was cancelled instead of read",
+    status: "cancelled" as const,
+    completedAt: "1970-01-01T00:01:30.000Z",
+    settles: true,
+  },
+])("settleAfterRun $name", ({ status, completedAt, settles }) =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:settle-after-steer");
+    const threadId = ThreadId.make("thread:thread-management:settle-after-steer");
+    const runId = RunId.make("run:thread-management:settle-after-steer");
+    yield* TestClock.adjust(Duration.millis(60_000));
+    const dispatched: Array<string> = [];
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadEventSequence: () => Effect.succeed(0),
+          restartContinuationPending: () => Effect.succeed(false),
+          streamStoredEventsFrom: () => Stream.empty,
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: { id: threadId, projectId, deletedAt: null },
+              runs: [{ id: runId, ordinal: 1, status: "completed", userMessageId: "original" }],
+              messages: [
+                { id: "original", runId, role: "user" },
+                { id: "steered", runId, role: "user" },
+              ],
+              turnItems: [
+                {
+                  runId,
+                  type: "user_message",
+                  inputIntent: "steer",
+                  status,
+                  createdAt: completedAt,
+                  completedAt,
+                },
+              ],
+            } as unknown as OrchestrationV2ThreadProjection),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.type);
+              return { sequence: 1, storedEvents: [] } as never;
+            }),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    yield* service.settleAfterRun({ projectId, threadId, runId });
+    expect(dispatched).toEqual(settles ? ["thread.settle"] : []);
+  }),
+);
+
+// An in-place turn-end confirmation keeps completedAt at startedAt and advances only updatedAt.
+it.effect.each([
+  {
+    name: "reports read: false right after dispatch",
+    updatedAt: "1970-01-01T00:00:00.000Z",
+    read: false,
+  },
+  {
+    name: "reports read: true after an in-place confirmation",
+    updatedAt: "1970-01-01T00:00:10.000Z",
+    read: true,
+  },
+])("sendToThread $name", ({ updatedAt, read }) =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:steer-read");
+    const threadId = ThreadId.make("thread:thread-management:steer-read");
+    const runId = RunId.make("run:thread-management:steer-read");
+    const messageId = MessageId.make("message:thread-management:steer-read");
+    const startedAt = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: {
+                id: threadId,
+                projectId,
+                deletedAt: null,
+                archivedAt: null,
+                worktreePath: null,
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+              },
+              runs: [
+                {
+                  id: runId,
+                  ordinal: 1,
+                  status: "running",
+                  activeAttemptId: "attempt:thread-management:steer-read",
+                  userMessageId: "original",
+                },
+              ],
+              providerTurns: [
+                {
+                  runAttemptId: "attempt:thread-management:steer-read",
+                  status: "running",
+                },
+              ],
+              messages: [{ id: messageId, runId, role: "user" }],
+              turnItems: [
+                {
+                  runId,
+                  type: "user_message",
+                  messageId,
+                  inputIntent: "steer",
+                  status: "completed",
+                  startedAt,
+                  completedAt: startedAt,
+                  updatedAt: DateTime.makeUnsafe(updatedAt),
+                },
+              ],
+            } as unknown as OrchestrationV2ThreadProjection),
+          dispatch: () =>
+            Effect.succeed({ sequence: 1, replayed: true, storedEvents: [] } as never),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const result = yield* service.sendToThread({
+      projectId,
+      threadId,
+      commandId: CommandId.make("command:thread-management:steer-read"),
+      messageId,
+      text: "Steer update",
+      attachments: [],
+      mode: "steer",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    expect(result.delivery).toBe("steered");
+    expect(result.read).toBe(read);
+  }),
 );
 
 it.effect.each([
