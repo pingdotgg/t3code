@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 
+import * as Effect from "effect/Effect";
+
 import { Provider, Story, Thread } from "../Story.ts";
 
 const errorText = (projection: OrchestrationV2ThreadProjection) =>
@@ -10,6 +12,53 @@ const errorText = (projection: OrchestrationV2ThreadProjection) =>
 /** High-consequence regression guards migrated from RunExecutionService. */
 describe("Regressions: Run Execution", () => {
   const story = Story.make({ name: "run-execution-regressions" });
+
+  it.effect("[#54132] keeps session usage that overtakes the queued turn completion", () => {
+    const t = Thread.ref("late-usage");
+    const done = Provider.turnCompleted(t);
+    const usage = Provider.contextUsage(t, { usedTokens: 16_260, maxTokens: 1_048_576 });
+    return story(
+      Story.runningTurn(t, "first"),
+      Story.emit({
+        ...done,
+        build: Effect.fn("Story.lateUsage")(function* (turn, ctx) {
+          const terminal = yield* done.build(turn, ctx);
+          const [update] = (yield* usage.build(turn, ctx)).events;
+          if (update?.type !== "provider_thread.updated")
+            return yield* Effect.die("Expected usage snapshot");
+          // ACP emits its last active snapshot, the terminal and then the idle update in one burst.
+          return {
+            ...terminal,
+            events: [
+              {
+                ...update,
+                providerThread: {
+                  ...update.providerThread,
+                  status: "active" as const,
+                  contextUsage: null,
+                },
+              },
+              ...terminal.events,
+              {
+                ...update,
+                sessionScoped: true,
+                providerThread: { ...update.providerThread, status: "idle" as const },
+              },
+            ],
+          };
+        }),
+      }),
+      Story.projection(t, (p) => {
+        assert.equal(p.providerThreads[0]?.status, "idle");
+        assert.equal(p.providerThreads[0]?.contextUsage?.usedTokens, 16_260);
+      }),
+      Story.when(Thread.send(t, "second")),
+      Story.turnStarts(t, "second"),
+      Story.emit(Provider.contextUsage(t, { usedTokens: 500, maxTokens: 1_048_576 })),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.projection(t, (p) => assert.equal(p.providerThreads[0]?.contextUsage?.usedTokens, 500)),
+    );
+  });
 
   it.effect("[#25715] Stop wins over a provider start that is still in flight", () => {
     const t1 = Thread.ref("stop-during-start");
