@@ -173,7 +173,7 @@ export class ThreadLaunchRefusedError extends Schema.TaggedError<ThreadLaunchRef
 ) {
   override get message(): string {
     return this.reason === "invalid-draft"
-      ? "Only an empty active thread in the target project can change workspace during launch."
+      ? "This launch requires an empty active thread in the target project."
       : launchResultUnavailableMessage;
   }
 }
@@ -463,7 +463,6 @@ const make = Effect.gen(function* () {
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
     input: ThreadLaunchInput,
     threadId: ThreadId,
-    replayMessageCommandId?: CommandId,
   ) {
     const projection = yield* threads
       .getThreadRecords(threadId, ["runs"], { latestRunLimit: 1 })
@@ -477,14 +476,6 @@ const make = Effect.gen(function* () {
         .getMessageCount(threadId)
         .pipe(Effect.mapError(mapError(input, "update-thread", threadId)))) > 0
     ) {
-      // A metadata update may itself have started a run. Only our own first
-      // message receipt proves a retry can safely replay on a nonempty draft.
-      if (
-        replayMessageCommandId !== undefined &&
-        Option.isSome(yield* readReceipt(input, replayMessageCommandId))
-      ) {
-        return;
-      }
       return yield* new ThreadLaunchRefusedError({ threadId, reason: "invalid-draft" });
     }
   });
@@ -1710,16 +1701,13 @@ const make = Effect.gen(function* () {
         // A new thread's claim carries its first message. A reused thread, or a replayed
         // claim that carried none, takes it in a command of its own.
         if (input.reuseExistingThread === true || claimed.launchRunId === null) {
-          const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
-          if (input.reuseExistingThread === true && claimed.replayed) {
-            yield* validateReusableThread(input, threadId, messageCommandId);
-          }
           accepted = yield* threads
             .dispatch({
               ...initialMessage,
               type: "message.dispatch",
-              commandId: messageCommandId,
+              commandId: CommandId.make(`${input.commandId}:initial-message`),
               threadId,
+              requireEmptyThreadInProject: input.projectId,
               modelSelection: input.modelSelection,
               dispatchMode: { type: "defer_start", workspaceStrategy },
               createdBy: input.createdBy,
@@ -1736,7 +1724,12 @@ const make = Effect.gen(function* () {
                     interactionMode: input.interactionMode,
                   })
                 : (effect) => effect,
-              Effect.mapError(mapError(input, "dispatch-message", threadId)),
+              Effect.mapError((error) =>
+                error._tag === "OrchestratorCommandRejectedError" &&
+                EventSink.isLaunchDraftChangedError(error.cause)
+                  ? new ThreadLaunchRefusedError({ threadId, reason: "invalid-draft" })
+                  : mapError(input, "dispatch-message", threadId)(error),
+              ),
             );
         }
         runId = accepted.launchRunId ?? null;

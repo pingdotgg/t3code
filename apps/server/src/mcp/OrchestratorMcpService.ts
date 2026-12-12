@@ -3762,6 +3762,7 @@ const make = Effect.gen(function* () {
                       index,
                     }),
                     threadId,
+                    requireEmptyThreadInProject: parent.thread.projectId,
                     modelSelection: thread.modelSelection,
                     dispatchMode: { type: "start_immediately" },
                   })

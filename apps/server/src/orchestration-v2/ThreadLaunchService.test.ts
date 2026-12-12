@@ -2019,6 +2019,41 @@ it.effect("replays an accepted launch after the project disables the instance", 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("rejects a delayed first prompt when another message reaches the draft first", () => {
+  const harness = makeHarness({
+    dispatch: (command, dispatch) =>
+      command.type !== "message.dispatch"
+        ? dispatch(command)
+        : dispatch({
+            type: "message.dispatch",
+            threadId: command.threadId,
+            commandId: CommandId.make("other:send"),
+            messageId: MessageId.make("other:message"),
+            text: "Sent while the launch was in flight",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          }).pipe(Effect.andThen(dispatch(command))),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const claim = launchInput({ command: "launch:empty", thread: "thread:empty" });
+    yield* launches.launch(claim);
+    const refused = yield* launches
+      .launch({ ...claim, initialMessage: { text: "Late prompt", attachments: [] } })
+      .pipe(Effect.flip);
+    assert.deepInclude(refused, { _tag: "ThreadLaunchRefusedError", reason: "invalid-draft" });
+    const projection = yield* threads.getThreadProjection(claim.threadId);
+    assert.lengthOf(projection.runs, 1);
+    assert.deepEqual(
+      projection.messages.map((message) => message.id),
+      ["other:message"],
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("an agent's launch never starts work above the modes it asks for", () => {
   const harness = makeHarness();
   return Effect.gen(function* () {
