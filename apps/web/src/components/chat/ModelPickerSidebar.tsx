@@ -123,8 +123,8 @@ export function PickerProviderName({ entry }: { entry: ProviderInstanceEntry }) 
           className={cn(
             "max-w-1/2 shrink-0 truncate rounded-md px-1.25 py-px text-3xs font-semibold leading-3.5 ring-1 ring-inset",
             entry.instanceId === defaultInstanceIdForDriver(entry.driverKind)
-              ? "bg-info/10 text-info-foreground ring-info/15"
-              : "bg-picker-accent/12 text-picker-accent ring-picker-accent/15",
+              ? "bg-foreground/[0.06] text-foreground/80 ring-foreground/10"
+              : "bg-picker-accent/12 text-picker-accent-foreground ring-picker-accent/15",
           )}
         >
           {label.account}

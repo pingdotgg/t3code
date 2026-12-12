@@ -66,7 +66,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
           props.isSelected && "bg-picker-accent",
         )}
       >
-        {props.isSelected && <CheckIcon className="size-2.5 text-background" strokeWidth={3} />}
+        {props.isSelected && (
+          <CheckIcon className="size-2.5 text-picker-accent-contrast" strokeWidth={3} />
+        )}
       </span>
       {props.mixedProviders && (
         <ProviderInstanceIcon
