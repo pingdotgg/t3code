@@ -312,7 +312,7 @@ it.effect("offers one bulk retry for pending archives, leaving refused commands 
     const refused = yield* archive(ENVIRONMENT_ID, false);
     expect(message).toBe("");
     expect(batch.present(refused.error.message)).toBe(true);
-    expect(message).toContain("Refused");
+    expect(message).toBe("2× Pending\n\nRefused");
     const attempt = retry!();
     for (const original of [first, second]) {
       const request = yield* Queue.take(h.requests);

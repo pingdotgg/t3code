@@ -156,9 +156,13 @@ export function createArchiveBatch(
   function present(failure?: string) {
     if (pending.length === 0) return false;
     const batch = pending.splice(0);
-    const messages = new Set(batch.map((notice) => notice.message));
-    if (failure) messages.add(failure);
-    show([...messages].join("\n\n"), async () => {
+    const counts = new Map<string, number>();
+    for (const { message } of batch) counts.set(message, (counts.get(message) ?? 0) + 1);
+    const messages = Array.from(counts, ([message, count]) =>
+      count === 1 ? message : `${count}× ${message}`,
+    );
+    if (failure) messages.push(failure);
+    show(messages.join("\n\n"), async () => {
       await Promise.all(batch.map((notice) => notice.retry()));
       for (const id of new Set(batch.map((notice) => notice.environmentId))) refresh(id);
       present();
