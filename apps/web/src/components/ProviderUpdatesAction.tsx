@@ -9,13 +9,13 @@ import {
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
-  canOneClickUpdateProviderCandidate,
-  collectProviderUpdateCandidates,
+  collectBulkProviderUpdateCandidates,
   getProviderUpdateRunToastView,
   type ProviderUpdateRun,
 } from "./ProviderUpdateLaunchNotification.logic";
@@ -75,20 +75,21 @@ export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
   const providersByEnvironment = useEnvironmentProviders();
+  const serverConfigs = useServerConfigs();
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
   const machines = environments.flatMap((environment) => {
     const providers = providersByEnvironment.get(environment.environmentId) ?? [];
+    const settings = serverConfigs.get(environment.environmentId)?.settings;
     if (
       environment.connection.phase !== "connected" ||
-      !manageableIds.has(environment.environmentId)
+      !manageableIds.has(environment.environmentId) ||
+      settings === undefined
     ) {
       return [];
     }
-    const candidates = collectProviderUpdateCandidates(providers).filter((candidate) =>
-      canOneClickUpdateProviderCandidate(candidate, providers),
-    );
+    const candidates = collectBulkProviderUpdateCandidates(providers, settings);
     return candidates.length > 0
       ? [{ environmentId: environment.environmentId, label: environment.label, candidates }]
       : [];

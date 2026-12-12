@@ -25,6 +25,7 @@ import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter"
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity-personal");
 const otherInstanceId = ProviderInstanceId.make("antigravity-work");
@@ -143,6 +144,7 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
     [...(input.sessions?.entries() ?? [])].map(([threadId, list]) => [threadId, [...list]]),
   );
   const released: string[] = [];
+  const setUp: ProviderInstanceId[] = [];
   const idle = idleAuthState;
   let state = idle;
   let flowOwner: string | undefined;
@@ -249,6 +251,9 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
           listInstances: Effect.succeed(instances),
           subscribeChanges: PubSub.subscribe(registryChanges),
         }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          markProviderInstanceSetUp: (id) => Effect.sync(() => void setUp.push(id)),
+        }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getRecoveryThreadIds: () =>
             Effect.gen(function* () {
@@ -301,6 +306,7 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
     service,
     actions,
     released,
+    setUp,
     sessions,
     auth,
     addInstance: (instance: ProviderInstance) => instances.push(instance),
@@ -452,6 +458,21 @@ describe("ProviderAuthService", () => {
       const complete = yield* service.complete({ instanceId, flowId, callbackUrl }, owner);
       assert.strictEqual(complete.phase, "succeeded");
       assert.strictEqual(complete.authorizationUrl, null);
+    }),
+  );
+
+  it.effect("records the instance as set up only once a sign-in succeeds", () =>
+    Effect.gen(function* () {
+      const { service, setUp } = yield* makeHarness();
+      yield* service.start({ instanceId }, owner);
+      yield* service.subscribe({ instanceId }, owner).pipe(Stream.take(1), Stream.runDrain);
+      assert.deepStrictEqual(setUp, []);
+
+      yield* service.complete({ instanceId, flowId, callbackUrl }, owner);
+      assert.deepStrictEqual(setUp, [instanceId]);
+      // A sign-in that finishes in the background reaches the server through the subscription.
+      yield* service.subscribe({ instanceId }, owner).pipe(Stream.take(1), Stream.runDrain);
+      assert.deepStrictEqual(setUp, [instanceId, instanceId]);
     }),
   );
 

@@ -2007,6 +2007,25 @@ const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new S
 export const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
   DEFAULT_ENABLED_DEFAULT_INSTANCES.has(instanceId);
 
+/**
+ * Whether the user set the instance up in T3 Code. A Claude or Codex default that is only on by
+ * default is not, and neither is one whose entry holds just a usage access answer: its CLI may be
+ * one the user runs outside T3 Code.
+ */
+export const isProviderInstanceSetUp = (
+  settings: Pick<ServerSettings, "providerInstances">,
+  instanceId: ProviderInstanceId,
+): boolean => {
+  if (!isUnconfiguredDefaultInstanceEnabled(instanceId)) return true;
+  if (!Object.hasOwn(settings.providerInstances, instanceId)) return false;
+  const {
+    driver: _driver,
+    usageAccess: _usageAccess,
+    ...setup
+  } = settings.providerInstances[instanceId]!;
+  return Object.values(setup).some((value) => value !== undefined);
+};
+
 const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
   !DEFAULT_DISABLED_PROVIDER_DRIVERS.has(driver);
 

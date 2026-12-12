@@ -12,6 +12,7 @@ import {
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
+  isProviderInstanceSetUp,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -257,6 +258,26 @@ function withoutUnknownSecretProviderConfigs(
   ) as ServerSettings["secretProviders"];
 }
 
+// Only a default instance can lack this record, and its id is its driver's.
+const withProviderInstanceSetUp = (
+  settings: ServerSettings,
+  instanceId: ProviderInstanceId,
+): ServerSettings =>
+  isProviderInstanceSetUp(settings, instanceId)
+    ? settings
+    : {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [instanceId]: {
+            ...(settings.providerInstances[instanceId] ?? {
+              driver: ProviderDriverKind.make(instanceId),
+            }),
+            setUp: true,
+          },
+        },
+      };
+
 export function applyProviderInstanceMutation(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
@@ -378,6 +399,11 @@ export class ServerSettingsService extends Context.Service<
       patch?: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Records that the user signed in to or ran the instance here; see `isProviderInstanceSetUp`. */
+    readonly markProviderInstanceSetUp: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<void, ServerSettingsError>;
+
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
     readonly updateProjectMcpServer: (
       projectId: ProjectId,
@@ -449,6 +475,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
           const patched = applyServerSettingsPatch(currentSettings, patch);
           return applyProviderInstanceMutation(patched, mutation);
         }),
+      ),
+    markProviderInstanceSetUp: (instanceId) =>
+      Effect.asVoid(
+        updateTestSettings((currentSettings) =>
+          Effect.succeed(withProviderInstanceSetUp(currentSettings, instanceId)),
+        ),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
@@ -1722,6 +1754,31 @@ const make = Effect.gen(function* () {
     yield* Deferred.await(linkTargetReady);
   });
 
+  const markProviderInstanceSetUp = Effect.fn("serverSettings.markProviderInstanceSetUp")(
+    function* (instanceId: ProviderInstanceId) {
+      if (isProviderInstanceSetUp(yield* getSettingsFromCache, instanceId)) return;
+      yield* updateAndPersistSettings({}, (current) =>
+        Effect.succeed(withProviderInstanceSetUp(current, instanceId)),
+      );
+    },
+  );
+
+  // Sessions opened before the record existed count: imported transcripts never open one.
+  const markInstancesWithSessionsSetUp = sql<{ readonly instanceId: string }>`
+    SELECT DISTINCT provider_instance_id AS "instanceId"
+    FROM orchestration_v2_projection_provider_sessions
+    WHERE provider_instance_id IS NOT NULL
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.flatMap(
+      Effect.forEach(
+        ({ instanceId }) => markProviderInstanceSetUp(ProviderInstanceId.make(instanceId)),
+        { discard: true },
+      ),
+    ),
+    Effect.ignoreCause({ log: true }),
+  );
+
   const start = Effect.gen(function* () {
     const shouldStart = yield* Ref.modify(startedRef, (started) => [!started, true]);
     if (!shouldStart) {
@@ -1731,6 +1788,7 @@ const make = Effect.gen(function* () {
     const startup = Effect.gen(function* () {
       yield* startWatcher;
       yield* reloadSettings;
+      yield* markInstancesWithSessionsSetUp;
     });
 
     const startupExit = yield* Effect.exit(startup);
@@ -1762,6 +1820,7 @@ const make = Effect.gen(function* () {
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
+    markProviderInstanceSetUp,
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),

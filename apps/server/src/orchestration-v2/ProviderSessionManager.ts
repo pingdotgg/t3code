@@ -3666,6 +3666,11 @@ export const layerWithOptions = (
                 return updated;
               });
               yield* dropReservation;
+              if (Option.isSome(serverSettings)) {
+                yield* serverSettings.value
+                  .markProviderInstanceSetUp(runtime.instanceId)
+                  .pipe(Effect.ignoreCause({ log: true }));
+              }
               // Deletion plans and commits under this lock: it either sees this attachment and
               // detaches it, or committed first and this open must not outlive the thread.
               yield* withActivityError(

@@ -1,11 +1,13 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   defaultInstanceIdForDriver,
+  isProviderInstanceSetUp,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -140,7 +142,7 @@ export function isProviderUpdateActive(provider: Pick<ServerProvider, "updateSta
   return provider.updateState?.status === "queued" || provider.updateState?.status === "running";
 }
 
-export function collectProviderUpdateCandidates(
+function collectProviderUpdateCandidates(
   providers: ReadonlyArray<ServerProvider>,
 ): ProviderUpdateCandidate[] {
   return dedupeProvidersByDriver(providers.filter(isProviderUpdateCandidate));
@@ -193,6 +195,22 @@ export function canOneClickUpdateProviderCandidate(
 ): boolean {
   return (
     !isProviderUpdateActive(candidate) && hasOneClickUpdateProviderCandidate(candidate, providers)
+  );
+}
+
+/**
+ * What Update all and the sidebar prompt update on one machine. A CLI the user never set up in
+ * T3 Code is left alone; its own Update button in Settings still updates it.
+ */
+export function collectBulkProviderUpdateCandidates(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: Pick<ServerSettings, "providerInstances">,
+): ProviderUpdateCandidate[] {
+  const setUp = providers.filter((provider) =>
+    isProviderInstanceSetUp(settings, provider.instanceId),
+  );
+  return collectProviderUpdateCandidates(setUp).filter((candidate) =>
+    canOneClickUpdateProviderCandidate(candidate, setUp),
   );
 }
 

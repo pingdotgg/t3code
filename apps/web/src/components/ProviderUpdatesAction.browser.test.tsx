@@ -27,6 +27,15 @@ const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
 }));
 
+vi.mock(import("~/state/entities"), () => ({
+  useServerConfigs: (() =>
+    new Map(
+      state.environments.map(({ environmentId }) => [
+        environmentId,
+        { settings: { providerInstances: { codex: { driver: "codex", setUp: true } } } },
+      ]),
+    )) as never,
+}));
 vi.mock(import("~/state/environments"), () => ({
   useEnvironments: (() => ({ environments: state.environments })) as never,
   useEnvironmentProviders: () => state.providers,

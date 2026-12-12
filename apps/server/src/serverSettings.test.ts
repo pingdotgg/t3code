@@ -357,6 +357,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("records a default instance as set up once, keeping what its entry holds", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const claude = ProviderInstanceId.make("claudeAgent");
+      const codex = ProviderInstanceId.make("codex");
+      yield* serverSettings.updateProviderInstance({
+        operation: "upsert",
+        instanceId: codex,
+        instance: { driver: ProviderDriverKind.make("codex"), usageAccess: "denied" },
+      });
+
+      yield* serverSettings.markProviderInstanceSetUp(claude);
+      yield* serverSettings.markProviderInstanceSetUp(codex);
+      const marked = yield* serverSettings.getSettings;
+      assert.deepEqual(marked.providerInstances[claude], {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        setUp: true,
+      });
+      assert.deepEqual(marked.providerInstances[codex], {
+        driver: ProviderDriverKind.make("codex"),
+        usageAccess: "denied",
+        setUp: true,
+      });
+
+      // Only a Claude or Codex default can lack the record.
+      yield* serverSettings.markProviderInstanceSetUp(ProviderInstanceId.make("cursor"));
+      assert.deepEqual(yield* serverSettings.getSettings, marked);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("counts an instance that already ran a session here as set up on start", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_sessions
+          (provider_session_id, thread_id, provider, status, updated_at, payload_json, provider_instance_id)
+        VALUES ('session-1', 'thread-1', 'claudeAgent', 'stopped', '2026-01-01T00:00:00.000Z', '{}', 'claudeAgent')
+      `;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* serverSettings.start;
+
+      const { providerInstances } = yield* serverSettings.getSettings;
+      assert.equal(providerInstances[ProviderInstanceId.make("claudeAgent")]?.setUp, true);
+      assert.equal(providerInstances[ProviderInstanceId.make("codex")], undefined);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("refuses to save over a settings file it cannot parse", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

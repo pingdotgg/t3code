@@ -12,11 +12,13 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 
@@ -77,6 +79,15 @@ export const makeProviderAuthService = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const credentialChanges = yield* Semaphore.make(1);
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+
+  // A sign-in finished here is the user setting the instance up; CLI credentials alone are not.
+  const recordSetUp = (state: ProviderAuthState) =>
+    state.phase === "succeeded" && Option.isSome(serverSettings)
+      ? serverSettings.value
+          .markProviderInstanceSetUp(state.instanceId)
+          .pipe(Effect.ignoreCause({ log: true }))
+      : Effect.void;
 
   const getController = Effect.fn("ProviderAuthService.getController")(function* (
     instanceId: ProviderInstanceId,
@@ -224,10 +235,9 @@ export const makeProviderAuthService = Effect.gen(function* () {
               operation: "import",
               detail: "This provider does not support ChatGPT profile transfer.",
             });
-          return yield* auth.importProfile(
-            input.profile,
-            stopSessions(input.instanceId, auth.credentialBinding),
-          );
+          return yield* auth
+            .importProfile(input.profile, stopSessions(input.instanceId, auth.credentialBinding))
+            .pipe(Effect.tap(recordSetUp));
         }),
       );
     }),
@@ -236,13 +246,15 @@ export const makeProviderAuthService = Effect.gen(function* () {
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "start");
           yield* checkSharedBinding(input.instanceId, "start", auth);
-          return yield* auth.start(
-            ownerSessionId,
-            stopSessions(input.instanceId, auth.credentialBinding),
-            input.methodId,
-            input.returnUrl,
-            input.callbackMode,
-          );
+          return yield* auth
+            .start(
+              ownerSessionId,
+              stopSessions(input.instanceId, auth.credentialBinding),
+              input.methodId,
+              input.returnUrl,
+              input.callbackMode,
+            )
+            .pipe(Effect.tap(recordSetUp));
         }),
       );
     }),
@@ -255,11 +267,11 @@ export const makeProviderAuthService = Effect.gen(function* () {
           detail: "This provider does not accept this sign-in interaction.",
         });
       }
-      return yield* auth.respond(ownerSessionId, input);
+      return yield* auth.respond(ownerSessionId, input).pipe(Effect.tap(recordSetUp));
     }),
     complete: Effect.fn("ProviderAuthService.complete")(function* (input, ownerSessionId) {
       const auth = yield* getController(input.instanceId, "complete");
-      return yield* auth.complete(ownerSessionId, input);
+      return yield* auth.complete(ownerSessionId, input).pipe(Effect.tap(recordSetUp));
     }),
     cancel: Effect.fn("ProviderAuthService.cancel")(function* (input, ownerSessionId) {
       const auth = yield* getController(input.instanceId, "cancel");
@@ -301,6 +313,8 @@ export const makeProviderAuthService = Effect.gen(function* () {
         ).pipe(
           Stream.changesWith((previous, next) => previous === next),
           Stream.switchMap((auth) => auth.subscribe(ownerSessionId)),
+          // Most sign-ins finish in the background, so the subscribed client is what sees it.
+          Stream.tap(recordSetUp),
         );
       }),
       Stream.unwrap,

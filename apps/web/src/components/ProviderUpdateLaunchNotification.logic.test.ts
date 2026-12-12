@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 
 import {
   canOneClickUpdateProviderCandidate,
+  collectBulkProviderUpdateCandidates,
   getProviderUpdateSidebarPillView,
   isProviderUpdateCandidate,
   isProviderSettingsUpdateCandidate,
@@ -146,4 +147,38 @@ it("does not offer incompatible latest versions and restores suggestions after p
     expect(isProviderUpdateCandidate(snapshot)).toBe(expected);
     expect(isProviderSettingsUpdateCandidate(snapshot)).toBe(expected);
   }
+});
+
+describe("collectBulkProviderUpdateCandidates", () => {
+  const claude = provider({ driver: driver("claudeAgent") });
+  const codex = provider({ driver: driver("codex") });
+  const cursor = provider({ driver: driver("cursor") });
+  const ids = (settings: Parameters<typeof collectBulkProviderUpdateCandidates>[1]) =>
+    collectBulkProviderUpdateCandidates([claude, codex, cursor], settings).map(
+      (candidate) => candidate.instanceId,
+    );
+
+  it("leaves alone a default instance the user never set up", () => {
+    expect(ids({ providerInstances: {} })).toEqual([cursor.instanceId]);
+    // A usage access answer is not a setup: it is asked for any installed CLI.
+    expect(
+      ids({
+        providerInstances: {
+          [claude.instanceId]: { driver: claude.driver, usageAccess: "allowed" },
+          [codex.instanceId]: { driver: codex.driver },
+        },
+      }),
+    ).toEqual([cursor.instanceId]);
+  });
+
+  it("includes a default instance the user signed in to, ran or changed", () => {
+    expect(
+      ids({
+        providerInstances: {
+          [claude.instanceId]: { driver: claude.driver, setUp: true },
+          [codex.instanceId]: { driver: codex.driver, enabled: true },
+        },
+      }),
+    ).toEqual([claude.instanceId, codex.instanceId, cursor.instanceId]);
+  });
 });
