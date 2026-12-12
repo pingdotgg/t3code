@@ -15,6 +15,7 @@ import { leaderLeavingChild, processPipe } from "@t3tools/shared/testing/leftove
 import { windowsFrameworkCompiler, WindowsJobHost } from "@t3tools/shared/windowsJob";
 import { WINDOWS_JOB_START_TIMEOUT_SECONDS } from "@t3tools/shared/windowsJobSpawner";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -64,6 +65,60 @@ const errorLogs = () => {
 
 // Where a POSIX host holds no group, nothing may signal one once its leader exited.
 const unheldPosix = !isWindowsHost && !hostHoldsProcessGroups(process.env);
+
+describe("layerCommands", () => {
+  class FirstConsumer extends Context.Service<
+    FirstConsumer,
+    ChildProcessSpawner.ChildProcessSpawner["Service"]
+  >()("t3/process/WorkerProcessSpawner.test/FirstConsumer") {}
+  class SecondConsumer extends Context.Service<
+    SecondConsumer,
+    ChildProcessSpawner.ChildProcessSpawner["Service"]
+  >()("t3/process/WorkerProcessSpawner.test/SecondConsumer") {}
+
+  const firstSpawner = ChildProcessSpawner.make(() => Effect.die("first"));
+  const secondSpawner = ChildProcessSpawner.make(() => Effect.die("second"));
+  const firstBranch = Layer.effect(FirstConsumer, ChildProcessSpawner.ChildProcessSpawner).pipe(
+    Layer.provide(WorkerProcessSpawner.layerCommands),
+    Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, firstSpawner)),
+  );
+  const secondBranch = Layer.effect(SecondConsumer, ChildProcessSpawner.ChildProcessSpawner).pipe(
+    Layer.provide(WorkerProcessSpawner.layerCommands),
+    Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, secondSpawner)),
+  );
+  const buildOrders = [
+    { builtFirst: "first", branches: Layer.mergeAll(firstBranch, secondBranch) },
+    { builtFirst: "second", branches: Layer.mergeAll(secondBranch, firstBranch) },
+  ];
+
+  it.effect.each(buildOrders)(
+    "gives each POSIX branch its own ambient spawner when the $builtFirst is built first",
+    ({ branches }) =>
+      Effect.gen(function* () {
+        assert.strictEqual(yield* FirstConsumer, firstSpawner);
+        assert.strictEqual(yield* SecondConsumer, secondSpawner);
+      }).pipe(
+        Effect.provide(branches),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide(NodeServices.layer),
+      ),
+  );
+
+  it.effect.each(buildOrders)(
+    "shares one worker spawner between Windows branches when the $builtFirst is built first",
+    ({ branches }) =>
+      Effect.gen(function* () {
+        const shared = yield* FirstConsumer;
+        assert.strictEqual(yield* SecondConsumer, shared);
+        assert.notStrictEqual(shared, firstSpawner);
+        assert.notStrictEqual(shared, secondSpawner);
+      }).pipe(
+        Effect.provide(branches),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provide(NodeServices.layer),
+      ),
+  );
+});
 
 describe("WorkerProcessSpawner", () => {
   it.live.runIf(isWindowsHost)(

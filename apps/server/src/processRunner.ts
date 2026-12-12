@@ -414,6 +414,14 @@ export const make = Effect.fn("ProcessRunner.make")(function* () {
   });
 });
 
-export const layer = Layer.effect(ProcessRunner, make()).pipe(
-  Layer.provide(WorkerProcessSpawner.layerCommands),
+// Unmemoized, like layerCommands: a memoized runner keeps the first branch's spawner.
+export const layer = Layer.fromBuild((memoMap, scope) =>
+  Effect.gen(function* () {
+    const spawner = yield* Layer.buildWithMemoMap(
+      WorkerProcessSpawner.layerCommands,
+      memoMap,
+      scope,
+    );
+    return Context.make(ProcessRunner, yield* make().pipe(Effect.provide(spawner)));
+  }),
 );

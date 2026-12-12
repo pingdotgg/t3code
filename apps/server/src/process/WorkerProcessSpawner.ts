@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/windowsJobSpawner";
 import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -1284,31 +1285,21 @@ export const layer: Layer.Layer<
   FileSystem.FileSystem
 > = Layer.effect(ChildProcessSpawner.ChildProcessSpawner, make);
 
-const contextSpawner: Layer.Layer<
-  ChildProcessSpawner.ChildProcessSpawner,
-  never,
-  ChildProcessSpawner.ChildProcessSpawner
-> = Layer.effect(ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.ChildProcessSpawner);
-
 /**
- * The spawner for git and ProcessRunner commands. On Windows they start on this worker, so a slow
- * CreateProcessW stalls only the worker, and each command's tree belongs to a job. Elsewhere they
- * use the spawner in context: on the server that is the Linux process launcher, so a command never
- * forks the server, whose page tables a worker's fork would still copy.
+ * The spawner for git and ProcessRunner commands. Windows shares this worker, so a slow
+ * CreateProcessW stalls only it. Elsewhere it is the spawner in context (the Linux launcher, so no
+ * command forks the server), read unmemoized: a memoized layer keeps the first branch's spawner.
  */
 export const layerCommands: Layer.Layer<
   ChildProcessSpawner.ChildProcessSpawner,
   never,
   FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
-> = Layer.unwrap(
-  Effect.map(
-    HostProcess.Platform,
-    (
-      platform,
-    ): Layer.Layer<
-      ChildProcessSpawner.ChildProcessSpawner,
-      never,
-      FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
-    > => (platform === "win32" ? layer : contextSpawner),
-  ),
+> = Layer.fromBuild((memoMap, scope) =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") {
+      return yield* Layer.buildWithMemoMap(layer, memoMap, scope);
+    }
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    return Context.make(ChildProcessSpawner.ChildProcessSpawner, spawner);
+  }),
 );
