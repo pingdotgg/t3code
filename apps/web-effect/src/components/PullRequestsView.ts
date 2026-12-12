@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { closedViewKey, RememberClosedViews } from "./panel/closedViews.ts";
 import * as Queue from "effect/Queue";
 import {
@@ -1962,7 +1963,10 @@ export const PullRequestsView = Html.component({
                         { preventDefault: true },
                       )
                       .children(`#${entry.number}`),
-                    h.span.class("min-w-0 truncate text-sm").children(entry.title),
+                    h.span
+                      .attr("dir", textDirection(entry.title))
+                      .class("min-w-0 truncate text-sm")
+                      .children(entry.title),
                     entry.checksState || entry.reviewDecision
                       ? h.span
                           .class(`flex shrink-0 items-center gap-1 ${TEXT_2XS}`)

@@ -1,4 +1,5 @@
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { closedViewKey, RememberClosedViews } from "./panel/closedViews.ts";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
@@ -931,7 +932,10 @@ export const IssuesView = Html.component({
                     h.span
                       .class("shrink-0 font-mono text-xs tabular-nums text-muted-foreground")
                       .children(issue.displayKey),
-                    h.span.class("min-w-0 truncate text-sm").children(issue.title),
+                    h.span
+                      .attr("dir", textDirection(issue.title))
+                      .class("min-w-0 truncate text-sm")
+                      .children(issue.title),
                     h.span
                       .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS} ${MUTED}`)
                       .children(
