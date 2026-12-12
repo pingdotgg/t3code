@@ -97,13 +97,9 @@ const attempt = Effect.fn("Opencode2TextGeneration.attempt")(function* (
   const events = yield* connection.events;
   yield* events.pipe(
     Stream.runForEach((event) => {
-      if (event.type === "model.updated") {
-        const directory = event.location?.directory;
-        if (directory === undefined || directory === input.cwd) {
-          return Deferred.succeed(catalogChanged, undefined);
-        }
-        return Effect.void;
-      }
+      // Any directory counts: paths need not match input.cwd verbatim (Windows), and a
+      // needless retry only fails fast again.
+      if (event.type === "model.updated") return Deferred.succeed(catalogChanged, undefined);
       // An execution end a newer server sent in a shape this build cannot
       // read still ends the generation, as it ends a turn in the adapter.
       if (event.type === "unreadable.execution.ended") {
