@@ -481,6 +481,34 @@ describe("wordsHast", () => {
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
   });
+
+  it("renders bare media embeds and file links with spaces while leaving code literal", () => {
+    const winSlash = "Z:/Projects/Demo App/Output Shots/final-bust.jpg";
+    const posix = "/Users/test/Mobile Documents/cover photo.png";
+    const html = wordsHtml(
+      [
+        `![Bust](${winSlash})`,
+        "",
+        `![Cover](${posix})`,
+        "",
+        "[DetailsTab.tsx:42](C:/Users/First Last/src/DetailsTab.tsx:42)",
+        "",
+        `\`![Inline](${winSlash})\``,
+        "",
+        "```md",
+        `![Fence](${posix})`,
+        "```",
+      ].join("\n"),
+    );
+    expect(html).toContain(`data-local-src="Z:/Projects/Demo%20App/Output%20Shots/final-bust.jpg"`);
+    expect(html).toContain(`src="/Users/test/Mobile%20Documents/cover%20photo.png"`);
+    expect(html).toContain(`href="file:///C:/Users/First%20Last/src/DetailsTab.tsx:42"`);
+    expect(html).toContain(`<code data-inline-code="" dir="ltr">![Inline](${winSlash})</code>`);
+    expect(html).toContain(`<code class="language-md">![Fence](${posix})\n</code>`);
+
+    // A wrap that would not render a link keeps its authored text.
+    expect(wordsHtml("<div>\n[x](/tmp/a b.png)\n</div>")).not.toContain("&#x3C;/tmp/");
+  });
 });
 
 // The chunked file preview collects footnote references itself; they must match what Words links.

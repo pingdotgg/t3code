@@ -198,6 +198,16 @@ describe("extractMarkdownLinkHrefs", () => {
       "[a](/x/app/(a)/page.tsx) [b](/x/app/(b)/page.tsx)",
       ["/x/app/(a)/page.tsx", "/x/app/(b)/page.tsx"],
     ],
+    [
+      String.raw`![Bust](Z:/Projects/Demo App/Output Shots/bust.jpg) [Details](C:\Users\First Last\src\Details.tsx:12) [Notes](/Users/me/Mobile Documents/notes.md) ![Shot](./img !32.png) ![Rel](screenshots/my shot (1).png)`,
+      [
+        "Z:/Projects/Demo App/Output Shots/bust.jpg",
+        String.raw`C:\Users\First Last\src\Details.tsx:12`,
+        "/Users/me/Mobile Documents/notes.md",
+        "./img !32.png",
+        "screenshots/my shot (1).png",
+      ],
+    ],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });

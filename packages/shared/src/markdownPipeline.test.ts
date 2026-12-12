@@ -5,11 +5,13 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import type { Root, RootContent } from "mdast";
+import { markdownWithSpacedFilePaths } from "./markdownSpacedFilePaths.ts";
 import {
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
+  chatMarkdownImageSources,
   remarkAssistantInsights,
 } from "./markdownPipeline.ts";
 
@@ -730,4 +732,83 @@ it("links each of two absolute paths joined by punctuation without a space", () 
   ]) {
     expect(links(`${first}${separator}${second}`)).toEqual([first, second]);
   }
+});
+
+it("repairs bare local media embeds and file links with spaces, leaving code and URLs alone", () => {
+  const winSlash = "Z:/Projects/Demo App/Output Shots/final-bust.jpg";
+  const winBackslash = String.raw`C:\Users\First Last\.t3\design-review\r6-1.png`;
+  const winFileLink = "C:/Users/First Last/Downloads GC/project/src/DetailsTab.tsx:42";
+  const posix = "/Users/test/Mobile Documents/cover photo.png";
+  const homePath = "~/My Documents/notes.md";
+  const relParens = "screenshots/my shot (1).png";
+  const relDoc = "../my docs/spec.md:12";
+  const authored = [
+    `![Bust](${winSlash}) ![Round 6](${winBackslash}) ![Cover](${posix}) ![Rel](${relParens})`,
+    `Files: [DetailsTab.tsx:42](${winFileLink}), [notes.md](${homePath}), [spec](${relDoc})`,
+    "[Open `README.md`](/tmp/My Project/README.md)",
+    "",
+    `\`![Inline code](${winSlash})\``,
+    "",
+    "```md",
+    `![Fence](${posix})`,
+    "```",
+    "",
+    "[Prose](see section 1/2)",
+    "![External](https://example.test/a b.png)",
+  ].join("\n");
+
+  expect(chatMarkdownImageSources(authored).map(decodeURI)).toEqual([
+    winSlash,
+    winBackslash,
+    posix,
+    relParens,
+  ]);
+
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const linkUrls: string[] = [];
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "link") linkUrls.push(decodeURI(node.url));
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(processor.runSync(processor.parse(authored), authored) as Root);
+  expect(linkUrls).toEqual([
+    `file:///${winFileLink}`,
+    homePath,
+    relDoc,
+    "/tmp/My Project/README.md",
+    // GFM autolinks the external URL up to its space; it is not repaired into a local path.
+    "https://example.test/a",
+  ]);
+
+  // A wrap that would not render a link keeps its authored text, without blocking later repairs.
+  const parseMarkdown = (markdown: string) => unified().use(remarkParse).parse(markdown);
+  expect(
+    markdownWithSpacedFilePaths(
+      "[label\n# heading\n](/tmp/a b.ts) ![ok](/tmp/c d.png)",
+      parseMarkdown,
+    ),
+  ).toBe("[label\n# heading\n](/tmp/a b.ts) ![ok](</tmp/c d.png>)");
+});
+
+it("keeps authored offsets after repairing multiple spaced file paths", () => {
+  const markdown =
+    "![One](Z:/Demo Dir/one a.png)\t[Two](/tmp/two b.ts) [link](https://example.test)\n\nNext.";
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const [paragraph, next] = processor.parse(markdown).children;
+  if (paragraph?.type !== "paragraph") throw new Error("Expected a paragraph");
+
+  const sources = paragraph.children
+    .filter((node) => node.type === "image" || node.type === "link")
+    .map((node) => {
+      const { start, end } = node.position!;
+      expect(start.column).toBe(start.offset! + 1);
+      expect(end.column).toBe(end.offset! + 1);
+      return markdown.slice(start.offset, end.offset);
+    });
+  expect(sources).toEqual([
+    "![One](Z:/Demo Dir/one a.png)",
+    "[Two](/tmp/two b.ts)",
+    "[link](https://example.test)",
+  ]);
+  expect(next?.position?.start).toEqual({ line: 3, column: 1, offset: markdown.indexOf("Next.") });
 });

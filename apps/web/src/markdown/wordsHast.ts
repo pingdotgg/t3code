@@ -16,6 +16,12 @@ import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation"
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import {
+  countSpacedFilePathInsertionsBefore,
+  hasSpacedFilePathCandidate,
+  wrapSpacedFilePathsInProtectedRanges,
+  wrapSpacedFilePathsThatRender,
+} from "@t3tools/shared/markdownSpacedFilePaths";
+import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
   sanitizeChatHast,
@@ -1370,6 +1376,74 @@ function makeInert(node: Root | Element) {
   }
 }
 
+const SPACED_PATH_PROTECTED_TAGS = new Set(["pre", "img", "svg", "script", "style"]);
+
+function hastLinkStarts(tree: Root): ReadonlySet<number> {
+  const starts = new Set<number>();
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      const start = child.position?.start.offset;
+      if ((child.tagName === "a" || child.tagName === "img") && start !== undefined) {
+        starts.add(start);
+      }
+      visit(child);
+    }
+  };
+  visit(tree);
+  return starts;
+}
+
+function repairSpacedFilePaths(
+  source: string,
+  tree: Root,
+  options: RenderOptions,
+): {
+  readonly source: string;
+  readonly tree: Root;
+  readonly toOriginal: (offset: number) => number;
+} | null {
+  if (!hasSpacedFilePathCandidate(source)) return null;
+  const protectedRanges: Array<readonly [number, number]> = markdownHtmlComments(source).map(
+    ({ start, end }) => [start, end] as const,
+  );
+  // Existing links keep their labels; an image inside one can still be repaired.
+  const linkRanges: Array<readonly [number, number]> = [];
+  const collectProtected = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "a" && child.position) {
+        linkRanges.push([child.position.start.offset!, child.position.end.offset!]);
+      } else if (SPACED_PATH_PROTECTED_TAGS.has(child.tagName) && child.position) {
+        protectedRanges.push([child.position.start.offset!, child.position.end.offset!]);
+        continue;
+      }
+      collectProtected(child);
+    }
+  };
+  collectProtected(tree);
+  const repaired = wrapSpacedFilePathsThatRender(
+    (skipOpeners) =>
+      wrapSpacedFilePathsInProtectedRanges(
+        source,
+        protectedRanges,
+        undefined,
+        linkRanges,
+        undefined,
+        skipOpeners,
+      ),
+    (markdown) => parse(markdown, options),
+    hastLinkStarts,
+  );
+  if (!repaired) return null;
+  const { markdown, insertions } = repaired;
+  return {
+    source: markdown,
+    tree: repaired.tree,
+    toOriginal: (offset) => offset - countSpacedFilePathInsertionsBefore(insertions, offset),
+  };
+}
+
 function isFootnotesSection(node: Root["children"][number]): boolean {
   return (
     node.type === "element" &&
@@ -1450,8 +1524,11 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
         : { escapeHtml: options.escapeHtml }),
   };
   const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
-  const tree = insights?.tree ?? parse(source, renderOptions);
+  const initialSource = insights?.source ?? text;
+  const initialTree = insights?.tree ?? parse(initialSource, renderOptions);
+  const spaced = repairSpacedFilePaths(initialSource, initialTree, renderOptions);
+  const source = spaced?.source ?? initialSource;
+  const tree = spaced?.tree ?? initialTree;
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
     definitions: (markdown) =>
@@ -1478,10 +1555,12 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
-  if (insights) {
-    restorePositions(hast, insights.toOriginal);
+  // Spaced-path offsets point into the insight-stripped source, so undo them first.
+  for (const toOriginal of [spaced?.toOriginal, insights?.toOriginal]) {
+    if (!toOriginal) continue;
+    restorePositions(hast, toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
-    restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
+    restorePositions({ type: "root", children: [...walk.math.values()] }, toOriginal);
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
