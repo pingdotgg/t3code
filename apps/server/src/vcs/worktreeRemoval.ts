@@ -1,9 +1,11 @@
 import { GitCommandError } from "@t3tools/contracts";
+import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
@@ -95,6 +97,117 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
     ? undefined
     : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
 }, Effect.scoped);
+
+const errorCode = (error: PlatformError) =>
+  error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
+
+export type Gitlink = { readonly repository: string; readonly file: string };
+
+// Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
+export const hiddenTrackedChange = Effect.fn("WorktreeRemoval.hiddenTrackedChange")(function* (
+  cwd: string,
+  execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
+  gitlinks?: Gitlink[],
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const inspect = (args: string[], stdin?: string) =>
+    execute({
+      operation: "WorktreeRemoval.hiddenTrackedChanges",
+      cwd,
+      args,
+      ...(stdin === undefined ? {} : { stdin }),
+      maxOutputBytes: 1024 * 1024,
+    });
+  const sparse = yield* inspect([
+    "config",
+    "--type=bool",
+    "--default=false",
+    "core.sparseCheckout",
+  ]);
+  // Sparse checkouts flag every file outside the cone; Git 2.37+ unflags those it finds on disk.
+  const hiddenTag = sparse.stdout.trim() === "true" ? /^[a-z]$/ : /^(?:S|[a-z])$/;
+  const flagged: Array<{ readonly mode: string; readonly id: string; readonly file: string }> = [];
+  let overflow: string | null = null;
+  yield* execute({
+    operation: "WorktreeRemoval.hiddenTrackedChanges",
+    cwd,
+    args: ["-c", "core.quotePath=false", "ls-files", "-s", "-v"],
+    maxOutputBytes: 64 * 1024,
+    appendTruncationMarker: true,
+    keepLineCallbacksAfterTruncation: true,
+    progress: {
+      onStdoutLine: (line) =>
+        Effect.sync(() => {
+          const match = /^(\S) (\d+) ([0-9a-f]+) \d\t(.*)$/s.exec(line);
+          if (match === null) return;
+          if (match[2] === "160000") {
+            if (!gitlinks) return;
+            const file = match[4]!;
+            if (gitlinks.length >= 10_000) overflow = "submodule inspection exceeded the limit";
+            else
+              gitlinks.push({
+                repository: cwd,
+                file: file.startsWith('"') ? unquoteGitPatchPath(file) : file,
+              });
+            return;
+          }
+          if (!hiddenTag.test(match[1]!)) return;
+          if (flagged.length < 10_000)
+            flagged.push({ mode: match[2]!, id: match[3]!, file: match[4]! });
+          else overflow = "hidden tracked files exceed the inspection limit";
+        }),
+    },
+  });
+  if (overflow !== null) return overflow;
+  const reason = (file: string) => `has uncommitted changes hidden from git status (${file})`;
+  // Quoted names (control characters, quotes, backslashes) and names that are not valid UTF-8
+  // decode to text that is not the path on disk.
+  const unreadable = flagged.find(({ file }) => file.startsWith('"') || file.includes("\uFFFD"));
+  if (unreadable !== undefined) return reason(unreadable.file);
+  const onDisk = yield* Effect.forEach(
+    flagged,
+    (entry) => {
+      const file = path.join(cwd, entry.file);
+      return fs.readLink(file).pipe(
+        Effect.map((target) => ({ ...entry, type: "SymbolicLink", target })),
+        Effect.catchIf(
+          (error) => errorCode(error) === "EINVAL",
+          () => fs.stat(file).pipe(Effect.map((info) => ({ ...entry, type: info.type }))),
+        ),
+        Effect.catchIf(
+          (error) => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR",
+          () => Effect.succeed(null),
+        ),
+      );
+    },
+    { concurrency: 16 },
+  );
+  const files: Array<{ readonly id: string; readonly file: string }> = [];
+  // Without core.symlinks a tracked link is a regular file holding its target, compared unfiltered.
+  const linkFiles: typeof files = [];
+  for (const entry of onDisk) {
+    if (entry === null) continue;
+    if (entry.type === "File") (entry.mode === "120000" ? linkFiles : files).push(entry);
+    else if (!("target" in entry) || entry.mode !== "120000") return reason(entry.file);
+    // Hashing a link's path would hash the file it points to.
+    else if ((yield* inspect(["hash-object", "--stdin"], entry.target)).stdout.trim() !== entry.id)
+      return reason(entry.file);
+  }
+  const hashPaths = (entries: ReadonlyArray<{ readonly file: string }>, flags: string[]) =>
+    entries.length === 0
+      ? Effect.succeed([])
+      : inspect(
+          ["hash-object", ...flags, "--stdin-paths"],
+          entries.map(({ file }) => `${file}\n`).join(""),
+        ).pipe(Effect.map((result) => result.stdout.split("\n")));
+  const worktreeIds = yield* hashPaths(files, []);
+  const linkIds = yield* hashPaths(linkFiles, ["--no-filters"]);
+  const changed =
+    files.find(({ id }, i) => worktreeIds[i] !== id) ??
+    linkFiles.find(({ id }, i) => linkIds[i] !== id);
+  return changed === undefined ? null : reason(changed.file);
+});
 
 /**
  * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a
@@ -275,9 +388,21 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     const present = (target: string) =>
       fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
     if (yield* present(path.join(adminDir, "modules"))) return yield* submodules;
-    const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-z"], boundEnv);
-    for (const entry of index.split("\0")) {
-      if (!entry.startsWith("160000 ")) continue;
+    const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-v", "-z"], boundEnv);
+    const entries = index.split("\0");
+    if (input.review && entries.some((entry) => /^[a-zS] /.test(entry))) {
+      const hidden = yield* hiddenTrackedChange(worktreePath, (command) =>
+        input.execute({ ...command, env: boundEnv }),
+      ).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            Effect.fail(refuse("could not fully inspect the worktree", cause)),
+        }),
+      );
+      if (hidden !== null) return yield* refuse(`the worktree ${hidden}`);
+    }
+    for (const entry of entries) {
+      if (!entry.startsWith("160000 ", 2)) continue;
       const submodule = entry.slice(entry.indexOf("\t") + 1);
       if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
     }
