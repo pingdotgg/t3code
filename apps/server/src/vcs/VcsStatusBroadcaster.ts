@@ -1565,7 +1565,8 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const fallback = yield* Deferred.make<void>();
           const useRefresh = () => Deferred.doneUnsafe(fallback, Exit.void);
-          if (folders.length > WORKTREE_WATCHES_PER_CHECKOUT) useRefresh();
+          // A nonrecursive watch misses the first edit inside a clean nested folder.
+          if (!recursive || folders.length > WORKTREE_WATCHES_PER_CHECKOUT) useRefresh();
           yield* Effect.forEach(
             folders.slice(0, WORKTREE_WATCHES_PER_CHECKOUT),
             (folder) =>
@@ -1608,11 +1609,11 @@ export const make = Effect.gen(function* () {
           );
           // A file could have changed between the status read and opening the watches.
           Queue.offerUnsafe(events, undefined);
-          // Large trees and unavailable watches fall back to a foreground-only local read.
+          // Reconcile paths outside the available watches only while Changes is active.
           yield* Deferred.await(fallback);
           return yield* Effect.forever(
             Effect.gen(function* () {
-              yield* Effect.sleep("15 seconds");
+              yield* Effect.sleep("5 seconds");
               if (yield* backgroundPolicy.shouldRunScopeWork({ type: "vcs-status", cwd })) {
                 Queue.offerUnsafe(events, undefined);
               }
@@ -1632,6 +1633,7 @@ export const make = Effect.gen(function* () {
             Effect.andThen(trimCachedStatuses),
           ),
       );
+      let unchanged = 0;
       yield* Stream.fromQueue(updates).pipe(
         Stream.map((tree) => worktreeFolders(cwd, tree)),
         Stream.changesWith(
@@ -1645,7 +1647,17 @@ export const make = Effect.gen(function* () {
         Stream.groupedWithin(1024, "120 millis"),
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
         Stream.throttle({ cost: () => 1, units: 1, duration: "600 millis" }),
-        Stream.runForEach(() => refreshLocalStatusCore(cwd).pipe(Effect.ignore({ log: true }))),
+        Stream.runForEach(
+          Effect.fnUntraced(function* () {
+            const before = (yield* Ref.get(cacheRef)).get(cwd)?.local;
+            yield* refreshLocalStatusCore(cwd).pipe(Effect.ignore({ log: true }));
+            const after = (yield* Ref.get(cacheRef)).get(cwd)?.local;
+            // Ignored build output can keep the watch busy indefinitely. Keep the last
+            // event buffered during the cooldown, including a real edit at the end.
+            unchanged = before && before.fingerprint === after?.fingerprint ? unchanged + 1 : 0;
+            if (unchanged >= 3) yield* Effect.sleep("2 seconds");
+          }),
+        ),
         Effect.forkScoped,
       );
       return yield* Ref.make(true);
