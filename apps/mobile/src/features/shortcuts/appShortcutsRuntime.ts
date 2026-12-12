@@ -148,39 +148,41 @@ export function recordAppShortcutNavigationState(state: NavigationState): void {
 /**
  * App-lifetime quick actions. `navigate` must queue until navigation is ready:
  * a cold-start shortcut arrives as the launch action, and pushing it over the
- * initial Home route makes back return home instead of exiting the app.
+ * initial Home route makes back return home instead of exiting the app. Reading
+ * the module creates the native quick actions module, so that waits too.
  */
 export function installAppShortcuts(navigate: (href: string) => void): () => void {
   let disposed = false;
-  let initialNavigationSuperseded = false;
-  const initialHref = QuickActions.initial ? shortcutHref(QuickActions.initial) : null;
-  if (initialHref !== null) {
-    // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
-    whenRootNavigationReady(() => {
-      if (disposed) return;
-      void consumeAndroidLaunchIntent("shortcut")
-        .then((shouldNavigate) => {
-          if (!disposed && !initialNavigationSuperseded && shouldNavigate) {
-            navigate(initialHref);
-          }
-        })
-        .catch((error: unknown) => {
-          console.warn("[app-shortcuts] failed to consume launch shortcut intent", error);
-          if (!disposed && !initialNavigationSuperseded) navigate(initialHref);
-        });
+  let removeListener = () => {};
+  // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
+  whenRootNavigationReady(() => {
+    if (disposed) return;
+    let initialNavigationSuperseded = false;
+    const subscription = QuickActions.addListener((action) => {
+      const href = shortcutHref(action);
+      if (href !== null) {
+        initialNavigationSuperseded = true;
+        navigate(href);
+      }
     });
-  }
-  const subscription = QuickActions.addListener((action) => {
-    const href = shortcutHref(action);
-    if (href !== null) {
-      initialNavigationSuperseded = true;
-      navigate(href);
-    }
+    removeListener = () => subscription.remove();
+    const initialHref = QuickActions.initial ? shortcutHref(QuickActions.initial) : null;
+    if (initialHref === null) return;
+    void consumeAndroidLaunchIntent("shortcut")
+      .then((shouldNavigate) => {
+        if (!disposed && !initialNavigationSuperseded && shouldNavigate) {
+          navigate(initialHref);
+        }
+      })
+      .catch((error: unknown) => {
+        console.warn("[app-shortcuts] failed to consume launch shortcut intent", error);
+        if (!disposed && !initialNavigationSuperseded) navigate(initialHref);
+      });
   });
   if (Platform.OS !== "android") {
     return () => {
       disposed = true;
-      subscription.remove();
+      removeListener();
     };
   }
 
@@ -205,7 +207,7 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
   return () => {
     disposed = true;
     if (installedRecents === recents) installedRecents = null;
-    subscription.remove();
+    removeListener();
     unsubscribe();
     unsubscribeCatalog();
   };

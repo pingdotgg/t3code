@@ -5,7 +5,7 @@ import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useCallback, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { makeMutable } from "react-native-reanimated";
 
@@ -41,17 +41,20 @@ import {
   releaseAudioSession,
 } from "../../lib/audioSession";
 
-// The native constructor expects platform-flattened options, as built by useAudioRecorder.
-const { ios: IOS_RECORDING_OPTIONS, android: ANDROID_RECORDING_OPTIONS } =
-  RecordingPresets.HIGH_QUALITY;
-const VOICE_RECORDING_OPTIONS = {
-  extension: RecordingPresets.HIGH_QUALITY.extension,
-  sampleRate: RecordingPresets.HIGH_QUALITY.sampleRate,
-  numberOfChannels: RecordingPresets.HIGH_QUALITY.numberOfChannels,
-  bitRate: RecordingPresets.HIGH_QUALITY.bitRate,
-  isMeteringEnabled: true,
-  ...(Platform.OS === "ios" ? IOS_RECORDING_OPTIONS : ANDROID_RECORDING_OPTIONS),
-};
+// The native constructor expects platform-flattened options, as built by useAudioRecorder. Built
+// when a recorder is made so launch does not load expo-audio.
+function voiceRecordingOptions() {
+  const { ios, android, extension, sampleRate, numberOfChannels, bitRate } =
+    RecordingPresets.HIGH_QUALITY;
+  return {
+    extension,
+    sampleRate,
+    numberOfChannels,
+    bitRate,
+    isMeteringEnabled: true,
+    ...(Platform.OS === "ios" ? ios : android),
+  };
+}
 
 function keepScreenAwake(tag: string): () => void {
   const activation = activateKeepAwakeAsync(tag);
@@ -123,8 +126,8 @@ export const voiceInputAtom = Atom.make((get) => {
     getDestination: () => (registry.get(voiceRouteAtom) === null ? "local" : "environment"),
     create: (destination) =>
       destination === "local"
-        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
-        : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
+        ? createVoiceRecorder(voiceRecordingOptions())
+        : new AudioModule.AudioRecorder(voiceRecordingOptions()),
     onStatus: (status: RecordingStatus) => {
       session.controller.handleRecorderStatus({
         isFinished: status.isFinished,
