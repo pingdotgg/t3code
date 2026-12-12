@@ -1,6 +1,4 @@
 import { createClerkBridge } from "@clerk/electron";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.access has no execute check.
-import * as NodeFSP from "node:fs/promises";
 import * as NodeURL from "node:url";
 import { storage } from "@clerk/electron/storage";
 import * as Context from "effect/Context";
@@ -21,6 +19,7 @@ import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isExecutableFileWithNode } from "@t3tools/shared/shell";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
@@ -239,13 +238,9 @@ export const make = Effect.gen(function* () {
               Option.getOrUndefined(mainWindow),
             );
             if (response === 0 && options?.relaunch) {
-              const launcherReady = yield* Effect.tryPromise({
-                try: async () => {
-                  await NodeFSP.access(targetExecPath, NodeFSP.constants.X_OK);
-                  return (await NodeFSP.stat(targetExecPath)).isFile();
-                },
-                catch: () => "LauncherUnavailable" as const,
-              }).pipe(Effect.orElseSucceed(() => false));
+              const launcherReady = yield* Effect.promise(() =>
+                isExecutableFileWithNode(targetExecPath),
+              );
               if (!launcherReady) {
                 yield* electronDialog.showErrorBox(
                   m(msg`Can't switch to ${{ requestedApp }}`),
