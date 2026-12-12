@@ -617,7 +617,7 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     ) {
       return yield* new HttpApiError.Unauthorized({});
     }
-    return;
+    return verified.missingDnsHostname;
   }
   if (
     verified.action !== "recover" ||
@@ -635,6 +635,7 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
   readonly environmentId: string;
   readonly environmentPublicKey: string;
   readonly tunnelId: string;
+  readonly missingDnsHostname?: string;
   readonly origin: RelayManagedEndpointOrigin;
 }) {
   const links = yield* EnvironmentLinks.EnvironmentLinks;
@@ -657,8 +658,16 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
     tunnelId: input.tunnelId,
     origin: input.origin,
     endpoint: link.endpoint,
+    ...(input.missingDnsHostname === undefined
+      ? {}
+      : {
+          dnsRepair: {
+            hostname: input.missingDnsHostname,
+            environmentPublicKey: input.environmentPublicKey,
+          },
+        }),
   });
-  if (status === "recovery_required") {
+  if (input.missingDnsHostname !== undefined || status === "recovery_required") {
     return { status };
   }
   if (!(yield* allocations.enableRecovery(input))) {
@@ -1601,7 +1610,7 @@ export const layerServerApi = HttpApiBuilder.group(
             if (principal.environmentId !== params.environmentId) {
               return yield* new HttpApiError.Unauthorized({});
             }
-            yield* verifyEnvironmentTunnelRecoveryProof({
+            const missingDnsHostname = yield* verifyEnvironmentTunnelRecoveryProof({
               action: "register",
               proof: payload.proof,
               userId: payload.cloudUserId,
@@ -1612,6 +1621,7 @@ export const layerServerApi = HttpApiBuilder.group(
             });
             yield* appendRelayCredentialResponseHeaders;
             return yield* registerEnvironmentTunnelRecovery({
+              ...(missingDnsHostname === undefined ? {} : { missingDnsHostname }),
               userId: payload.cloudUserId,
               environmentId: params.environmentId,
               environmentPublicKey: principal.environmentPublicKey,

@@ -169,6 +169,7 @@ export class ManagedEndpointProvider extends Context.Service<
       readonly tunnelId: string;
       readonly origin: RelayManagedEndpointOrigin;
       readonly endpoint: RelayManagedEndpoint;
+      readonly dnsRepair?: { readonly hostname: string; readonly environmentPublicKey: string };
     }) => Effect.Effect<ManagedEndpointOriginSyncResult, ManagedEndpointProviderError>;
     /** Capture before revocation so a concurrent relink's newer allocation survives deprovision. */
     readonly prepareDeprovision: (input: {
@@ -307,6 +308,14 @@ interface ManagedEndpointCnameRecordInput {
   readonly ttl: 1;
   readonly proxied: true;
 }
+
+const tunnelDnsRecord = (hostname: string, tunnelId: string): ManagedEndpointCnameRecordInput => ({
+  type: "CNAME",
+  name: hostname,
+  content: `${tunnelId}.cfargotunnel.com`,
+  ttl: 1,
+  proxied: true,
+});
 
 const ManagedEndpointDnsClientOperation = Schema.Literals([
   "list-records",
@@ -742,6 +751,7 @@ const make = Effect.gen(function* () {
       readonly tunnelId: string;
       readonly origin: RelayManagedEndpointOrigin;
       readonly endpoint: RelayManagedEndpoint;
+      readonly dnsRepair?: { readonly hostname: string; readonly environmentPublicKey: string };
     }) {
       if (!isLoopbackOrigin(input.origin)) {
         return yield* new ManagedEndpointOriginNotAllowed({
@@ -787,6 +797,15 @@ const make = Effect.gen(function* () {
           hostname: allocation.hostname,
         });
       }
+      if (
+        input.dnsRepair &&
+        (allocation.tunnelReleasedAt !== null ||
+          input.dnsRepair.hostname !== allocation.hostname ||
+          allocation.origin?.localHttpHost !== input.origin.localHttpHost ||
+          allocation.origin.localHttpPort !== input.origin.localHttpPort)
+      ) {
+        return "recovery_required";
+      }
       const verifyTunnel = <A>(read: Effect.Effect<A, ManagedEndpointTunnelClientError>) =>
         read.pipe(
           Effect.asSome,
@@ -809,6 +828,38 @@ const make = Effect.gen(function* () {
       const recorded = yield* verifyTunnel(tunnels.get(input.tunnelId));
       if (Option.isNone(recorded) || recorded.value.deletedAt) {
         return "recovery_required";
+      }
+      if (input.dnsRepair) {
+        const claim = {
+          userId: input.userId,
+          environmentId: input.environmentId,
+          tunnelId: input.tunnelId,
+          generation: allocation.generation,
+        };
+        // NXDOMAIN can outlive a repair. Never overwrite or remove a record found at this name.
+        const repaired = yield* allocations
+          .withClaimedTunnel(
+            { ...claim, environmentPublicKey: input.dnsRepair.environmentPublicKey },
+            Effect.gen(function* () {
+              const records = yield* dns.listRecords(allocation.hostname);
+              if (records.length > 0) return true;
+              const record = yield* dns.createRecord(
+                tunnelDnsRecord(allocation.hostname, input.tunnelId),
+              );
+              return (yield* allocations.recordDns({ ...claim, dnsRecordId: record.id })) !== null;
+            }),
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ManagedEndpointProvisioningFailed({
+                  ...claim,
+                  stage: "ensure-dns-record",
+                  cause,
+                }),
+            ),
+          );
+        return Option.getOrElse(repaired, () => false) ? "ready" : "recovery_required";
       }
       const originService = formatOriginService(input.origin);
       if (
@@ -1444,13 +1495,7 @@ const make = Effect.gen(function* () {
         });
       }
 
-      const dnsRecord = {
-        type: "CNAME",
-        name: hostname,
-        content: `${tunnel.id}.cfargotunnel.com`,
-        ttl: 1,
-        proxied: true,
-      } as const;
+      const dnsRecord = tunnelDnsRecord(hostname, tunnel.id);
 
       const recordedDns = yield* allocations
         .withClaimedTunnel(

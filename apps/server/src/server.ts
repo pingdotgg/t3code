@@ -1212,6 +1212,7 @@ const layerMakeServer = Layer.unwrap(
               Stream.runForEach(recoverManagedTunnel),
               Effect.forkScoped,
             );
+            yield* cloudLink.watchManagedTunnelDns(localOrigin).pipe(Effect.forkScoped);
             yield* watchManagedTunnelOrigin({
               localOrigin,
               readIngressOrigin: endpointRuntime.inspectConnector.pipe(

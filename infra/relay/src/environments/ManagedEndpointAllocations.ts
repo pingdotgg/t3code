@@ -163,7 +163,7 @@ export class ManagedEndpointAllocations extends Context.Service<
       input: ClaimManagedEndpointReleaseInput,
     ) => Effect.Effect<number | null, ManagedEndpointAllocationPersistenceError>;
     readonly withClaimedTunnel: <A, E, R>(
-      input: ClaimManagedEndpointReleaseInput,
+      input: ClaimManagedEndpointReleaseInput & { readonly environmentPublicKey?: string },
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<Option.Option<A>, E | ManagedEndpointAllocationPersistenceError, R>;
     /** Return a teardown claim generation, or null if concurrent provisioning superseded the captured snapshot. */
@@ -194,6 +194,23 @@ const whereAllocation = (input: ManagedEndpointAllocationKey) =>
   and(
     eq(relayManagedEndpointAllocations.userId, input.userId),
     eq(relayManagedEndpointAllocations.environmentId, input.environmentId),
+  );
+
+const activeManagedLink = (input: ManagedEndpointAllocationKey, environmentPublicKey: string) =>
+  exists(
+    new QueryBuilder()
+      .select({ userId: relayEnvironmentLinks.userId })
+      .from(relayEnvironmentLinks)
+      .where(
+        and(
+          eq(relayEnvironmentLinks.userId, input.userId),
+          eq(relayEnvironmentLinks.environmentId, input.environmentId),
+          eq(relayEnvironmentLinks.environmentPublicKey, environmentPublicKey),
+          eq(relayEnvironmentLinks.endpointProviderKind, "cloudflare_tunnel"),
+          isNull(relayEnvironmentLinks.revokedAt),
+        ),
+      )
+      .for("update"),
   );
 
 const make = Effect.gen(function* () {
@@ -406,21 +423,7 @@ const make = Effect.gen(function* () {
             whereAllocation(input),
             eq(relayManagedEndpointAllocations.tunnelId, input.tunnelId),
             eq(relayManagedEndpointAllocations.origin, input.origin),
-            exists(
-              new QueryBuilder()
-                .select({ userId: relayEnvironmentLinks.userId })
-                .from(relayEnvironmentLinks)
-                .where(
-                  and(
-                    eq(relayEnvironmentLinks.userId, input.userId),
-                    eq(relayEnvironmentLinks.environmentId, input.environmentId),
-                    eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
-                    eq(relayEnvironmentLinks.endpointProviderKind, "cloudflare_tunnel"),
-                    isNull(relayEnvironmentLinks.revokedAt),
-                  ),
-                )
-                .for("update"),
-            ),
+            activeManagedLink(input, input.environmentPublicKey),
           ),
         )
         .returning({ environmentId: relayManagedEndpointAllocations.environmentId })
@@ -543,7 +546,7 @@ const make = Effect.gen(function* () {
     }),
     withClaimedTunnel: Effect.fn("relay.managed_endpoint_allocations.with_claimed_tunnel")(
       function* <A, E, R>(
-        input: ClaimManagedEndpointReleaseInput,
+        input: ClaimManagedEndpointReleaseInput & { readonly environmentPublicKey?: string },
         effect: Effect.Effect<A, E, R>,
       ): Effect.fn.Return<Option.Option<A>, E | ManagedEndpointAllocationPersistenceError, R> {
         const lockError = (cause: unknown) =>
@@ -562,6 +565,9 @@ const make = Effect.gen(function* () {
               .from(relayManagedEndpointAllocations)
               .where(
                 and(
+                  input.environmentPublicKey === undefined
+                    ? undefined
+                    : activeManagedLink(input, input.environmentPublicKey),
                   whereAllocation(input),
                   eq(relayManagedEndpointAllocations.tunnelId, input.tunnelId),
                   eq(relayManagedEndpointAllocations.generation, input.generation),

@@ -15,6 +15,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -43,6 +44,8 @@ const PUBLIC_DNS_TIMEOUT = Duration.seconds(5);
 const READINESS_CHANGE_DEBOUNCE = Duration.seconds(3);
 // Readiness changes miss failures and recoveries past cloudflared (DNS, origin, edge errors).
 const RECHECK_INTERVAL = Duration.minutes(5);
+// A negative answer can stay cached for 30 minutes after the relay restores the name.
+const DNS_REPAIR_COOLDOWN = Duration.minutes(30);
 // cloudflared can keep reporting ready connections the edge already dropped, so its
 // own readiness watch never restarts it. A 530 can also be brief, so restart only once it
 // lasts, and wait longer after each restart that did not help.
@@ -183,8 +186,8 @@ export function classifyReachability(
     if (endpoint.existsPublicly === false) {
       return fail(
         "dns_failed",
-        "The T3 Connect address is missing from public DNS. The relay did not publish it.",
-        restart,
+        "The T3 Connect address is missing from public DNS.",
+        "T3 Connect checks again in 5 minutes and asks the relay to restore a missing record.",
       );
     }
     return fail(
@@ -252,9 +255,15 @@ export interface CheckedTunnel {
   readonly connectorPid: number | null;
 }
 
+export interface DnsRepairRequest {
+  readonly pid: number;
+  readonly hostname: string;
+}
+
 export class ConnectReachability extends Context.Service<
   ConnectReachability,
   {
+    readonly dnsRepairRequests: Stream.Stream<DnsRepairRequest>;
     /** Runs a check now. The server also runs one when the tunnel's readiness changes. */
     readonly check: Effect.Effect<EnvironmentConnectReachability>;
     /** The last result, if it was checked against the tunnel the caller sees running now. */
@@ -276,6 +285,7 @@ const make = Effect.gen(function* () {
       readonly result: EnvironmentConnectReachability;
     }>(),
   );
+  const dnsRepairs = yield* Queue.sliding<DnsRepairRequest>(1);
   const checkCounter = yield* Ref.make(0);
   // Checks update this as they finish, even when a newer check already did. A dead streak
   // or a restart backoff that began before a healthy check no longer counts.
@@ -321,10 +331,13 @@ const make = Effect.gen(function* () {
   // DNS JSON status 0 is NOERROR (the name exists, even with no A record) and 3 is NXDOMAIN.
   const existsInPublicDns = Effect.fn("ConnectReachability.existsInPublicDns")(
     function* (hostname: string) {
-      const response = yield* httpClient.get(PUBLIC_DNS_OVER_HTTPS, {
-        urlParams: { name: hostname, type: "A" },
-        headers: { accept: "application/dns-json" },
-      });
+      const response = yield* httpClient
+        .get(PUBLIC_DNS_OVER_HTTPS, {
+          urlParams: { name: hostname, type: "A" },
+          headers: { accept: "application/dns-json" },
+        })
+        .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
+      if (response.status !== 200) return null;
       const { Status } = yield* HttpClientResponse.schemaBodyJson(DnsJsonAnswer)(response);
       return Status === 0 ? true : Status === 3 ? false : null;
     },
@@ -486,6 +499,32 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Only consecutive public NXDOMAIN answers for the same ready connector count.
+  // Periodic checks confirm the outage even if no client is connected.
+  let missing: (DnsRepairRequest & { readonly since: number }) | null = null;
+  let repairAfter = 0;
+  const checkMissingDns = (facts: ReachabilityFacts, now: number) => {
+    const { connector, endpoint } = facts;
+    if (endpoint?.kind === "status" && endpoint.status === 200) repairAfter = 0;
+    if (
+      endpoint?.kind !== "dns_failed" ||
+      endpoint.existsPublicly !== false ||
+      !connector?.hostname ||
+      (connector.readyConnections ?? 0) === 0
+    ) {
+      missing = null;
+      return;
+    }
+    const { pid, hostname } = connector;
+    if (missing?.pid !== pid || missing.hostname !== hostname) {
+      missing = { pid, hostname, since: now };
+      return;
+    }
+    if (now - missing.since < Duration.toMillis(RECHECK_INTERVAL) || now < repairAfter) return;
+    repairAfter = now + Duration.toMillis(DNS_REPAIR_COOLDOWN);
+    Queue.offerUnsafe(dnsRepairs, { pid, hostname });
+  };
+
   const check: Effect.Effect<EnvironmentConnectReachability> = Effect.gen(function* () {
     const order = yield* Ref.updateAndGet(checkCounter, (count) => count + 1);
     const facts = yield* gatherFacts;
@@ -493,7 +532,8 @@ const make = Effect.gen(function* () {
       configured: facts.managedTunnelConfigured,
       connectorPid: facts.connector?.pid ?? null,
     };
-    const result = classifyReachability(facts, DateTime.formatIso(yield* DateTime.now));
+    const now = yield* DateTime.now;
+    const result = classifyReachability(facts, DateTime.formatIso(now));
     if (result.status === "reachable") {
       yield* Ref.update(lastHealthyOrder, (healthy) => Math.max(healthy, order));
     }
@@ -508,6 +548,7 @@ const make = Effect.gen(function* () {
         : [current, Option.some({ order, tunnel, result })],
     );
     if (previous === null) return result;
+    checkMissingDns(facts, now.epochMilliseconds);
     const started = yield* restartDeadConnector(facts, result, order);
     // Nothing else would look again until the next periodic check.
     if (started !== null) {
@@ -556,6 +597,7 @@ const make = Effect.gen(function* () {
   );
 
   return ConnectReachability.of({
+    dnsRepairRequests: Stream.fromQueue(dnsRepairs),
     check,
     latest: Effect.fn("ConnectReachability.latest")(function* (tunnel) {
       return Option.flatMap(yield* Ref.get(latestRef), (latest) =>
