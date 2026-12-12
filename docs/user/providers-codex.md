@@ -20,6 +20,11 @@ When reconnecting, choose the same account in T3.CodeShip and on OpenAI's sign-i
 page. Disconnecting stops running threads but keeps their history and lets you
 reconnect later.
 
+If **Auto** cannot match a shared ChatGPT connection to its workspace, signing in
+just to read limits won't resolve it. A single email can belong to several workspaces.
+On the environment where the thread will run, [add a Codex account with its own login](#use-an-existing-codex-login)
+and sign in to the workspace with the plan you want to use.
+
 If remote sign-in cannot return automatically, paste the full URL from the final
 localhost page into the sign-in panel, even if that page could not load.
 

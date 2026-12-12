@@ -525,6 +525,18 @@ export const chooseQuotaDestination = Effect.fn("AutoQuota.chooseDestination")(f
   return yield* chooseRoute(context, workClass, options);
 });
 
+function fundingIssue(auth: ServerProvider["auth"], source: AutoRouteExclusion["fundingSource"]) {
+  if (
+    source === "snapshot" &&
+    auth.type === "chatgpt" &&
+    auth.subscriptionSharing &&
+    !auth.workspaceId
+  )
+    return "missing_chatgpt_workspace" as const;
+  if (source === "workspace" && auth.type === "oauthToken") return "claude_setup_token" as const;
+  return undefined;
+}
+
 function routeExclusions(
   context: AutoQuotaCandidateContext,
   seat: ProviderWorkflowParticipant | undefined,
@@ -568,11 +580,13 @@ function routeExclusions(
       if (admission.kind === "funding_unverified" || admission.kind === "metered")
         reason = admission.kind;
     }
+    const issue = reason === "funding_unverified" ? fundingIssue(provider.auth, source) : undefined;
     exclusions.push({
       instanceId: provider.instanceId,
       model: autoDiagnosticModel(provider, model),
       reason,
       fundingSource: source,
+      ...(issue ? { fundingIssue: issue } : {}),
     });
   }
   return exclusions;

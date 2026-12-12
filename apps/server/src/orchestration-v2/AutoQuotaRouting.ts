@@ -117,15 +117,21 @@ export interface QuotaDestinationRequest {
 }
 
 export function describeAutoRouteExclusions(exclusions: readonly AutoRouteExclusion[] | undefined) {
-  return exclusions?.length
-    ? " Excluded accounts (" +
-        exclusions
-          .map(({ instanceId, model, reason, fundingSource }) =>
-            [instanceId, model, reason, fundingSource].filter((value) => value !== null).join(" "),
-          )
-          .join(", ") +
-        ")."
-    : "";
+  if (!exclusions?.length) return "";
+  const issues = new Set(exclusions.map((entry) => entry.fundingIssue));
+  const guidance = [];
+  if (issues.has("missing_chatgpt_workspace"))
+    guidance.push(
+      "A shared ChatGPT login didn't identify its workspace. In Settings → Providers & models, add a Codex account with Codex's own login.",
+    );
+  if (issues.has("claude_setup_token"))
+    guidance.push(
+      "A Claude setup token can show remaining quota without confirming that paid extra usage is off. Try a regular Claude sign-in with extra usage disabled.",
+    );
+  const accounts = exclusions.map(({ instanceId, model, reason, fundingSource }) =>
+    [instanceId, model, reason, fundingSource].filter((value) => value !== null).join(" "),
+  );
+  return " " + [...guidance, `Excluded accounts (${accounts.join(", ")}).`].join(" ");
 }
 
 type UnavailableQuota = {

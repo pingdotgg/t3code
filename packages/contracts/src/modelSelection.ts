@@ -11,6 +11,9 @@ export const AutoRouteExclusion = Schema.Struct({
   model: Schema.NullOr(TrimmedNonEmptyString),
   reason: Schema.Literals(["usage_limited", "funding_unverified", "metered", "not_eligible"]),
   fundingSource: Schema.Literals(["workspace", "model", "snapshot", "none"]),
+  fundingIssue: Schema.optionalKey(
+    Schema.Literals(["missing_chatgpt_workspace", "claude_setup_token"]),
+  ),
 });
 export type AutoRouteExclusion = typeof AutoRouteExclusion.Type;
 

@@ -1,6 +1,10 @@
 import { expect, it } from "@effect/vitest";
 import { NodeId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { AutoRoutingConstraints, ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  AutoRouteExclusion,
+  type AutoRoutingConstraints,
+  type ModelSelection,
+} from "@t3tools/contracts/modelSelection";
 import { AutoRouteDecision } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderWorkflowParticipant } from "@t3tools/contracts/providerWorkflow";
@@ -24,6 +28,7 @@ import { ProviderMcp } from "../provider/ProviderMcp.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import { autoQuotaCapacities } from "./autoQuotaCapacity.ts";
+import { describeAutoRouteExclusions } from "./AutoQuotaRouting.ts";
 import {
   chooseQuotaDestination,
   excludesQuotaVendor,
@@ -128,7 +133,69 @@ it.effect(
           { instanceId: skipped.instanceId, reason: "not_eligible" },
         ],
       });
+      expect(result.exclusions.every((row) => row.fundingIssue === undefined)).toBe(true);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("explains unverified managed Codex and Claude token logins even with quota left", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(now);
+    yield* runMigrations();
+    const accounts = ["codex", "codex", "claudeAgent"].map((driver, i): ServerProvider => {
+      const codex = driver === "codex";
+      const slug = codex ? "gpt-6.3-astra" : "claude-opus-5-5";
+      return {
+        ...provider(driver),
+        instanceId: providers[i]!.instanceId,
+        auth: {
+          status: "authenticated",
+          funding: "unknown",
+          ...(codex
+            ? { type: "chatgpt", subscriptionSharing: true }
+            : { type: "oauthToken", fundingScope: "workspace" }),
+        },
+        models: [
+          {
+            slug,
+            name: slug,
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: codex ? "reasoningEffort" : "effort",
+                  label: "Effort",
+                  type: "select",
+                  options: [{ id: "xhigh", label: "Extra high" }],
+                },
+              ],
+            },
+          },
+        ],
+      };
+    });
+    const result = yield* chooseQuotaDestination(
+      { ...context, providers: accounts, selections: [] },
+      "interactive",
+    );
+    expect(result.kind).toBe("unavailable");
+    expect(result.exclusions.map((row) => row.reason)).toEqual(Array(3).fill("funding_unverified"));
+    const stored = Schema.fromJsonString(Schema.Array(AutoRouteExclusion));
+    const encoded = yield* Schema.encodeEffect(stored)(result.exclusions);
+    const message = describeAutoRouteExclusions(yield* Schema.decodeEffect(stored)(encoded));
+    expect(message.match(/Codex's own login/g)).toHaveLength(1);
+    expect(message).toContain("Claude setup token");
+    expect(message).toContain("extra usage");
+    const codex = accounts[0]!;
+    const restored = yield* selectAccount({
+      ...codex,
+      auth: { ...codex.auth, workspaceId: "verified", fundingScope: "workspace" },
+    });
+    expect(restored).toMatchObject({
+      kind: "selected",
+      decision: { selection: { instanceId: codex.instanceId } },
+      exclusions: [],
+    });
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
 const rounds = [
