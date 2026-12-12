@@ -7,6 +7,7 @@ import {
   defaultInstanceIdForDriver,
   type DesktopUpdateChannel,
   type EnvironmentId,
+  PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ServerConfig,
@@ -449,8 +450,13 @@ export function oneClickProviderUpdates(
 
 export type ProviderUpdateOutcome =
   | { readonly status: "interrupted" }
-  | { readonly status: "updated" }
+  | { readonly status: "updated"; readonly driver: ProviderDriverKind }
   | { readonly status: "failed"; readonly line: string };
+
+/** One provider updated on several machines counts once, as apps/web. */
+export const countUpdatedProviders = (outcomes: ReadonlyArray<ProviderUpdateOutcome>) =>
+  new Set(outcomes.flatMap((outcome) => (outcome.status === "updated" ? [outcome.driver] : [])))
+    .size;
 
 export type UpdateRunMachineStatus =
   | "providers"
@@ -671,7 +677,7 @@ export function collectUpdateEverythingResult(
   return {
     localVersion: input.localVersion,
     updatedServers: input.servers.filter(({ outcome }) => outcome.status === "updated").length,
-    updatedProviders: input.providers.filter((outcome) => outcome.status === "updated").length,
+    updatedProviders: countUpdatedProviders(input.providers),
     restarting: [],
     failures: [
       ...input.localFailures.map((failure) => m(msg`This app: ${{ failure }}`)),
@@ -734,7 +740,12 @@ export interface UpdateEverythingRow {
 
 function updateTargetsSentence(
   verb: "update" | "updated",
-  targets: { readonly app: boolean; readonly servers: number; readonly providers: number },
+  targets: {
+    readonly app: boolean;
+    readonly servers: number;
+    readonly providers: number;
+    readonly providerMachines?: number;
+  },
   m: M,
 ): string | null {
   const { app, servers, providers } = targets;
@@ -787,6 +798,24 @@ function updateTargetsSentence(
         );
   }
   if (providers > 0) {
+    const machines = targets.providerMachines ?? 0;
+    if (update && machines > 1) {
+      return m(
+        msg`Update ${plural(
+          { providers },
+          {
+            one: part`${{ providers }} provider`,
+            other: part`${{ providers }} providers`,
+          },
+        )} on ${plural(
+          { machines },
+          {
+            one: part`${{ machines }} machine`,
+            other: part`${{ machines }} machines`,
+          },
+        )}`,
+      );
+    }
     return update
       ? m(
           msg`Update ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
@@ -818,7 +847,7 @@ export interface UpdateEverythingPlan {
   readonly providerMachines: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
-    readonly providers: ReadonlyArray<string>;
+    readonly candidates: ReadonlyArray<Pick<ProviderUpdateCandidate, "driver">>;
   }>;
   readonly skipped: ReadonlyArray<SkippedMachine>;
 }
@@ -833,16 +862,6 @@ export function describeUpdateEverything(
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
 } {
-  const providerCount = plan.providerMachines.reduce(
-    (count, machine) => count + machine.providers.length,
-    0,
-  );
-  const summary =
-    updateTargetsSentence(
-      "update",
-      { app: Boolean(plan.localVersion), servers: plan.servers.length, providers: providerCount },
-      m,
-    ) ?? m(msg`Update ${{ items: "" }}`);
   const rows = new Map<EnvironmentId | null, UpdateEverythingRow>();
   const update = (
     environmentId: EnvironmentId | null,
@@ -869,12 +888,29 @@ export function describeUpdateEverything(
       app: server.selfUpdate === "desktop-managed" ? "desktop-app" : "server",
     });
   }
+  const drivers = new Set<ProviderDriverKind>();
   for (const machine of plan.providerMachines) {
-    update(machine.environmentId, machine.label, { providers: machine.providers });
+    const providers = machine.candidates.map(({ driver }) => {
+      drivers.add(driver);
+      return PROVIDER_DISPLAY_NAMES[driver] ?? driver;
+    });
+    update(machine.environmentId, machine.label, { providers });
   }
   for (const machine of plan.skipped) {
     update(machine.environmentId, machine.label, { skipped: machine.reason });
   }
+  const providerCount = drivers.size;
+  const summary =
+    updateTargetsSentence(
+      "update",
+      {
+        app: Boolean(plan.localVersion),
+        servers: plan.servers.length,
+        providers: providerCount,
+        providerMachines: plan.providerMachines.length,
+      },
+      m,
+    ) ?? m(msg`Update ${{ items: "" }}`);
   return {
     summary,
     version:

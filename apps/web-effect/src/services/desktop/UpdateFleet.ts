@@ -331,7 +331,7 @@ const make = Effect.gen(function* () {
         (entry) => entry.instanceId === candidate.instanceId,
       );
       return provider?.updateState?.status === "succeeded"
-        ? ({ status: "updated" } as const)
+        ? ({ status: "updated", driver: candidate.driver } as const)
         : ({
             status: "failed",
             line: `${label}: ${provider?.updateState?.message ?? m(msg("Provider update did not finish."))}`,
@@ -509,8 +509,8 @@ export const layerFor = (input: {
           ),
         ),
         stageServer: Effect.fn("UpdateFleet.stageServer")(function* () {}),
-        updateProvider: Effect.fn("UpdateFleet.updateProvider")(() =>
-          Effect.succeed({ status: "updated" } as const),
+        updateProvider: Effect.fn("UpdateFleet.updateProvider")((_machine, candidate) =>
+          Effect.succeed({ status: "updated", driver: candidate.driver } as const),
         ),
         refreshProviders: Effect.void,
         runningThreads: Effect.fn("UpdateFleet.runningThreads")(() => Effect.succeed(0)),

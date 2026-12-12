@@ -13,7 +13,10 @@ import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
-import type { ProviderUpdateOutcome } from "../../domain/updates/updateEverything.logic.ts";
+import {
+  countUpdatedProviders,
+  type ProviderUpdateOutcome,
+} from "../../domain/updates/updateEverything.logic.ts";
 import { UpdateFleet, type FleetMachine } from "../../services/desktop/UpdateFleet.ts";
 
 /**
@@ -77,22 +80,23 @@ export function providerUpdateToast(
     outcome.status === "failed" ? [outcome.line] : [],
   );
   if (failures.length === 0) {
+    const count = countUpdatedProviders(settled);
     return {
       variant: "success",
       title:
-        settled.length === 1
+        count === 1
           ? m(msg("Provider updated"))
           : m(
               msg`${plural(
-                { count: settled.length },
+                { count },
                 {
-                  one: part`${{ count: settled.length }} providers updated`,
-                  other: part`${{ count: settled.length }} providers updated`,
+                  one: part`${{ count }} providers updated`,
+                  other: part`${{ count }} providers updated`,
                 },
               )}`,
             ),
       description:
-        settled.length === 1
+        count === 1
           ? m(msg("New sessions will use the updated provider."))
           : m(msg("New sessions will use the updated providers.")),
     };

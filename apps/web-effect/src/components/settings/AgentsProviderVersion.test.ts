@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import { mFallback } from "gt-i18n";
 
 import { providerUpdateToast } from "./AgentsProviderUpdates.ts";
@@ -138,11 +139,26 @@ describe("providerUpdateToast", () => {
 
   it("names a partial failure and lists the failed lines", () => {
     const toast = providerUpdateToast(
-      [{ status: "updated" }, { status: "failed", line: "Mac · Codex: npm failed" }],
+      [
+        { status: "updated", driver: ProviderDriverKind.make("claudeAgent") },
+        { status: "failed", line: "Mac · Codex: npm failed" },
+      ],
       m,
     );
     expect(toast?.variant).toBe("error");
     expect(toast?.description).toBe("Mac · Codex: npm failed");
+  });
+
+  it("counts a provider updated on two machines once, as apps/web (#53973)", () => {
+    const codex = ProviderDriverKind.make("codex");
+    const toast = providerUpdateToast(
+      [
+        { status: "updated", driver: codex },
+        { status: "updated", driver: codex },
+      ],
+      m,
+    );
+    expect(toast?.title).toBe("Provider updated");
   });
 
   it("stays quiet when every run was interrupted", () => {

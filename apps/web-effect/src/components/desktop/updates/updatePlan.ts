@@ -1,4 +1,3 @@
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { M } from "gt-i18n";
 
@@ -63,13 +62,7 @@ export function planUpdateEverything(input: {
       localMachines: machines.filter((machine) => machine.hostedByThisApp),
       servers: moving,
       skipped,
-      providerMachines: providerMachines.map((machine) => ({
-        environmentId: machine.environmentId,
-        label: machine.label,
-        providers: machine.candidates.map(
-          (candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver,
-        ),
-      })),
+      providerMachines,
     },
     m,
   );
