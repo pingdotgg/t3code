@@ -3,13 +3,24 @@ import { buildNewThreadLink, type LinkedPrompt } from "@t3tools/shared/promptLin
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
-import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
+import { clearDraftAttachments, readDraftAttachments } from "../../state/composerAttachments.ts";
+import {
+  clearComposerDraft,
+  readComposerDraft,
+  waitForComposerDraftsLoaded,
+} from "../../state/composerDrafts.ts";
 import { alert, copyText, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { linkedThreadDraftAction } from "./prompt-link-model.ts";
 
 export function showPromptLinkNotice(notice: string): void {
   alert(m(msg("Prompt from a link")), notice);
+}
+
+function replaceDraftWithPrompt(ref: ScopedThreadRef, draftKey: string, text: string): void {
+  clearDraftAttachments(draftKey, ref.environmentId);
+  clearComposerDraft(draftKey);
+  queueComposerDraft(ref, text);
 }
 
 export async function applyLinkedPromptToThreadDraft(
@@ -29,23 +40,25 @@ export async function applyLinkedPromptToThreadDraft(
   if (await fillOrAskToReplaceDraft(ref, prompt.text, notice)) showPromptLinkNotice(notice);
 }
 
-/** Puts a linked prompt in the thread's draft, asking first when it holds other text; false if it asked. */
+/** Puts a linked prompt in the thread's draft, asking first when it holds other work; false if it asked. */
 export async function fillOrAskToReplaceDraft(
   ref: ScopedThreadRef,
   text: string,
   message: string,
 ): Promise<boolean> {
+  const draftKey = `${ref.environmentId}:${ref.threadId}`;
   const action = linkedThreadDraftAction(
-    readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text,
+    readComposerDraft(draftKey).text,
     text,
+    readDraftAttachments(draftKey).length > 0,
   );
-  if (action === "fill") queueComposerDraft(ref, text);
+  if (action === "fill") replaceDraftWithPrompt(ref, draftKey, text);
   if (action !== "ask") return true;
   const index = await showAlert(m(msg("Linked prompt ready. Replace draft?")), message, [
     { title: m(msg("Keep mine")), style: "cancel" },
     { title: m(msg({ context: "verb, replaces the draft" })`Replace`), style: "default" },
   ]);
-  if (index === 1) queueComposerDraft(ref, text);
+  if (index === 1) replaceDraftWithPrompt(ref, draftKey, text);
   return false;
 }
 

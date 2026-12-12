@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - vendored upstream protocol, not an Effect service.
+// oxlint-disable effecttsgo/global-date -- vendored upstream protocol, not an Effect service.
 export class Observations {
   request_bytes = 0;
   d1_rows_read = 0;
