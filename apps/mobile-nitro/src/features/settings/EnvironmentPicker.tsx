@@ -71,8 +71,8 @@ export function selectAllSettingsEnvironments(): void {
 export function toggleSettingsScopeEnvironment(
   environmentId: EnvironmentId,
   availableTargets: ReadonlyArray<SettingsTarget>,
-  current: ReadonlySet<EnvironmentId> | null,
 ): void {
+  const current = appAtomRegistry.get(selectedEnvironmentIdsAtom);
   const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   const next = toggleSettingsEnvironment(
     current,
@@ -87,12 +87,7 @@ export function toggleSettingsScopeEnvironment(
 /** Multi-environment + project-group scope filter for Settings and Server Settings, matching RN. */
 export function useSettingsScopeFilter() {
   const availableTargets = useAtomValue(settingsTargetsAtom);
-  const storedIds = useAtomValue(selectedEnvironmentIdsAtom);
-  // A selection whose environments all disconnected or were removed falls back to all of them.
-  const selectedIds =
-    storedIds !== null && availableTargets.some((entry) => storedIds.has(entry.environmentId))
-      ? storedIds
-      : null;
+  const selectedIds = useAtomValue(selectedEnvironmentIdsAtom);
   const selectedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const groupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
@@ -144,7 +139,7 @@ export function useSettingsScopeFilter() {
     selectProject: selectSettingsProject,
     selectAll: selectAllSettingsEnvironments,
     toggleEnvironment: (environmentId: EnvironmentId) =>
-      toggleSettingsScopeEnvironment(environmentId, availableTargets, selectedIds),
+      toggleSettingsScopeEnvironment(environmentId, availableTargets),
   };
 }
 
@@ -186,7 +181,11 @@ export function useSettingsEnvironmentMenu(): {
   const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
   const items: NavigationFilter[] = [];
 
-  if (availableTargets.length >= 2) {
+  // A selection whose environments are all gone keeps the menu so the user can pick a remaining one.
+  if (
+    availableTargets.length >= 2 ||
+    (availableTargets.length > 0 && selectedTargets.length === 0)
+  ) {
     items.push({
       id: "env:all",
       title: m(msg("All environments")),
