@@ -20,6 +20,7 @@ it("transfers presentation preferences without including device state", () => {
     branchIssuesExpanded: true,
     branchIssuesShowEmpty: false,
     branchIssuesSeparate: true,
+    boringSidebarMultilineRows: false,
   };
   const devicePreferences = {
     ...preferences,
@@ -52,6 +53,7 @@ it("transfers presentation preferences without including device state", () => {
     toolCallVisibility: "hideSuccessful",
     branchIssuesExpanded: true,
     branchIssuesShowEmpty: false,
+    boringSidebarMultilineRows: false,
     branchIssuesPlacement: "separate",
     sidebarWorkingShelfEnabled: false,
     sidebarProjectGroupingMode: "separate",
@@ -78,4 +80,32 @@ it("preserves system language in the mobile backup and omits it from shared clie
     preferences,
   );
   expect(mobileClientSettingsForExport(preferences)).not.toHaveProperty("uiLanguage");
+});
+
+it("preserves custom threadContextMenuLayout in the mobile backup and rejects invalid layouts", () => {
+  const preferences = {
+    threadContextMenuLayout: {
+      quick: ["pin", "rename"],
+      primary: ["snooze", "select"],
+      secondary: ["settle"],
+      hidden: ["bot"],
+    },
+  };
+  const exported = exportMobileTransferPreferences(preferences);
+  expect(exported).toEqual(preferences);
+  expect(
+    decodeMobileTransferPreferences(JSON.parse(JSON.stringify(exported)), {
+      onExcessProperty: "error",
+    }),
+  ).toEqual(preferences);
+  expect(decodeMobileTransferPreferences({ threadContextMenuLayout: {} })).toEqual({
+    threadContextMenuLayout: {},
+  });
+  expect(mobileClientSettingsForExport(preferences)).not.toHaveProperty("threadContextMenuLayout");
+  expect(() =>
+    decodeMobileTransferPreferences({ threadContextMenuLayout: { quick: "pin" } }),
+  ).toThrow();
+  expect(() =>
+    decodeMobileTransferPreferences({ threadContextMenuLayout: { quick: [123] } }),
+  ).toThrow();
 });

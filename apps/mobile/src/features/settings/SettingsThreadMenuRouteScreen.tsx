@@ -45,7 +45,11 @@ function ThreadMenuPreview(props: { readonly layout: ThreadContextMenuLayout }) 
         {gt({ context: "sample of how the thread context menu looks" })`Preview`}
       </Text>
       <View className="items-center px-0.5">
-        <View className="w-[272px] max-w-full overflow-hidden rounded-2xl border border-border-subtle bg-card-alt py-1.5">
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          className="w-[272px] max-w-full overflow-hidden rounded-2xl border border-border-subtle bg-card-alt py-1.5"
+        >
           {hasQuick ? (
             <View className="flex-row items-center justify-evenly px-2 py-1.5">
               {layout.quick.map((id) => {
@@ -243,6 +247,24 @@ export function SettingsThreadMenuRouteScreen() {
                 items.map((itemId, index) => {
                   const spec = THREAD_CONTEXT_MENU_ITEM_BY_ID[itemId];
                   const label = m(spec.label);
+                  const menuButton = (
+                    <View
+                      accessibilityState={ready ? undefined : { disabled: true }}
+                      className={cn("items-center justify-center", !ready && "opacity-40")}
+                      style={
+                        Platform.OS === "android"
+                          ? { width: buttonSize, height: buttonSize }
+                          : { width: 44, height: 44 }
+                      }
+                    >
+                      <SymbolView
+                        name="ellipsis"
+                        size={18}
+                        tintColorClassName="accent-icon"
+                        type="monochrome"
+                      />
+                    </View>
+                  );
                   return (
                     <View
                       key={itemId}
@@ -288,34 +310,24 @@ export function SettingsThreadMenuRouteScreen() {
                           />
                         </>
                       ) : null}
-                      <Menu
-                        title={label}
-                        accessibilityLabel={gt`Move ${{ item: label }} to section`}
-                        actions={zoneActionsFor(itemId, zone)}
-                        onPressAction={({ nativeEvent }) => {
-                          if (!ready) return;
-                          const target = nativeEvent.event as ThreadContextMenuZone;
-                          if (THREAD_CONTEXT_MENU_ZONES.includes(target) && target !== zone) {
-                            edit((current) => moveThreadContextMenuItem(current, itemId, target));
-                          }
-                        }}
-                      >
-                        <View
-                          className="items-center justify-center"
-                          style={
-                            Platform.OS === "android"
-                              ? { width: buttonSize, height: buttonSize }
-                              : { width: 44, height: 44 }
-                          }
+                      {ready ? (
+                        <Menu
+                          title={label}
+                          accessibilityLabel={gt`Move ${{ item: label }} to section`}
+                          actions={zoneActionsFor(itemId, zone)}
+                          onPressAction={({ nativeEvent }) => {
+                            if (!ready) return;
+                            const target = nativeEvent.event as ThreadContextMenuZone;
+                            if (THREAD_CONTEXT_MENU_ZONES.includes(target) && target !== zone) {
+                              edit((current) => moveThreadContextMenuItem(current, itemId, target));
+                            }
+                          }}
                         >
-                          <SymbolView
-                            name="ellipsis"
-                            size={18}
-                            tintColorClassName="accent-icon"
-                            type="monochrome"
-                          />
-                        </View>
-                      </Menu>
+                          {menuButton}
+                        </Menu>
+                      ) : (
+                        menuButton
+                      )}
                     </View>
                   );
                 })
