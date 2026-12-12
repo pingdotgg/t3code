@@ -187,7 +187,7 @@ function buildStyleJson(
     h4: heading(4),
     h5: heading(5),
     h6: heading(6),
-    link: { FontFamily: "", Color: linkColor, Underline: false },
+    link: { FontFamily: "", Color: linkColor, Underline: true },
     strong: { FontFamily: uiBoldFamily, FontWeight: "bold", Color: strongColor },
     emphasis: { FontFamily: "", FontStyle: "italic" },
     strikethrough: { Color: theme.tertiary },
