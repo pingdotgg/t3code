@@ -461,6 +461,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     return observeResize(label, measure);
   }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
   const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
+  const selectableLabel = wrapLabel || opensFileName;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
@@ -729,7 +730,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <span
               ref={labelRef}
               onClick={
-                wrapLabel
+                selectableLabel
                   ? (event) => {
                       const selection =
                         event.currentTarget.ownerDocument.defaultView?.getSelection();
@@ -745,7 +746,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               }
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
-                wrapLabel ? "whitespace-pre-wrap select-text! wrap-anywhere" : "truncate",
+                wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
+                selectableLabel && "select-text!",
                 headingClass,
               )}
             >
