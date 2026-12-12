@@ -195,6 +195,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         }),
       ),
       Story.turnStarts(t1, /bg-wake|Background activity updated/, { provider: codex }),
+      Story.emit(Provider.assistantMessage(t1, "PRIVATE_WAKE_OUTPUT")),
       Story.emit(Provider.turnCompleted(t1)),
 
       Story.when(Thread.send(t1, "user-second")),
@@ -205,6 +206,20 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         assert.strictEqual(wake?.providerThreadId, scheduled?.providerThreadId);
         assert.strictEqual(second?.providerThreadId, first?.providerThreadId);
       }),
+
+      // The scheduled session's own work stays out of the handoff to another provider.
+      Story.when(Thread.switchProvider(t1, claudeModel)),
+      Story.when(Thread.send(t1, "user-third")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(
+        t1,
+        /^(?![\s\S]*(PRIVATE_SCHEDULED_PROMPT|PRIVATE_WAKE_OUTPUT))[\s\S]*user-second[\s\S]*user-third/,
+        { provider: claude },
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 

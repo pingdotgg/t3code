@@ -1665,6 +1665,21 @@ function startedByScheduledFreshRunPredicate(
     );
 }
 
+/** A run in a fresh-session schedule's side session: its private work stays out of handoffs. */
+function scheduledSessionRunPredicate(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+): (run: OrchestrationV2Run) => boolean {
+  // A fresh run always starts its own provider thread; wakes and completions may continue it.
+  const scheduledProviderThreadIds = new Set(
+    projection.runs
+      .filter((run) => isScheduledFreshRun(run, projection.turnItems))
+      .map((run) => run.providerThreadId),
+  );
+  return (run) =>
+    isScheduledFreshRun(run, projection.turnItems) ||
+    (run.providerThreadId !== null && scheduledProviderThreadIds.has(run.providerThreadId));
+}
+
 /** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
 function conversationProviderThread(
   projection: Pick<
@@ -3148,6 +3163,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         queuedProviderThread.id,
       );
+      const inScheduledSession = scheduledSessionRunPredicate(projection);
       const coveredRuns =
         freshContext ||
         canResumeAcrossInstances ||
@@ -3157,7 +3173,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.filter(
               (run) =>
                 isHandoffSourceRun(run) &&
-                !isScheduledFreshRun(run, projection.turnItems) &&
+                !inScheduledSession(run) &&
                 run.ordinal >= contextBoundary &&
                 run.ordinal > (targetLastCompletedRun?.ordinal ?? 0) &&
                 run.ordinal <= latestHandoffRun.ordinal,
@@ -10112,13 +10128,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetProviderThread === undefined
         ? undefined
         : lastDeliveredRunForProviderThread(projection, targetProviderThread.id);
+    const inScheduledSession = scheduledSessionRunPredicate(projection);
     const providerSwitchCoveredRuns =
       !isProviderSwitch || canResumeAcrossInstances || latestHandoffRun === undefined
         ? []
         : projection.runs.filter(
             (run) =>
               isHandoffSourceRun(run) &&
-              !isScheduledFreshRun(run, projection.turnItems) &&
+              !inScheduledSession(run) &&
               run.ordinal >= contextBoundary &&
               run.ordinal >
                 (requiresFullProviderSwitchContext ? 0 : (targetLastCompletedRun?.ordinal ?? 0)) &&
