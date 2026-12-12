@@ -109,10 +109,13 @@ export class ProcessOutputLimitError extends Schema.TaggedError<ProcessOutputLim
 export class ProcessReadError extends Schema.TaggedError<ProcessReadError>()("ProcessReadError", {
   ...ProcessInvocationFields,
   stream: Schema.Literals(["stdout", "stderr", "exitCode"]),
+  /** The signal that terminated the process, when that is why there is no exit code. */
+  signal: Schema.optional(Schema.String),
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return `Failed to read ${this.stream} for process ${formatProcessInvocation(this)}`;
+    const signal = this.signal === undefined ? "" : ` (killed by ${this.signal})`;
+    return `Failed to read ${this.stream} for process ${formatProcessInvocation(this)}${signal}`;
   }
 }
 
@@ -369,16 +372,24 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   );
 
   const exitCode = yield* child.exitCode.pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProcessReadError({
-          command: input.command,
-          argumentCount: input.args.length,
-          cwd: input.cwd,
-          spawnCwd: input.spawnCwd,
-          stream: "exitCode",
-          cause,
-        }),
+    Effect.catch((cause) =>
+      // A signal exit fails `exitCode`; the settled `exitStatus` names the signal.
+      child.exitStatus.pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.flatMap((status) =>
+          Effect.fail(
+            new ProcessReadError({
+              command: input.command,
+              argumentCount: input.args.length,
+              cwd: input.cwd,
+              spawnCwd: input.spawnCwd,
+              stream: "exitCode",
+              signal: status?._tag === "Signaled" ? status.signal : undefined,
+              cause,
+            }),
+          ),
+        ),
+      ),
     ),
   );
 

@@ -254,6 +254,23 @@ describe("ProcessRunner.layer", () => {
   );
 
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "names the signal that killed the process",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const error = yield* runner
+          .run({ command: "sh", args: ["-c", "kill -ABRT $$"] })
+          .pipe(Effect.flip);
+
+        expect(error).toMatchObject({
+          _tag: "ProcessReadError",
+          stream: "exitCode",
+          signal: "SIGABRT",
+        });
+      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
+  );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "kills descendants that ignore SIGTERM when a run is interrupted",
     () =>
       Effect.gen(function* () {

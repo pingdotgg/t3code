@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ServerNpmReleaseError } from "@t3tools/contracts";
@@ -6,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
+import * as Logger from "effect/Logger";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
@@ -169,7 +172,8 @@ it.effect("names the signal when a broken local npm crashes on launch", () =>
           command: "/opt/homebrew/bin/npm",
           argumentCount: 6,
           stream: "exitCode",
-          cause: new Error("Process interrupted due to receipt of signal: 'SIGABRT'"),
+          signal: "SIGABRT",
+          cause: new Error("exit status unavailable"),
         }),
       ),
     );
@@ -178,16 +182,28 @@ it.effect("names the signal when a broken local npm crashes on launch", () =>
   }),
 );
 
-it.effect("shows npm's stderr when a broken local npm exits before printing JSON", () =>
+it.effect("names a shared-library failure without copying npm's stderr", () =>
   Effect.gen(function* () {
+    const logs: string[] = [];
     const service = yield* makeService(() =>
       Effect.succeed({
         ...output("", 127),
         stderr:
-          "node: error while loading shared libraries: libsimdutf.so.36: cannot open shared object file: No such file or directory\n",
+          "node: error while loading shared libraries: /private-marker/libsimdutf.so.36: cannot open shared object file\n",
       }),
     );
-    const found = yield* service.get({ spec: "nightly" }).pipe(Effect.flip);
-    expect(found.message).toContain("libsimdutf.so.36");
+    const found = yield* service
+      .get({ spec: "nightly" })
+      .pipe(
+        Effect.flip,
+        Effect.provide(
+          Logger.layer([Logger.make(({ message }) => logs.push(NodeUtil.inspect(message)))]),
+        ),
+      );
+    expect(found.message).toContain("code 127");
+    expect(found.message).toContain("shared library");
+    expect(found.message).not.toContain("private-marker");
+    expect(logs.join("\n")).toContain("sharedLibrary: true");
+    expect(logs.join("\n")).not.toContain("private-marker");
   }),
 );
