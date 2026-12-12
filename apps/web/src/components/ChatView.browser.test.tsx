@@ -599,6 +599,28 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
 });
 
+it("offers /side after a leading space", async () => {
+  const thread = threadWithHistory("side-leading-space", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText(" /si");
+  await expect.element(page.getByRole("option", { name: /^\/side/ })).toBeVisible();
+});
+
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
