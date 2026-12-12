@@ -96,6 +96,27 @@ describe("Regressions: Steering & Stop Safety", () => {
   );
 
   it.effect(
+    "[#54519] a same-provider restart delivers a steer the provider had not read, so it is not sent again",
+    () => {
+      const t1 = Thread.ref("restart-carries-unread-steer");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "update one")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "update one" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+
+        Story.when(Thread.restart(t1, "replacement")),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, /update one/),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        Story.runs(t1, ["completed"]),
+      );
+    },
+  );
+
+  it.effect(
     "[PR #16926] queues a plain send behind a stopped queue and releases the hold without dropping items",
     () => {
       const t1 = Thread.ref("plain-send-releases-stopped-queue");
