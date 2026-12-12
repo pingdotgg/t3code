@@ -46,10 +46,18 @@ describe("composerSubmissionIntentForKey", () => {
     isSoftwareKeyboardOpen: false,
     isDraftThread: false,
   };
-  const enter = { key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+  const enter = {
+    key: "Enter",
+    code: "Enter",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+  };
 
   it.each([
     ["enter", "one line", false, "foreground"],
+    ["enter", "one line", true, "next"],
     ["mod-enter-multiline", "one line", false, "foreground"],
     ["mod-enter-multiline", "two\nlines", false, null],
     ["mod-enter-multiline", "two\nlines", true, "foreground"],
@@ -150,9 +158,7 @@ describe("composerSubmissionIntentForKey", () => {
         ctrlKey: platform !== "MacIntel",
       };
       const keyboardOpen = { ...input, platform, isSoftwareKeyboardOpen: true };
-      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe(
-        "foreground",
-      );
+      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe("next");
       expect(
         composerSubmissionIntentForKey({ ...keyboardOpen, isRunning: true, event: modEnter }),
       ).toBe("alternate");
@@ -164,11 +170,41 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     { isSoftwareKeyboardOpen: true },
+    { event: { ...enter, code: "" } },
     { event: { ...enter, isComposing: true } },
     { event: { ...enter, keyCode: 229 } },
     { event: { ...enter, repeat: true } },
   ])("does not submit with %j", (override) => {
     expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
+  });
+
+  it("falls through Ctrl+Enter to foreground submit when no queued message intercepted it", () => {
+    const cases = [
+      ["MacIntel", { composerEmpty: false }, "enter", "hello", { ctrlKey: true }, "foreground"],
+      ["MacIntel", { composerEmpty: false }, "mod-enter", "hello", { ctrlKey: true }, "foreground"],
+      ["Linux", { composerEmpty: true }, "mod-enter", "", { ctrlKey: true }, "foreground"],
+      [
+        "MacIntel",
+        { composerEmpty: true },
+        "enter",
+        "hello",
+        { metaKey: true, shiftKey: true },
+        null,
+      ],
+      ["Linux", { composerEmpty: true }, "enter", "hello", { ctrlKey: true, shiftKey: true }, null],
+    ] as const;
+    for (const [platform, context, sendShortcut, prompt, mods, expected] of cases) {
+      expect(
+        composerSubmissionIntentForKey({
+          ...input,
+          platform,
+          context,
+          sendShortcut,
+          prompt,
+          event: { ...enter, ...mods },
+        }),
+      ).toBe(expected);
+    }
   });
 });
 
@@ -209,16 +245,54 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["https://example.com/review", "Use /review "])("does not trigger for %j", (text) =>
-    expect(detectComposerTrigger(text, text.length)).toBeNull(),
+  it.each(["https://example.com/review", "Use /review ", "@app/_components/table.tsx:266-271???"])(
+    "does not trigger for %j",
+    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["It costs $5", "raise $10k"])(
-    "does not detect a skill trigger for the amount in %j",
-    (text) => {
-      expect(detectComposerTrigger(text, text.length)).toBeNull();
-    },
-  );
+  it.each([
+    "It costs $5",
+    "raise $10k",
+    "$20/month",
+    "$20/",
+    "$5-10",
+    "$5-",
+    "$5–$10",
+    "$1,000+",
+    "$5-$10).",
+    "$3/1M",
+    "$8/user/month",
+  ])("does not detect a skill trigger for the amount in %j", (text) => {
+    expect(detectComposerTrigger(text, text.length)).toBeNull();
+  });
+
+  it("detects a skill right after full-width punctuation", () => {
+    const text = "请用，$review";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "skill",
+      query: "review",
+      rangeStart: "请用，".length,
+      rangeEnd: text.length,
+    });
+    expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
+  });
+
+  it("detects a path right after full-width punctuation", () => {
+    const text = "请看，@src";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query: "src",
+      rangeStart: "请看，".length,
+      rangeEnd: text.length,
+    });
+    expect(detectComposerTrigger("请看，@a.ts:12", "请看，@a.ts:12".length)).toBeNull();
+    expect(detectComposerTrigger("user@host", "user@host".length)).toBeNull();
+    expect(detectComposerTrigger("@报告（最终）.md", "@报告（最终）.md".length)).toMatchObject({
+      kind: "path",
+      query: "报告（最终）.md",
+      rangeStart: 0,
+    });
+  });
 
   it("detects a pull request number at a token boundary", () => {
     const text = "Compare this with #8737";

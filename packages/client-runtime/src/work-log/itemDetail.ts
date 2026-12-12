@@ -317,6 +317,12 @@ export function turnItemDetailRevision(item: OrchestrationV2TurnItem): string {
 
 export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
+    case "reasoning":
+      return item.textOmitted === true;
+    case "subagent":
+      return item.promptOmitted === true || item.resultOmitted === true;
+    case "checkpoint":
+      return item.filesOmitted === true;
     case "command_execution":
       return item.outputOmitted === true;
     case "dynamic_tool":
@@ -441,7 +447,8 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     const lines = splitFileReadLines(file.content, count);
     if (!startLine || !lines || !Number.isSafeInteger(startLine + lines.length - 1)) return null;
     const total = positiveReadLine(file.totalLines);
-    const partial = startLine > 1 || (total !== undefined ? lines.length < total : bounded);
+    const partial =
+      lines.length > 0 && (startLine > 1 || (total !== undefined ? lines.length < total : bounded));
     return { path: file.filePath, startLine: partial ? startLine : null, lines };
   }
 
@@ -462,7 +469,9 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     );
   if (envelope?.[1] !== undefined && envelope[2] !== undefined) {
     const lines = splitFileReadLines(envelope[2]);
-    return lines ? { path: path ?? envelope[1], startLine: bounded ? start : null, lines } : null;
+    return lines
+      ? { path: path ?? envelope[1], startLine: lines.length > 0 && bounded ? start : null, lines }
+      : null;
   }
   if (raw === null) return null;
 
@@ -472,7 +481,11 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     const text = splitFileReadLines(raw.slice(header[0].length), Number(header[3]) - first + 1);
     const lines = text ? numberedFileReadLines(text, COLON_READ_LINE, first) : null;
     return lines
-      ? { path: header[1], startLine: first > 1 || bounded ? first : null, lines }
+      ? {
+          path: header[1],
+          startLine: lines.length > 0 && (first > 1 || bounded) ? first : null,
+          lines,
+        }
       : null;
   }
 
@@ -487,7 +500,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     return lines
       ? {
           path: path ?? pathHeader[1],
-          startLine: first > 1 || !closed || note ? first : null,
+          startLine: lines.length > 0 && (first > 1 || !closed || note) ? first : null,
           lines,
           ...(note?.[1] ? { note: note[1] } : {}),
         }
@@ -497,7 +510,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
 
   const eof = /\r?\n\r?\n\(End of file - total (\d+) lines\)([\s\S]*)$/.exec(raw);
   const continuation =
-    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\])\r?\n?$/.exec(
+    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\]|\((?:Output capped at [^)\r\n]+\. )?Showing lines (\d+)-\d+(?: of \d+)?\. Use offset=\d+ to continue\.\)(?:\r?\n\r?\n<system-reminder>[\s\S]*<\/system-reminder>)?)\r?\n?$/.exec(
       raw,
     );
   const note = continuation?.[1] ?? eof?.[2]?.trim();
@@ -510,6 +523,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     typeof input?.filePath === "string";
   const prefix =
     eof ||
+    continuation?.[3] ||
     openCodeRead ||
     typeof input?.Path === "string" ||
     typeof input?.AbsolutePath === "string" ||
@@ -522,7 +536,8 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   const numbered = prefix ? numberedFileReadLines(text, prefix, first) : null;
   const lines = numbered ?? text;
   const partial =
-    first > 1 || continuation !== null || (eof ? lines.length < Number(eof[1]) : bounded);
+    lines.length > 0 &&
+    (first > 1 || continuation !== null || (eof ? lines.length < Number(eof[1]) : bounded));
   const startLine = partial && Number.isSafeInteger(first + lines.length - 1) ? first : null;
   return { path, startLine, lines, ...(note ? { note } : {}) };
 }
@@ -634,7 +649,7 @@ export function turnItemOutputImages(
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "reasoning":
-      return item.text.trim().length > 0;
+      return item.text.trim().length > 0 || item.textOmitted === true;
     case "command_execution":
       return (
         toolCallLines({ command: item.input }).command !== null ||
@@ -668,7 +683,9 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "todo_list":
       return item.steps.length > 0;
     case "subagent":
-      return item.childThreadId !== null;
+      return (
+        item.childThreadId !== null || item.promptOmitted === true || item.resultOmitted === true
+      );
     default:
       return false;
   }

@@ -290,7 +290,7 @@ function makeDatabase() {
 }
 
 describe("mobile SQLite environment cache store", () => {
-  it.effect("loads a V5 record and migrates to V6 on the next save without losing items", () =>
+  it.effect("loads a full record and saves it compact without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
@@ -397,7 +397,7 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("round-trips V5 exactly and restores shared items before returning to a consumer", () =>
+  it.effect("round-trips compact exactly and restores shared items before returning", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
@@ -462,8 +462,8 @@ describe("mobile SQLite environment cache store", () => {
       yield* store.saveThread(ENVIRONMENT_ID, snapshot);
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       const encoded = JSON.parse(memory.values.get(id)!);
-      expect(encoded.schemaVersion).toBe(6);
-      expect(memory.schemaVersions.get(id)).toBe(6);
+      expect(encoded.schemaVersion).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
+      expect(memory.schemaVersions.get(id)).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
       expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(true);
       expect(encoded.snapshot.turnItemCount).toBe(3);
       expect(encoded.snapshot.visibleTurnItemCount).toBe(4);

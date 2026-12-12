@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadOpens,
   ThreadLinkedPullRequest,
+  ThreadIssueLink,
   ThreadPullRequestLink,
   type OrchestrationSearchThreadsInput,
   type OrchestrationSearchThreadsResult,
@@ -38,9 +39,8 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
   indexedMessageCondition,
-  MARKDOWN_LINK,
-  messageSearchText,
   nonPlaceholderMessageCondition,
+  plainSearchText,
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
@@ -93,7 +93,7 @@ const SearchRequest = Schema.Struct({
       }),
     ),
   ),
-  /** For each short word outside ASCII, the spellings a hit must contain one of. */
+  /** For each short word outside ASCII and folded Latin letters, the spellings a hit must contain one of. */
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
@@ -137,15 +137,25 @@ const NON_ASCII = /[\u0080-\uffff]/;
 
 /** SQLite's lower() folds ASCII only, so a short word is checked as each spelling it can match. */
 function shortTokenSpellings(token: string): ReadonlyArray<string> {
-  const forms = (char: string) => {
+  const chars = Array.from(token);
+  const forms = (char: string, index: number) => {
+    // messageMatcher folds ς into σ. ς only ends a word, and a short word must start
+    // one, so only a last letter after the first gains ς; elsewhere it matches mid-word.
+    if (char === "σ" || char === "ς") {
+      return index > 0 && index === chars.length - 1 ? ["σ", "ς", "Σ"] : [char, "Σ"];
+    }
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
-    return [char, char.toUpperCase(), plain, plain.toUpperCase()];
+    // A plain letter also matches its accented forms, as Turkish "İ" for "i".
+    const accented = /^[a-z]$/.test(char) ? (accentedForms.get(char) ?? []) : [];
+    return [char, char.toUpperCase(), plain, plain.toUpperCase(), ...accented];
   };
-  const spellings = Array.from(token).reduce<ReadonlyArray<string>>(
-    (prefixes, char) => prefixes.flatMap((prefix) => forms(char).map((form) => prefix + form)),
+  const spellings = chars.reduce<ReadonlyArray<string>>(
+    (prefixes, char, index) =>
+      prefixes.flatMap((prefix) => forms(char, index).map((form) => prefix + form)),
     [""],
   );
-  return [...new Set(spellings)];
+  // Lowercasing "İ" splits it into "i\u0307", so include NFC forms to match precomposed "İ".
+  return [...new Set(spellings.flatMap((spelling) => [spelling, spelling.normalize("NFC")]))];
 }
 
 // Latin-1 Supplement and Extended-A/B/Additional letters that fold to ASCII,
@@ -158,6 +168,8 @@ const accentedForms = Map.groupBy(
   (char) => foldSearchQuery(char),
 );
 const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
+const isLatinSubstringToken = (token: string) =>
+  Array.from(token).every((char) => !NON_ASCII.test(char) || ACCENTED_LATIN.has(char));
 // Only an accented token, or text that may hold one of those letters (by UTF-8
 // lead byte), needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
@@ -192,7 +204,7 @@ function buildMessageSearch(
   if (long.length === 0) return null;
   // Two-character CJK words are too short for trigrams.
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
-  const narrowing = short.filter((token) => !NON_ASCII.test(token));
+  const narrowing = short.filter(isLatinSubstringToken);
   const phrases = long.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
@@ -210,12 +222,13 @@ function buildMessageSearch(
       accentInsensitive: accentInsensitiveGlob(token),
       accented: Array.from(token).some((char) => ACCENTED_LATIN.has(char)),
     })),
-    shortSpellings: short.filter((token) => NON_ASCII.test(token)).map(shortTokenSpellings),
+    shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
   };
 }
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
+const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
 const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
@@ -228,6 +241,67 @@ const isSimpleGrapheme = (code: number) =>
 
 function hasSimpleGraphemesAround(text: string, index: number): boolean {
   return isSimpleGrapheme(text.charCodeAt(index - 1)) && isSimpleGrapheme(text.charCodeAt(index));
+}
+
+/**
+ * `text` from `start` to `end` without the bold and code marks a thread hides. Stars that are
+ * not a bold pair stay: inside a code span, with a space on the wrong side, or unpaired.
+ * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
+ * one end of a span.
+ */
+function sliceWithoutMarks(text: string, start: number, end: number): string {
+  // A missed blank line only widens the context; the scan below finds every paragraph break.
+  const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
+  const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
+  const to = Math.max(end, Math.min(text.length, ...breaks.filter((index) => index !== -1)));
+  const context = text.slice(from, to);
+  const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
+    at: found.index,
+    mark: found[0],
+  }));
+  const codeClosers = new Map<number, number>();
+  const laterRuns = new Map<string, number>();
+  for (let index = marks.length - 1; index >= 0; index--) {
+    const mark = marks[index]!.mark;
+    if (mark.startsWith("\n")) {
+      laterRuns.clear();
+    } else if (mark.startsWith("`")) {
+      const closer = laterRuns.get(mark);
+      if (closer !== undefined) codeClosers.set(index, closer);
+      laterRuns.set(mark, index);
+    }
+  }
+  const hidden = new Set<number>();
+  let opener: number | undefined;
+  for (let index = 0; index < marks.length; index++) {
+    const { at, mark } = marks[index]!;
+    if (mark.startsWith("\n")) {
+      opener = undefined;
+    } else if (mark.startsWith("`")) {
+      hidden.add(index);
+      const closer = codeClosers.get(index);
+      if (closer !== undefined) {
+        hidden.add(closer);
+        index = closer;
+      }
+    } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
+      hidden.add(opener).add(index);
+      opener = undefined;
+    } else if (/\S/.test(context[at + 2] ?? " ")) {
+      opener = index;
+    }
+  }
+  const last = end - from;
+  let cursor = start - from;
+  let shown = "";
+  for (const index of Array.from(hidden).sort((a, b) => a - b)) {
+    const { at, mark } = marks[index]!;
+    if (at >= last) break;
+    if (at + mark.length <= cursor) continue;
+    shown += context.slice(cursor, Math.max(cursor, at));
+    cursor = at + mark.length;
+  }
+  return shown + context.slice(cursor, last);
 }
 
 /**
@@ -277,12 +351,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
     }
   }
-  // Emphasis and code marks do not show in a thread either.
-  const shown = text
-    .slice(start, rawEnd)
-    .replace(/\*\*|`+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
@@ -293,7 +362,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
 }
 
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
-// Both paths narrow ASCII tokens with Latin-1 and Extended-A/B/Additional accent variants.
+// Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
 // accented queries and non-Latin case can still miss: "fermée"/"fermee", "ОШИБКА"/"ошибка".
 export const messageHitsQuery = (
@@ -326,7 +395,7 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            ${messageSearchText(sql)} AS text,
+            json_extract(messages.payload_json, '$.text') AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
@@ -342,7 +411,7 @@ export const messageHitsQuery = (
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
             messages.role AS source,
-            ${messageSearchText(sql)} AS text,
+            json_extract(messages.payload_json, '$.text') AS text,
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_message_search
           INNER JOIN orchestration_v2_projection_messages AS messages
@@ -474,6 +543,7 @@ const OlderSettledTitleRow = Schema.Struct({
   pullRequests: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadPullRequestLink))),
   linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   branchPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
+  issues: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadIssueLink))),
   opens: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
   createdBy: Schema.NullOr(Schema.String),
@@ -563,6 +633,7 @@ export const make = Effect.gen(function* () {
         json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
         json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
         json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+        json_extract(threads.payload_json, '$.issues') AS issues,
         json_extract(threads.payload_json, '$.opens') AS opens,
         json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
         json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
@@ -663,7 +734,7 @@ export const make = Effect.gen(function* () {
     for (const row of rows) {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$2"));
+      const text = withoutWebhookUrlToken(plainSearchText(row.text));
       const match = matchMessage(text);
       if (match === null) continue;
       const hit = { row, text, quality: match.quality, offset: match.offset };
@@ -790,6 +861,7 @@ export const make = Effect.gen(function* () {
           branch: row.thread.branch,
           projectTitle: row.projectTitle,
           pullRequests: threadSearchPullRequests(row.thread),
+          ...(row.thread.issues ? { issues: row.thread.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
             latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
@@ -864,6 +936,7 @@ export const make = Effect.gen(function* () {
             linkedPullRequest: row.linkedPullRequest,
             branchPullRequest: row.branchPullRequest,
           }),
+          ...(row.issues ? { issues: row.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
           opens,

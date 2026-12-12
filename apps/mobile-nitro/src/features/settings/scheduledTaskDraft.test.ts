@@ -1,13 +1,22 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderInstanceId,
+  type ScheduledTask,
+  ScheduledTaskId,
+  type ServerConfig,
+  ThreadId,
+} from "@t3tools/contracts";
 
-import { m } from "../../i18n/messages.ts";
 import {
   changeDraftProject,
   createDraft,
+  editDraft,
   hasScheduledTaskDraftChanges,
   moveDraftToThread,
-  resolveWorktreeBranchLabel,
+  scheduledTaskDefaultModel,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
 
@@ -58,20 +67,84 @@ describe("scheduledTaskDraft", () => {
     expect(changed.checkoutPath).toBe("");
   });
 
+  it("restores the saved thread and checkout when the project changes back", () => {
+    const task = {
+      id: ScheduledTaskId.make("task"),
+      title: "Review issues",
+      prompt: "Review open issues",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId: projectA,
+      threadId: thread1,
+      threadMode: "continue",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
+      modelSelection: selection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "user",
+      creationSource: "mobile",
+      createdAt: "2026-09-17T00:00:00.000Z",
+      updatedAt: "2026-09-17T00:00:00.000Z",
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+    } satisfies ScheduledTask;
+    const moved = changeDraftProject(editDraft(task), projectB);
+    expect(moved).toMatchObject({ threadId: null, checkoutPath: "" });
+    expect(changeDraftProject(moved, projectA)).toMatchObject({
+      threadId: thread1,
+      checkoutPath: "/repo/wt",
+    });
+    expect(changeDraftProject({ ...moved, threadMode: "new_thread" }, projectA)).toMatchObject({
+      threadId: null,
+      checkoutPath: "/repo/wt",
+    });
+  });
+
+  it("keeps a default model saved as the alias of the provider's default", () => {
+    const antigravity = ProviderInstanceId.make("antigravity");
+    const saved = {
+      instanceId: antigravity,
+      model: ANTIGRAVITY_DEFAULT_MODEL,
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const config = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: saved,
+        providerInstances: { [antigravity]: { driver: "antigravity", enabled: true } },
+      },
+      providers: [
+        {
+          instanceId: antigravity,
+          driver: "antigravity",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "gemini-3.8-flash", name: "Flash", isCustom: false, capabilities: null },
+            {
+              slug: "gemini-4-carbon",
+              name: "Carbon",
+              isCustom: false,
+              isDefault: true,
+              aliases: [ANTIGRAVITY_DEFAULT_MODEL],
+              capabilities: null,
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(config, null)).toEqual(saved);
+  });
+
   it("detects draft changes accurately", () => {
     const initial = createDraft(projectA, selection);
     expect(hasScheduledTaskDraftChanges(initial, { ...initial })).toBe(false);
     expect(
       hasScheduledTaskDraftChanges(initial, { ...initial, runtimeMode: "approval-required" }),
     ).toBe(true);
-  });
-
-  it("formats worktree base branch labels with origin suffix", () => {
-    expect(resolveWorktreeBranchLabel({ branchName: "main", startFromOrigin: false }, m)).toBe(
-      "main",
-    );
-    expect(resolveWorktreeBranchLabel({ branchName: "main", startFromOrigin: true }, m)).toContain(
-      "main",
-    );
   });
 });

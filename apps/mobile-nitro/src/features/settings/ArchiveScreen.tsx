@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   scopeProject,
@@ -13,6 +14,7 @@ import {
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";
@@ -22,7 +24,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { environmentCatalog, environmentShell } from "../../state/environments.ts";
+import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
@@ -95,7 +97,7 @@ function archivedGroups(input: {
       const groupMatches =
         query === "" ||
         matches(project.title) ||
-        matches(project.workspaceRoot) ||
+        matches(projectSearchPathTerm(project.workspaceRoot)) ||
         matches(input.labels.get(entry.environmentId));
       const kept = groupMatches
         ? threads
@@ -208,19 +210,28 @@ function swipeActions(
 export function ArchiveScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [query, setQuery] = useState("");
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
-  const environments = Arr.sort(
-    [...catalog.entries.values()].map((entry) => ({
-      environmentId: entry.target.environmentId,
-      label: entry.target.label,
-    })),
-    Order.mapInput(Order.String, (entry: { readonly label: string }) =>
-      entry.label.toLocaleLowerCase(),
+  const environments = orderPinnedEnvironmentsFirst(
+    Arr.sort(
+      [...presentations.values()]
+        .filter((item) => item.entry.enabled && item.connection.phase === "connected")
+        .map((item) => ({
+          environmentId: item.entry.target.environmentId,
+          label: item.entry.target.label,
+          pinned: item.entry.pinned === true,
+        })),
+      Order.mapInput(Order.String, (entry: { readonly label: string }) =>
+        entry.label.toLocaleLowerCase(),
+      ),
     ),
+    (entry) => entry.pinned,
   );
+  const activeEnvironmentId = environments.some((entry) => entry.environmentId === environmentId)
+    ? environmentId
+    : null;
   const environmentIds = environments.map((entry) => entry.environmentId);
   const environmentKey = makeArchivedThreadsEnvironmentKey(environmentIds);
   const archive = useAtomValue(archivedSnapshotsAtom(environmentKey));
@@ -228,11 +239,11 @@ export function ArchiveScreen() {
   const groups = archivedGroups({
     snapshots: archive.snapshots,
     labels,
-    environmentId,
+    environmentId: activeEnvironmentId,
     query,
     sortOrder,
   });
-  const filtered = query.trim() !== "" || environmentId !== null;
+  const filtered = query.trim() !== "" || activeEnvironmentId !== null;
 
   const refresh = () => {
     for (const id of environmentIds) appAtomRegistry.refresh(archivedSnapshotAtom(id));
@@ -250,7 +261,7 @@ export function ArchiveScreen() {
         { value: "all", label: m(msg("All environments")) },
         ...environments.map((entry) => ({ value: entry.environmentId, label: entry.label })),
       ],
-      environmentId ?? "all",
+      activeEnvironmentId ?? "all",
       (value) => setEnvironmentId(value === "all" ? null : (value as EnvironmentId)),
     ),
     filterGroup(
@@ -278,12 +289,7 @@ export function ArchiveScreen() {
         {archive.error === null ? null : (
           <GroupedSection key="error" title={m(msg("Could not load every archive"))}>
             <GroupedRow title={archive.error} tint={theme.danger} />
-            <GroupedRow
-              icon="arrow.clockwise"
-              title={m(msg("Try again"))}
-              tint={theme.primary}
-              onPress={refresh}
-            />
+            <GroupedRow icon="arrow.clockwise" title={m(msg("Try again"))} onPress={refresh} />
           </GroupedSection>
         )}
         {groups.length === 0 ? (

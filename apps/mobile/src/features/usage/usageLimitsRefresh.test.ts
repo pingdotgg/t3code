@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   refresh: (_environmentId: string): Promise<RefreshResult> => {
     throw new Error("refresh not set up");
   },
+  fresh: [] as Array<boolean | undefined>,
 }));
 vi.mock("../../state/server", async () => {
   const Effect = await import("effect/Effect");
@@ -21,10 +22,11 @@ vi.mock("../../state/server", async () => {
           _registry: unknown,
           input: {
             readonly environmentId: string;
-            readonly input?: { readonly limitsOnly?: boolean };
+            readonly input?: { readonly limitsOnly?: boolean; readonly fresh?: boolean };
           },
         ) => {
-          expect(input.input).toEqual({ limitsOnly: true });
+          expect(input.input?.limitsOnly).toBe(true);
+          state.fresh.push(input.input?.fresh);
           return Effect.promise(() => state.refresh(input.environmentId)).pipe(
             Effect.flatMap((result) =>
               result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.void,
@@ -65,4 +67,6 @@ it("skips an automatic refresh inside the throttle window without touching the o
   expect(failures([a])).toEqual([a]);
   await refreshEnvironmentLimits(registry, a);
   expect(failures([a])).toEqual([]);
+  // Only the user's refreshes reached the server, and each asked providers to read again.
+  expect(state.fresh).toEqual([true, true]);
 });

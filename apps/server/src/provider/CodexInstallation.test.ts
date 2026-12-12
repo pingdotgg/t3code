@@ -15,6 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as CodexInstallation from "./CodexInstallation.ts";
@@ -39,6 +40,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
     platform?: NodeJS.Platform;
     spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    environment?: NodeJS.ProcessEnv;
     runtimeRenameFailures?: number;
     /** Served by URL instead of the pinned package. */
     responses?: Readonly<Record<string, () => Response>>;
@@ -104,6 +106,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     Effect.provideService(HostProcess.Environment, {
       PATH: input.local ? localDirectory : "",
       SystemRoot: "C:\\Windows",
+      ...input.environment,
     }),
     Effect.provideService(FileSystem.FileSystem, lockingFs),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -175,6 +178,29 @@ it.effect.each(["0.156.0"])(
       expect((yield* h.installation.state).source).toBe("local");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+it.effect("probes an installed Codex without the server's AppImage runtime", () =>
+  Effect.gen(function* () {
+    const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const probeEnvs: Array<ChildProcess.CommandOptions["env"]> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (command._tag === "StandardCommand") probeEnvs.push(command.options.env);
+      return nodeSpawner.spawn(command);
+    });
+    const appDir = "/tmp/.mount_T3-CodXXXX";
+    const h = yield* makeHarness({
+      local: { version: "0.156.1" },
+      spawner,
+      environment: { APPIMAGE: "/home/ada/T3-Code.AppImage", APPDIR: appDir },
+    });
+    expect((yield* h.installation.resolve()).source).toBe("local");
+    expect(probeEnvs).toHaveLength(2);
+    // The spawn extends process.env, so only an explicit undefined keeps these out of the child.
+    for (const env of probeEnvs) {
+      expect(env).toHaveProperty("APPIMAGE", undefined);
+      expect(env).toHaveProperty("APPDIR", undefined);
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
 it.effect.each([
   { version: "0.155.9" },
   { version: "0.156.1", appServerFails: true },
@@ -208,6 +234,40 @@ const compileNative = Effect.fn("test.compileNative")(function* (
   );
   expect(yield* compiler.exitCode).toBe(0);
 }, Effect.scoped);
+
+it.effect("recognizes an installed Codex after a temporary local probe failure clears", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-probe-retry-" });
+    const packageDirectory = `${baseDir}/npm/lib/node_modules/@openai/codex`;
+    const payload = `${packageDirectory}/bin/codex.js`;
+    const unavailable = `${baseDir}/unavailable`;
+    yield* fs.makeDirectory(`${packageDirectory}/bin`, { recursive: true });
+    yield* fs.makeDirectory(`${baseDir}/local`);
+    yield* fs.writeFileString(
+      `${packageDirectory}/package.json`,
+      JSON.stringify({ name: "@openai/codex", version: "0.156.1" }),
+    );
+    yield* fs.writeFileString(unavailable, "");
+    yield* fs.writeFileString(
+      payload,
+      `#!/bin/sh\n[ -f '${unavailable}' ] && exit 1\ncase "$1" in --version) printf 'codex-cli 0.156.1\\n';; esac\n`,
+      { mode: 0o755 },
+    );
+    yield* fs.symlink(payload, `${baseDir}/local/codex`);
+    const h = yield* makeHarness({ baseDir, local: { version: "0.156.1" } });
+    expect((yield* h.installation.state).installedVersion).toBeNull();
+
+    yield* fs.remove(unavailable);
+    yield* TestClock.adjust("10 minutes");
+    const recovered = yield* h.installation.resolve().pipe(Effect.option);
+    expect(Option.getOrNull(recovered)).toMatchObject({
+      source: "local",
+      executablePath: h.localBinaryPath,
+      version: "0.156.1",
+    });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
 
 it.effect.each([{ layout: "npm bin symlink", persists: true }])(
   "re-probes a $layout Codex after a restart only when its payload can change",

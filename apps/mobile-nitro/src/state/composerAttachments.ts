@@ -21,6 +21,7 @@ import {
   type ChatFileAttachment,
   type ChatImageAttachment,
   type EnvironmentId,
+  type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -38,6 +39,8 @@ import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert } from "../ui/uikit.ts";
 import { assetEnvironment } from "./assets.ts";
+import { environmentPresentations } from "./environments.ts";
+import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   environmentSession,
@@ -50,6 +53,7 @@ import {
 export type DraftAttachment = PickedAttachment & {
   readonly id: string;
   readonly kind: "image" | "video" | "file";
+  readonly source?: PastedTextAttachmentSource;
 };
 
 type Draft = {
@@ -124,7 +128,12 @@ function attachmentReference(
   const fields = { id, name: attachment.name, sizeBytes: attachment.sizeBytes };
   return attachment.kind === "image"
     ? { type: "image", ...fields, mimeType: imageMimeType(attachment) }
-    : { type: "file", ...fields, mimeType: attachment.mimeType };
+    : {
+        type: "file",
+        ...fields,
+        mimeType: attachment.mimeType,
+        ...(attachment.source ? { source: attachment.source } : {}),
+      };
 }
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
@@ -163,10 +172,13 @@ async function transfer(
       },
     );
   } catch (cause) {
-    if (!signal.aborted) {
-      onTransportFailure();
-    }
-    throw cause;
+    if (signal.aborted) throw cause;
+    onTransportFailure();
+    // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
+    throw new Error(
+      mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+      { cause },
+    );
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);
@@ -235,19 +247,20 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
 // apps/mobile's composer upload worker; a send joins the running upload.
 const uploadRequestsAtom = Atom.make((get) =>
   Object.values(get(draftsAtom)).flatMap(({ environmentId, attachments }) => {
-    if (
-      !sessionHasScope(
+    // The session and prepared connection outlive a dropped socket (Android closes it while a
+    // system picker covers the app), and an upload started before the reconnect fails to mint.
+    const connected =
+      get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
+      sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,
-      ) ||
-      Option.isNone(get(environmentSession.preparedConnectionValueAtom(environmentId)))
-    ) {
-      return [];
-    }
+      ) &&
+      Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
     const config = get(serverEnvironment.configValueAtom(environmentId));
-    return attachments
-      .filter((attachment) => canUpload(attachment, config))
-      .map((attachment) => ({ environmentId, attachment }));
+    return attachments.map((attachment) => ({
+      startable: connected && canUpload(attachment, config),
+      request: { environmentId, attachment },
+    }));
   }),
 ).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
 
@@ -260,9 +273,20 @@ function createRegistry() {
     upload: uploadAttachment,
     onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
   });
-  appAtomRegistry.subscribe(uploadRequestsAtom, (requests) => uploads.sync(requests), {
-    immediate: true,
-  });
+  // An upload that is running or done stays held while its environment reconnects, so the
+  // reconnect does not send it again.
+  const held = (entry: { readonly startable: boolean; readonly request: UploadRequest }) => {
+    if (entry.startable) return true;
+    const status = uploads.status(
+      uploadKey(entry.request.environmentId, entry.request.attachment.id),
+    );
+    return status?.status === "uploading" || status?.status === "ready";
+  };
+  appAtomRegistry.subscribe(
+    uploadRequestsAtom,
+    (entries) => uploads.sync(entries.filter(held).map((entry) => entry.request)),
+    { immediate: true },
+  );
   return uploads;
 }
 function uploads() {
@@ -439,12 +463,18 @@ export async function uploadAttachmentsForSend(
 
 let picker: T3UIKit | undefined;
 
+// Native T3UIKit treats non-positive maxImageEdge as 0 on iOS and falls back to 2048 on Android;
+// 1,000,000 preserves original dimensions on both without changing the native bridge.
+const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
+
 function pickerOptions(selectionLimit: number, includeVideos: boolean) {
   return {
     selectionLimit,
     includeVideos,
     maxImageBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-    maxImageEdge: IMAGE_ATTACHMENT_MAX_EDGE,
+    maxImageEdge: readPreferences().resizeImageAttachments
+      ? IMAGE_ATTACHMENT_MAX_EDGE
+      : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
   };
 }
@@ -474,18 +504,30 @@ export async function addPastedImages(input: {
     void showAlert(title, mNow(msg("Try again.")));
     return;
   }
-  const accepted = result.attachments.map((picked): DraftAttachment => ({
-    ...picked,
-    kind: picked.kind === "image" ? "image" : "file",
-    id: randomUUID(),
-  }));
-  if (accepted.length > 0) {
-    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
-  }
+  const accepted: DraftAttachment[] = [];
+  const rejected: PickedAttachment[] = [];
   const problems = [
     ...(input.fileURLs.length > remaining ? [mNow(ATTACHMENT_LIMIT_MESSAGE)] : []),
     ...(result.failedNames.length > 0 ? [mNow(msg("Some images could not be read."))] : []),
   ];
+  for (const picked of result.attachments) {
+    const kind = picked.kind === "image" ? "image" : "file";
+    if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      rejected.push(picked);
+      const problem = fileAttachmentTooLargeMessage(
+        picked.name,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+        mNow,
+      );
+      if (!problems.includes(problem)) problems.push(problem);
+      continue;
+    }
+    accepted.push({ ...picked, kind, id: randomUUID() });
+  }
+  discardAttachmentFiles(rejected.map((picked) => ({ ...picked, id: "", kind: "file" })));
+  if (accepted.length > 0) {
+    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+  }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
 
@@ -497,6 +539,8 @@ export async function addPastedTextAttachment(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly text: string;
+  /** A queued message being edited keeps its attachments outside the draft. */
+  readonly existingAttachmentNames?: ReadonlyArray<string>;
 }): Promise<boolean> {
   const title = mNow(msg("Could not attach pasted text"));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
@@ -507,7 +551,10 @@ export async function addPastedTextAttachment(input: {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  const name = nextPastedTextFileName(existing.map((attachment) => attachment.name));
+  const name = nextPastedTextFileName([
+    ...(input.existingAttachmentNames ?? []),
+    ...existing.map((attachment) => attachment.name),
+  ]);
   const sizeBytes = new TextEncoder().encode(input.text).byteLength;
   const limit = clampFileAttachmentUploadBytes(maxUploadBytes);
   if (sizeBytes > limit) {
@@ -534,6 +581,7 @@ export async function addPastedTextAttachment(input: {
       width: 0,
       height: 0,
       thumbnailPath: "",
+      source: { _tag: "pasted-text" },
     },
   ]);
   return true;
@@ -562,13 +610,13 @@ export function previewDraftAttachments(
 export async function pickDraftAttachments(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
-  readonly source: "media" | "files";
+  readonly source: "media" | "camera" | "files";
 }): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
-    source === "media"
-      ? mNow(msg("Could not attach photo or video"))
-      : mNow(msg("Could not attach file"));
+    source === "files"
+      ? mNow(msg("Could not attach file"))
+      : mNow(msg("Could not attach photo or video"));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   if (source === "files" && maxUploadBytes === undefined) {
@@ -585,13 +633,19 @@ export async function pickDraftAttachments(input: {
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
-      source === "media" ? await picker.pickMedia(options) : await picker.pickDocuments(options);
+      source === "media"
+        ? await picker.pickMedia(options)
+        : source === "camera"
+          ? await picker.takePhoto(options)
+          : await picker.pickDocuments(options);
   } catch {
     void showAlert(
       title,
       source === "media"
         ? mNow(msg("Could not open the photo library."))
-        : mNow(msg("Could not open the file picker.")),
+        : source === "camera"
+          ? mNow(msg("Could not open the camera."))
+          : mNow(msg("Could not open the file picker.")),
     );
     return;
   }
@@ -608,9 +662,11 @@ export async function pickDraftAttachments(input: {
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : kind === "video" && source === "media" && maxUploadBytes === undefined
           ? mNow(msg("Video attachments are unavailable here."))
-          : kind !== "image" && picked.sizeBytes > fileLimit
-            ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-            : null;
+          : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+            ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+            : kind !== "image" && picked.sizeBytes > fileLimit
+              ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+              : null;
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {
@@ -673,13 +729,15 @@ export async function addSharedAttachmentFiles(input: {
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : picked.sizeBytes <= 0
           ? mNow(msg`'${{ name: picked.name }}' is empty or could not be read.`)
-          : kind !== "image" && config !== null && maxUploadBytes === undefined
-            ? mNow(
-                msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
-              )
-            : kind !== "image" && picked.sizeBytes > fileLimit
-              ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-              : null;
+          : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+            ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+            : kind !== "image" && config !== null && maxUploadBytes === undefined
+              ? mNow(
+                  msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
+                )
+              : kind !== "image" && picked.sizeBytes > fileLimit
+                ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+                : null;
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {

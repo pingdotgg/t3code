@@ -5,6 +5,7 @@ import {
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
+  matchingIssueLabels,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
@@ -46,11 +47,8 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const draft = current.draft;
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
-  const needle = query.trim().toLowerCase();
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = (result.data?.labels ?? []).filter((label) =>
-    `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const candidates = matchingIssueLabels(result.data?.labels ?? [], query);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>

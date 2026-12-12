@@ -1221,3 +1221,157 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     assert.equal((yield* Effect.flip(guestShares.media(session, later))).reason, "unavailable");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
+
+it.effect(
+  "still serves host images from completed assistant replies when opening a compact deduped stream",
+  () =>
+    Effect.gen(function* () {
+      const { guestShares, session } = yield* joinedGuest;
+      const runId = yield* ownerRun;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const olderShot = `${directory}/older.png`;
+      const shot = `${directory}/deduped.png`;
+      yield* fileSystem.writeFile(olderShot, PNG);
+      yield* fileSystem.writeFile(shot, PNG);
+
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const replyId = MessageId.make("message:deduped-image");
+      const replyText = `Here it is: ![Deduped](${shot})`;
+      const base = {
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:older-image"),
+            type: "turn-item.updated" as const,
+            threadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...base,
+              id: TurnItemId.make("item:older-image"),
+              ordinal: 1,
+              type: "assistant_message" as const,
+              messageId: MessageId.make("message:older-image"),
+              text: `![Older](${olderShot})`,
+              streaming: false,
+            },
+          },
+          ...Array.from({ length: 12 }, (_, index) => ({
+            id: EventId.make(`event:dedupe-turn-${index}`),
+            type: "turn-item.updated" as const,
+            threadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...base,
+              id: TurnItemId.make(`item:dedupe-turn-${index}`),
+              ordinal: index + 2,
+              type: "user_message" as const,
+              messageId: MessageId.make(`message:dedupe-turn-${index}`),
+              text: `Turn ${index}`,
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              inputIntent: "turn_start" as const,
+              attachments: [],
+            },
+          })),
+          {
+            id: EventId.make("event:deduped-image-message"),
+            type: "message.updated" as const,
+            threadId,
+            runId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: replyId,
+              threadId,
+              runId,
+              nodeId: null,
+              role: "assistant" as const,
+              text: replyText,
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+              createdBy: "agent" as const,
+              creationSource: "provider" as const,
+            },
+          },
+          {
+            id: EventId.make("event:deduped-image-item"),
+            type: "turn-item.updated" as const,
+            threadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...base,
+              id: TurnItemId.make("item:deduped-image"),
+              ordinal: 14,
+              type: "assistant_message" as const,
+              messageId: replyId,
+              text: replyText,
+              streaming: false,
+            },
+          },
+        ],
+      });
+
+      const [, opening] = Array.from(
+        yield* Stream.runCollect(
+          Stream.take(
+            yield* guestShares.stream(session, {
+              compactTurnItems: true,
+              dedupeBodies: true,
+              compactIds: true,
+            }),
+            2,
+          ),
+        ),
+      );
+      if (opening?.type !== "thread" || opening.item.kind !== "snapshot") {
+        return assert.fail("Expected the thread snapshot second.");
+      }
+      assert.strictEqual(opening.item.turnItemsOmitLocalVisible, true);
+      assert.strictEqual(opening.item.idTable, true);
+      assert.strictEqual(opening.item.projection.turnItems.length, 0);
+      assert.notInclude(
+        opening.item.projection.visibleTurnItems.map((row) => row.sourceItemId),
+        TurnItemId.make("item:older-image"),
+      );
+      const replyRow = opening.item.projection.visibleTurnItems.find(
+        (row) => row.sourceItemId === "item:deduped-image",
+      );
+      if (replyRow?.item.type !== "assistant_message") {
+        return assert.fail("Expected the completed assistant reply in the opening snapshot.");
+      }
+      assert.strictEqual(replyRow.item.text, "");
+      assert.strictEqual(replyRow.item.textOmitted, true);
+
+      assert.deepStrictEqual(yield* guestShares.media(session, shot), {
+        path: shot,
+        mimeType: "image/png",
+      });
+      assert.equal(
+        (yield* Effect.flip(guestShares.media(session, olderShot))).reason,
+        "unavailable",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);

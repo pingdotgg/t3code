@@ -14,9 +14,9 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { environmentSession } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Note, SettingsPage } from "./controls.tsx";
+import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
-import { ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
+import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
 /** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
 export function EnvironmentScreen() {
@@ -72,6 +72,12 @@ export function EnvironmentScreen() {
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
           onRemoved={() => navigation.goBack()}
+        />
+        <ToggleRow
+          title={m(msg({ context: "verb, keep the environment at the top" })`Pin`)}
+          description={m(msg("Pinned environments come first in environment pickers."))}
+          value={entry.pinned === true}
+          onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
         />
       </GroupedSection>
       <RoutesSection environmentId={environmentId} />
