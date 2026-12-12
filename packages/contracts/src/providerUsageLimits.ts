@@ -183,17 +183,24 @@ export const ServerProviderUsageLimits = Schema.Struct({
 });
 export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 
-// The scope of the ID each producer passes to usageAccountKey, including in older snapshots.
-const usageAccountKeyScopes: Readonly<Partial<Record<string, "login" | "workspace">>> = {
-  claudeAgent: "login",
-  codex: "workspace",
+// Local profile paths can coincide across machines. Only the setup-token hash is portable.
+const usageIdentityFormats: Readonly<
+  Record<string, { accountKey: "login" | "workspace"; portableProfile?: RegExp } | undefined>
+> = {
+  claudeAgent: { accountKey: "login", portableProfile: /^oauth-token:[a-f0-9]{16}$/ },
+  codex: { accountKey: "workspace" },
 };
 
-export function usageLoginAccountKey(
+export function usageLoginIdentity(
   driver: ProviderDriverKind,
   limits: ServerProviderUsageLimits | undefined,
-): string | undefined {
-  return usageAccountKeyScopes[driver] === "login" ? limits?.accountKey : undefined;
+  profileId: string | undefined,
+) {
+  const format = usageIdentityFormats[driver];
+  return {
+    accountKey: format?.accountKey === "login" ? limits?.accountKey : undefined,
+    profileId: profileId && format?.portableProfile?.test(profileId) ? profileId : undefined,
+  };
 }
 
 export function hasSupportedUsageLimits(

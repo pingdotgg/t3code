@@ -9,7 +9,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderAvailable } from "@t3tools/contracts/provider";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { usageLoginAccountKey } from "@t3tools/contracts/providerUsageLimits";
+import { usageLoginIdentity } from "@t3tools/contracts/providerUsageLimits";
 import type {
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
@@ -848,7 +848,7 @@ function loginsWithLimits(presentations: LimitPresentations): ReadonlySet<string
       ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => source.accounts),
     ];
     for (const report of reports) {
-      const login = accountKey(report.driver, report.email);
+      const login = emailKey(report.driver, report.email);
       if (login && report.usageLimits && limitsNotice(report.usageLimits) === null) {
         logins.add(login);
       }
@@ -873,7 +873,7 @@ export function collectExternalUsageLinks(
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const external = provider.usageLimits?.externalUsage;
       if (!external || provider.auth.status !== "authenticated") continue;
-      const login = accountKey(provider.driver, provider.auth.email);
+      const login = emailKey(provider.driver, provider.auth.email);
       const canSignIn = provider.usageLimits?.limitsSignIn === true && isConnected(presentation);
       // Its limits already show in a bar, and this environment cannot read them itself.
       if (login && readable.has(login) && !canSignIn) continue;
@@ -918,21 +918,15 @@ export function collectExternalUsageLinks(
   }));
 }
 
-function accountKey(
-  driver: ServerProvider["driver"],
-  email: string | undefined,
-  limits?: ServerProviderUsageLimits,
-): string | null {
+function emailKey(driver: ServerProvider["driver"], email: string | undefined): string | null {
   const normalizedEmail = email?.trim().toLowerCase();
-  if (normalizedEmail) return `${driver}:${normalizedEmail}`;
-  return limits?.credentialFingerprint
-    ? `${driver}:credential:${limits.credentialFingerprint}`
-    : null;
+  return normalizedEmail ? `${driver}:${normalizedEmail}` : null;
 }
 
 interface AccountReport {
   readonly driver: ServerProvider["driver"];
   readonly email?: string | undefined;
+  readonly profileId?: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly usageLimits?: ServerProviderUsageLimits | undefined;
 }
@@ -940,21 +934,32 @@ interface AccountReport {
 const nativeReport = (provider: ServerProvider): AccountReport => ({
   driver: provider.driver,
   email: provider.auth.email,
+  profileId: provider.auth.profileId,
   workspaceId: provider.auth.workspaceId,
   usageLimits: provider.usageLimits,
 });
 
 interface AccountIdentity {
   readonly login: string | null;
+  readonly profile: string | null;
   readonly subscription: string | null;
   readonly workspace: string | undefined;
 }
 
 function accountIdentity(report: AccountReport): AccountIdentity {
-  const subscription = usageLoginAccountKey(report.driver, report.usageLimits);
+  const { accountKey, profileId } = usageLoginIdentity(
+    report.driver,
+    report.usageLimits,
+    report.profileId,
+  );
+  const profile = profileId ? `${report.driver}:profile:${profileId}` : null;
+  const fingerprint = report.usageLimits?.credentialFingerprint;
   return {
-    login: accountKey(report.driver, report.email, report.usageLimits),
-    subscription: subscription ? `${report.driver}:account:${subscription}` : null,
+    login:
+      emailKey(report.driver, report.email) ??
+      (!profile && fingerprint ? `${report.driver}:credential:${fingerprint}` : null),
+    profile,
+    subscription: accountKey ? `${report.driver}:account:${accountKey}` : null,
     workspace: report.workspaceId,
   };
 }
@@ -965,30 +970,64 @@ export interface LimitAccountWorkspaces {
   readonly byNative: ReadonlyMap<string, AccountIdentity>;
 }
 
-function addEvidence(index: Map<string, Set<string>>, key: string, value: string) {
+// Missing means no evidence, null means different reports disagree.
+type IdentityEvidence = Map<string, string | null>;
+
+function addEvidence(index: IdentityEvidence, key: string, value: string) {
   const known = index.get(key);
-  if (known) known.add(value);
-  else index.set(key, new Set([value]));
+  if (known === undefined) index.set(key, value);
+  else if (known !== value) index.set(key, null);
 }
 
-function accountKeyResolver(evidence: readonly AccountIdentity[]) {
-  const workspaces = new Map<string, Set<string>>();
-  const subscriptions = new Map<string, Set<string>>();
+function accountKeyResolver(reports: readonly AccountIdentity[]) {
+  const workspaces: IdentityEvidence = new Map();
+  const profileLogins: IdentityEvidence = new Map();
+  for (const { profile, login, workspace } of reports) {
+    if (!profile) continue;
+    if (login) addEvidence(profileLogins, profile, login);
+    if (workspace) addEvidence(workspaces, profile, workspace);
+  }
+  // A token may identify one workspace even when the email is used in several.
+  const resolveProfile = (identity: AccountIdentity): AccountIdentity => {
+    const { profile, login, workspace } = identity;
+    if (!profile) return identity;
+    return {
+      ...identity,
+      login: login ?? profileLogins.get(profile) ?? profile,
+      workspace: workspace ?? workspaces.get(profile) ?? undefined,
+    };
+  };
+
+  const evidence = reports.map(resolveProfile);
   for (const { login, subscription, workspace } of evidence) {
     if (workspace && login) addEvidence(workspaces, login, workspace);
     if (workspace && subscription) addEvidence(workspaces, subscription, workspace);
   }
-
-  const workspaceFor = (key: string, workspace: string | undefined) => {
-    const known = workspaces.get(key);
-    if (workspace || !known) return workspace;
-    return known.size === 1 ? [...known][0] : null;
-  };
+  const workspaceFor = (key: string, workspace: string | undefined) =>
+    workspace ?? workspaces.get(key);
   const scoped = (key: string, workspace: string | undefined) =>
     workspace ? `${key}:${workspace}` : key;
 
-  // An email-only hub or older server needs a report linking its login to the subscription.
-  for (const { login, subscription, workspace } of evidence) {
+  // Older servers could pair a setup token with the browser's saved ID. Keep
+  // the subscription match unless tokens or emails conflict in that workspace.
+  const profiles: IdentityEvidence = new Map();
+  const emails: IdentityEvidence = new Map();
+  for (const { profile, login, subscription, workspace } of evidence) {
+    if (!subscription) continue;
+    const scope = workspaceFor(subscription, workspace);
+    if (scope === null) continue;
+    const key = scoped(subscription, scope);
+    if (profile) addEvidence(profiles, key, profile);
+    if (login && login !== profile) addEvidence(emails, key, login);
+  }
+  const subscriptionKey = (key: string, profile: string | null, login: string | null) => {
+    if (!profile || (profiles.get(key) !== null && emails.get(key) !== null)) return key;
+    return login && login !== profile ? `${key}:${profile}:${login}` : `${key}:${profile}`;
+  };
+
+  // A report with only an email or token needs a reader linking that login to the subscription.
+  const subscriptions: IdentityEvidence = new Map();
+  for (const { login, profile, subscription, workspace } of evidence) {
     if (!login || !subscription) continue;
     const loginWorkspace = workspaceFor(login, workspace);
     const subscriptionWorkspace = workspaceFor(subscription, workspace);
@@ -998,20 +1037,20 @@ function accountKeyResolver(evidence: readonly AccountIdentity[]) {
     addEvidence(
       subscriptions,
       scoped(login, loginWorkspace),
-      scoped(subscription, subscriptionWorkspace),
+      subscriptionKey(scoped(subscription, subscriptionWorkspace), profile, login),
     );
   }
 
   return (report: AccountReport): string | null => {
-    const { login, subscription, workspace } = accountIdentity(report);
+    const { login, profile, subscription, workspace } = resolveProfile(accountIdentity(report));
     const key = subscription ?? login;
     if (!key) return null;
     const resolvedWorkspace = workspaceFor(key, workspace);
     if (resolvedWorkspace === null) return null;
     const scopedKey = scoped(key, resolvedWorkspace);
-    const matches = subscriptions.get(scopedKey);
-    if (!matches) return scopedKey;
-    return matches.size === 1 ? [...matches][0]! : null;
+    if (subscription) return subscriptionKey(scopedKey, profile, login);
+    const match = subscriptions.get(scopedKey);
+    return match === undefined ? scopedKey : match;
   };
 }
 
@@ -1038,12 +1077,10 @@ export function limitAccountWorkspaces(
       const unavailable =
         provider.auth.status === "unknown" ||
         provider.usageLimits?.unavailable?.reason === "probeFailed";
-      byNative.set(
-        key,
-        unavailable
-          ? (previous?.byNative.get(key) ?? accountIdentity(nativeReport(provider)))
-          : accountIdentity(nativeReport(provider)),
-      );
+      const current = accountIdentity(nativeReport(provider));
+      const prior = previous?.byNative.get(key);
+      const changedProfile = provider.auth.profileId && current.profile !== prior?.profile;
+      byNative.set(key, unavailable && prior && !changedProfile ? prior : current);
     }
   }
   return {

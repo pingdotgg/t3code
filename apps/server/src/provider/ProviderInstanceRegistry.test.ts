@@ -32,6 +32,7 @@ import { PiDriver } from "@t3tools/provider-pi/server";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isWindowsHost } from "@t3tools/shared/testing/hostPlatform";
+import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -911,6 +912,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(snapshot.auth.workspaceId).toBeUndefined();
       expect(snapshot.usageLimits?.accountKey).toBeUndefined();
       expect(snapshot.auth.profileId).toMatch(/^oauth-token:[0-9a-f]{16}$/);
+      const mirror = { ...streamed, instanceId: ProviderInstanceId.make("token_mirror") };
+      const report = collectProviderUsageLimits(
+        id,
+        [streamed, mirror],
+        [],
+        Date.parse(streamed.checkedAt),
+      );
+      expect(report?.accounts).toHaveLength(1);
 
       // A snapshot left over from the browser login must fail the driver's
       // identity check before it even asks the workspace to verify funding.

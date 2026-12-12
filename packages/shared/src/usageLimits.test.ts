@@ -848,6 +848,13 @@ describe("pools", () => {
     checkedAt,
   };
   const laptop = { entry: { target: { label: "Laptop" } } };
+  const onMachines = (readings: readonly ServerProvider[]) =>
+    new Map(
+      readings.map((reading, i) => [
+        EnvironmentId.make(`env-${i}`),
+        { ...laptop, serverConfig: { providers: [reading] } },
+      ]),
+    );
 
   it("merges one account reported natively on two environments and by a hub into one entry", () => {
     const native = provider({
@@ -905,50 +912,94 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
-  it("counts a Claude subscription once when two machines report its account ID without an email", () => {
-    const login = (accountKey: string, usedPercent: number, email?: string) =>
-      provider({
-        driver: claude,
-        instanceId: ProviderInstanceId.make("claude-work"),
-        displayName: "Work",
-        auth: { status: "authenticated", workspaceId: "org", ...(email ? { email } : {}) },
-        usageLimits: {
-          checkedAt: `2026-09-03T11:${usedPercent}:00.000Z`,
-          accountKey,
-          windows: [{ ...weekly, usedPercent }],
-        },
+  it.each([undefined, "oauth-token:0123456789abcdef"])(
+    "counts a Claude subscription once when two machines report its account ID without an email (profile %s)",
+    (profileId) => {
+      const login = (
+        accountKey: string,
+        usedPercent: number,
+        auth: Partial<ServerProvider["auth"]> = {},
+      ) =>
+        provider({
+          driver: claude,
+          instanceId: ProviderInstanceId.make("claude-work"),
+          displayName: "Work",
+          auth: {
+            status: "authenticated",
+            workspaceId: "org",
+            ...auth,
+          },
+          usageLimits: {
+            checkedAt: `2026-09-03T11:${usedPercent}:00.000Z`,
+            accountKey,
+            windows: [{ ...weekly, usedPercent }],
+          },
+        });
+      const readings = [
+        login("account-a", 53, { profileId }),
+        login("account-a", 54, { profileId }),
+        login("account-a", 55, { email: "same@example.com", profileId: "claude.ai:/home/main" }),
+        login("account-b", 15),
+      ];
+      const accounts = collectLimitAccounts(onMachines(readings));
+      expect(accounts).toHaveLength(2);
+      expect(accounts.find((account) => account.email === "same@example.com")).toMatchObject({
+        environments: [0, 1, 2].map((i) => ({ environmentId: `env-${i}`, label: "Laptop" })),
+        limits: { windows: [{ usedPercent: 55 }] },
       });
-    const readings = [
-      login("account-a", 53),
-      login("account-a", 54),
-      login("account-a", 55, "same@example.com"),
-      login("account-b", 15),
-    ];
-    const input = new Map(
-      readings.map(
-        (reading, i) =>
-          [
-            EnvironmentId.make(`env-${i}`),
-            { ...laptop, serverConfig: { providers: [reading] } },
-          ] as const,
-      ),
-    );
+      expect(collectLimitPools(accounts, now)[0]?.windows[0]?.remainingPercent).toBe(65);
+    },
+  );
 
-    const accounts = collectLimitAccounts(input);
-    expect(accounts).toHaveLength(2);
-    expect(accounts.find((account) => account.email === "same@example.com")).toMatchObject({
-      environments: [0, 1, 2].map((i) => ({ environmentId: `env-${i}`, label: "Laptop" })),
-      limits: { windows: [{ usedPercent: 55 }] },
+  it("counts one Claude setup token once when only older machines report an account ID", () => {
+    const profileId = "oauth-token:0123456789abcdef";
+    const older = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("work"),
+      displayName: "Work",
+      auth: { status: "authenticated", profileId, workspaceId: "org" },
+      usageLimits: { checkedAt, accountKey: "member", windows: [{ ...weekly, usedPercent: 1 }] },
     });
-    expect(collectLimitPools(accounts, now)[0]?.windows[0]?.remainingPercent).toBe(65);
+    const latest = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("remote"),
+      displayName: "Work remote",
+      auth: { status: "authenticated", profileId },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...weekly, usedPercent: 2 }],
+      },
+    });
+    const other = provider({
+      ...latest,
+      auth: { status: "authenticated", profileId: "oauth-token:fedcba9876543210" },
+      usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 100 }] },
+    });
+    const readings = [
+      older,
+      { ...older, instanceId: ProviderInstanceId.make("mirror") },
+      latest,
+      other,
+    ];
+    for (const order of [readings, readings.toReversed()]) {
+      const accounts = collectLimitAccounts(onMachines(order));
+      expect(accounts).toHaveLength(2);
+      expect(accounts.find((account) => account.environments.length === 3)?.limits).toEqual(
+        latest.usageLimits,
+      );
+      expect(collectLimitPools(accounts, now)[0]?.windows[0]?.remainingPercent).toBe(49);
+    }
   });
 
-  it("keeps Claude workspaces and ambiguous email-only readings separate", () => {
-    const reading = (accountKey: string | undefined, workspaceId: string) =>
+  it.each([
+    ["email", { email: "same@example.com" }],
+    ["setup token", { profileId: "oauth-token:0123456789abcdef" }],
+  ] as const)("keeps Claude workspaces and ambiguous %s readings separate", (_, auth) => {
+    const reading = (accountKey?: string, workspaceId?: string) =>
       provider({
         driver: claude,
-        auth: { status: "authenticated", email: "same@example.com", workspaceId },
-        usageLimits: { checkedAt, windows: [window], ...(accountKey ? { accountKey } : {}) },
+        auth: { status: "authenticated", ...auth, workspaceId },
+        usageLimits: { checkedAt, windows: [window], accountKey },
       });
     const reports = [
       reading("a", "personal"),
@@ -956,21 +1007,119 @@ describe("pools", () => {
       reading("b", "team"),
       reading(undefined, "team"),
       reading(undefined, "personal"),
+      reading(),
     ];
-    const input = new Map(
-      reports.map(
-        (report, i) =>
-          [
-            EnvironmentId.make(`env-${i}`),
-            { ...laptop, serverConfig: { providers: [report] } },
-          ] as const,
-      ),
-    );
     expect(
-      collectLimitAccounts(input).map(({ environments }) =>
+      collectLimitAccounts(onMachines(reports)).map(({ environments }) =>
         environments.map(({ environmentId }) => environmentId),
       ),
-    ).toEqual([["env-0", "env-4"], ["env-1"], ["env-2"], ["env-3"]]);
+    ).toEqual([["env-0", "env-4"], ["env-1"], ["env-2"], ["env-3"], ["env-5"]]);
+  });
+
+  const token = { profileId: "oauth-token:0123456789abcdef", workspaceId: "org" };
+  const secondToken = { profileId: "oauth-token:fedcba9876543210", workspaceId: "org" };
+  it.each([
+    ["different tokens", [token, secondToken]],
+    ["a missing workspace", [{ profileId: token.profileId }, secondToken]],
+    ["a conflicting email", [{ ...token, email: "other@example.com" }]],
+    [
+      "conflicting token emails",
+      [
+        { ...token, email: "first@example.com" },
+        { ...token, email: "second@example.com" },
+      ],
+    ],
+  ] as const)("keeps reset credits separate for a legacy Claude ID with %s", (_, tokens) => {
+    const reports = tokens.map((auth, index) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make(`token-${index}`),
+        auth: { status: "authenticated", ...auth },
+        usageLimits: { checkedAt, accountKey: "browser", windows: [window] },
+      }),
+    );
+    reports.push(
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make("browser"),
+        auth: {
+          status: "authenticated",
+          email: "browser@example.com",
+          workspaceId: "org",
+          profileId: "claude.ai:/home/main",
+        },
+        usageLimits: {
+          checkedAt,
+          accountKey: "browser",
+          windows: [window],
+          resetCredits: { availableCount: 2 },
+        },
+      }),
+    );
+    const accounts = collectLimitAccounts(onMachines(reports));
+    const command = collectProviderUsageLimits(reports[0]!.instanceId, reports, [], now);
+    for (const rows of [accounts, command?.accounts]) {
+      expect(rows?.map(({ limits }) => limits.resetCredits?.availableCount)).toEqual(
+        reports.map(({ usageLimits }) => usageLimits?.resetCredits?.availableCount),
+      );
+    }
+    const targets = reports.map(({ instanceId }) => ({ instanceId }));
+    expect(accounts.map((account) => account.redeem?.input)).toEqual(targets);
+    expect(command?.accounts.map((account) => account.resetCreditInput)).toEqual(targets);
+  });
+
+  it("uses a Claude setup token's own workspace when its email also belongs to another workspace", () => {
+    const profileId = "oauth-token:0123456789abcdef";
+    const email = "same@example.com";
+    const reading = (auth: Partial<ServerProvider["auth"]>) =>
+      provider({
+        driver: claude,
+        auth: { status: "authenticated", ...auth },
+        usageLimits: { checkedAt, windows: [window] },
+      });
+    const reports = [
+      reading({ profileId, email, workspaceId: "personal" }),
+      reading({ email, workspaceId: "team" }),
+      reading({ profileId }),
+    ];
+    const accounts = collectLimitAccounts(onMachines(reports));
+    expect(accounts.map(({ environments }) => environments.length)).toEqual([2, 1]);
+  });
+
+  it("drops the previous Claude setup token's login when the replacement probe fails", () => {
+    const profileId = "oauth-token:0123456789abcdef";
+    const first = provider({
+      driver: claude,
+      auth: { status: "authenticated", profileId, email: "work@example.com" },
+      usageLimits: { checkedAt, windows: [window] },
+    });
+    const replacement = provider({
+      driver: claude,
+      auth: { status: "authenticated", profileId: "oauth-token:fedcba9876543210" },
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
+    });
+    const known = limitAccountWorkspaces(onMachines([first]));
+    const reports = onMachines([
+      replacement,
+      { ...first, auth: { status: "authenticated", profileId } },
+      { ...first, auth: { status: "authenticated", email: "work@example.com" } },
+    ]);
+    const warm = collectLimitAccounts(reports, limitAccountWorkspaces(reports, known));
+    expect(warm).toHaveLength(2);
+    expect(warm).toEqual(collectLimitAccounts(reports));
+  });
+
+  it.each([
+    ["claudeAgent", "oauth-token:0123456789abcdex"],
+    ["claudeAgent", "oauth-token:0123456789abcdef-extra"],
+    ["codex", "oauth-token:0123456789abcdef"],
+  ])("keeps unrelated %s profiles named %s local", (driver, profileId) => {
+    const reading = provider({
+      driver: ProviderDriverKind.make(driver),
+      auth: { status: "authenticated", profileId },
+      usageLimits: { checkedAt, windows: [window] },
+    });
+    expect(collectLimitAccounts(onMachines([reading, reading]))).toHaveLength(2);
   });
 
   it("keeps a disconnected environment's last reading apart from the live check time", () => {
@@ -2459,6 +2608,37 @@ describe("/usage-limits", () => {
       ],
     },
   ];
+
+  it("recognizes a portable Claude login even when only one report supplies its email", () => {
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const profileId = "oauth-token:0123456789abcdef";
+    const reading = (id: string, profileId: string, email?: string) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make(id),
+        auth: { status: "authenticated", profileId, email },
+        usageLimits: limits,
+      });
+    const accounts = [
+      reading("token", profileId),
+      reading("linked", profileId, "Same@example.com"),
+      reading("browser", "claude.ai:/home/main", "same@example.com"),
+      reading("another", "oauth-token:fedcba9876543210"),
+      {
+        ...reading("mirror", "oauth-token:fedcba9876543210"),
+        usageLimits: { ...limits, credentialFingerprint: "machine-local-fingerprint" },
+      },
+      reading("local-a", "claude.ai:/home/shared"),
+      reading("local-b", "claude.ai:/home/shared"),
+    ];
+    const report = collectProviderUsageLimits(accounts[0]!.instanceId, accounts, [], now);
+    expect(report?.accounts.map((account) => account.id)).toEqual([
+      "token",
+      "another",
+      "local-a",
+      "local-b",
+    ]);
+  });
 
   it("uses hub credit balances and redemption targets in the composer, including native duplicates", () => {
     const hubs = sources.map((source) => ({
