@@ -434,6 +434,7 @@ import {
   shouldRefocusComposerOnWindowFocus,
   hasCompactableConversation,
 } from "./ChatView.logic";
+import { EDIT_HEIGHT_SETTLED_EVENT, isEditHeightAnimating } from "~/hooks/useAnimatedEditHeight";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -2780,6 +2781,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!composerOverlayElement) return;
 
     const updateHeight = () => {
+      if (isEditHeightAnimating(composerOverlayElement)) return;
       publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
     };
 
@@ -2788,10 +2790,16 @@ export default function ChatView(props: ChatViewProps) {
     const stack = isDraftHeroState
       ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')
       : null;
-    return observeResize(
+    const stopObserving = observeResize(
       stack ? [composerOverlayElement, stack] : composerOverlayElement,
       updateHeight,
     );
+    // The size can stop changing before the animation ends, so nothing else would publish it.
+    composerOverlayElement.addEventListener(EDIT_HEIGHT_SETTLED_EVENT, updateHeight);
+    return () => {
+      stopObserving();
+      composerOverlayElement.removeEventListener(EDIT_HEIGHT_SETTLED_EVENT, updateHeight);
+    };
   }, [
     composerOverlayElement,
     isDraftHeroState,

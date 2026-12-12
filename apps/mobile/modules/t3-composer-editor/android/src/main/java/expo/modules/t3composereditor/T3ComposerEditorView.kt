@@ -46,6 +46,7 @@ import expo.modules.kotlin.views.ExpoView
 import org.json.JSONObject
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.min
 
 class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   context,
@@ -75,6 +76,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var lastContentHeight = 0
   private var lastContentWidth = 0
   private var contentInsetVertical = 0
+  private var extraLineSpacingPx = 0
+  private var singleLineCentered = false
   private var tokensJson = "[]"
   private var tokens: List<ComposerToken> = emptyList()
   private val redrawChipsWithIcon: (String) -> Unit = { uri ->
@@ -320,6 +323,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   fun setSingleLineCentered(centered: Boolean) {
+    singleLineCentered = centered
+    applyVerticalPadding()
     editor.gravity = if (centered) {
       Gravity.CENTER_VERTICAL or Gravity.START
     } else {
@@ -330,7 +335,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   fun setContentInsetVertical(contentInsetVertical: Int) {
     this.contentInsetVertical =
       max(0, (contentInsetVertical * resources.displayMetrics.density).toInt())
-    editor.setPadding(0, this.contentInsetVertical, 0, this.contentInsetVertical)
+    applyVerticalPadding()
     emitContentSizeIfNeeded()
   }
 
@@ -427,7 +432,18 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private fun applyLineHeight() {
     if (desiredLineHeightPx <= 0) return
     val fontHeight = editor.paint.fontMetricsInt.descent - editor.paint.fontMetricsInt.ascent
-    editor.setLineSpacing(max(0, desiredLineHeightPx - fontHeight).toFloat(), 1f)
+    extraLineSpacingPx = max(0, desiredLineHeightPx - fontHeight)
+    editor.setLineSpacing(extraLineSpacingPx.toFloat(), 1f)
+    applyVerticalPadding()
+  }
+
+  // Android adds the extra line spacing below each line's glyphs, so the text rides high in its
+  // line box, by an amount that changes with the font size setting. Moving half of it from the
+  // bottom padding to the top (the total is unchanged) centres the text as CSS line-height does.
+  // A vertically centred one-line editor keeps its established placement.
+  private fun applyVerticalPadding() {
+    val shift = if (singleLineCentered) 0 else min(extraLineSpacingPx / 2, contentInsetVertical)
+    editor.setPadding(0, contentInsetVertical + shift, 0, contentInsetVertical - shift)
   }
 
   private fun applySelectionTheme(color: Int) {
