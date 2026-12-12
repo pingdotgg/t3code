@@ -6,7 +6,10 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  markdownCodeRanges,
+} from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
@@ -99,7 +102,11 @@ function collectModelTokens(
     isComposerModelMentionConfirmed(text, mention),
   );
   if (mentions.length === 0) return [];
-  const taken = [...inlineTokens, ...composerMathRanges(text, markdownMathRanges)];
+  const taken = [
+    ...inlineTokens,
+    ...composerMathRanges(text, markdownMathRanges),
+    ...markdownCodeRanges(text),
+  ];
   return mentions
     .filter(
       (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
