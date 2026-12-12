@@ -178,7 +178,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         }
         // EF or EF BB without the rest of the UTF-8 BOM is the start of the first field's text.
         if (bom > 0 && bom < 3) {
-          bom = 3;
+          bom = 0;
           fieldStart = false;
         }
         if (byte === 0) throw new PreviewError({ code: "text-binary" });
@@ -239,7 +239,9 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     await checkEncoding();
     if (total !== undefined && size !== total)
       throw new PreviewError({ code: "text-download-incomplete" });
-    if (size > at(entries - 1)) {
+    // A UTF-8 BOM on its own is not a header record in a delimited preview.
+    const bomOnlyTable = delimiter !== null && bom === 3 && size === bom;
+    if (size > at(entries - 1) && !bomOnlyTable) {
       if (size - at(entries - 1) > MAX_RECORD_BYTES)
         throw new PreviewError({ code: "text-line-too-long" });
       if (entries > LARGE_TEXT_MAX_ROWS) throw new PreviewError({ code: "text-too-many-rows" });
