@@ -23,7 +23,12 @@ export function epubPreviewRequest(url: URL): { src: string; name: string } | nu
   if (!path?.startsWith("/api/assets/")) return null;
   const asset = parseUrl(path, url.origin);
   if (asset?.origin !== url.origin || !asset.pathname.startsWith("/api/assets/")) return null;
-  return { src: asset.href, name: params.get("name")?.slice(0, 300) || "EPUB" };
+  const name = params.get("name")?.slice(0, 300) ?? "";
+  const last = name.charCodeAt(name.length - 1);
+  return {
+    src: asset.href,
+    name: (last >= 0xd800 && last <= 0xdbff ? name.slice(0, -1) : name) || "EPUB",
+  };
 }
 
 export function epubPreviewUrl(uri: string, name: string) {
