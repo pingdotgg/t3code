@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
   FILL_PREVIEW_VIEWPORT,
@@ -61,6 +62,7 @@ import {
   useEnvironmentHttpBaseUrl,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
+import { canForwardPorts, useForwardLocality } from "~/state/portForwards";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -222,7 +224,13 @@ export function PreviewView({
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const open = useAtomCommand(previewEnvironment.open);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
-  const environmentLabel = useEnvironment(threadRef.environmentId)?.label ?? null;
+  const environment = useEnvironment(threadRef.environmentId);
+  const environmentLabel = environment?.label ?? null;
+  const probesLocality =
+    useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope) &&
+    environment?.connection.phase === "connected" &&
+    canForwardPorts(environment);
+  const locality = useForwardLocality(probesLocality ? threadRef.environmentId : null);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
   const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
@@ -477,7 +485,9 @@ export function PreviewView({
   const handleOpenInBrowser = () => {
     if (!localApi || !url) return;
     // A desktop tab's localhost is the environment's; the system browser needs its own route there.
-    const externalUrl = isServerTab ? url : resolveExternalServerUrl(threadRef.environmentId, url);
+    const externalUrl = isServerTab
+      ? url
+      : resolveExternalServerUrl(threadRef.environmentId, url, locality === "local");
     void localApi.shell.openExternal(externalUrl).catch(() => undefined);
   };
 

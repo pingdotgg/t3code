@@ -67,6 +67,7 @@ describe("browser target resolver", () => {
     const { resolveDiscoveredServerUrl, resolveExternalServerUrl } =
       await import("./browserTargetResolver");
     env.isElectron = true;
+    const environmentId = EnvironmentId.make("environment-1");
     try {
       for (const target of [
         { _tag: "BearerConnectionTarget", connectionId: "local:wsl:Ubuntu" },
@@ -88,10 +89,32 @@ describe("browser target resolver", () => {
       expect(resolveExternalServerUrl(EnvironmentId.make("environment-1"), "localhost:3001/")).toBe(
         "http://192.168.1.25:3001/",
       );
+      // The system browser resolves *.localhost on this machine, so it needs the remote address too.
+      expect(resolveDiscoveredServerUrl(environmentId, "http://app.localhost:1355/app")).toBe(
+        "http://app.localhost:1355/app",
+      );
+      expect(resolveExternalServerUrl(environmentId, "http://app.localhost:1355/app?x=1")).toBe(
+        "http://192.168.1.25:1355/app?x=1",
+      );
+      // A saved route to this computer's own address: loopback-only servers and hostname routers
+      // answer only under the original URL.
+      readPreparedConnection.mockReturnValue({
+        httpBaseUrl: "http://100.100.20.30:3773",
+        target: { _tag: "BearerConnectionTarget", connectionId: "saved:same-machine" },
+      });
+      expect(resolveExternalServerUrl(environmentId, "http://app.localhost:1355/", true)).toBe(
+        "http://app.localhost:1355/",
+      );
+      expect(resolveExternalServerUrl(environmentId, "http://app.localhost:1355/")).toBe(
+        "http://100.100.20.30:1355/",
+      );
       readPreparedConnection.mockReturnValue({
         httpBaseUrl: "http://127.0.0.1:43123",
         target: { _tag: "SshConnectionTarget" },
       });
+      expect(resolveExternalServerUrl(environmentId, "http://app.localhost:1355/")).toBe(
+        "http://app.localhost:1355/",
+      );
       expect(
         resolveExternalServerUrl(EnvironmentId.make("environment-1"), "http://[::1]:8081/config"),
       ).toBe("http://localhost:8081/config");
