@@ -64,8 +64,8 @@ import {
   changeDraftProject,
   createDraft,
   editDraft,
-  followRemoteEnabled,
   readScheduledTaskEditorSession,
+  rebaseDraftOnTask,
   resolveWorktreeBranchLabel,
   scheduledTaskDefaultModel,
   scheduledTaskEditorAtom,
@@ -433,7 +433,7 @@ function ScheduledTaskEditor(props: {
     const existing = readScheduledTaskEditorSession();
     if (existing !== null && existing.key === sessionKey) {
       if (props.task === null) return;
-      const draft = followRemoteEnabled(existing.draft, props.task);
+      const draft = rebaseDraftOnTask(existing.draft, props.task);
       if (draft !== existing.draft) setScheduledTaskEditorSession({ ...existing, draft });
       return;
     }

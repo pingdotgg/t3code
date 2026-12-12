@@ -262,14 +262,20 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
   };
 }
 
-// An untouched Enabled switch follows pauses and resumes made on other clients.
-export function followRemoteEnabled(
+// Fields still as opened take the live task's value, so saving keeps other clients' changes.
+export function rebaseDraftOnTask(
   draft: ScheduledTaskDraft,
   task: ScheduledTask,
 ): ScheduledTaskDraft {
   const opened = draft.task;
-  if (opened === null || draft.enabled !== opened.enabled || opened.enabled === task.enabled) {
-    return draft;
+  if (opened === null || opened === task) return draft;
+  const before = editDraft(opened);
+  const after = editDraft(task);
+  const rebased: Record<string, unknown> = { ...draft, task };
+  for (const key of Object.keys(after) as Array<keyof ScheduledTaskDraft>) {
+    if (key !== "task" && JSON.stringify(draft[key]) === JSON.stringify(before[key])) {
+      rebased[key] = after[key];
+    }
   }
-  return { ...draft, enabled: task.enabled, task: { ...opened, enabled: task.enabled } };
+  return rebased as ScheduledTaskDraft;
 }

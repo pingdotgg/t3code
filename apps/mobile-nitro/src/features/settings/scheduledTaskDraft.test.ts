@@ -14,9 +14,9 @@ import {
   changeDraftProject,
   createDraft,
   editDraft,
-  followRemoteEnabled,
   hasScheduledTaskDraftChanges,
   moveDraftToThread,
+  rebaseDraftOnTask,
   scheduledTaskDefaultModel,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
@@ -104,7 +104,7 @@ describe("scheduledTaskDraft", () => {
     });
   });
 
-  it("follows a remote pause only while the Enabled switch is untouched", () => {
+  it("adopts remote changes to untouched fields and keeps local edits", () => {
     const task = {
       id: ScheduledTaskId.make("task"),
       title: "Review issues",
@@ -128,16 +128,27 @@ describe("scheduledTaskDraft", () => {
       lastRunError: null,
       runCount: 0,
     } satisfies ScheduledTask;
-    const paused = { ...task, enabled: false };
-    const edited = { ...editDraft(task), prompt: "Edited prompt" };
+    const remote = {
+      ...task,
+      runtimeMode: "approval-required",
+      enabled: false,
+      schedule: { type: "interval", everyMs: 3_600_000 },
+    } as const;
+    const edited = { ...rebaseDraftOnTask(editDraft(task), remote), prompt: "Edited prompt" };
+    expect(edited).toMatchObject({ runtimeMode: "approval-required", enabled: false });
+    expect(edited.schedule.intervalMinutes).toBe("60");
 
-    const followed = followRemoteEnabled(edited, paused);
-    expect(followed).toMatchObject({ enabled: false, prompt: "Edited prompt" });
-    expect(followRemoteEnabled(followed, task).enabled).toBe(true);
-
-    const toggledOff = { ...edited, enabled: false };
-    expect(followRemoteEnabled(toggledOff, paused)).toBe(toggledOff);
-    expect(followRemoteEnabled(toggledOff, task)).toBe(toggledOff);
+    const local = {
+      ...editDraft(task),
+      prompt: "Local prompt",
+      runtimeMode: "auto-accept-edits",
+    } as const;
+    expect(rebaseDraftOnTask(local, { ...remote, prompt: "Remote prompt" })).toMatchObject({
+      prompt: "Local prompt",
+      runtimeMode: "auto-accept-edits",
+      enabled: false,
+      task: { prompt: "Remote prompt" },
+    });
   });
 
   it("keeps a default model saved as the alias of the provider's default", () => {
