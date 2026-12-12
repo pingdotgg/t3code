@@ -567,9 +567,18 @@ export function isPreviewSupportedInRuntime(): boolean {
 
 /** Releases desktop-host pages as well as local session state. */
 export function clearThreadPreviewState(ref: ScopedThreadRef): void {
-  updateThreadPreviewState(ref, (current) =>
-    Object.keys(current.sessions).length === 0 ? current : EMPTY_THREAD_PREVIEW_STATE,
-  );
+  const threadKey = scopedThreadKey(ref);
+  if (!appAtomRegistry.get(previewThreadRefsAtom).has(threadKey)) return;
+  const atom = previewStateAtom(threadKey);
+  if (appAtomRegistry.get(atom) !== EMPTY_THREAD_PREVIEW_STATE) {
+    appAtomRegistry.set(atom, EMPTY_THREAD_PREVIEW_STATE);
+    syncActivePreviewThread(threadKey, EMPTY_THREAD_PREVIEW_STATE);
+  }
+  appAtomRegistry.update(previewThreadRefsAtom, (refs) => {
+    const next = new Map(refs);
+    next.delete(threadKey);
+    return next;
+  });
 }
 
 export function resetPreviewStateForTests(): void {
