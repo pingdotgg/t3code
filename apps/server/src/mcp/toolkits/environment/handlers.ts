@@ -125,6 +125,8 @@ interface McpServerInput {
 }
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+// RFC 9110 field-name: a `token` of tchar.
+const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
   server: McpServerInput,
@@ -142,6 +144,9 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   }
   if (server.command !== undefined && server.oauth !== undefined) {
     return yield* invalid("`oauth` goes with `url`.");
+  }
+  if (Object.keys(server.headers ?? {}).some((name) => !HTTP_TOKEN.test(name))) {
+    return yield* invalid("A header name is not a valid HTTP header name.");
   }
   const entries = Object.entries(
     (server.command === undefined ? server.headers : server.env) ?? {},
