@@ -2837,6 +2837,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
+          appliedEffort = true,
         ) => {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
@@ -2844,7 +2845,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
           });
-          if (threadsNeedingReload.get(id) === "resume") {
+          if (appliedEffort && threadsNeedingReload.get(id) === "resume") {
             threadsNeedingReload.delete(id);
           }
         };
@@ -3409,9 +3410,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             turns.push(context);
             continuedRuns.set(continuation.context.providerTurnId, turns);
             continuedRuns.set(providerTurnId, turns);
-            if (continuation.context.turnRetryPending !== undefined) {
-              yield* Deferred.succeed(continuation.context.turnRetryPending, context);
-            }
+          }
+          let cancelledStop:
+            | { readonly completion: Deferred.Deferred<void, never>; readonly ownsWaiter: boolean }
+            | undefined;
+          if (continuation?.cancelled === true && nativeThreadId != null) {
+            const fresh = yield* Deferred.make<void>();
+            const completion = yield* Ref.modify(turnWaiters, (current) => {
+              const pending = current.get(input.nativeTurnId);
+              return pending === undefined
+                ? [fresh, new Map(current).set(input.nativeTurnId, fresh)]
+                : [pending, current];
+            });
+            yield* Ref.update(interruptingNativeTurns, (current) =>
+              new Set(current).add(input.nativeTurnId),
+            );
+            cancelledStop = { completion, ownsWaiter: completion === fresh };
           }
           yield* Ref.update(limitedTurnItems, (current) => {
             const next = new Map(current);
@@ -3433,8 +3447,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return updated;
             });
           }
-          if (continuation !== undefined && nativeThreadId != null) {
-            turnContinuations.delete(nativeThreadId);
+          if (continuation !== undefined) {
+            if (nativeThreadId != null) turnContinuations.delete(nativeThreadId);
+            if (continuation.context.turnRetryPending !== undefined) {
+              yield* Deferred.succeed(continuation.context.turnRetryPending, context);
+            }
           }
           yield* emitProviderEvent({
             type: "provider_turn.updated",
@@ -3458,6 +3475,51 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
           if (continuation?.retry !== undefined) {
             yield* watchProviderRetry(context, continuation.retry);
+          }
+          if (cancelledStop !== undefined && nativeThreadId != null) {
+            const { completion, ownsWaiter } = cancelledStop;
+            yield* Effect.gen(function* () {
+              if (context.nativeStartReady !== undefined) {
+                yield* Deferred.await(context.nativeStartReady).pipe(
+                  Effect.timeoutOption("10 seconds"),
+                );
+              }
+              if (!(yield* Deferred.isDone(completion))) {
+                yield* interruptStalledRetry(nativeThreadId, input.nativeTurnId);
+                yield* Deferred.await(completion).pipe(Effect.timeoutOption("10 seconds"));
+              }
+            }).pipe(
+              Effect.ensuring(
+                Effect.all([
+                  ownsWaiter
+                    ? Ref.update(turnWaiters, (current) => {
+                        if (current.get(input.nativeTurnId) !== completion) return current;
+                        const updated = new Map(current);
+                        updated.delete(input.nativeTurnId);
+                        return updated;
+                      })
+                    : Effect.void,
+                  Ref.update(interruptingNativeTurns, (current) => {
+                    const updated = new Set(current);
+                    updated.delete(input.nativeTurnId);
+                    return updated;
+                  }),
+                  Ref.update(runningCommandItemsByTurn, (current) => {
+                    if (!current.has(input.nativeTurnId)) return current;
+                    const updated = new Map(current);
+                    updated.delete(input.nativeTurnId);
+                    return updated;
+                  }),
+                  Ref.update(runningDynamicToolsByTurn, (current) => {
+                    if (!current.has(input.nativeTurnId)) return current;
+                    const updated = new Map(current);
+                    updated.delete(input.nativeTurnId);
+                    return updated;
+                  }),
+                ]),
+              ),
+              Effect.forkIn(scope),
+            );
           }
           yield* rememberRootProviderThread(input.turnInput.providerThread);
           yield* emitMcpStartupFailures(context);
@@ -8478,6 +8540,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           context.turnRetryPending = pending;
           yield* onRetryPending;
           const effort = "targetEffort" in next ? next.targetEffort : undefined;
+          const resendPrompt = effort !== undefined && context.promptPending === true;
           const claimContinuation = turnTerminalizationPermit.withPermits(1)(
             Effect.gen(function* () {
               if (
@@ -8492,7 +8555,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 cancelled: false,
               };
               turnContinuations.set(nativeThreadId, claim);
-              yield* finalizeCodexTurn({ ...terminal, continueRun: true });
+              yield* finalizeCodexTurn({
+                ...terminal,
+                ...(resendPrompt ? { promptDropped: true as const } : {}),
+                continueRun: true,
+              });
               return claim;
             }),
           );
@@ -8501,7 +8568,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const claimed = yield* claimContinuation;
             if (claimed === undefined) return;
             const { retry } = claimed;
-            const resendPrompt = effort !== undefined && context.promptPending === true;
             yield* Effect.gen(function* () {
               const codexInput = resendPrompt
                 ? (context.pendingPromptInput ?? (yield* toCodexInput(context.input)))
@@ -8541,7 +8607,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   yield* turnTerminalizationPermit.withPermits(1)(
                     emitOrDeferRootTerminal({
                       ...terminal,
-                      ...(cancelled ? { status: "interrupted" as const } : {}),
+                      ...(cancelled
+                        ? {
+                            status: "interrupted" as const,
+                            ...(context.promptPending === true
+                              ? { promptDropped: true as const }
+                              : {}),
+                          }
+                        : {}),
                       ...(retry === undefined ? {} : { providerRetry: retry }),
                     }),
                   );
@@ -8996,6 +9069,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId,
                   mcpServerNames,
                   params.config["features.async_compaction"] === true,
+                  params.config.model_reasoning_effort !== undefined,
                 ),
               ),
             ),
